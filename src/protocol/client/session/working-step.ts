@@ -38,7 +38,8 @@ export function awaitedWorkStep(reading: AwaitedWorkReading): string | undefined
 
 /** The step of a working chat's row, for every client: the newest activity of
  *  its own open turn, else what it waits on (`awaitedWorkStep`), else
- *  "Thinking" while its turn runs. Nothing for a chat at rest. */
+ *  "Thinking" while its turn runs, or is parked on work that just ended.
+ *  Nothing for a chat at rest. */
 export function workingStep(input: { readonly step: string | undefined; readonly awaited: string | undefined; readonly turnRuns: boolean }): string | undefined {
   return input.step ?? input.awaited ?? (input.turnRuns ? THINKING : undefined)
 }

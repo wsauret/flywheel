@@ -68,7 +68,7 @@ describe("wait activity", () => {
     waits.dispose()
   })
 
-  test("a chat's row says its open turn's step, else what it waits on, else Thinking while its turn runs, and nothing at rest", async () => {
+  test("a chat's row says its open turn's step, else what it waits on, else Thinking while its turn runs or is about to continue, and nothing at rest", async () => {
     const entries = new Map<string, SessionEntry>([
       ["both", chatEntry({ runnerState: "streaming", streamPhase: "generating", step: "Writing the plan", awaitedWork: [{ kind: "agent", name: "Audit the feed", sessionId: "a" }] })],
       ["waits", chatEntry({ ...parked, awaitedWork: [{ kind: "command" }, { kind: "command" }] })],
@@ -92,8 +92,36 @@ describe("wait activity", () => {
     // The turn's step ends with the turn, and the row then says what the chat waits on.
     Object.assign(entries.get("both")!, { ...parked, step: undefined })
     expect(await step("both")).toBe("1 agent: Reading the feed encoder")
+    // The awaited work ends before the turn that reads its result starts.
+    entries.get("both")!.awaitedWork = []
+    store.emitChange("both")
+    expect(await step("both")).toBe("Thinking")
     projection.dispose()
     waits.dispose()
+  })
+
+  test("a row that said Thinking after its wait drops the words when the chat comes to rest without another turn", async () => {
+    const entries = new Map<string, SessionEntry>([["parent", chatEntry({ ...parked, awaitedWork: [{ kind: "command" }] })]])
+    const store = fakeSessionStore(entries)
+    const waits = createWaitActivity({ sessionStore: store })
+    const projection = createFrontendProjection({ projectRoot: tmpdir(), sessionStore: store, manager: managerWithSessions([durableRow("parent")]), waitActivity: waits, maxSnapshotHz: 1_000_000 })
+    const steps: (string | undefined)[] = []
+    const unsubscribe = projection.subscribe((changes) => { for (const change of changes) if (change.kind !== "removed") steps.push(change.row.step) })
+    try {
+      await flushed()
+      entries.get("parent")!.awaitedWork = []
+      store.emitChange("parent")
+      await flushed()
+      expect(steps.at(-1)).toBe("Thinking")
+      entries.get("parent")!.waitingOnBackgroundWork = false
+      store.emitChange("parent")
+      await flushed()
+      expect(steps.at(-1)).toBeUndefined()
+    } finally {
+      unsubscribe()
+      projection.dispose()
+      waits.dispose()
+    }
   })
 
   test("counts the running agents of an awaited workflow, and names the workflow while none runs", () => {

@@ -11,7 +11,7 @@ import type { RetryState } from "../../../agent-runtime/llm/retry-budget.js";
 import { createAgentGeneration } from "../../../agent-runtime/runner/turn-host/host.js";
 import { AgentTurnAborted } from "../../../agent-runtime/runner/turn-host/agent-turn-types.js";
 import { commitHeldInput, createSubagentRunInputs } from "./run-inputs.js";
-import type { BackgroundWorkResult, EndedWorkResult } from "../../../session/control/background-work/background-work-types.js";
+import { childRunSummary, type BackgroundWorkResult, type EndedWorkResult } from "../../../session/control/background-work/background-work-types.js";
 import type { ModuleRuntimes } from "../../../../infra/definitions/modules/module-runtime.js";
 import { createChildBackgroundExecution } from "./child-background.js";
 import { settlementFailures } from "../../../workflow-host/execution/member-settlement.js";
@@ -169,6 +169,7 @@ export function createChildExecution(options: {
     id: childRunId,
     type: "subagent",
     description: descriptionText,
+    ...childRunSummary(agentType, descriptionText),
     ...(toolUseId ? { toolUseId } : {}),
     ...(context.parentToolUseId ? { parentToolUseId: context.parentToolUseId } : {}),
     ...(modelRequestId ? { modelRequestId } : {}),

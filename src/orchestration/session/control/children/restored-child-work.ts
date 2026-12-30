@@ -5,7 +5,7 @@ import { interruptsRun } from "../../../../workflows/run/run-facts.js"
 import { workflowRunReader } from "../../../module-contract/module-catalog.js"
 import type { TurnEnd } from "../../conversation/turn-end-record.js"
 import { readSessionMetadata } from "../../metadata/catalog/session-metadata-store.js"
-import type { BackgroundWorkMeta } from "../background-work/background-work-types.js"
+import { childRunSummary, type BackgroundWorkMeta } from "../background-work/background-work-types.js"
 import type { BackgroundWorkRegistry } from "../background-work/background-work.js"
 import { readPendingTurnEnds } from "../chat-session-run-evidence.js"
 import type { ChildSessionControl } from "../messaging/child-session-control.js"
@@ -101,7 +101,7 @@ async function pausedSubagents({ projectionReader: reader, parentSessionId, pare
   return paused.flatMap(({ sessionId, run }): PausedSubagent[] => {
     const end = ends.get(run.conversationId)
     if (end?.reason !== "paused") return []
-    const meta = { id: run.childRunId, type: "subagent", description: run.description, toolUseId: run.parentToolUseId }
+    const meta = { id: run.childRunId, type: "subagent", description: run.description, ...childRunSummary(run.agentType, run.description), toolUseId: run.parentToolUseId }
     return [{ sessionId, end, meta: run.model === undefined ? meta : { ...meta, model: run.model, roleSessionId: sessionId } }]
   })
 }
@@ -111,7 +111,7 @@ async function personInterruptedWorkflows({ projectionReader: reader, parentSess
   const launched = (await runs.listOpen()).filter(({ run }) => run.launchedFrom.parentSessionId === parentSessionId && run.launchedFrom.conversationId === parentConversationId)
   const workflows = await Promise.all(launched.map(async ({ workflowId, run }): Promise<BackgroundWorkMeta[]> => {
     const cut = await runs.readCut(workflowId)
-    return interruptsRun(cut) && cut.by === "person" ? [{ id: workflowId, type: "workflow", description: run.workflowDefinitionId, toolUseId: run.launchedFrom.toolUseId }] : []
+    return interruptsRun(cut) && cut.by === "person" ? [{ id: workflowId, type: "workflow", description: run.workflowDefinitionId, ...childRunSummary("workflow", run.workflowDefinitionId), toolUseId: run.launchedFrom.toolUseId }] : []
   }))
   return workflows.flat()
 }

@@ -11,8 +11,8 @@ describe("the awaited work that a registry tells", () => {
     const told: (readonly AwaitedWorkItem[])[] = [];
     const registry = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {}, onAwaitedWorkChanged: (work) => { told.push(work); } });
     const pending = new Promise<never>(() => {});
-    registry.track({ done: pending, startedAtMs: 10, meta: { id: "a", type: "subagent", description: `Audit\nthe feed ${"x".repeat(5_000)}`, roleSessionId: "session-a", model: "test-model" } });
-    registry.track({ done: pending, startedAtMs: 20, meta: { id: "b", type: "subagent", description: " \n ", roleSessionId: "session-b", model: "test-model" } });
+    registry.track({ done: pending, startedAtMs: 10, meta: { id: "a", type: "subagent", description: "explorer", summary: `Audit\nthe feed ${"x".repeat(5_000)}`, roleSessionId: "session-a", model: "test-model" } });
+    registry.track({ done: pending, startedAtMs: 20, meta: { id: "b", type: "subagent", description: "explorer", summary: " \n ", roleSessionId: "session-b", model: "test-model" } });
     const [long, blank] = told.at(-1)!;
     expect(long).toMatchObject({ kind: "agent", sessionId: "session-a" });
     expect(long && "name" in long ? long.name : undefined).toStartWith("Audit the feed xxx");
@@ -28,8 +28,8 @@ describe("the awaited work that a registry tells", () => {
     let interruptedBy: PausedBy | undefined;
     let interruptionChanged = () => {};
 
-    registry.track({ done: agent.promise, startedAtMs: 10, meta: { id: "a", type: "subagent", description: "Review the feed", roleSessionId: "session-a", model: "test-model" } });
-    registry.track({ done: pending, startedAtMs: 20, meta: { id: "w", type: "workflow", description: "Build the feature" }, interruption: { interruptedBy: () => interruptedBy, observe: (listener) => { interruptionChanged = listener; return () => {}; } } });
+    registry.track({ done: agent.promise, startedAtMs: 10, meta: { id: "a", type: "subagent", description: "Review the feed", summary: "Review the feed", roleSessionId: "session-a", model: "test-model" } });
+    registry.track({ done: pending, startedAtMs: 20, meta: { id: "w", type: "workflow", description: "Build the feature", summary: "Build the feature" }, interruption: { interruptedBy: () => interruptedBy, observe: (listener) => { interruptionChanged = listener; return () => {}; } } });
     registry.track({ done: pending, startedAtMs: 40, meta: { id: "r", type: "reply_wait", description: "Waiting on Reviewer" }, wait: true });
     registry.track({ done: pending, startedAtMs: 50, meta: { id: "c1", type: "background_command", description: "curl -H secret" }, kill: { run: () => {} } });
     // A command that a new process adopts keeps the time it started.

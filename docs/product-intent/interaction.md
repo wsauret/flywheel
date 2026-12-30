@@ -790,7 +790,7 @@ In the web session list, a session that waits on an answer is a card tinted with
 
 ## PI-INTERACTION-305: A working row says what the session does now
 
-In the web session list, a working session's row shows the latest activity of its own turn, or Thinking before the turn has produced any. While the session waits on agents, a workflow or a background command, the row shows how many it waits on and what they do now, and follows them about once a second. Before an awaited agent has any activity, the row names the awaited work, or else states the count. The row never shows raw shell text.
+In the web session list, a working session's row shows the latest activity of its own turn, or Thinking before the turn has produced any. While the session waits on agents, a workflow or a background command, the row shows how many it waits on and what they do now, following them about once a second. Before an awaited agent has any activity, the row names the awaited work if its launch wrote a name, or else states the count. A tool that has not said what it does leaves the earlier text. The row never shows raw shell text.
 
 
 ## PI-INTERACTION-289: One web session list covers the machine

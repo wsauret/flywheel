@@ -6,6 +6,7 @@ import { rmSync } from "node:fs";
 
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js";
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work.js";
+import type { AwaitedWorkItem } from "../../../../../src/orchestration/session/control/background-work/background-work-progress.js";
 import { createRuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-factory.js";
 import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-facts/runtime-event-types.js";
 import { createNotificationCapture, grantOf, makeCapabilityAccess, makeContext, makeDeps, makeMockRunnerFactory, refusedAdmission, settleDispatchedWork, TEST_RATIONALE } from "./_fixtures.js";
@@ -268,6 +269,20 @@ describe("subagent tool — execute lifecycle", () => {
       expect(JSON.parse(r2.content)).toMatchObject({ status: "running", result_available: false, active_count: 2 });
 
       rmSync(sessionDir, { recursive: true, force: true });
+    });
+
+    it("names awaited work by the description that the call wrote, never by the agent type", async () => {
+      const done = Promise.withResolvers<AgentRunResult>();
+      let awaited: readonly AwaitedWorkItem[] = [];
+      const backgroundTasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {}, onAwaitedWorkChanged: (work) => { awaited = work; } });
+      const tool = createSubagentDispatch(makeDeps({
+        backgroundTasks,
+        createRunner: () => ({ send() {}, abort() { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }); }, done: done.promise }),
+      }));
+      await tool.execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "look" }, makeContext({ toolUseId: "unnamed" }));
+      await tool.execute({ persona: "explorer", description: "Audit the feed", rationale: TEST_RATIONALE, prompt: "look" }, makeContext({ toolUseId: "named" }));
+      expect(awaited.map((work) => "name" in work ? work.name : undefined)).toEqual([undefined, "Audit the feed"]);
+      expect(backgroundTasks.processRecords().map(({ description }) => description).toSorted()).toEqual(["Audit the feed", "explorer"]);
     });
 
     it("nudges after a text-only turn and stays quiet after handoff", async () => {

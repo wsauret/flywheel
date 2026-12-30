@@ -17,7 +17,7 @@ import type {
 } from "../../../protocol/runtime/app-service-types.js"
 import type { RuntimeSummaryProjection } from "./catalog/runtime-summary-projection.js"
 import type { WaitActivity } from "./catalog/wait-activity.js"
-import { isActiveActivity } from "../../../protocol/runtime/app-service-types.js"
+import { isTurnAtRest } from "../../../protocol/runtime/app-service-types.js"
 import { workingStep } from "../../../protocol/client/session/working-step.js"
 
 const DEFAULT_MAX_SNAPSHOT_HZ = 20
@@ -501,7 +501,7 @@ function projectEntrySummary(id: string, entry: SessionEntry, metadata: DurableS
 /** The entry values `entrySummary` reads. Notices are replaced, never
  *  mutated, so identity tells a change. */
 function catalogRowInputs(id: string, entry: SessionEntry, waits: FrontendProjectionDeps["waitActivity"]): readonly unknown[] {
-  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt, entry.executionCwd, entry.step, waits?.step(id)]
+  return [entry.description, entry.shortDescription, entry.notices, entryActivity(entry), entry.startedAt, entry.executionCwd, entry.step, entry.waitingOnBackgroundWork, waits?.step(id)]
 }
 
 function sameInputs(a: readonly unknown[] | undefined, b: readonly unknown[] | undefined): boolean {
@@ -521,7 +521,8 @@ function entrySummary(id: string, entry: SessionEntry, metadata: DurableSessionC
   } as const
   // Without the owner of the waits, the row keeps the step of the open turn alone.
   // Each reader shows the step only while the chat works (`isWorkingStatus`), so the row states it whenever work is awaited.
-  const step = entry.kind !== "chat" ? undefined : waits === undefined ? entry.step : workingStep({ step: entry.step, awaited: waits.step(id), turnRuns: isActiveActivity(common.activity) })
+  // A parked turn whose awaited work just ended still counts as running until the turn that reads the result starts.
+  const step = entry.kind !== "chat" ? undefined : waits === undefined ? entry.step : workingStep({ step: entry.step, awaited: waits.step(id), turnRuns: !isTurnAtRest({ activity: common.activity, waitingOnBackgroundWork: entry.waitingOnBackgroundWork }) })
   // SAFETY: commitWorkflow publishes member metadata and immutable membership before child execution resources attach a live entry.
   return entry.kind === "workflow-agent"
     ? { ...common, kind: "workflow-agent", inputMode: { kind: "message" }, workflowMembership: metadata!.workflowMembership!, admittedActions: [] }
