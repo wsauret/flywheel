@@ -3,7 +3,7 @@ import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { ToolStateReferenceSchema, type ToolStateReference } from "../../../infra/substrate/session-content-schema.js"
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
 import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
-import { ConversationEntrySchema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, StoredConversationEntryV10Schema } from "./conversation-entry-schemas.js"
+import { ConversationEntrySchema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, StoredConversationEntryV10Schema, StoredConversationEntryV11Schema } from "./conversation-entry-schemas.js"
 
 const DateTimeStringSchema = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),
@@ -110,6 +110,20 @@ const ChatEntriesAppendedV10FactSchema = defineFact({
   }),
 })
 
+/** Version 11 also stores that the sender of a session message was an agent of
+ *  the recipient's own workflow run. The writer uses it only for a batch that
+ *  holds such a message. Every message in an earlier version reads without
+ *  that statement, as it did when it was stored. */
+const ChatEntriesAppendedV11FactSchema = defineFact({
+  type: "chat.entries.appended",
+  version: 11,
+  actor: Schema.Literal("flywheel"),
+  payload: Schema.Struct({
+    conversationId: Schema.NonEmptyString,
+    entries: Schema.mutable(Schema.Array(StoredConversationEntryV11Schema)).check(Schema.isNonEmpty()),
+  }),
+})
+
 // The reasoning tokens that providers reported for the responses of assistant
 // messages, written in the batch of the entries fact that stores the messages.
 // It is its own fact, not a field of those messages, because the fold of a
@@ -201,6 +215,7 @@ export const ConversationTreeFactSchemas = [
   ChatEntriesAppendedV8FactSchema,
   ChatEntriesAppendedV9FactSchema,
   ChatEntriesAppendedV10FactSchema,
+  ChatEntriesAppendedV11FactSchema,
   ChatReasoningReportedFactSchema,
   ChatReasoningEffortRecordedFactSchema,
   ChatExecutionDirectoryMovedFactSchema,
@@ -215,7 +230,7 @@ export type ConversationTreeFact = typeof ConversationTreeFactSchema.Type
 /** The fold sees only hydrated entries, regardless of the stored history version. */
 export type InlineConversationTreeFact = Exclude<ConversationTreeFact, { type: "chat.entries.appended" | "chat.entries.corrected" }> | {
   readonly type: "chat.entries.appended"
-  readonly version: 3 | 5 | 6 | 7 | 8 | 9 | 10
+  readonly version: 3 | 5 | 6 | 7 | 8 | 9 | 10 | 11
   readonly actor: "flywheel"
   readonly payload: {
     readonly conversationId: string
@@ -337,12 +352,14 @@ function batchFacts(conversationId: string, batch: readonly StoredBatchEntry[]):
 
 /** The version a current writer gives a batch of entries: the lowest version
  *  that stores every producer in it, so an earlier build still reads every
- *  other batch. A launch with the words of the person requires 10; otherwise a
+ *  other batch. A message inside one workflow run requires 11; otherwise a
+ *  launch with the words of the person requires 10, a
  *  content-substitution decision requires 8, reference-backed
  *  review evidence requires 7, a launch producer requires 6, a session producer
  *  requires 5, and other entries use 3. The storage extraction raises a lower batch
  *  that holds an image to 9 (`extractTreeFactStorage`). */
-function chatEntriesAppendedVersion(entries: readonly { readonly kind: string; readonly message?: { readonly kind: string; readonly contentRepair?: unknown; readonly mutationEvidence?: unknown; readonly producer?: { readonly kind: string; readonly personWords?: string } } }[]): 3 | 5 | 6 | 7 | 8 | 10 {
+function chatEntriesAppendedVersion(entries: readonly { readonly kind: string; readonly message?: { readonly kind: string; readonly contentRepair?: unknown; readonly mutationEvidence?: unknown; readonly producer?: { readonly kind: string; readonly personWords?: string; readonly envelope?: { readonly sameWorkflowRun?: true } } } }[]): 3 | 5 | 6 | 7 | 8 | 10 | 11 {
+  if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "user" && entry.message.producer?.envelope?.sameWorkflowRun)) return 11
   if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "user" && entry.message.producer?.personWords !== undefined)) return 10
   if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "system" && entry.message.contentRepair !== undefined)) return 8
   if (entries.some(entry => entry.kind === "message" && entry.message?.kind === "system" && entry.message.mutationEvidence !== undefined)) return 7

@@ -109,6 +109,28 @@ describe("conversation images in the session content tree", () => {
     for (const version of [6, 7, 8, 9]) expect(() => parseConversationTreeFact(at(version))).toThrow()
   })
 
+  // An earlier build must show such a message as a gap, and it still reads every other session message.
+  test("a message between agents of one workflow run takes version 11, and no lower version stores it", async () => {
+    const { store, path } = openStore()
+    const message = (sameWorkflowRun?: true) => ({ kind: "user" as const, content: "The id is a string.",
+      producer: { kind: "session" as const, sessionId: "peer", conversationId: "peer-c", toolUseId: "tool", hop: 1, envelope: { name: "Peer", relation: "sibling" as const, waits: false, ...(sameWorkflowRun ? { sameWorkflowRun } : {}) } } })
+    const publish = (conversationId: string, sent: ReturnType<typeof message>) => {
+      store.appendBatch(ConversationTreeStorage.prepareCreateWithEntries({ conversationId, sessionId: SESSION, createdAt: "2026-12-01T00:00:00.000Z",
+        entries: [createConversationMessageEntry(sent, "u", null, "2026-12-01T00:00:00.000Z")] }))
+      return counts(path).fact?.version
+    }
+    expect([publish("c-sibling", message()), publish("c-run", message(true))]).toEqual([5, 11])
+    for (const [conversationId, sent] of [["c-sibling", message()], ["c-run", message(true)]] as const) {
+      const tree = await tryOpenConversationTree({ conversationId, sessionId: SESSION, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+      const entry = await tree?.getEntry("u")
+      tree?.dispose()
+      expect(entry?.kind === "message" && entry.message).toEqual(sent)
+    }
+    const [stored] = store.read({ aggregateId: "conversation:c-run", types: ["chat.entries.appended"] })
+    if (!stored) throw new Error("expected the stored message")
+    for (const version of [5, 6, 7, 8, 9, 10]) expect(() => parseConversationTreeFact({ type: stored.type, version, actor: stored.actor, payload: stored.payload })).toThrow()
+  })
+
   test("an inline batch must use the producer vocabulary of its recorded version", () => {
     const { store, path } = openStore()
     const entry = { kind: "message", id: "u", parentId: null, timestamp: "2026-12-01T00:00:00.000Z",

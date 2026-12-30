@@ -202,7 +202,8 @@ function decodeEnvelope(value: unknown): SessionMessageEnvelope | undefined {
   const waits = "waits" in value ? value.waits : undefined
   const personWords = "personWords" in value ? value.personWords : undefined
   if (typeof name !== "string" || !relation || typeof waits !== "boolean" || (personWords !== undefined && !nonEmpty(personWords))) return undefined
-  return { name, relation, waits, ...(personWords === undefined ? {} : { personWords }) }
+  const sameWorkflowRun = "sameWorkflowRun" in value && value.sameWorkflowRun === true
+  return { name, relation, waits, ...(sameWorkflowRun ? { sameWorkflowRun } : {}), ...(personWords === undefined ? {} : { personWords }) }
 }
 
 function nonEmpty(value: unknown): value is string {

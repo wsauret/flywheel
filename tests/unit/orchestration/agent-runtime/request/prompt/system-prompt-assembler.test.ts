@@ -475,7 +475,8 @@ describe("buildSystemPrompt -- session identity", () => {
   const messageTools = [...TOOLS, spec("message_session"), spec("list_sessions")];
   const child = { sessionId: "child-1", rootSessionId: "root-1", conversationId: "child-conversation", kind: "subagent" as const, parent: { sessionId: "root-1", name: "Fix the parser" } };
   const root = { sessionId: "root-1", rootSessionId: "root-1", conversationId: "root-conversation", kind: "chat" as const };
-  const identitySection = (identity: typeof child | typeof root) => buildSystemPromptParts(promptOptions({
+  const workflowAgent = { ...child, sessionId: "member-1", kind: "workflow-agent" as const, workflowMembership: { kind: "attempt" as const, workflowId: "run-1", attemptId: "attempt-1" } };
+  const identitySection = (identity: typeof child | typeof root | typeof workflowAgent) => buildSystemPromptParts(promptOptions({
     corePrompt, tools: messageTools, promptKind: "chat", sessionIdentity: identity,
   })).find((part) => part.label === "session identity");
   const childIdentity = identitySection(child);
@@ -489,6 +490,25 @@ describe("buildSystemPrompt -- session identity", () => {
     expect(part?.text).toContain('message your parent with wait true: call message_session with target "session", to "root-1", and your text.');
     expect(part?.text).toContain("Where any instruction tells you to ask the user or the person, message your parent instead.");
     expect(part?.text).not.toContain("another root chat");
+  });
+
+  // PI-AGENT-211: only an agent of a workflow run may tell a fact to the other agents of its run.
+  it("tells only a workflow agent when to message the agents of its run", () => {
+    const text = identitySection(workflowAgent)?.text ?? "";
+    for (const rule of [
+      "Agents of your own workflow run, workflow run-1, work beside you on other parts of the same task. list_sessions names them: their rows show workflow run-1.",
+      "Message one of them, without wait, only when you know a specific fact that changes what it should do, and it cannot be expected to know it.",
+      'finish the sentence "Because of this message, the recipient will now ...". If the only ending is that it will know something, do not send it.',
+      "Send the fact once, as soon as you are sure of it, to each agent that it affects and to no other.",
+      "Send only a fact that you own",
+    ]) {
+      expect(text).toContain(rule);
+      expect(childIdentity?.text).not.toContain(rule);
+      expect(rootIdentity?.text).not.toContain(rule);
+    }
+    // A failed check caused by another agent's part is a fact to send, so the ban on messages about checks stays with subagents.
+    expect(text).toContain("Plans, progress, and results go in your handoff, never in a message.");
+    expect(childIdentity?.text).toContain("Plans, progress, check failures, and results go in your handoff, never in a message.");
   });
 
   it("tells a root to answer waiting children and how to treat other roots", () => {
