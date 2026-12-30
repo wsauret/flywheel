@@ -1,0 +1,88 @@
+src/protocol/client/chat/questions/question-explanation.ts
+  h_4b47e9e4a8b456 1-28
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 34-39,43,47-49,56-58
+src/tui/hooks/overlays/modals/session/use-session-modal-types.ts
+  h_4b47e9e4a8b456 59-60
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 186-190
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 273
+src/tui/modals/session-picker/session-list-column.tsx
+  h_4b47e9e4a8b456 53-54,56
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 113,118-124,193-194
+src/tui/shell/terminal/chat-hops.ts
+  h_4b47e9e4a8b456 15,59
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 3,19,45,54,78-79,175-207,417
+src/tui/shell/terminal/session-drawer.tsx
+  h_4b47e9e4a8b456 56,114,128-132,134-135,215-222,286-287,302-303,372-378
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 103
+src/tui/transcript/output-window/create-output-scroll-controller.ts
+  h_4b47e9e4a8b456 12-13,86-88,151-153,273,352,419,434,447,586,589,597-602,634,651,656-657,715,721,724,726,737-740,757,759-765,786,808
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 37-38,46,72,133-136,278,518-545,817-818
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 50,358,361
+src/tui/transcript/transcript-store/create-output-transcript-cache.ts
+  h_4b47e9e4a8b456 722
+src/tui/transcript/transcript-store/output-transcript-cache-types.ts
+  h_4b47e9e4a8b456 1,230-231
+src/tui/transcript/transcript-store/transcript-mount.ts
+  h_4b47e9e4a8b456 64
+tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.ts
+  h_4b47e9e4a8b456 13
+tests/unit/protocol/client/chat/transcript/transcript-store-around.test.ts
+  h_4b47e9e4a8b456 4,9-89
+tests/unit/tui/shell/terminal/_session-drawer-fixtures.ts
+  h_4b47e9e4a8b456 24,34
+tests/unit/tui/shell/terminal/session-drawer-questions.test.tsx
+  h_4b47e9e4a8b456 1-249
+webview/src/app/composer/composer-submission.test.ts
+  h_4b47e9e4a8b456 459-460,462
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 580
+webview/src/app/composer/conversation-body.tsx
+  h_4b47e9e4a8b456 40
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 84-87
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 7,337-372
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 49,66,189-196,207
+webview/src/app/transcript/question-landing.ts
+  h_4b47e9e4a8b456 1-71
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 27-28,30,41-42,90,116,118,131-140,142-143,147,151,179-183
+webview/src/app/transcript/transcript-scroll.test.ts
+  h_4b47e9e4a8b456 6-153
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 1,68-69,71,80-81
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 31,56,266,295-297,487-491,550,631,637
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 4-5,108-109,126-127,246-253,447-454
+webview/src/client/reading/reading-place.ts
+  h_4b47e9e4a8b456 29-34,77,108-122,130
+webview/src/client/reading/reading-state.ts
+  h_4b47e9e4a8b456 38-39
+webview/src/client/session/session-input.test.ts
+  h_4b47e9e4a8b456 170-171,176-177,193-211,216
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 89-90,357,369,414
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 311,321-323,334-335,337,343-344,358-360
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "eaebbc881a5a802edee722707aadc3f25fcb4611",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
