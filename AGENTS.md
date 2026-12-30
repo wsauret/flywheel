@@ -173,6 +173,20 @@ Every lint suppression in production code must stay on one line and include `-- 
 
 The unit suite has no runtime limit. Do not measure, report, or optimize its total duration, and do not cut or merge tests to make it faster, unless the person asks. The maintainer audits the suite for bloat separately.
 
+### Evidence and independent checks
+
+Fakes can test how Flywheel handles an input. Source checks can guard architecture, provenance, or platform constraints. Neither proves what a real boundary does. Exercise that boundary before claiming its behavior.
+
+During code review, use `reviewer-uat` if normal checks leave a specific user-visible cross-client, recovery, concurrency, or persistent-state interaction unproven. Give it acceptance criteria, changed paths, and runnable commands, not source or an implementation theory. Ask it to try one adjacent sequence that could disprove the claim, such as reconnecting before a write completes. Have it report the steps and observed state or the blocker. Respect its stop rules. This does not replace your own checks.
+
+At release readiness, exercise related changes since the previous release together in one focused scenario. Use isolated installations of the affected clients where applicable. Compare the final state with the expected result in the readiness record.
+
+Use existing review or fix records, not new logs or routine status reports:
+
+- When both timestamps exist, record feedback time from the first edit to the first failure that demonstrates the target behavior. Exclude setup errors and whole-suite duration.
+- For each confirmed defect first found after publication, link the affected revision and the reproducer. Do not infer why checks missed it.
+- For historical replays, cite the check and the results before and after the fix. Count a detection only if the check fails for that defect before the fix and passes afterward. Keep missing evidence separate from misses.
+
 ### TUI Verification
 
 Styled rendering tests inspect color and blink metadata, not only plain text.
