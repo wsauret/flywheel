@@ -1,0 +1,212 @@
+AGENTS.md
+  h_4b47e9e4a8b456 140
+package.json
+  h_4b47e9e4a8b456 88
+scripts/check-client-readings.ts
+  h_4b47e9e4a8b456 1-172
+scripts/lint-parallel.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/modules/development/definitions/skills/solid-reactivity/SKILL.md
+  h_4b47e9e4a8b456 11-12
+src/orchestration/modules/development/definitions/skills/tui-rendering/SKILL.md
+  h_4b47e9e4a8b456 14-16
+src/orchestration/modules/development/definitions/skills/webview-rendering/SKILL.md
+  h_4b47e9e4a8b456 15
+src/protocol/client/auth/server-copy.ts
+  h_4b47e9e4a8b456 3,10
+src/protocol/client/format.ts
+  h_4b47e9e4a8b456 14,60
+src/protocol/client/projects/project-data-copy.ts
+  h_4b47e9e4a8b456 7,93
+src/protocol/modules/cloud-agents/surface.ts
+  h_4b47e9e4a8b456 4,55-57,122,130-133,221-222,235,246,341
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 10,421,426,428
+src/protocol/runtime/reading.ts
+  h_4b47e9e4a8b456 15-17,20,53,57-62,94-116,124-145
+src/tui/components/composer/suggestions/create-mention-suggestions.ts
+  h_4b47e9e4a8b456 5,11,76-81
+src/tui/components/lazy-tui-view.tsx
+  h_4b47e9e4a8b456 9,23
+src/tui/components/modal/reading-retry.ts
+  h_4b47e9e4a8b456 1
+src/tui/components/modal/reading-view.tsx
+  h_4b47e9e4a8b456 5,42,93,97-102
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 12,22
+src/tui/hooks/overlays/modals/auth/auth-modal-model-actions.ts
+  h_4b47e9e4a8b456 3,190-191
+src/tui/hooks/overlays/modals/session/create-add-project.ts
+  h_4b47e9e4a8b456 6,121-122,150,153,235-239
+src/tui/hooks/overlays/modals/session/create-session-search.ts
+  h_4b47e9e4a8b456 4,118
+src/tui/hooks/overlays/modals/settings/settings-instructions-row.tsx
+  h_4b47e9e4a8b456 3
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 3,114
+src/tui/hooks/overlays/modals/use-doctor-modal.tsx
+  h_4b47e9e4a8b456 2
+src/tui/modals/auth/available-models.tsx
+  h_4b47e9e4a8b456 12,18
+src/tui/modals/auth/profile-modal.tsx
+  h_4b47e9e4a8b456 5-6,11,21,28,35-41,44,46-66
+src/tui/modals/doctor-modal.tsx
+  h_4b47e9e4a8b456 6
+src/tui/modals/model/model-modal-chrome.ts
+  h_4b47e9e4a8b456 1,10
+src/tui/modals/model/model-modal-helpers.ts
+  h_4b47e9e4a8b456 1
+src/tui/modals/projects/projects-modal.tsx
+  h_4b47e9e4a8b456 23,102
+src/tui/modals/session-picker/picker-rows.ts
+  h_4b47e9e4a8b456 13,130
+src/tui/modals/session-picker/picker-types.ts
+  h_4b47e9e4a8b456 10,79
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 7
+src/tui/modules/cloud-agents/surface.tsx
+  h_4b47e9e4a8b456 7,231
+src/tui/modules/context-view/model.ts
+  h_4b47e9e4a8b456 4,194
+src/tui/modules/mcp/modal.tsx
+  h_4b47e9e4a8b456 11,69,86
+src/tui/modules/project-notifications/modal.tsx
+  h_4b47e9e4a8b456 13,59,88
+src/tui/modules/reclaim-storage/surface.tsx
+  h_4b47e9e4a8b456 5
+src/tui/modules/remote/modal.tsx
+  h_4b47e9e4a8b456 9,131-132,177
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 15,139
+src/tui/modules/subscription-usage/stats-surface.tsx
+  h_4b47e9e4a8b456 5
+src/tui/transcript/output-blocks/tools/diff-preview.tsx
+  h_4b47e9e4a8b456 26,278,488
+tests/helpers/scoped-answers.ts
+  h_4b47e9e4a8b456 1-23
+tests/unit/protocol/modules/subscription-usage-status.test.ts
+  h_4b47e9e4a8b456 9,11,18
+tests/unit/protocol/runtime/reading.test.ts
+  h_4b47e9e4a8b456 14,19-21,24,32,34,51-53,109,134,149
+tests/unit/scripts/check-client-readings.test.ts
+  h_4b47e9e4a8b456 1-55
+tests/unit/tui/components/workflow-card-viewer.test.tsx
+  h_4b47e9e4a8b456 349,366
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 3,60,457
+tests/unit/tui/hooks/state/cache-invalidation-admission.test.ts
+  h_4b47e9e4a8b456 83
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 1,188
+tests/unit/tui/modals/session-picker/session-list-readings.test.tsx
+  h_4b47e9e4a8b456 254,397,406
+tests/unit/tui/modals/settings/settings-instructions.test.tsx
+  h_4b47e9e4a8b456 98,119
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 2,547
+tests/unit/tui/modules/remote/modal.test.tsx
+  h_4b47e9e4a8b456 148-169
+tests/unit/tui/modules/side-question/modal.test.tsx
+  h_4b47e9e4a8b456 2,172
+tests/unit/tui/modules/subscription-usage/modal-holds.test.tsx
+  h_4b47e9e4a8b456 92
+tests/unit/tui/modules/subscription-usage/stats-surface.test.tsx
+  h_4b47e9e4a8b456 2,21
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 75
+tests/unit/tui/shell/terminal/surfaces-in-place.test.tsx
+  h_4b47e9e4a8b456 2,4-150,152-168,171-193,195-217,219-253
+webview/src/app/composer/menus/mention-panel.tsx
+  h_4b47e9e4a8b456 8,39,48
+webview/src/app/screens/stages.tsx
+  h_4b47e9e4a8b456 10,59
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 3,248,253
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 5,23,158,244,246
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 17-18,99-106,165,167
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 200,215,242
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 380,392,413
+webview/src/app/sheets/modules/module-view.tsx
+  h_4b47e9e4a8b456 3,9
+webview/src/app/sheets/providers/profiles-sheet.tsx
+  h_4b47e9e4a8b456 188,240
+webview/src/app/sheets/providers/provider-models-sheet.tsx
+  h_4b47e9e4a8b456 188,209
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 446
+webview/src/app/sheets/session-switch/session-switch-fixture.tsx
+  h_4b47e9e4a8b456 7,9-10,18,22-26,33,35-36,47-58,75-76,105-108,114-126,136,148-152,154-156,164-169,171-176,186-191,195,213-214,242-253
+webview/src/app/sheets/session-switch/session-switch.test.ts
+  h_4b47e9e4a8b456 247-256
+webview/src/app/sheets/session-switch/surfaces-in-place.test.ts
+  h_4b47e9e4a8b456 1-215
+webview/src/app/sheets/settings/capabilities-sheet.tsx
+  h_4b47e9e4a8b456 15
+webview/src/app/sheets/settings/instructions/built-in-instructions.test.ts
+  h_4b47e9e4a8b456 161
+webview/src/app/sheets/settings/instructions/built-in-instructions.tsx
+  h_4b47e9e4a8b456 12-13,33,35,110
+webview/src/app/sheets/settings/settings-sheet.tsx
+  h_4b47e9e4a8b456 41
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 6,234-236,250,295-297,325,327,329-331
+webview/src/app/sheets/workspace/background-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 193,215,217,220-221
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 170
+webview/src/app/sheets/workspace/status-sheet.tsx
+  h_4b47e9e4a8b456 168
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 276
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 12,46-47
+webview/src/app/transcript/blocks/text/file-diff.tsx
+  h_4b47e9e4a8b456 4,225,238
+webview/src/app/transcript/reading/find-bar.tsx
+  h_4b47e9e4a8b456 8,125-126,174-180,245,299
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 1,617
+webview/src/client/session/residents/shown-readings.ts
+  h_4b47e9e4a8b456 42,44
+webview/src/modules/cloud-agents/sheet.tsx
+  h_4b47e9e4a8b456 6,95
+webview/src/modules/context-view/sheet.tsx
+  h_4b47e9e4a8b456 52,101,189
+webview/src/modules/subscription-usage/sheet.test.tsx
+  h_4b47e9e4a8b456 110
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 1,140,250
+webview/src/modules/subscription-usage/stats-sheet.tsx
+  h_4b47e9e4a8b456 57
+webview/src/modules/subscription-usage/usage-format.ts
+  h_4b47e9e4a8b456 4,81
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 95
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 141
+webview/src/modules/workflows/screen/models-sheet-fixture.tsx
+  h_4b47e9e4a8b456 1-10
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 193
+webview/src/modules/workflows/workflow-agent.test.ts
+  h_4b47e9e4a8b456 7,145
+webview/src/styles/find.css
+  h_4b47e9e4a8b456 49
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 1,53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "019ab6dd3a128c49c664b0114b7b44bb94baeb2c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
