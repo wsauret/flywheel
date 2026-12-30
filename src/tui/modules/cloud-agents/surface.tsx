@@ -39,6 +39,7 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
   const [now, setNow] = createSignal(Date.now())
   const [list, setList] = createSignal<"profile" | "region">()
   const scroll = createModalScrollController()
+  const pinnedScroll = createModalScrollController()
 
   const driver = driveCloudAgentsSurface({
     argument, view, client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane }, createReadRetry, explainedByConnection, show: setState,
@@ -62,6 +63,8 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
   const controls = createMemo(() => [...screen()?.items ?? [], ...screen()?.notUpdated?.ways ?? []].filter(isControl))
   const selection = createKeyedListSelection(() => controls().map(({ id }) => id))
   createEffect(on(page, () => { selection.reset(); scroll.scrollTo(0) }, { defer: true }))
+  const refusal = createMemo(() => { const item = screen()?.refusal; return item?.kind === "text" ? item.text : undefined })
+  createEffect(on(refusal, () => { pinnedScroll.scrollTo(0) }, { defer: true }))
 
   const listed = createMemo(() => { const open = list(); return open && controls().find((item) => item.kind === "choice" && item.id === open) })
   const options = createMemo(() => { const item = listed(); return item?.kind === "choice" ? item.options.map((value, rowIndex) => ({ kind: "option" as const, id: value, rowIndex, option: { id: value, title: value, value } })) : [] })
@@ -110,7 +113,8 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
       const step = name === "left" || (name === "tab" && event.shift === true) ? -1 : name === "right" || name === "tab" ? 1 : undefined
       if (paged === undefined && step === undefined) return false
       event.preventDefault?.()
-      if (paged !== undefined) scroll.pageBy(paged)
+      // The reason is what the person reads first, and no other key reaches the rest of a long one.
+      if (paged !== undefined) ((paged > 0 ? pinnedScroll.hasBelow() : pinnedScroll.hasAbove()) ? pinnedScroll : scroll).pageBy(paged)
       else if (step !== undefined && controls().length > 0) selection.select((selection.cursor() + step + controls().length) % controls().length)
       return true
     },
@@ -119,7 +123,7 @@ function createCloudAgentsModel(host: Host, argument: string | undefined, close:
     rows: options, cursor: optionSelection.cursor, setCursor: optionSelection.select, onSelect: choose, onClose: back,
   })
   const key = (event: ListModalKeyEvent): void => { (list() === undefined ? pageKeys : listKeys)(event) }
-  return { reading, retry, screen, page, selected: selection.key, navigationRevision: selection.revision, listCursor: optionSelection.cursor, list, listed, options, choose, activate, back, canGoBack, key, close, scroll }
+  return { reading, retry, screen, page, selected: selection.key, navigationRevision: selection.revision, listCursor: optionSelection.cursor, list, listed, options, choose, activate, back, canGoBack, key, close, scroll, pinnedScroll }
 }
 type CloudAgentsModel = ReturnType<typeof createCloudAgentsModel>
 
@@ -160,7 +164,7 @@ function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
           <scrollbox ref={(element: ScrollBoxRenderable) => { setViewport(element) }} flexGrow={1} flexShrink={1} minHeight={1} scrollbarOptions={{ visible: false }}>
             <Key each={rows()} by="key">{(row, index) => <RowView row={row()} gap={startsGroup(rows()[index() - 1], row())} model={props.model} />}</Key>
           </scrollbox>
-          <NotUpdated model={props.model} height={listMaxHeight()} />
+          <Pinned model={props.model} height={listMaxHeight()} />
         </box>
       }</ReadingView>
       <box paddingTop={1}><ModalFooter rows={[footer()]} /></box>
@@ -171,17 +175,22 @@ function CloudAgentsModal(props: { readonly model: CloudAgentsModel }) {
   </ModalFrame>
 }
 
-/** Why the page above could not be read again, and the ways on. It takes its rows from the page, so the frame keeps its
- *  height. A long policy scrolls in at most half of `height`, so the page and the buttons stay in sight. */
-function NotUpdated(props: { readonly model: CloudAgentsModel; readonly height: number }) {
-  const rows = createMemo(() => { const shown = props.model.screen()?.notUpdated; return shown === undefined ? [] : cloudAgentsRows([shown.reason, ...shown.ways]) })
+/** The rows that every page keeps for the reason of a refused act, so the page does not move when one comes or goes. */
+const REASON_ROWS = 2
+
+/** Why the runtime refused the last act, and why the page above could not be read again, with the ways on. A longer
+ *  refusal scrolls in its place. Only a failed reread takes more rows from the page, and the frame keeps its height. A
+ *  long policy scrolls in at most half of `height`, so the page and the buttons stay in sight. */
+function Pinned(props: { readonly model: CloudAgentsModel; readonly height: number }) {
+  const rows = createMemo(() => { const shown = props.model.screen(); return cloudAgentsRows([...shown?.refusal ? [shown.refusal] : [], ...shown?.notUpdated ? [shown.notUpdated.reason, ...shown.notUpdated.ways] : []]) })
   const row = (shown: () => CloudAgentsRow) => <RowView row={shown()} gap={false} model={props.model} />
-  return <Show when={rows().length > 0}>
-    <box flexDirection="column" flexShrink={0} paddingTop={1}>
-      <scrollbox height="auto" contentOptions={{ minHeight: 0 }} maxHeight={Math.max(1, Math.floor(props.height / 2) - 2)}><Key each={rows().filter(({ item }) => item !== undefined)} by="key">{row}</Key></scrollbox>
-      <Key each={rows().filter(({ actions }) => actions !== undefined)} by="key">{row}</Key>
-    </box>
-  </Show>
+  const most = () => Math.max(1, Math.floor(props.height / 2) - 2)
+  const place = () => Math.min(REASON_ROWS, most())
+  onCleanup(() => { props.model.pinnedScroll.detach(); props.model.pinnedScroll.reset() })
+  return <box flexDirection="column" flexShrink={0} paddingTop={1}>
+    <scrollbox ref={(element: ScrollBoxRenderable) => { props.model.pinnedScroll.attach(element) }} height="auto" contentOptions={{ minHeight: 0 }} minHeight={place()} maxHeight={props.model.screen()?.notUpdated === undefined ? place() : most()}><Key each={rows().filter(({ item }) => item !== undefined)} by="key">{row}</Key></scrollbox>
+    <Key each={rows().filter(({ actions }) => actions !== undefined)} by="key">{row}</Key>
+  </box>
 }
 
 const controlId = (id: string): string => `cloud-agents-${id}`

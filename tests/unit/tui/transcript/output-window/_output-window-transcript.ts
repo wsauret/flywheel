@@ -96,7 +96,7 @@ export async function renderWindow(view: OutputTranscriptView, height = 8, width
                 projectRoot: () => "/scratch/project",
                 accountHome: "/scratch/home",
                 userDataRoot: "/scratch/home/.flywheel",
-                branchName: () => undefined,
+                branchName: () => undefined, branchUpdating: () => false,
                 sessionKind: () => sessionKind,
                 modelLabel: () => undefined,
                 profileName: () => "default",

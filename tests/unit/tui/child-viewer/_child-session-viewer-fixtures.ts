@@ -46,7 +46,7 @@ export function childBodyProps(): ChildSessionViewProps {
     layoutSlot: {},
     createProcessControls: () => ({ status: () => undefined, onDetach: () => {}, onStop: () => {} }),
     sessionIntro: { runtimeIdentity: () => ({ version: "test", buildId: null }), showBuild: () => false, projectRoot: () => "/repo", accountHome: "/home", userDataRoot: "/home/.flywheel",
-      branchName: () => undefined, modelLabel: () => undefined, profileName: () => undefined,
+      branchName: () => undefined, branchUpdating: () => false, modelLabel: () => undefined, profileName: () => undefined,
       fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] },
     showThinking: () => false, diffColors: () => "theme", roleView: () => undefined, childStatus: () => ({ waitingOn: undefined }), ensureChildViews: () => {},
     modelLabel: () => undefined, onOpenModel: () => {}, transcriptInView: { show: () => {} }, onOpenBackground: () => {}, followBackground: () => () => {},

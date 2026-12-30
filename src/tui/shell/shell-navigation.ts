@@ -77,6 +77,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     sessionIntro: {
       ...deps.sessionIntro,
       branchName: () => signals.branch(sessionId),
+      branchUpdating: () => signals.branchUpdating(sessionId),
       modelLabel: () => undefined,
     },
     showThinking: () => signals.display.showThinking,

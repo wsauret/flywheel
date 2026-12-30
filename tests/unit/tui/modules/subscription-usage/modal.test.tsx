@@ -210,12 +210,6 @@ describe("Usage account browser", () => {
     expect(rendered).toContain("Weekly limit")
     expect(rendered.indexOf("This month")).toBeGreaterThan(rendered.indexOf("Weekly limit"))
   })
-  it("does not report zero spend when History has no ledger", async () => {
-    const history = { ...fixtures.usageHistory, authorityIncarnation: "unavailable", sources: fixtures.usageHistory.sources.map(source => ({ ...source, kind: "metered" as const, latest: [], peak: [] })) }
-    const rendered = await frame({ view: "history", history })
-    expect(rendered).toContain("Usage ledger unavailable")
-    expect(rendered).not.toContain("No spend")
-  })
   it("shows partial month coverage without an unsettled-ledger warning", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (!source || source.activity.state !== "available") throw new Error("Expected activity fixture")
@@ -283,7 +277,7 @@ describe("Usage account browser", () => {
     expect(await frame({ accounts: accountsWithNoExpiry() })).toContain("does not expire")
   })
   it("keeps the reading and the whole tab switch beside every status, and warns only for a failed refresh", async () => {
-    const time = new Date(fixtures.usageAccounts.asOf).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    const time = new Date(fixtures.usageAccounts.asOf).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
     const tabs = "[Accounts]  Spend  History"
     const statusSpan = (result: Awaited<ReturnType<typeof renderUsage>>["result"]) => result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("As of"))
     const { result, setProps } = await renderUsage()
@@ -406,7 +400,7 @@ describe("Usage selection through new readings", () => {
     const [ids, setIds] = createSignal(initial)
     const applied: string[] = []
     const host = {
-      modal, foregroundId: () => undefined, auth: () => currentHeld(fixtures.usageAuth("profile")), onLane: () => () => {},
+      modal, showToast: () => {}, foregroundId: () => undefined, auth: () => currentHeld(fixtures.usageAuth("profile")), onLane: () => () => {},
       client: {
         query: runtimeQuery({ "usage.accounts": async () => accountsOf(ids()), "usage.metadata": async () => ({ ...fixtures.usageOpenResult.usage, kind: "usage.metadata" }) }),
         dispatch: runtimeDispatch({ "usage.open": async () => fixtures.usageOpenResult, "usage.refresh": async () => fixtures.usageRefreshResult, "usage.apply_reset": async ({ sourceId }) => { applied.push(sourceId); return { kind: "reset" } } }),

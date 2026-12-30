@@ -1,7 +1,8 @@
 import { createComponent } from "solid-js"
 
 import { RuntimeLaneLost } from "../../../../src/protocol/client/runtime/connection-failures.js"
-import type { UsageAccountsResult, UsageMetadataResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
+import type { UsageAccountsResult, UsageHistoryResult, UsageMetadataResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
+import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { authView } from "../../test-support/session-connection-fixture.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
@@ -17,12 +18,18 @@ export function laneLost(): Error {
 /** The runtime's answer to a provider check that it ran. */
 export const checked: UsageMutationResult = { ok: true, usage: { profileId: "profile", authorityIncarnation: "authority", revision: 4, generation: 2, asOf: 0 } }
 
+function profileAuth(id: string): RuntimeAuthView {
+  const auth = authView([])
+  return { ...auth, profile: { ...auth.profile, id } }
+}
+
 /** What the fake runtime answers each usage call with. A check is `usage.open` or `usage.refresh`; each answer can
  *  hold, reject, or refuse. */
 export interface UsageAnswers {
   readonly accounts: () => Promise<UsageAccountsResult>
   readonly metadata?: () => Promise<UsageMetadataResult>
   readonly spend?: () => Promise<UsageSpendResult>
+  readonly history?: () => Promise<UsageHistoryResult>
   readonly check?: (type: "usage.open" | "usage.refresh") => Promise<UsageMutationResult>
 }
 
@@ -33,7 +40,7 @@ export function mountUsageSheet(answers: UsageAnswers) {
   let asked = 0
   const unscripted = async (): Promise<never> => { throw new Error("No scripted spend reading") }
   const mounted = mountClientSheet(() => createComponent(UsageSheet, {}), {
-    queries: { "usage.metadata": () => (answers.metadata ?? unscripted)(), "usage.accounts": () => answers.accounts(), "usage.spend": () => (answers.spend ?? unscripted)() },
+    queries: { "usage.metadata": () => (answers.metadata ?? unscripted)(), "usage.accounts": () => answers.accounts(), "usage.spend": () => (answers.spend ?? unscripted)(), "usage.history": () => (answers.history ?? unscripted)() },
     mutations: { "usage.open": () => check("usage.open"), "usage.refresh": () => check("usage.refresh") },
   }, lanes.client, { confirm: async () => { asked += 1; return false } })
   const options = (label: string) => {
@@ -47,8 +54,12 @@ export function mountUsageSheet(answers: UsageAnswers) {
     asked: () => asked,
     /** The shown chat uses the auth profile `id`. The default profile, which Usage reads, stays. */
     profile(id: string) {
-      const auth = authView([])
-      mounted.publish({ authStatus: currentHeld({ snapshotPosition: 1, auth: { ...auth, profile: { ...auth.profile, id } } }) })
+      mounted.publish({ authStatus: currentHeld({ snapshotPosition: 1, auth: profileAuth(id) }) })
+    },
+    /** The default profile is `id`, whose paid use of the account `sourceId` is on. */
+    defaultProfile(id: string, sourceId: string) {
+      const consent: RuntimeAuthView["subscriptionSpendConsent"] = { kind: "available", profileId: id, usageGeneration: 0, authorityIncarnation: "test", authorityRevision: 0, accounts: [{ providerId: "chatgpt", accountCorrelationId: sourceId, label: "Work", providerDisplayName: "ChatGPT", providerStatus: "ok", modes: [{ mode: "prepaid", envelopeId: "prepaid", evidence: { kind: "prepaid", availability: "funded" }, decision: "accepted" }] }] }
+      mounted.publish({ defaultAuthStatus: { kind: "ready", value: { snapshotPosition: 1, auth: { ...profileAuth(id), subscriptionSpendConsent: consent } } } })
     },
     /** Opens a new lane, as the connection does once it is back. */
     openLane: () => lanes.open(),

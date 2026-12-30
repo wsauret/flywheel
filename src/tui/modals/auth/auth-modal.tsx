@@ -366,8 +366,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
       <Feedback of={freeRoutes().feedback} />
     </Section>}</Show>
     <Show when={props.view.option.modelSelectionAvailable}><box marginTop={1}>
-      {/* A disabled button drops its marker, which would move the label. */}
-      <Button label={props.waits && modelsFocused() ? `> ${KERNEL_COMMAND_NAMES.available}` : KERNEL_COMMAND_NAMES.available} hotkey="enter" focused={modelsFocused()} disabled={props.waits} onPress={props.onOpenModels} />
+      <Button label={KERNEL_COMMAND_NAMES.available} hotkey="enter" focused={modelsFocused()} waiting={props.waits} onPress={props.onOpenModels} />
     </box></Show>
     <box marginTop={1}><ModalFooter rows={footer()} align="left" lines={footerLines()} /></box>
   </box>

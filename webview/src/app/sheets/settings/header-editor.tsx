@@ -94,7 +94,7 @@ export function openHeaderEditor(client: ClientContextValue): void {
     }
 
     return (
-      <Sheet title={KERNEL_COMMAND_NAMES.header} mark={settingScopeMark(settingCatalogRow("header").scope, { project: project(), profile: undefined })} onClose={client.closeSheet} backdrop={backdrop[0]()} footer={
+      <Sheet fill title={KERNEL_COMMAND_NAMES.header} mark={settingScopeMark(settingCatalogRow("header").scope, { project: project(), profile: undefined })} onClose={client.closeSheet} backdrop={backdrop[0]()} footer={
         <button class="ghost-text" aria-disabled={settings.waiting() || undefined} onClick={() => {
           if (settings.waiting()) return
           void change({ kind: "reset" })

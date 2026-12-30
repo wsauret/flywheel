@@ -60,7 +60,7 @@ async function renderViewer(surface: SessionSurface, input: ReturnType<typeof cr
       submissions={createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async () => { throw new Error("unexpected send") } })}
       createProcessControls={() => ({ status: () => undefined, onDetach: () => {}, onStop: () => {} })}
       sessionIntro={{ runtimeIdentity: () => ({ version: "test", buildId: null }), showBuild: () => false, projectRoot: () => "/repo", accountHome: "/home", userDataRoot: "/home/.flywheel",
-        branchName: () => undefined, modelLabel: () => "Child model", profileName: () => undefined,
+        branchName: () => undefined, branchUpdating: () => false, modelLabel: () => "Child model", profileName: () => undefined,
         fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] }}
       showThinking={() => false} diffColors={() => "theme"} onClose={() => {}} showToast={() => {}}
       roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} ensureChildViews={() => {}}

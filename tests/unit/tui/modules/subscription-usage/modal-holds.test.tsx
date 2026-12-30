@@ -27,6 +27,15 @@ describe("Usage holds its content until the newer content arrives", () => {
     const profileId = () => { const held = auth(); return held.kind === "ready" ? held.value.profile.id : "profile" }
     const month = { ...fixtures.usageSpend, profileId: "profile" }
     const revision = { current: 4 }
+    /** What the runtime states while its ledger does not open, and which accounts no check confirmed. */
+    const outage = { ledger: false, checking: false }
+    const ledger = () => ({ ...(outage.ledger ? { authorityIncarnation: "unavailable", revision: 0 } : { revision: revision.current }), ...(outage.checking ? { checking: true as const } : {}) })
+    const recorded = <Value,>(value: Value): Value => { if (outage.ledger) throw new Error("Usage ledger unavailable: file is not a database"); return value }
+    const accounts = () => {
+      const answer = accountsOf(profileId())
+      const sources = answer.sources.map((source) => outage.checking && source.kind === "subscription" && "metrics" in source.observation ? { ...source, observation: { ...source.observation, checking: true as const } } : source)
+      return { ...answer, ...ledger(), sources, ...(outage.ledger ? { ledgerHeldFrom: fixtures.usageNow } : {}) }
+    }
     const answer = <Value,>(kind: Kind, range: string | undefined, value: () => Value): Promise<Value> => {
       if (!late.has(kind)) return Promise.resolve(value())
       const { promise, resolve, reject } = Promise.withResolvers<Value>()
@@ -34,13 +43,13 @@ describe("Usage holds its content until the newer content arrives", () => {
       return promise
     }
     const host = {
-      modal, foregroundId: session, auth, onLane: (listener: (lane: number) => void) => { lanes.push(listener); return () => {} },
+      showToast: () => {}, modal, foregroundId: session, auth, onLane: (listener: (lane: number) => void) => { lanes.push(listener); return () => {} },
       client: {
         query: runtimeQuery({
-          "usage.accounts": () => answer("usage.accounts", undefined, () => accountsOf(profileId())),
-          "usage.spend": ({ range = "Month" }) => answer("usage.spend", range, () => ({ ...month, profileId: profileId(), range, estimatedBilledUsd: range === "All" ? 777 : 5.85 })),
-          "usage.history": ({ range }) => answer("usage.history", range, () => ({ ...fixtures.usageHistory, profileId: profileId(), range })),
-          "usage.metadata": () => answer("usage.metadata", undefined, () => ({ ...fixtures.usageOpenResult.usage, profileId: profileId(), revision: revision.current, kind: "usage.metadata" as const })),
+          "usage.accounts": () => answer("usage.accounts", undefined, accounts),
+          "usage.spend": ({ range = "Month" }) => answer("usage.spend", range, () => recorded({ ...month, profileId: profileId(), range, estimatedBilledUsd: range === "All" ? 777 : 5.85 })),
+          "usage.history": ({ range }) => answer("usage.history", range, () => recorded({ ...fixtures.usageHistory, profileId: profileId(), range })),
+          "usage.metadata": () => answer("usage.metadata", undefined, () => ({ ...fixtures.usageOpenResult.usage, profileId: profileId(), ...ledger(), kind: "usage.metadata" as const })),
         }),
         dispatch: runtimeDispatch({
           "usage.open": async () => { sent.push("open"); return fixtures.usageOpenResult },
@@ -63,7 +72,7 @@ describe("Usage holds its content until the newer content arrives", () => {
     const body = () => { const from = lines().findIndex((line) => line.includes("Accounts")); return lines().slice(from + 1, from + 1 + 11).join("\n") }
     const nodes = (node: Renderable = result.renderer.root): Renderable[] => [node, ...node.getChildren().flatMap((child) => nodes(child))]
     return {
-      result, modal, late, waiting, sent, revision, settle, body, nodes,
+      result, modal, late, waiting, sent, revision, outage, settle, body, nodes,
       frame: () => result.captureCharFrame(),
       line: (text: string) => lines().findIndex((line) => line.includes(text)),
       height: () => lines().filter((line) => line.includes("│")).length,
@@ -184,6 +193,41 @@ describe("Usage holds its content until the newer content arrives", () => {
     expect(usage.body()).not.toContain("Paid use allowed")
   })
 
+  it.each(["ledger", "checking"] as const)("marks accounts that the runtime holds (%s), keeps their rows, and offers no reset until they are confirmed", async (reason) => {
+    using usage = await mount()
+    const [before, button] = [usage.body(), usage.line("Apply reset")]
+    usage.outage[reason] = true
+    await usage.check()
+    expect(usage.body()).toBe(before)
+    expect(usage.line("Apply reset")).toBe(button)
+    expect(usage.frame()).toMatch(/As of .* · update delayed/)
+    await usage.press("return")
+    expect(usage.frame()).not.toContain("Keep reset")
+    // The end of an outage or of a check that recorded nothing leaves the revision as it was.
+    usage.outage[reason] = false
+    await usage.check()
+    expect(usage.frame()).not.toContain("update delayed")
+    await usage.press("return")
+    expect(usage.frame()).toContain("Keep reset")
+  })
+
+  it.each(["spend", "history"] as const)("says why %s cannot be read on its first open, and reads it when the ledger is back", async (view) => {
+    using usage = await mount()
+    usage.outage.ledger = true
+    await usage.press(view === "spend" ? "s" : "h")
+    expect(usage.body()).toContain("Usage ledger unavailable: file is not a database")
+    usage.late.add(`usage.${view}`)
+    await usage.check()
+    expect(usage.waiting).toHaveLength(0)
+    usage.outage.ledger = false
+    await usage.check()
+    expect(usage.waiting).toHaveLength(1)
+    usage.waiting[0]?.resolve(); await usage.settle()
+    expect(usage.body()).toContain(view === "spend" ? "$5.85" : "Use over time")
+    expect(usage.frame()).not.toContain("Could not read usage")
+    expect(usage.frame()).not.toContain("delayed")
+  })
+
   it("dismisses the review of another profile's reset and removes its accounts when the new ones cannot be read", async () => {
     using usage = await mount()
     await usage.press("return")
@@ -206,6 +250,14 @@ describe("Usage holds its content until the newer content arrives", () => {
     expect(usage.frame()).toContain(`[${chosen}]`)
     usage.waiting.at(-1)?.reject(new Error("ledger is locked")); await usage.settle()
     expect(usage.body()).toBe(before)
+    expect(usage.frame()).toContain("refresh failed")
+    // A moving ledger does not read it again: the range would jump and the reason would leave and return.
+    const reads = usage.waiting.length
+    await usage.check()
+    usage.revision.current += 1
+    await usage.check()
+    usage.revision.current -= 1
+    expect(usage.waiting).toHaveLength(reads)
     expect(usage.frame()).toContain("refresh failed")
     // The same choice again reads it again.
     await usage.press("right")

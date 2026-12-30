@@ -50,6 +50,8 @@ export function mountCloudAgents(initial: CloudAgentsView, options: { readonly p
       text: () => textContent(root),
       /** The text of the part of the sheet with the class `name`, or nothing while the part is absent. */
       part: (name: string) => nodes(root).filter((item) => String(item.properties.class).split(" ").includes(name)).map(textContent).join(""),
+      /** The part of the sheet with the class `name`. */
+      element: (name: string) => nodes(root).find((item) => String(item.properties.class).split(" ").includes(name)),
       publish: setView,
       async click(label: string) {
         const run = named(label)?.properties.onClick

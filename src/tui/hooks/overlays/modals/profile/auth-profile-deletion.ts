@@ -17,8 +17,9 @@ interface ProfileDeletion {
   readonly question: Accessor<ProfileDeletionQuestion | undefined>
   /** Whether a deletion runs. The runtime cannot stop one, so the question cannot be left meanwhile. */
   readonly deleting: Accessor<boolean>
-  /** Opens the question about `profile`, one of `profiles`. `leave` returns to the place that asked, after Cancel or a deletion. */
-  readonly ask: (profile: ListedProfile, profiles: readonly ListedProfile[], leave: () => void) => void
+  /** Opens the question about `profile`, one of `profiles`. `leave` returns to the place that asked, after Cancel or a deletion.
+   *  Answers false, and opens nothing, while a deletion runs. */
+  readonly ask: (profile: ListedProfile, profiles: readonly ListedProfile[], leave: () => void) => boolean
   /** The question owns the keyboard while it is open. */
   readonly handleKey: (event: ListModalKeyEvent) => void
   /** Forgets the question because its modal closed. */
@@ -47,14 +48,15 @@ export function createProfileDeletion(deps: {
     return current && { displayName: current.displayName, others: current.others, preview: heldPreview(), successorId: successorId(), choice: choice(), deleting: deleting(), error: error() }
   }
 
-  function ask({ id, displayName }: ListedProfile, profiles: readonly ListedProfile[], leave: () => void): void {
-    if (deleting()) return
+  function ask({ id, displayName }: ListedProfile, profiles: readonly ListedProfile[], leave: () => void): boolean {
+    if (deleting()) return false
     batch(() => {
       setSuccessorId(undefined)
       setChoice("cancel")
       setError(undefined)
       setAsked({ id, displayName, others: profiles.filter((other) => other.id !== id).map((other) => other.displayName), leave })
     })
+    return true
   }
 
   function dismiss(): void {

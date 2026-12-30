@@ -48,9 +48,13 @@ export interface ParsedDiffs {
   readonly renderedLines: number
 }
 
+/** Whether the only file of a row needs no heading, because the row above names it whole. */
+const rowNamesFile = (action: ProvisionalDiffFile["action"] | undefined, path: string | undefined): boolean =>
+  action === "update" && path !== undefined && fileName(path) === path
+
 /** Parse each proposed file against its own preview budget. A shared boolean preserves
  *  aggregate disclosure callers; a resolver enables independent file state. */
-export function parseDiffs(sources: readonly ProvisionalDiffFile[], expanded: boolean | ((index: number) => boolean), writes: FileWritePolicy = "none"): ParsedDiffs {
+export function parseDiffs(sources: readonly ProvisionalDiffFile[], expanded: boolean | ((index: number) => boolean), writes: FileWritePolicy = "none", hideSingleHeading = false): ParsedDiffs {
   const files = sources.map((source, index) => {
     const fileExpanded = typeof expanded === "function" ? expanded(index) : expanded
     // SAFETY: one supplied proposal maps to one file model.
@@ -61,7 +65,7 @@ export function parseDiffs(sources: readonly ProvisionalDiffFile[], expanded: bo
       visibleLines: model.rows.length,
       omittedLines: model.sourceOmittedLines,
       expanded: fileExpanded,
-      hideHeading: false,
+      hideHeading: hideSingleHeading && sources.length === 1 && rowNamesFile(source.action, source.path),
     }
   })
   return { files, renderedLines: files.reduce((sum, file) => sum + file.renderedLines, 0) }
@@ -393,8 +397,8 @@ export function MutationEvidencePreview(props: {
           previewTruncated,
           visibleLines: fileExpanded ? model.renderedLines : model.rows.length,
           omittedLines: model.sourceOmittedLines,
-          hideHeading: action === "update" && props.hideSingleHeading === true && props.evidence.applied === 1 && props.evidence.removedDirectories === undefined
-            && fileName(entry.file.displayPath) === entry.file.displayPath,
+          hideHeading: props.hideSingleHeading === true && props.evidence.applied === 1 && props.evidence.removedDirectories === undefined
+            && rowNamesFile(action, entry.file.displayPath),
           moreBytes: patchView !== undefined && !patchView.complete,
         }
       })

@@ -22,10 +22,17 @@
 }
 .cloud-agents-actions { display: flex; flex-wrap: wrap; gap: var(--fw-s2); padding: var(--fw-s3) var(--fw-s2) var(--fw-s1); }
 .cloud-agents .sheet-row-value { white-space: pre-wrap; }
-/* The ways on of a failed reread, joined to the strip that states the reason. The page gives up the room, not they. */
-.sheet-footer:has(> .cloud-agents-ways) { flex: none; padding-block-start: 0; border-top: 0; }
-.cloud-agents-ways { flex: 1 1 auto; min-width: 0; }
-.cloud-agents-ways .cloud-agents-block { max-height: 6rem; }
+/* The page gives up the room, not the footer. */
+.sheet-footer:has(> .cloud-agents-pinned) { flex: none; }
+/* The ways on of a failed reread join the strip that states why. */
+.sheet-notice + .sheet-footer:has(> .cloud-agents-pinned) { padding-block-start: 0; border-top: 0; }
+/* Two lines for the reason of a refused act, also while there is none. A longer reason scrolls there. */
+.cloud-agents-refusal { height: 2lh; overflow-y: auto; font-size: var(--fw-text-sm); }
+.cloud-agents-refusal .cloud-agents-text { padding-block: 0; }
+/* The empty place shows no edge. */
+.sheet-footer:has(> .cloud-agents-pinned):not(:has(.cloud-agents-refusal p)) { border-top-color: transparent; }
+.cloud-agents-pinned { flex: 1 1 auto; min-width: 0; }
+.cloud-agents-pinned .cloud-agents-block { max-height: 6rem; }
 @media (pointer: coarse) {
   .cloud-agents-actions > button { min-height: 44px; }
 }

@@ -571,7 +571,7 @@ describe("workflow agent viewer", () => {
     setFailed(new Set([sessions.second]))
     shown.input.onKey({ name: "tab" })
     await shown.render.flush()
-    expect(shown.frame()).toContain("Could not read the transcript: the connection timed out")
+    expect(shown.frame().match(/[^│\n]*the connection timed out/g)?.map((line) => line.trim()), "the frame does not repeat the reason").toEqual(["Could not read the transcript: the connection timed out"])
     expect(shown.frame()).not.toMatch(/Transcript of|Interrupt/)
     expect(shown.input.text()).toBe("draft")
     shown.input.onKey({ name: "return" })
