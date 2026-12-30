@@ -1,0 +1,26 @@
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 71,130,365,367,370-372
+src/orchestration/app-service/account/account-service.ts
+  h_4b47e9e4a8b456 59-60,140,245,247-248,252,255,269,290,294
+src/orchestration/app-service/account/projects/project-runtime.ts
+  h_4b47e9e4a8b456 4,14-15,56-57,106,131-134,234-237
+src/orchestration/modules/learning/maintenance/maintenance.ts
+  h_4b47e9e4a8b456 66-77
+src/orchestration/modules/learning/skills/skill-load-stats.ts
+  h_4b47e9e4a8b456 169-182,188-193,195,197
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 12,219-260
+tests/unit/orchestration/modules/learning/skills/skill-load-stats.test.ts
+  h_4b47e9e4a8b456 24-25,234-240,291-324,346-360,364-366,369,372,374
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d73a21d70fd424f32d1ca53209ce0db71f8e0bae",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
