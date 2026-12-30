@@ -267,7 +267,10 @@
 }
 /* The row takes the field's margin, so that what sits beside it centers on it. */
 .sheet-search-row { display: flex; align-items: center; gap: var(--fw-s2); margin: var(--fw-s1) 0 var(--fw-s2); }
-.sheet-search-row > .sheet-search { margin: 0; }
+.sheet-search-row > .sheet-search { margin: 0; background: var(--fw-bg-raised); }
+/* The sessions sheet has the rail's filled field: no outline until it has the focus. */
+.sheet-search-row > .sheet-search:not(:focus) { border-color: transparent; }
+.sheet-search-row > .sheet-search::placeholder { color: var(--fw-fg-muted); opacity: 1; }
 .sheet-search:focus, .sheet-input:focus { outline: none; border-color: var(--fw-focus); }
 
 @keyframes sheet-rise { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }

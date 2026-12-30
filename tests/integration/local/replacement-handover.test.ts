@@ -42,10 +42,12 @@ async function adopted(projectRoot: string): Promise<void> {
   await until("the handed-over command adopted", async () => handoverSessions(projectRoot), (sessions) => sessions.length === 0)
 }
 
-/** The homes of the private copies of `mutates` commands under `projectRoot`, each with whether it holds its record. */
+/** The homes of the private copies of `mutates` commands under `projectRoot`, each with whether it holds its record.
+ *  macOS deletes copies in the `.ubd` folder beside them, which is no home. */
 function copyHomes(projectRoot: string): ReadonlyArray<{ readonly home: string; readonly recorded: boolean }> {
   const state = path.join(projectRoot, ".flywheel")
   return [...new Bun.Glob("**/scratch/mutations/*").scanSync({ cwd: state, onlyFiles: false, dot: true })]
+    .filter((home) => path.basename(home) !== ".ubd")
     .map((home) => ({ home, recorded: existsSync(path.join(state, home, "copy.json")) }))
 }
 

@@ -136,6 +136,7 @@ describe("view state sessions", () => {
     const next = project(session({ sessions, waitingSessions: waiting("Which file?") }))
     assert.equal(next.sessions[1]?.step, "Which file?")
     assert.equal(next.sessions[0], first.sessions[0])
+    assert.equal(project(session({ sessions, waitingSessions: { sessions: [{ sessionId: "b", openedAt: 1 }] } })).sessions[1]?.step, "Waiting for an answer")
     assert.equal(project(session({ sessions })).sessions[1]?.step, undefined)
   })
   test("keeps a parent session working while it waits on background work", () => {

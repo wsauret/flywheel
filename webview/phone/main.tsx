@@ -135,8 +135,8 @@ function revealInScroller(field: HTMLElement, shell: HTMLElement, keyboardTop: n
 /** Adds the top-edge strip that host-theme.css describes. The client ships
  *  with the runtime and the hosted page does not, so the host owns it. iOS
  *  keeps the status bar colour it sampled from the strip while the same
- *  element holds the edge. Replace it when the system scheme or the
- *  client's background changes so iOS samples the new colour. */
+ *  element holds the edge. Replace it when the system scheme or the ground
+ *  of the client's screen in front changes so iOS samples the new colour. */
 function installStatusEdge(): (background: string | undefined) => void {
   const create = () => {
     const edge = document.createElement("div")
@@ -154,9 +154,9 @@ function installStatusEdge(): (background: string | undefined) => void {
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", replace)
   const { style } = document.documentElement
   return background => {
-    if (style.getPropertyValue("--fw-bg") === (background ?? "")) return
-    if (background === undefined) style.removeProperty("--fw-bg")
-    else style.setProperty("--fw-bg", background)
+    if (style.getPropertyValue("--fw-screen-ground") === (background ?? "")) return
+    if (background === undefined) style.removeProperty("--fw-screen-ground")
+    else style.setProperty("--fw-screen-ground", background)
     replace()
   }
 }

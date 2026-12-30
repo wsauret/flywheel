@@ -355,6 +355,12 @@ export const SCRATCH_MUTATIONS_DIR = "mutations";
 /** The record of one private copy, in its home under `SCRATCH_MUTATIONS_DIR`. Taking the copy writes it last. */
 export const PRIVATE_COPY_RECORD = "copy.json";
 
+/** The folder under `SCRATCH_MUTATIONS_DIR` in which macOS deletes private copies. The macOS file-event service drops
+ *  every event whose path contains `/.ubd/` before it stores the event, so a deletion there does not load the service
+ *  with one event per file. Apple does not document this rule. If it goes away, a deletion there is still correct and
+ *  only sends its events again (ARCH-TOOLS-104). */
+export const EVENT_IGNORED_DIR = ".ubd";
+
 /** The scratch child that holds one Git shim folder per runtime that ran a bash `mutates` command. */
 export const SCRATCH_MUTATION_GIT_DIR = "mutation-git";
 

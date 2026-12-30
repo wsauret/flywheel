@@ -17,7 +17,7 @@ import { loadBashParser } from "../../../../../../../src/orchestration/agent-run
 import { temporaryDirectories } from "../../../../../../helpers/directories.js";
 import { recordingAttribution } from "../../../../../../helpers/git-ai-attribution.js";
 import { makeMockOwnedProcess, type MergeFileFake, type OwnedExit } from "../_bash-fixtures.js";
-import { bashMutationHarness, settled } from "./_bash-mutations-harness.js";
+import { bashMutationHarness, copyHomesIn, settled } from "./_bash-mutations-harness.js";
 import { conflictMarkersNotice, notAppliedNotice } from "../../../../../../../src/protocol/client/chat/transcript/file-change-body.js";
 import { RetainedFileEditAuthority } from "../../../../../../../src/orchestration/agent-runtime/tools/file-edits/retained-file-edit-host.js";
 import { Log } from "../../../../../../../src/infra/diagnostics/log.js";
@@ -48,7 +48,7 @@ describe("bash tool: mutation commands", () => {
   /** The copy homes still present once the shell runtime of every call closed, which waits for the removals it started. */
   async function remainingCopies(root: string): Promise<string[]> {
     await closeShells();
-    return fs.readdirSync(path.join(root, ".flywheel", "sessions", "session-1", "scratch", "mutations"));
+    return copyHomesIn(path.join(root, ".flywheel", "sessions", "session-1", "scratch", "mutations"));
   }
 
   /** A shell launch whose exit waits until the runner terminates it. */

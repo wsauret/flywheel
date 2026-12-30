@@ -8,7 +8,7 @@ import { DebugLog } from "../../../../../../../src/infra/diagnostics/debug-log.j
 import { asRecord } from "../../../../../../../src/infra/guards/record.js";
 import { loadBashParser } from "../../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js";
 import { temporaryDirectories } from "../../../../../../helpers/directories.js";
-import { bashMutationHarness, settled } from "./_bash-mutations-harness.js";
+import { bashMutationHarness, copyHomesIn, settled } from "./_bash-mutations-harness.js";
 import { createRecordingFileMutationStore } from "../../_fixtures.js";
 import { makeMockOwnedProcess, type OwnedExit } from "../_bash-fixtures.js";
 import { readSessionContentRange } from "../../../../../../../src/infra/substrate/session-content.js";
@@ -254,7 +254,7 @@ it("discards an interrupted foreground command's project mutation and removes it
   expect(page.files).toMatchObject([{ kind: "applied", file: { displayPath: path.join(".flywheel", "sessions", "session-1", "scratch", "note.md"), change: "modified" } }]);
   expect(fs.readFileSync(path.join(root, ".flywheel/sessions/session-1/scratch/note.md"), "utf8")).toBe("before\nafter\n");
   await closeShells();
-  expect(fs.readdirSync(path.join(root, ".flywheel/sessions/session-1/scratch/mutations"))).toEqual([]);
+  expect(copyHomesIn(path.join(root, ".flywheel/sessions/session-1/scratch/mutations"))).toEqual([]);
 });
 
 it("discards a stopped background command's project mutation while retaining session-folder evidence", async () => {

@@ -4,14 +4,15 @@ import type { AccountFeedChat } from "../../../../../src/protocol/rpc/account-fe
 import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import { combineAccountSessions, groupAccountProject, type AccountListedChat } from "../../../../../src/protocol/client/session/session-list-groups.js"
 import { SESSION_LIST_PREVIEWS } from "../../../../../src/protocol/settings/setting-catalog.js"
-import type { ClientViewState, SessionSummary } from "../../../client/session/view-state.js"
+import { QUESTION_WITHOUT_TEXT, type ClientViewState, type SessionSummary } from "../../../client/session/view-state.js"
 import type { AccountSessions } from "../../../client/session/account/account-sessions.js"
 import { layoutSessionRows, type SessionRow } from "./session-rows.js"
 
 type ListItem =
-  | { key: string; kind: "project" | "more"; project: FeedProjectChats; row?: never; named?: never; resumable?: never }
+  /** `more` says that the project holds sessions that its preview leaves out. */
+  | { key: string; kind: "project"; project: FeedProjectChats; more: boolean; row?: never; named?: never; resumable?: never }
   /** Only a row that the account feed named has a project. */
-  | { key: string; kind: "chat"; project: FeedProjectChats | undefined; row: SessionRow; named: boolean; resumable: boolean }
+  | { key: string; kind: "chat"; project: FeedProjectChats | undefined; row: SessionRow; named: boolean; resumable: boolean; more?: never }
 
 const chatKey = (listed: string) => `chat:${listed}`
 
@@ -25,7 +26,7 @@ export function attachedItem(row: SessionRow, projectId: string | undefined): Li
 
 /** Feed rows have no authority to admit a run action or to name a transcript. */
 export function feedSummary(chat: AccountFeedChat): SessionSummary {
-  const step = chat.question ? chat.question.line || "Waiting for an answer" : chat.step
+  const step = chat.question ? chat.question.line || QUESTION_WITHOUT_TEXT : chat.step
   return {
     id: chat.id, title: chat.title, kind: "chat", working: chat.working, active: chat.active,
     lifecycleState: chat.active ? "active" : "inactive", lastUpdated: new Date(chat.lastActiveAt).toISOString(),
@@ -158,7 +159,7 @@ export function accountItems(browser: ItemSource, selected: string | undefined):
   else {
     const limit = browser.previewSize() ?? SESSION_LIST_PREVIEWS[0]
     for (const { project, recent } of groups.projects) {
-      items.push({ key: `project:${project.id}`, kind: "project", project })
+      const heading = items.length
       let shown = 0
       for (const entry of recent) {
         if (shown >= limit && !entry.pinned && !entry.row.active) break
@@ -170,7 +171,7 @@ export function accountItems(browser: ItemSource, selected: string | undefined):
         add(recent[index]!)
         shown++
       }
-      if (shown < recent.length) items.push({ key: `more:${project.id}`, kind: "more", project })
+      items.splice(heading, 0, { key: `project:${project.id}`, kind: "project", project, more: shown < recent.length })
     }
   }
   return items

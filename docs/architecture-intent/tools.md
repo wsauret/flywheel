@@ -156,6 +156,12 @@ One tool call keeps diffs for at most 100 files and 1 MiB of diff text, publishe
 A session keeps its copy between its mutating commands. Before each command it resets every entry that differs from the project and removes what the previous command left. It never reuses a copy that another command uses. It never reuses one whose command was interrupted, rejected, or handed over, or whose landing did not finish. Nor does it reuse one whose refresh failed or found its directories replaced, or one whose command may still have a running process. Where the host allows, Linux runs each mutating command in its own process namespace, so every process it starts ends with it.
 Not: Reusing a copy across sessions.
 
+## ARCH-TOOLS-104: A private copy is deleted where macOS reports no file events
+
+On macOS, a private copy is renamed into a sibling folder whose name the system's file-event service ignores, and is deleted there. When the rename fails, the copy is deleted in place.
+Because: Deleting a copy in place sends one event per file, which loads the service that every program's file watching depends on.
+Not: Running the command in the ignored folder, where file watching silently stops working.
+
 ## ARCH-TOOLS-061: The session-folder before-image holds no large file
 
 The before-image of the session folder clones no regular file larger than 16 MiB. It records only that file's fingerprint, and a change to the file enters the evidence as omitted for size, with no bytes read.

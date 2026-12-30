@@ -148,7 +148,7 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
     }));
     await launching.close();
     if ((await commandHandoversOfAsync(asAsyncEventReadSurface(store), conversation.sessionId, conversation.conversationId)).length !== 1) throw new Error("the command was not handed over");
-    const [copy] = fs.readdirSync(path.join(root, ".flywheel", "sessions", "session-1", "scratch", "mutations"));
+    const [copy] = copyHomesIn(path.join(root, ".flywheel", "sessions", "session-1", "scratch", "mutations"));
     const home = path.join(root, ".flywheel", "sessions", "session-1", "scratch", "mutations", copy!);
     // The end of a container that was handed over reaches no owner of this build.
     launched.end(0);
@@ -183,6 +183,11 @@ export function bashMutationHarness(createDirectory: (prefix: string) => string)
   }
 
   return { project, runMutation, runManagedMutation, runHandedOverMutation, caseShell, closeShells };
+}
+
+/** The names of the copy homes in `mutations`, without the folder in which macOS deletes them. */
+export function copyHomesIn(mutations: string): string[] {
+  return fs.readdirSync(mutations).filter(name => name !== ".ubd");
 }
 
 /** One simulated session: a shell runtime on its own registry, whose pool

@@ -71,7 +71,8 @@
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--fw-hairline);
-  background: color-mix(in srgb, var(--fw-bg) 92%, var(--fw-fg));
+  --session-ground: color-mix(in srgb, var(--fw-bg) 92%, var(--fw-fg));
+  background: var(--session-ground);
 }
 @container client (min-width: 60rem) {
   .rail { flex-basis: var(--fw-rail-width, 18rem); }
@@ -111,8 +112,7 @@
   display: flex;
   align-items: center;
   gap: var(--fw-s1);
-  padding: var(--fw-s2) var(--fw-s2) var(--fw-s2) var(--fw-s3);
-  border-bottom: 1px solid var(--fw-hairline);
+  padding: var(--fw-s2) var(--fw-s2) var(--fw-s1) var(--fw-s2);
 }
 .rail-search {
   flex: 1 1 auto;
@@ -123,8 +123,9 @@
   height: 26px;
   padding: 0 var(--fw-s2);
   color: var(--fw-fg-muted);
-  background: var(--fw-input-bg);
-  border: 1px solid var(--fw-input-border);
+  /* A filled field with no outline at rest; the focus ring is its only line. */
+  background: var(--fw-bg-raised);
+  border: 1px solid transparent;
   border-radius: var(--fw-radius);
 }
 .rail-search:focus-within { border-color: var(--fw-focus); }
@@ -443,14 +444,58 @@
 .client.stack .screen-sessions {
   position: absolute;
   inset: 0;
+  --session-ground: var(--fw-list-ground);
+  background: var(--session-ground);
   display: flex;
   flex-direction: column;
   min-width: 0;
   transform: translateX(calc((var(--fw-stack-x, 0px) - 100%) * 0.3));
   transition: transform var(--fw-motion-slow) var(--fw-ease);
 }
+/* The list's ground is a step below the chat's. The shell shows above both
+   screens, in the status bar's strip and behind a notice, so it takes the
+   ground of the screen in front. With no notice between, each screen also
+   paints its own part of the strip, so a slide carries the strip with it. The
+   paint is outside the screen's box and moves nothing in it. */
+.client.stack.list-in-front { background: var(--fw-list-ground); }
+.client.stack > .client-content:first-child > :is(.pane, .screen-sessions)::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: env(safe-area-inset-top, 0px);
+  background: inherit;
+}
 .client.stack.dragging .pane,
 .client.stack.dragging .screen-sessions { transition: none; }
+.screen-sessions .session-list { --session-card: var(--fw-list-card); }
+/* At rest beside the list the pane is off the screen, and its shadow would
+   darken the end of every card. It is inert exactly then. */
+.client.stack .pane[inert] { box-shadow: none; }
+/* The list screen's header: the place as a large title with its way to the
+   other machines beside it, and a filled search field. No rule boxes them in. */
+.screen-sessions > .toolbar { padding: var(--fw-s2) var(--fw-s2) var(--fw-s1) var(--fw-s3); border-bottom: 0; }
+.screen-sessions .toolbar-sessions { flex: 0 1 auto; border: 0; border-radius: var(--fw-radius-lg); }
+.screen-sessions .toolbar-sessions .toolbar-title {
+  gap: 6px;
+  color: var(--fw-fg-strong);
+  font-size: var(--fw-text-display);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.17;
+}
+.screen-sessions .toolbar-sessions .toolbar-title .icon { margin-top: var(--fw-s1); color: var(--fw-fg-muted); opacity: 1; }
+.screen-sessions .toolbar-subtitle { font-size: var(--fw-text-sm); }
+.screen-sessions .toolbar > .toolbar-heading .toolbar-title { color: var(--fw-fg-strong); font-size: var(--fw-text-lg); letter-spacing: -0.01em; }
+.screen-sessions .toolbar > .session-new { justify-content: end; padding-inline-end: var(--fw-s3); color: var(--fw-fg-strong); opacity: 1; }
+.screen-sessions .toolbar > .session-new .icon { width: 20px; height: 20px; }
+.screen-sessions .screen-tools { padding: 2px var(--fw-s2) 0; border-bottom: 0; }
+.screen-sessions .rail-search {
+  height: 44px;
+  padding: 0 var(--fw-s3);
+  border-radius: var(--fw-radius-card);
+}
+.screen-sessions .rail-search .icon { width: 16px; height: 16px; }
+.rail-search input::placeholder { color: var(--fw-fg-muted); opacity: 1; }
 .screen-tools {
   display: flex;
   align-items: center;

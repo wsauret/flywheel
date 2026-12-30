@@ -578,6 +578,8 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     if (executorOutcome) timeline.finish(executorOutcome)
     return {
       client, bus, transports,
+      /** States a condition that the account observed to this project's person. Never rejects. */
+      notify: accountNotify.notify,
       /** The sessions each client connection watches, which the protocol
        *  boundary states, drops, and filters `output.delta` by (ARCH-PROTOCOL-057). */
       outputWatches,

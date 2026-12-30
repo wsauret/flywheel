@@ -21,7 +21,7 @@ test("a client that mounts for another project keeps the chosen theme until it r
     assert.match(JSON.stringify(root.properties.style), /#282a36/)
     next.theme("dracula")
     await Bun.sleep(25)
-    assert.deepEqual(next.themeBackgrounds, ["light-dark(#f8f8f2, #282a36)"])
+    assert.deepEqual(next.themeBackgrounds, ["light-dark(#e9e9e3, #22232d)"])
     next.theme(undefined)
     await Bun.sleep(25)
     assert.equal(root.properties["data-theme"], undefined)
@@ -29,6 +29,6 @@ test("a client that mounts for another project keeps the chosen theme until it r
 
   const cleared = opened(true)
   try {
-    assert.deepEqual(cleared.themeBackgrounds, [undefined], "a theme that the person removed does not come back")
+    assert.deepEqual(cleared.themeBackgrounds, ["var(--fw-list-ground)"], "a theme that the person removed does not come back")
   } finally { cleared.dispose() }
 })

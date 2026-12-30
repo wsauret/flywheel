@@ -17,7 +17,7 @@ import { temporaryDirectories } from "../../../../../../helpers/directories.js";
 import { handoverAuthority } from "../../../_command-handover-fixtures.js";
 import { makeMockOwnedProcess, type OwnedExit } from "../_bash-fixtures.js";
 import { createRecordingFileMutationStore } from "../../_fixtures.js";
-import { bashMutationHarness, bashMutationSession, settled } from "./_bash-mutations-harness.js";
+import { bashMutationHarness, bashMutationSession, copyHomesIn, settled } from "./_bash-mutations-harness.js";
 import { projectStateDir } from "../../../../../../../src/infra/platform/files/project-state-directory.js";
 
 const createDirectory = temporaryDirectories();
@@ -46,7 +46,7 @@ describe("bash tool: a session's mutating commands reuse its private copy", () =
   async function remainingCopies(root: string): Promise<string[]> {
     await closeShells();
     for (const opened of sessions) await opened.removed();
-    return fs.readdirSync(mutations(root));
+    return copyHomesIn(mutations(root));
   }
   /** The home of the copy a command ran in: its working directory is the copy root, `<home>/tree/<name>`. */
   const homeOf = (launches: ReadonlyArray<{ readonly cwd: string | undefined }>) => path.dirname(path.dirname(launches.find(launch => launch.cwd !== undefined)!.cwd!));

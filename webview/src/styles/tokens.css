@@ -21,6 +21,8 @@
   --fw-text-sm: 12px;
   --fw-text: 13px;
   --fw-text-lg: 15px;
+  /* The size of a screen's own title. */
+  --fw-text-display: 20px;
   /* Text a person types into a field: the body size, which a touch device
      floors below. */
   --fw-text-field: var(--fw-text);
@@ -69,6 +71,8 @@
   --fw-radius-sm: 4px;
   --fw-radius: 6px;
   --fw-radius-lg: 8px;
+  /* A card that groups rows on a touch screen. */
+  --fw-radius-card: 14px;
   /* The composer card: round enough to read as its own object on the pane. */
   --fw-radius-xl: 22px;
   --fw-radius-pill: 999px;
@@ -106,6 +110,13 @@
   /* The conversation itself is the brightest text on the surface; tool rows
      and chrome sit below it. The same lift the editor host applies. */
   --fw-fg-prose: color-mix(in srgb, var(--fw-fg) 65%, white);
+  /* The strongest text: a title that the person must act on, and a screen's
+     own title. */
+  --fw-fg-strong: color-mix(in srgb, var(--fw-fg) 18%, white);
+  /* The phone's session list: a ground one step below the chat that slides
+     over it, and the card that lifts rows from that ground. */
+  --fw-list-ground: color-mix(in srgb, var(--fw-bg) 84%, black);
+  --fw-list-card: color-mix(in srgb, var(--fw-fg) 10%, var(--fw-list-ground));
   /* One step of separation from the ground, for anything that should read as
      sitting on the surface rather than in it, and a firmer second step. */
   --fw-bg-raised: color-mix(in srgb, var(--fw-fg) 6%, transparent);

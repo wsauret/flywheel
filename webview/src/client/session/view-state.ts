@@ -543,10 +543,13 @@ function sameDiffStats(left: SessionSummary["diffStats"], right: SessionSummary[
   return left.added === right.added && left.modified === right.modified && left.removed === right.removed
 }
 
+/** What a row says of a question that carries no words of its own. */
+export const QUESTION_WITHOUT_TEXT = "Waiting for an answer"
+
 function toSummary(row: SessionRow, detail: SessionReading): SessionSummary {
   return {
     ...(detail.awaitingAnswer ? { awaitingAnswer: true } : {}),
-    get step() { return detail.awaitingAnswer ? detail.question : detail.working && row.kind === "chat" ? row.step : undefined },
+    get step() { return detail.awaitingAnswer ? detail.question || QUESTION_WITHOUT_TEXT : detail.working && row.kind === "chat" ? row.step : undefined },
     ...(row.notices === undefined ? {} : { notices: row.notices }),
     id: row.id,
     title: row.kind === "chat" && row.title ? row.title : row.shortTitle || row.title,

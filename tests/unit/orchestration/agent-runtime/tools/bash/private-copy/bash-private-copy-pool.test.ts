@@ -1,9 +1,10 @@
 /** The one private copy Worker of a pool: started at the first job, replaced
- *  after it ends, and ended with the pool. */
+ *  after it ends, and ended with the pool. Also how a pool deletes a copy. */
 
 import { describe, expect, it, spyOn } from "bun:test";
 import { serialize } from "bun:jsc";
 import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 
 import { createBoundedWorkerSpawner } from "../../../../../../../src/infra/process/workers/bounded-worker-spawner.js";
@@ -123,5 +124,124 @@ describe("the private copy Worker of a pool", () => {
     await pool.close();
 
     expect(fs.existsSync(home)).toBe(false);
+  });
+});
+
+describe("the deletion of a private copy", () => {
+  /** A `mutations` directory with the homes `names`, and a directory outside it that no deletion may touch. */
+  function planted(...names: string[]) {
+    const mutations = path.join(fs.realpathSync(createDirectory("bash-private-copy-pool-delete-")), "mutations");
+    const homes = names.map(name => path.join(mutations, name));
+    for (const home of homes) {
+      fs.mkdirSync(path.join(home, "tree"), { recursive: true });
+      fs.writeFileSync(path.join(home, "tree", "a.ts"), "source\n");
+      fs.writeFileSync(path.join(home, "copy.json"), "{}");
+    }
+    const outside = fs.realpathSync(createDirectory("bash-private-copy-pool-outside-"));
+    fs.mkdirSync(path.join(outside, "one", "tree"), { recursive: true });
+    fs.writeFileSync(path.join(outside, "one", "copy.json"), "kept");
+    fs.writeFileSync(path.join(outside, "one", "tree", "kept.ts"), "kept");
+    const entries = () => fs.readdirSync(outside, { recursive: true }).map(String).toSorted();
+    const before = entries();
+    return { mutations, homes, home: homes[0]!, ignored: path.join(mutations, ".ubd"), outside, expectOutsideUntouched: () => expect(entries()).toEqual(before) };
+  }
+
+  /** The directories that `run` deleted as whole trees. */
+  async function deletedTrees(run: () => Promise<void>): Promise<string[]> {
+    using removals = spyOn(fsPromises, "rm");
+    await run();
+    return removals.mock.calls.filter(([, options]) => options?.recursive).map(([target]) => String(target)).toSorted();
+  }
+
+  it("deletes every copy inside the ignored folder on macOS, also when two deletions overlap", async () => {
+    const { homes, mutations, ignored } = planted("one", "two");
+    const pool = createPrivateCopyPool({ platform: "darwin" });
+
+    const trees = await deletedTrees(async () => { await Promise.all(homes.map(home => pool.discard({ home }))); });
+
+    expect(trees).toEqual([path.join(ignored, "one"), path.join(ignored, "two")]);
+    expect(fs.readdirSync(mutations)).toEqual([".ubd"]);
+    expect(fs.readdirSync(ignored)).toEqual([]);
+    await pool.close();
+  });
+
+  it.each(["linux", "win32"] as const)("deletes a copy in place on %s and creates no ignored folder", async platform => {
+    const { home, mutations } = planted("one");
+    const pool = createPrivateCopyPool({ platform });
+
+    expect(await deletedTrees(() => pool.discard({ home }))).toEqual([home]);
+
+    expect(fs.readdirSync(mutations)).toEqual([]);
+    await pool.close();
+  });
+
+  it("deletes a copy in place when it cannot be renamed into the ignored folder", async () => {
+    const { home, ignored } = planted("one");
+    // A directory that is not empty refuses the rename onto it.
+    const blocker = path.join(ignored, "one", "blocker.txt");
+    fs.mkdirSync(path.dirname(blocker), { recursive: true });
+    fs.writeFileSync(blocker, "");
+    const pool = createPrivateCopyPool({ platform: "darwin" });
+    using renames = spyOn(fs, "renameSync");
+
+    expect(await deletedTrees(() => pool.discard({ home }))).toEqual([home]);
+
+    expect(renames.mock.calls).toEqual([[home, path.join(ignored, "one")]]);
+    expect(fs.existsSync(home)).toBe(false);
+    expect(fs.existsSync(blocker)).toBe(true);
+    await pool.close();
+  });
+
+  it.each(["a link", "a file"] as const)("deletes a copy in place when the ignored folder was replaced by %s", async form => {
+    const { home, ignored, outside, expectOutsideUntouched } = planted("one");
+    if (form === "a link") fs.symlinkSync(outside, ignored, "junction");
+    else fs.writeFileSync(ignored, "a file");
+    const pool = createPrivateCopyPool({ platform: "darwin" });
+    using renames = spyOn(fs, "renameSync");
+
+    expect(await deletedTrees(() => pool.discard({ home }))).toEqual([home]);
+
+    expect(renames).not.toHaveBeenCalled();
+    expect(fs.existsSync(home)).toBe(false);
+    expectOutsideUntouched();
+    await pool.close();
+  });
+
+  it.each(["home", "mutations"] as const)("removes only the link when a command replaces the %s after the record is gone", async replaced => {
+    const planting = planted("one");
+    const { home, outside, expectOutsideUntouched } = planting;
+    const target = planting[replaced];
+    const pool = createPrivateCopyPool({ platform: "darwin" });
+    const remove = fsPromises.rm;
+    using _removals = spyOn(fsPromises, "rm").mockImplementation(async (entry, options) => {
+      await remove(entry, options);
+      if (entry !== path.join(home, "copy.json")) return;
+      fs.rmSync(target, { recursive: true });
+      fs.symlinkSync(outside, target, "junction");
+    });
+
+    await pool.discard({ home });
+
+    expect(fs.lstatSync(target, { throwIfNoEntry: false })).toBeUndefined();
+    expectOutsideUntouched();
+    await pool.close();
+  });
+
+  it("removes only the link when a command replaces the ignored folder after the rename", async () => {
+    const { home, ignored, outside, expectOutsideUntouched } = planted("one");
+    const pool = createPrivateCopyPool({ platform: "darwin" });
+    const rename = fs.renameSync;
+    using renames = spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      rename(from, to);
+      fs.rmSync(ignored, { recursive: true });
+      fs.symlinkSync(outside, ignored, "junction");
+    });
+
+    await pool.discard({ home });
+
+    expect(renames).toHaveBeenCalledTimes(1);
+    expect(fs.lstatSync(ignored, { throwIfNoEntry: false })).toBeUndefined();
+    expectOutsideUntouched();
+    await pool.close();
   });
 });

@@ -9,7 +9,7 @@ import { createForegroundBashHoldController } from "../../../../../../../src/orc
 import { temporaryDirectories, projectFolders } from "../../../../../../helpers/directories.js";
 import { bashExecution, mutationSpawnProbe, makeMockOps } from "../_bash-fixtures.js";
 import { capabilityAccessHolding, createRecordingFileMutationStore, makeContext } from "../../_fixtures.js";
-import { bashMutationHarness } from "./_bash-mutations-harness.js";
+import { bashMutationHarness, copyHomesIn } from "./_bash-mutations-harness.js";
 import { PersistenceWriteRefused } from "../../../../../../../src/infra/substrate/store/event-store-types.js";
 import { runAgentTurn } from "../../../../../../../src/orchestration/agent-runtime/runner/turn-host/agent-turn.js";
 import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestration/session/control/background-work/background-work.js";
@@ -102,7 +102,7 @@ describe("bash tool: mutation capture failures", () => {
       ]);
       await closeShells();
       const mutation = path.join(scratchDir, "mutations");
-      expect(fs.existsSync(mutation) ? fs.readdirSync(mutation) : []).toEqual([]);
+      expect(fs.existsSync(mutation) ? copyHomesIn(mutation) : []).toEqual([]);
     } finally {
       await registry.terminateAll();
       record.mockRestore();

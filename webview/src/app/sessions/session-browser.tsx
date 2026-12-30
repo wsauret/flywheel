@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { batch, createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
 import { PROJECT_COLORS } from "../../../../src/protocol/settings/project-colors.js"
 import { refusalStands } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -11,14 +11,11 @@ import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { Sheet, SheetRow } from "../sheets/sheet.js"
+import { machineTitle } from "./machine-title.js"
 import { PlacementButton } from "./placement-button.js"
+import { ProjectChip } from "./project-chip.js"
 
 export type SessionBrowser = ReturnType<typeof useSessionBrowser>
-
-/** An older feed leaves the label in its ordinary foreground. */
-export function projectColor(slot: number | undefined) {
-  return slot === undefined ? undefined : { color: `var(--fw-project-${slot})` }
-}
 
 const colorKey = (id: string) => actionKey("setting", "project-color", id)
 
@@ -56,12 +53,16 @@ export function useSessionBrowser(newLocal: () => void) {
   const [page, setPage] = createSignal<{ offers: ProjectOffers; query: string }>()
   const offers = () => page()?.offers ?? account?.host.projectOffers
   const adding = () => page() !== undefined
-  const title = () => adding() ? ADD_PROJECT_COPY.action : scoped()?.label ?? account?.host.machineName
+  // Read at each use, because a host can answer with a newer name without a signal.
+  const machine = () => account && machineTitle(account.host.machineName)
+  const title = () => adding() ? ADD_PROJECT_COPY.action : scoped()?.label ?? machine()?.name
   const subtitle = () => {
     if (adding()) return account?.host.machineName
     if (loading()) return "Loading projects..."
     const count = scoped()?.listedCount ?? projects().length
-    return `${count} ${scoped() ? "session" : "project"}${count === 1 ? "" : "s"}`
+    const counted = `${count} ${scoped() ? "session" : "project"}${count === 1 ? "" : "s"}`
+    const host = scoped() ? undefined : machine()?.host
+    return host === undefined ? counted : `${host}, ${counted}`
   }
   const searchLabel = () => adding() ? ADD_PROJECT_COPY.placeholder(false) : scoped() ? "Search this project" : "Search sessions"
   const localVisible = () => !account || (local() !== undefined && (!scope() || scope() === local()))
@@ -138,7 +139,7 @@ export function useSessionBrowser(newLocal: () => void) {
         return <Show when={target()}>{project =>
           <Sheet title={`Color for ${project().label}`} onClose={dismiss}>
             <For each={PROJECT_COLORS}>{(name, slot) =>
-              <SheetRow label={<span style={projectColor(slot())}>{name}</span>} value={slot() === project().colorSlot ? "Current" : undefined}
+              <SheetRow label={<ProjectChip label={name} slot={slot()} />} value={slot() === project().colorSlot ? "Current" : undefined}
                 onClick={() => choose(slot())} />
             }</For>
           </Sheet>
@@ -148,7 +149,7 @@ export function useSessionBrowser(newLocal: () => void) {
         <div class="session-group-label">{kind === "new" ? "Start in" : "Search in"}</div>
         <Show when={loading()}><div class="session-list-empty">Loading projects...</div></Show>
         <Key each={projects().filter(p => kind === "new" || p.id !== local())} by="id">{project =>
-          <SheetRow label={<span style={projectColor(project().colorSlot)}>{project().label}</span>} value={stateOf(project())} disabled={project().state.kind === "held"} onClick={() => {
+          <SheetRow label={<ProjectChip label={project().label} slot={project().colorSlot} />} value={stateOf(project())} disabled={project().state.kind === "held"} onClick={() => {
             const id = project().id
             dismiss()
             if (kind === "new") start(id)
@@ -162,7 +163,9 @@ export function useSessionBrowser(newLocal: () => void) {
     }}</Show>
   }
   function Title(props: { class?: string }) {
-    return <span class={props.class} style={projectColor(scoped()?.colorSlot)}>{title()}</span>
+    return <Show when={!adding() && scoped()} fallback={<span class={props.class}>{title()}</span>}>{project =>
+      <ProjectChip class={props.class} label={project().label} slot={project().colorSlot} />
+    }</Show>
   }
   function Heading() {
     return <Show when={scope() || adding()} fallback={<PlacementButton title={title()} subtitle={account && subtitle()} />}>
@@ -178,7 +181,7 @@ export function useSessionBrowser(newLocal: () => void) {
     const id = () => project()?.id ?? scope()
     const name = () => project() ? `New session in ${project()?.label}` : "New session"
     const busy = () => (id() !== undefined && account?.opening() === id()) || (id() === local() && client.actions.working(actionKey("new-chat")))
-    return <Show when={props.project || !adding()}><button class="ghost" classList={{ "session-new": !!account }} title={name()} aria-label={name()} disabled={project()?.state.kind === "held" || loading()}
+    return <Show when={props.project || !adding()}><button class="ghost session-new" title={name()} aria-label={name()} disabled={project()?.state.kind === "held" || loading()}
       aria-busy={busy() || undefined}
       onClick={() => start(id())}><Icon path={ICONS.plus} /></button></Show>
   }
@@ -224,7 +227,7 @@ export function useSessionBrowser(newLocal: () => void) {
   }
 }
 
-export function ProjectHeading(props: { browser: SessionBrowser; project: FeedProjectChats }) {
+export function ProjectHeading(props: { browser: SessionBrowser; project: FeedProjectChats; more?: boolean }) {
   const project = () => props.project
   const [busy, setBusy] = createSignal(false)
   const removable = () => !project().attended && (project().state.kind === "asleep" || project().state.kind === "failed")
@@ -235,15 +238,20 @@ export function ProjectHeading(props: { browser: SessionBrowser; project: FeedPr
   }
   const NewButton = props.browser.NewButton
   const changing = () => props.browser.changingColor(project().id)
+  // The outline of an asleep project's block is its only visible state, so the name says it to a pointer and a screen reader.
+  const asleep = () => project().state.kind === "asleep"
+  const spoken = () => asleep() ? `${project().label}, asleep` : project().label
+  const Name = () => <ProjectChip label={project().label} slot={project().colorSlot} />
   return <>
-    <div class="session-project">
-      <Show when={props.browser.chooseColor} fallback={<span class="session-project-name" style={projectColor(project().colorSlot)} title={project().label}>{project().label}</span>}>
-        {choose => <button class="session-project-name" style={projectColor(project().colorSlot)}
-          aria-label={`Change color for ${project().label}`} title={`Change color for ${project().label}`} aria-haspopup="dialog"
+    <div class="session-project" data-state={project().state.kind}>
+      <Show when={props.browser.chooseColor} fallback={<span class="session-project-name" title={spoken()}><Name /><Show when={asleep()}><span class="visually-hidden">, asleep</span></Show></span>}>
+        {choose => <button class="session-project-name"
+          aria-label={`Change color for ${spoken()}`} title={`Change color for ${spoken()}`} aria-haspopup="dialog"
           aria-busy={changing() || undefined} aria-disabled={changing() || undefined}
-          onClick={() => { if (!changing()) choose()(project().id) }}>{project().label}</button>}
+          onClick={() => { if (!changing()) choose()(project().id) }}><Name /></button>}
       </Show>
-      <Show when={stateOf(project())}>{state => <span class="session-project-state">{state()}</span>}</Show>
+      <span class="session-project-rule" aria-hidden="true" />
+      <Show when={!asleep() && stateOf(project())}>{state => <span class="session-project-state">{state()}</span>}</Show>
       <Show when={removable()}>
         <button class="ghost" title="Remove from list" aria-label={`Remove ${project().label} from list`} disabled={busy()} aria-busy={busy() || undefined}
           onClick={async event => {
@@ -252,6 +260,11 @@ export function ProjectHeading(props: { browser: SessionBrowser; project: FeedPr
             await props.browser.forget(project())
             setBusy(false)
           }}><Icon path={ICONS.close} /></button>
+      </Show>
+      <Show when={props.more}>
+        <button class="session-project-all" ref={element => { props.browser.more.set(project().id, element); onCleanup(() => props.browser.more.delete(project().id)) }}
+          aria-label={`View all ${project().listedCount} sessions in ${project().label}`}
+          onClick={() => props.browser.viewAll(project().id)}>View all {project().listedCount}</button>
       </Show>
       <NewButton project={project()} />
     </div>

@@ -94,6 +94,12 @@ test("published themes keep readable controls, respect host colors and leave Wri
             assert.ok(rgbContrastRatio(read(fg), read(bg)) >= 4.5, `${name}: ${fg} on ${bg}`)
           }
         }
+        // The phone's list: a ground darker than the page, a card lighter than that ground, and text that reads on both.
+        const depth = (role: string) => rgbContrastRatio(read(role), { r: 0, g: 0, b: 0 })
+        assert.ok(depth("list-ground") <= depth("bg") && depth("list-card") > depth("list-ground"), `${name}: list grounds`)
+        for (const fg of ["fg-strong", "fg-prose", "fg", "fg-muted"]) {
+          for (const bg of ["list-ground", "list-card"]) assert.ok(rgbContrastRatio(read(fg), read(bg)) >= 4.5, `${name}: ${fg} on ${bg}`)
+        }
         for (const bg of ["accent", "accent-hover"]) {
           assert.ok(rgbContrastRatio(read("accent-fg"), read(bg)) >= 4.5, `${name}: button on ${bg}`)
         }

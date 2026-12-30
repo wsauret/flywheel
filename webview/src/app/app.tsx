@@ -11,7 +11,7 @@ import type { ClientActions } from "../client/actions.js"
 import { actionKey } from "../client/action-key.js"
 import type { ReadingPlaces } from "../client/reading/reading-place.js"
 import type { RuntimeSession } from "../client/session/session.js"
-import { createViewProjection, summaryOf } from "../client/session/view-state.js"
+import { summaryOf } from "../client/session/view-state.js"
 import { followPresence } from "../client/session/navigation/presence.js"
 import { createDesktopPager } from "../client/notifications/desktop-pager.js"
 import type { ClientCommand, ClientSheetId } from "../../../src/protocol/client/host/host-contract.js"
@@ -41,6 +41,7 @@ import { AccountArrival } from "./sessions/account-arrival.js"
 import { createAccountSessions } from "../client/session/account/account-sessions.js"
 import { createWorkspaceNavigation } from "./screens/workspace-navigation.js"
 import { keepRowFocus } from "./controls/row-focus.js"
+import { createPaintedFrame } from "../client/session/painted-frame.js"
 import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
 import { BackgroundSheet } from "./sheets/workspace/background-sheet.js"
@@ -159,46 +160,10 @@ export function App(props: AppProps) {
   const [attention, setAttention] = createSignal<{ readonly sessionId: string; readonly sequence: number } | undefined>(props.host.initialAtNewest && props.host.initialSessionId ? { sessionId: props.host.initialSessionId, sequence: 1 } : undefined)
   const keyboardDismissal = dismissKeyboardOutside()
   onCleanup(() => lifetime.abort())
-  const projectFrame = createViewProjection()
-  const [state, setState] = createSignal(projectFrame(props.session))
+  const state = createPaintedFrame(props.session, props.actions, () => { publishSummary() })
   const accountHost = props.host.capabilities.account
   const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
   const themeStyle = createThemeStyle(createShownTheme(() => state().settings), !!account)
-  const onThemeBackground = props.host.onThemeBackground
-  if (onThemeBackground) {
-    const background = createMemo(() => themeStyle()?.["--fw-bg"])
-    createEffect(on(background, (value) => onThemeBackground(value)))
-  }
-  // Coalesces bursts into one paint. A streaming turn publishes a delta per
-  // token, and rebuilding the frame for each one spends more time in the
-  // projection than in the renderer.
-  let pending: ReturnType<typeof setTimeout> | undefined
-  const immediate = () => ({ sessionId: props.session.sessionId, opening: props.session.opening, localSubmissions: props.session.localSubmissions, recalledSubmissions: props.session.recalledSubmissions })
-  let painted = immediate()
-  const paint = (): void => {
-    if (pending !== undefined) clearTimeout(pending)
-    pending = undefined
-    painted = immediate()
-    setState(projectFrame(props.session))
-    publishSummary()
-  }
-  const stopWatching = props.session.onChange(() => {
-    // A move to another destination, and a message sent or taken back, paint
-    // in the tap that asked for it, so the pane answers in the frame the
-    // finger lifts.
-    const moved = props.session.sessionId !== painted.sessionId || props.session.opening !== painted.opening
-    if (moved || props.session.localSubmissions !== painted.localSubmissions || props.session.recalledSubmissions !== painted.recalledSubmissions) { paint(); return }
-    if (pending !== undefined) return
-    pending = setTimeout(paint, 16)
-  })
-  // A control that saved a value closes when its action ends, so the frame
-  // that holds the value is on screen by then.
-  onCleanup(props.actions.onSettled(() => { if (pending !== undefined) paint() }))
-  onCleanup(() => {
-    stopWatching()
-    if (pending !== undefined) clearTimeout(pending)
-  })
-
   // The host paints a status bar or a title from this. Published from the same
   // frame the components render, never diffed and never from a separate
   // listener, because the host's own state is a projection of the client's and
@@ -559,13 +524,22 @@ export function App(props: AppProps) {
   }}><Dynamic component={shownHostStage()} /></ErrorBoundary>
   const hasSessions = () => hasProject() || (account?.projects().length ?? 0) > 0
   const stacked = () => stack() !== undefined && !wide() && hasSessions()
+  const listInFront = () => stacked() && stack()?.screen() === "sessions"
+  const onThemeBackground = props.host.onThemeBackground
+  if (onThemeBackground) {
+    const background = createMemo(() => {
+      const theme = themeStyle()
+      return listInFront() ? theme?.["--fw-list-ground"] ?? "var(--fw-list-ground)" : theme?.["--fw-bg"]
+    })
+    createEffect(on(background, (value) => onThemeBackground(value)))
+  }
   // The phone's list in front hides the chat it last showed, and a full
   // workflow card hides the transcript of the chat under it.
   followPresence({
     host: props.host,
     connection: props.connection,
     selected: () => state().sessionId,
-    covered: () => coversConversation() || (stacked() && stack()?.screen() === "sessions"),
+    covered: () => coversConversation() || listInFront(),
     onDiagnostic: props.host.onDiagnostic ?? (() => {}),
   })
   const stackX = () => {
@@ -612,7 +586,7 @@ export function App(props: AppProps) {
       <div
         class="client"
         ref={(el) => { root = el; keepRowFocus(el) }}
-        classList={{ wide: wide(), stack: stacked(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
+        classList={{ wide: wide(), stack: stacked(), "list-in-front": listInFront(), dragging: stack()?.dragX() !== undefined, "standard-diffs": state().settings?.diffColors === "standard" }}
         data-theme={themeStyle()?.["--fw-bg"] ? "named" : undefined}
         style={{ ...themeStyle(), "--fw-stack-x": stackX(), "--fw-rail-width": rail().width === undefined ? undefined : `${rail().width}px` }}
         onPointerDown={keyboardDismissal.onPointerDown}
@@ -641,7 +615,7 @@ export function App(props: AppProps) {
           <SessionsScreen />
         </Show>
         <div class="workspace-fit" ref={element => { workspaceFit = element }} aria-hidden="true" />
-        <div class="pane" ref={element => { pane = element }} inert={stacked() && stack()?.screen() === "sessions" && stack()?.dragX() === undefined}>
+        <div class="pane" ref={element => { pane = element }} inert={listInFront() && stack()?.dragX() === undefined}>
           <PersistentPane
             active={showConversation()}
             takeover={

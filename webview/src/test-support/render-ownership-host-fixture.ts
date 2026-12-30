@@ -209,6 +209,17 @@ let refsRunning = 0
 // SAFETY: only a ref on a node outside the page reads this document.
 // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a template's document has no window, which the page's type leaves out
 const templateDocument = Object.defineProperty(Object.create(document), "defaultView", { value: null }) as typeof document
+/** A click that reaches the control's ancestors until a handler stops it, as a browser's does; `click` calls the control alone. */
+export function tap(control: Node): void {
+  const reach = (node: Node | undefined): void => {
+    if (!node) return
+    let stopped = false
+    const handler = node.properties.onClick
+    if (typeof handler === "function") handler({ target: control, currentTarget: node, stopPropagation() { stopped = true } })
+    if (!stopped) reach(node.parent)
+  }
+  reach(control)
+}
 
 function createNode(tag: string | undefined, text?: string): Node {
   const listeners = new Map<string, Set<(event?: FixtureEvent) => void>>()

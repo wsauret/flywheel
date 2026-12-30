@@ -271,6 +271,7 @@ test("the phone shows the machine before the project answers and keeps the host 
         assert.match(JSON.stringify(root.properties.style), /--fw-project-0/)
         assert.equal(root.properties["data-theme"], undefined)
         assert.equal(mounted.elements().some(node => node.properties["aria-label"] === "Change color for project"), false)
+        assert.deepEqual([find(mounted, "session-project-name")?.properties.title, find(mounted, "session-project-name")?.textContent], ["other, asleep", "other, asleep"])
         assert.match(mounted.textOf(screen), /2 projects/)
         const start = mounted.elements().find(node => node.properties["aria-label"] === "New session in project")
         assert.ok(start)
@@ -287,6 +288,17 @@ test("the phone shows the machine before the project answers and keeps the host 
     }
     assert.deepEqual(opened, ["project", "project"])
   } finally { reader.close() }
+})
+
+test("the list header shows a source run as dev over its machine's name", () => {
+  for (const [machineName, heading] of [["dev (Studio)", /^devStudio, 1 project$/], ["Studio (old)", /^Studio \(old\)1 project$/]] as const) {
+    const host = accountHost()
+    const mounted = fixture.mountAppReadiness({ phone: true, account: { ...host.account, machineName } })
+    try {
+      host.publish({ kind: "project", project: feedProject("project", []) })
+      assert.match(mounted.textOf(find(mounted, "toolbar-heading")!), heading)
+    } finally { mounted.dispose() }
+  }
 })
 
 test("a cold phone makes the account heading actionable when the project appears", () => {
@@ -337,7 +349,7 @@ for (const named of [true, false]) {
       const rows = () => mounted.elements().filter(node => String(node.properties.class).split(" ").includes("session-row"))
       const keys = () => rows().map(node => node.properties["data-row-key"])
       const row = (key: string) => rows().find(node => node.properties["data-row-key"] === key)
-      const heading = () => mounted.elements().find(node => node.properties.class === "session-project-name" && node.textContent === "other")
+      const heading = () => mounted.elements().find(node => node.properties.class === "session-project-name" && node.textContent.startsWith("other"))
       const reading = { chats: { kind: "reading" } } as const
       if (named) host.publish({ kind: "project", project: feedProject("project", [], reading) })
       host.publish(
@@ -357,9 +369,7 @@ for (const named of [true, false]) {
       assert.ok(row("chat:other/away") === away && heading() === title, "another project's rows stay")
       assert.ok(away.ownerDocument.activeElement === away)
       assert.doesNotMatch(mounted.text(), /Reading sessions/)
-      if (named) {
-        assert.match(mounted.textOf(find(mounted, "session-list")!), /project.*Chat.*other.*away/)
-      }
+      if (named) assert.match(mounted.textOf(find(mounted, "session-list")!), /project.*Chat.*other.*away/)
 
       host.publish(
         ...named ? [] : [{ kind: "project" as const, project: feedProject("project", [], reading) }],
@@ -500,7 +510,7 @@ test("Back clears a project query and returns to View all at the saved offset", 
       ...Array.from({ length: 11 }, (_, index) => ({ kind: "chat" as const, project: "project", chat: feedChat(String(index), { active: false }) })),
       { kind: "project", project: feedProject("project", []) },
     )
-    const more = find(mounted, "session-more")
+    const more = find(mounted, "session-project-all")
     const scroller = find(mounted, "rail-list")
     assert.ok(more && scroller)
     scroller.scrollTop = 83
@@ -514,7 +524,7 @@ test("Back clears a project query and returns to View all at the saved offset", 
     back.click()
     assert.equal(search.properties.value, "")
     assert.equal(scroller.scrollTop, 83)
-    assert.ok(search.ownerDocument.activeElement === find(mounted, "session-more"))
+    assert.ok(search.ownerDocument.activeElement === find(mounted, "session-project-all"))
   } finally { mounted.dispose() }
 })
 

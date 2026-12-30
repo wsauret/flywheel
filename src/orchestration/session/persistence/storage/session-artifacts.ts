@@ -30,7 +30,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { runInTaskSlices, type TaskSliceScheduling } from "../../../../infra/process/task-scheduling.js"
 import { isAbortError } from "../../../../infra/timing/abort.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
-import { AGENT_OUTPUTS_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, savedWorkRelativeDir, SESSIONS_DIR, sessionRelativeDir, sessionScratchRelativeDir, WORKFLOWS_DIR } from "../../../../infra/platform/files/paths.js"
+import { AGENT_OUTPUTS_DIR, EVENT_IGNORED_DIR, PRIVATE_COPY_RECORD, requireSessionIdComponent, SCRATCH_MUTATION_GIT_DIR, SCRATCH_MUTATIONS_DIR, savedWorkRelativeDir, SESSIONS_DIR, sessionRelativeDir, sessionScratchRelativeDir, WORKFLOWS_DIR } from "../../../../infra/platform/files/paths.js"
 import { openExistingStateDirectory, stateDirLocation, type ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { removeTreeUnder, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js"
 
@@ -315,19 +315,20 @@ export interface ScratchSweep {
  *  than `SCRATCH_ENTRY_LIMIT_BYTES` and that nobody wrote to for
  *  `SCRATCH_IDLE_DAYS`. Each private copy under `mutations` is judged as its own
  *  entry, and one without its record goes after an hour, whatever its size
- *  (`ORPHANED_COPY`). Each runtime's Git shim folder under `mutation-git` goes
+ *  (`ORPHANED_COPY`), as does each copy in the folder where macOS deletes them.
+ *  Each runtime's Git shim folder under `mutation-git` goes
  *  once idle, whatever its size, except one whose runtime still exists, and at most
  *  `MUTATION_GIT_REMOVALS_PER_SWEEP` of them per pass (`MUTATION_GIT`). Scratch is disposable by contract
  *  (ARCH-SESSIONS-007, PI-AGENT-045), so an entry an agent still wants is one it keeps writing to.
  *  A linked worktree inside a removed entry is removed through Git first, so
  *  its repository does not keep the registration. Failures are per entry: one
  *  that cannot be measured or removed is logged and kept. */
-export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateDir; readonly now: number; readonly signal: AbortSignal; readonly runGit: OwnedCommandRunner; readonly mutationGit: MutationGitRetention }): Promise<ScratchSweep> {
+export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateDir; readonly now: number; readonly signal: AbortSignal; readonly runGit: OwnedCommandRunner; readonly mutationGit: MutationGitRetention; readonly platform?: NodeJS.Platform }): Promise<ScratchSweep> {
   let removedEntries = 0
   let removedBytes = 0
   let mutationGitRemovals = 0
   /** Answers whether the entry was removed. */
-  const sweepOne = async (sessionId: string, parent: ContainedDirectory, name: string, entry: string, retention: ScratchRetention): Promise<boolean> => {
+  const sweepOne = async (sessionId: string, parent: ContainedDirectory, name: string, entry: string, retention: ScratchRetention, remove: () => void = () => { parent.removeTree(name) }): Promise<boolean> => {
     input.signal.throwIfAborted()
     let use: IdleEntryUse | undefined
     try {
@@ -340,7 +341,7 @@ export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateD
     if (!use || use.bytes <= retention.limitBytes) return false
     for (const worktree of use.worktrees) await removeLinkedWorktree(worktree, input.runGit, sessionId)
     try {
-      parent.removeTree(name)
+      remove()
     } catch (err) {
       log.warn("idle scratch entry removal failed", { sessionId, entry, error: errorMessage(err) })
       return false
@@ -363,6 +364,23 @@ export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateD
       shims.close()
     }
   }
+  const sweepCopies = async (sessionId: string, mutations: ContainedDirectory): Promise<void> => {
+    const directories = new Set(mutations.directoryEntryNames())
+    // Each deletion renames a copy into this folder, which makes the folder itself look written, so what an
+    // interrupted deletion left in it is judged on its own.
+    const ignored = directories.has(EVENT_IGNORED_DIR) ? mutations.openExistingChild(EVENT_IGNORED_DIR) : undefined
+    if (ignored) {
+      try {
+        for (const copy of ignored.entryNames()) await sweepOne(sessionId, ignored, copy, `${SCRATCH_MUTATIONS_DIR}/${EVENT_IGNORED_DIR}/${copy}`, ORPHANED_COPY)
+      } finally {
+        ignored.close()
+      }
+    }
+    for (const copy of mutations.entryNames()) {
+      const quiet = (input.platform ?? process.platform) === "darwin" && directories.has(copy) && copy !== EVENT_IGNORED_DIR
+      await sweepOne(sessionId, mutations, copy, `${SCRATCH_MUTATIONS_DIR}/${copy}`, directories.has(copy) && hasCopyRecord(mutations, copy) ? IDLE_ENTRY : ORPHANED_COPY, quiet ? () => { removeCopyQuietly(mutations, copy) } : undefined)
+    }
+  }
   const sweepSession = async (sessionId: string): Promise<void> => {
     const scratch = openExistingStateDirectory(input.stateDir, sessionScratchRelativeDir(sessionId), OWNED_ROOT)
     if (!scratch) return
@@ -379,7 +397,7 @@ export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateD
         const mutations = scratch.openExistingChild(name)
         if (!mutations) continue
         try {
-          for (const copy of mutations.entryNames()) await sweepOne(sessionId, mutations, copy, `${name}/${copy}`, hasCopyRecord(mutations, copy) ? IDLE_ENTRY : ORPHANED_COPY)
+          await sweepCopies(sessionId, mutations)
         } finally {
           mutations.close()
         }
@@ -400,8 +418,27 @@ export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateD
   return { removedEntries, removedBytes }
 }
 
-/** Whether the private copy home `name` holds its record. An entry that is not
- *  a directory has none. */
+/** Removes the private copy home `name` in the folder whose file events macOS ignores (ARCH-TOOLS-104), or in place
+ *  when it cannot be renamed into that folder. The folder is opened without following a link. */
+function removeCopyQuietly(mutations: ContainedDirectory, name: string): void {
+  let ignored: ContainedDirectory | undefined
+  try {
+    ignored = mutations.openChild(EVENT_IGNORED_DIR)
+    mutations.renameInto(name, ignored, name)
+  } catch (err) {
+    log.debug("private copy is removed in place", { error: errorMessage(err) })
+    ignored?.close()
+    mutations.removeTree(name)
+    return
+  }
+  try {
+    ignored.removeTree(name)
+  } finally {
+    ignored.close()
+  }
+}
+
+/** Whether the private copy home `name`, a directory, holds its record. */
 function hasCopyRecord(mutations: ContainedDirectory, name: string): boolean {
   const home = mutations.openExistingChild(name)
   if (!home) return false
