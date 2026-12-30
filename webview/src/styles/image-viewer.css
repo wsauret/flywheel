@@ -1,7 +1,15 @@
 .image-viewer {
-  width: min(calc(100vw - 2 * var(--fw-s4)), 60rem);
-  height: calc(100dvh - 2 * var(--fw-s4));
-  max-width: none;
+  /* A modal dialog is outside the client's padding, so it keeps itself clear
+     of the status bar, the camera housing, and the home indicator. Under the
+     status bar its close button shows but takes no tap. */
+  inset:
+    max(var(--fw-s4), env(safe-area-inset-top, 0px))
+    max(var(--fw-s4), env(safe-area-inset-right, 0px))
+    max(var(--fw-s4), env(safe-area-inset-bottom, 0px))
+    max(var(--fw-s4), env(safe-area-inset-left, 0px));
+  width: auto;
+  height: auto;
+  max-width: 60rem;
   max-height: none;
   padding: var(--fw-s4);
   box-sizing: border-box;

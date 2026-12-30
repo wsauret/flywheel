@@ -105,6 +105,9 @@ describe("message_session prompting", () => {
     expect(createMessageSessionTool(messaging, undefined, false, () => false).inputSchema.properties).not.toHaveProperty("user_messages")
     expect(tool.description).toContain('Do not send acknowledgements, thanks, confirmations, status or progress reports, promises such as "I will notify you when", requests such as "tell me when it lands", "are you done?" checks, or news that you finished: a completion notice tells your parent.')
     expect(tool.description).toContain("Peers are not your workers: never ask a session that is not your own child to fix, commit, publish, or revert its files for you.")
+    // The condition is in the words, because every agent below a root reads the same bytes (ARCH-CONTEXT-018).
+    expect(tool.description).toContain("tell an agent of your own workflow run a specific fact that changes what it should do;")
+    expect(tool.description).toContain("or send one message to several sessions other than your own children, or the agents of your own workflow run that one fact affects.")
     // A step that cannot answer its child's question passes it up, because
     // that child cannot wait on any session above its parent.
     expect(tool.description).toContain("When you cannot answer a question that your child asked, ask only that question, in your own words, of your parent, or of your person if you have no parent.")

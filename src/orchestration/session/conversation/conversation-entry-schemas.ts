@@ -118,21 +118,31 @@ const AssistantAgentMessageSchema = Schema.Struct({
 
 const HumanProducerSchema = Schema.Struct({ kind: Schema.Literal("human") });
 
-const SessionMessageEnvelopeSchema = Schema.Struct({
+const RunlessSessionMessageEnvelopeSchema = Schema.Struct({
   name: Schema.String,
   relation: SessionRelationSchema,
   waits: Schema.Boolean,
   personWords: Schema.optionalKey(Schema.NonEmptyString),
 });
 
-/** A message from another session, with the envelope that its reader sees. */
-const SessionProducerSchema = Schema.Struct({
+/** A message from another session, with the envelope that its reader sees,
+ *  as versions 5 to 10 store it: it never says that both sessions were
+ *  agents of one workflow run. */
+const RunlessSessionProducerSchema = Schema.Struct({
   kind: Schema.Literal("session"),
   sessionId: Schema.NonEmptyString,
   conversationId: Schema.NonEmptyString,
   toolUseId: Schema.NonEmptyString,
   hop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  envelope: SessionMessageEnvelopeSchema,
+  envelope: RunlessSessionMessageEnvelopeSchema,
+});
+
+const SessionProducerSchema = Schema.Struct({
+  ...RunlessSessionProducerSchema.fields,
+  envelope: Schema.Struct({
+    ...RunlessSessionMessageEnvelopeSchema.fields,
+    sameWorkflowRun: Schema.optionalKey(Schema.Literal(true)),
+  }),
 });
 
 /** The parent whose launching tool call gave a subagent its assignment. */
@@ -151,19 +161,37 @@ const LaunchProducerSchema = Schema.Struct({
 
 const CurrentProducerSchema = Schema.Union([HumanProducerSchema, SessionProducerSchema, LaunchProducerSchema]);
 
+const namesWorkflowRun = (producer: typeof CurrentProducerSchema.Type): boolean =>
+  producer.kind === "session" && producer.envelope.sameWorkflowRun === true;
+
+/** The producer vocabulary of `chat.entries.appended` version 10. A current
+ *  writer uses version 11 only for a batch with a message between two agents
+ *  of one workflow run, so an earlier build reads every other batch. */
+const ProducerV10VocabularySchema = Schema.Union([HumanProducerSchema, RunlessSessionProducerSchema, LaunchProducerSchema]);
+
+/** Every version 10 producer is a current one, so it decodes unchanged. */
+const producerV10ToCurrent = SchemaTransformation.transformEffect<typeof CurrentProducerSchema.Type, typeof ProducerV10VocabularySchema.Type>({
+  decode: (producer) => Effect.succeed(producer),
+  encode: (producer) => namesWorkflowRun(producer)
+    ? Effect.fail(new SchemaIssue.Forbidden({ message: "chat.entries.appended version 10 cannot store a message between agents of one workflow run" }))
+    : Effect.succeed(producer),
+});
+
+const ProducerV10Schema = ProducerV10VocabularySchema.pipe(Schema.decodeTo(CurrentProducerSchema, producerV10ToCurrent));
+
 /** The producer vocabulary of `chat.entries.appended` versions 6 to 9, whose
  *  launch producer holds no words of the person. A current writer uses
  *  version 10 only for a batch with a launch that carries them, so an
  *  earlier build reads every other batch and never drops the words silently. */
-const ProducerV9VocabularySchema = Schema.Union([HumanProducerSchema, SessionProducerSchema, WordlessLaunchProducerSchema]);
+const ProducerV9VocabularySchema = Schema.Union([HumanProducerSchema, RunlessSessionProducerSchema, WordlessLaunchProducerSchema]);
 
 /** Every version 9 producer is a current one, so it decodes unchanged. A
- *  launch with the words of the person has no version 9 shape, so its
- *  encoding is refused. */
+ *  launch with the words of the person and a message inside one workflow run
+ *  have no version 9 shape, so their encoding is refused. */
 const producerV9ToCurrent = SchemaTransformation.transformEffect<typeof CurrentProducerSchema.Type, typeof ProducerV9VocabularySchema.Type>({
   decode: (producer) => Effect.succeed(producer),
-  encode: (producer) => producer.kind === "launch" && producer.personWords !== undefined
-    ? Effect.fail(new SchemaIssue.Forbidden({ message: "chat.entries.appended version 9 cannot store the person's words of a launch" }))
+  encode: (producer) => namesWorkflowRun(producer) || (producer.kind === "launch" && producer.personWords !== undefined)
+    ? Effect.fail(new SchemaIssue.Forbidden({ message: "chat.entries.appended version 9 cannot store the person's words of a launch or a message between agents of one workflow run" }))
     : Effect.succeed(producer),
 });
 
@@ -173,15 +201,16 @@ const ProducerV9Schema = ProducerV9VocabularySchema.pipe(Schema.decodeTo(Current
  *  has no launch producer. A current writer uses version 3 for a batch with
  *  neither a session nor a launch producer, and version 5 for one with a
  *  session producer and no launch producer, so an earlier build reads both. */
-const ProducerV5VocabularySchema = Schema.Union([HumanProducerSchema, SessionProducerSchema]);
+const ProducerV5VocabularySchema = Schema.Union([HumanProducerSchema, RunlessSessionProducerSchema]);
 
 /** Every version 5 producer is a current one, so it decodes unchanged. No
- *  writer encodes into an earlier version, and a launch producer has no
- *  version 5 shape, so its encoding is refused. */
+ *  writer encodes into an earlier version, and a launch producer and a message
+ *  inside one workflow run have no version 5 shape, so their encoding is
+ *  refused. */
 const producerV5ToCurrent = SchemaTransformation.transformEffect<typeof CurrentProducerSchema.Type, typeof ProducerV5VocabularySchema.Type>({
   decode: (producer) => Effect.succeed(producer),
-  encode: (producer) => producer.kind === "launch"
-    ? Effect.fail(new SchemaIssue.Forbidden({ message: "chat.entries.appended version 5 cannot store a launch producer" }))
+  encode: (producer) => producer.kind === "launch" || namesWorkflowRun(producer)
+    ? Effect.fail(new SchemaIssue.Forbidden({ message: "chat.entries.appended version 5 cannot store a launch producer or a message between agents of one workflow run" }))
     : Effect.succeed(producer),
 });
 
@@ -325,7 +354,8 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
 }
 
 const current = entrySchemas(CurrentProducerSchema, AssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]));
-const v10 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
+const v11 = entrySchemas(CurrentProducerSchema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
+const v10 = entrySchemas(ProducerV10Schema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
 const v9 = entrySchemas(ProducerV9Schema, StoredAssistantAgentMessageSchema, Schema.Union([ReferenceSystemAgentMessageSchema, ContentSubstitutionSystemAgentMessageSchema]), "stored");
 const v7 = entrySchemas(ProducerV9Schema, StoredAssistantAgentMessageSchema, ReferenceSystemAgentMessageSchema, "stored");
 const v6 = entrySchemas(ProducerV9Schema, StoredAssistantAgentMessageSchema, SystemAgentMessageSchema, "stored");
@@ -373,9 +403,9 @@ export const ConversationEntrySchema = Schema.Union([current.MessageEntrySchema,
 
 /** Every stored entry: the entries of ConversationEntrySchema, except that
  *  toolResult content parts may be tool-content references and the images of
- *  a version 9 or 10 entry are references. The fold hydrates this one back to ConversationEntry before
+ *  an entry of version 9 or later are references. The fold hydrates this one back to ConversationEntry before
  *  anything downstream sees it. */
-const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v10.StoredMessageEntrySchema, ...otherEntrySchemas]);
+const StoredConversationEntrySchema = Schema.Union([current.StoredMessageEntrySchema, v11.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Inline entries for the project-open pass only. Version 8 and correction
  *  version 1 use the vocabulary of version 9 before image extraction.
@@ -384,6 +414,9 @@ export function inlineEntrySchema(version: 3 | 5 | 6 | 7 | 8) {
   const source = { 3: v5, 5: v5, 6: v6, 7: v7, 8: v9 }[version];
   return Schema.Union([source.storedEntry("inline"), ...otherEntrySchemas]);
 }
+
+/** Version 11 also stores that a message came from an agent of the reader's own workflow run. */
+export const StoredConversationEntryV11Schema = Schema.Union([v11.StoredMessageEntrySchema, ...otherEntrySchemas]);
 
 /** Version 10 also stores the words of the person that a launch carries. */
 export const StoredConversationEntryV10Schema = Schema.Union([v10.StoredMessageEntrySchema, ...otherEntrySchemas]);
