@@ -1,0 +1,20 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 291,785,789
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 307,314,318-319
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 471-474
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 6-8,28-29,210,240-242,256,259-275,285,319,321,361,372,398,400,402-404,413,425,430
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b0acb7d0b2eda7b708dd3ce6f26432cd3417c360",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
