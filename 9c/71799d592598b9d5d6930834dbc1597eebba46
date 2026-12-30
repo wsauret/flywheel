@@ -1,0 +1,38 @@
+bench/chat-ab/README.md
+  h_4b47e9e4a8b456 5,101-129
+bench/chat-ab/campaign-execution.ts
+  h_4b47e9e4a8b456 6-17
+bench/chat-ab/campaign-runner.ts
+  h_4b47e9e4a8b456 61,82,158,173
+bench/chat-ab/coding-ab-design.ts
+  h_4b47e9e4a8b456 12,50
+bench/chat-ab/coding-ab-judge.ts
+  h_4b47e9e4a8b456 64-70,142,164
+bench/chat-ab/coding-ab-report.ts
+  h_4b47e9e4a8b456 1-5,15-60,102-104
+bench/chat-ab/coding-ab-store.ts
+  h_4b47e9e4a8b456 41
+bench/chat-ab/coding-family.ts
+  h_4b47e9e4a8b456 9-11,14,19,23,29
+bench/chat-ab/coding-task.ts
+  h_4b47e9e4a8b456 6-7,107-108,113-114
+bench/chat-ab/examples/coding-orchestration.json
+  h_4b47e9e4a8b456 1-34
+bench/chat-ab/workflow-authorship-report.ts
+  h_4b47e9e4a8b456 5
+tests/unit/bench/chat-ab-coding.test.ts
+  h_4b47e9e4a8b456 6-7,106-119
+tests/unit/bench/coding-ab-store.test.ts
+  h_4b47e9e4a8b456 121-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "9c71799d592598b9d5d6930834dbc1597eebba46",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
