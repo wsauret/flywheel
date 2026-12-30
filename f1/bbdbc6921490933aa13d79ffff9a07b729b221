@@ -1,0 +1,108 @@
+knip.jsonc
+  h_4b47e9e4a8b456 41
+knip.production.jsonc
+  h_4b47e9e4a8b456 43
+relay/README.md
+  h_4b47e9e4a8b456 40
+relay/app/bootstrap.ts
+  h_4b47e9e4a8b456 7,9-11
+relay/app/build.ts
+  h_4b47e9e4a8b456 4
+relay/app/client/client-choice.ts
+  h_4b47e9e4a8b456 1
+relay/app/client/client-files.ts
+  h_4b47e9e4a8b456 1
+relay/app/client/client-store.test.ts
+  h_4b47e9e4a8b456 3,5
+relay/app/client/client-store.ts
+  h_4b47e9e4a8b456 1-2
+relay/app/device/device-database.ts
+  h_4b47e9e4a8b456 1
+relay/app/device/device-store.test.ts
+  h_4b47e9e4a8b456 3
+relay/app/device/device-store.ts
+  h_4b47e9e4a8b456 1-2
+relay/app/device/install-carry.test.ts
+  h_4b47e9e4a8b456 4-5,52
+relay/app/device/install-carry.ts
+  h_4b47e9e4a8b456 3-4
+relay/app/page-start.test.ts
+  h_4b47e9e4a8b456 5-6
+relay/app/page-start.ts
+  h_4b47e9e4a8b456 4-5
+relay/app/sw/sw.ts
+  h_4b47e9e4a8b456 2-4,15
+relay/app/tsconfig.json
+  h_4b47e9e4a8b456 9
+scripts/lint-relay.ts
+  h_4b47e9e4a8b456 15
+src/protocol/modules/remote/kept-client.ts
+  h_4b47e9e4a8b456 4
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 40
+webview/src/app/screens/tests/workspace-panel.test.ts
+  h_4b47e9e4a8b456 6
+webview/src/app/sessions/placement/account-arrival.test.ts
+  h_4b47e9e4a8b456 3-9,11
+webview/src/app/sessions/placement/account-arrival.ts
+  h_4b47e9e4a8b456 2-5
+webview/src/app/sessions/placement/placement-button.tsx
+  h_4b47e9e4a8b456 2-3
+webview/src/app/sessions/rows/account-held-rows.test.ts
+  h_4b47e9e4a8b456 7
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 15-16
+webview/src/app/sheets/saved-field.test.ts
+  h_4b47e9e4a8b456 6
+webview/src/app/sheets/sheet.test.ts
+  h_4b47e9e4a8b456 11
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 1,3-24
+webview/src/app/tests/app-readiness.test.ts
+  h_4b47e9e4a8b456 3-7
+webview/src/app/tests/theme-continuity.test.ts
+  h_4b47e9e4a8b456 3
+webview/src/app/toolbar/composer-status.test.ts
+  h_4b47e9e4a8b456 27
+webview/src/modules/cloud-agents/project-open.test.ts
+  h_4b47e9e4a8b456 8
+webview/src/modules/project-notifications/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 1
+webview/src/modules/project-notifications/sheet.test.ts
+  h_4b47e9e4a8b456 6
+webview/src/modules/remote/push-registration.test.ts
+  h_4b47e9e4a8b456 84,108
+webview/src/modules/remote/rows/continuity.test.ts
+  h_4b47e9e4a8b456 3
+webview/src/modules/remote/rows/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 2
+webview/src/modules/remote/sheet.test.ts
+  h_4b47e9e4a8b456 6
+webview/src/modules/subscription-usage/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 1
+webview/src/modules/subscription-usage/stats-sheet.test.tsx
+  h_4b47e9e4a8b456 7
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 18
+webview/src/test-support/rows/module-rows-fixture.ts
+  h_4b47e9e4a8b456 1,5-14
+webview/src/test-support/rows/module-rows.test.tsx
+  h_4b47e9e4a8b456 4-5,7
+webview/src/test-support/rows/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 2-14
+webview/src/test-support/rows/semantic-rows-loader-fixture.ts
+  h_4b47e9e4a8b456 2-3
+webview/src/test-support/stability.test.ts
+  h_4b47e9e4a8b456 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f1bbdbc6921490933aa13d79ffff9a07b729b221",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
