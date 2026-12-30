@@ -38,12 +38,15 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
     },
   })
   let held: HeldBackgroundIndex | undefined
+  // The chat in front, and the indexes of the chats that a test answers by itself.
+  let shown: string | undefined = "chat"
+  const others = new Map<string, HeldBackgroundIndex>()
   const streamingToolText: { [id: string]: { content: string } } = {}
   const roleListeners = new Map<string, (view: RoleAssignmentView | undefined) => void>()
   const viewState = () => fakeViewState({
     roleAssignments: () => undefined,
     subscribeRoleAssignments: (id, listener) => { roleListeners.set(id, listener); return () => { roleListeners.delete(id) } },
-    sessionId: "chat", backgroundIndex: backgroundIndexState(held), streamingToolText: { ...streamingToolText } })
+    sessionId: shown, backgroundIndex: backgroundIndexState(shown === "chat" ? held : others.get(shown ?? "")), streamingToolText: { ...streamingToolText } })
   const [state, setState] = createSignal(viewState())
   const readings = createBackgroundIndexReadings({
     client: connection,
@@ -66,6 +69,7 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
     const marked: Array<string | undefined> = []
     const selected: Array<readonly [string, unknown]> = []
     const openedTargets: BackgroundWorkTarget[] = []
+    const rereads: Array<string | undefined> = []
     const confirmations: Array<(confirmed: boolean) => void> = []
     let closed = 0
     Reflect.set(globalThis, "localStorage", {
@@ -75,6 +79,7 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
     const client = fakeClient({
       state,
       actions: fakeClientActions({
+        rereadBackground() { rereads.push(shown) },
         async openAround(sessionId, entryId) { landings.push([sessionId, entryId]); return `block-${entryId}` },
         selectSession(sessionId, link) { selected.push([sessionId, link]) },
       }),
@@ -138,6 +143,15 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       openedTargets: () => openedTargets,
       closed: () => closed,
       stored: () => stored,
+      rereads: () => rereads,
+      /** Another chat comes to the front, whose index no read has answered yet. */
+      show(sessionId: string | undefined) { shown = sessionId; setState(viewState()) },
+      answer(sessionId: string, answered: readonly BackgroundWorkRow[]) { others.set(sessionId, { status: "ready", rows: answered }); setState(viewState()) },
+      fail(sessionId: string, error: string) {
+        const last = others.get(sessionId)
+        others.set(sessionId, { status: "error", error, ...(last?.rows === undefined ? {} : { rows: last.rows }) })
+        setState(viewState())
+      },
       tap(label: string): void { handler(rowOf(label), "onClick")() },
       enter(label: string): void {
         const row = rowOf(label)

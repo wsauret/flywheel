@@ -120,6 +120,8 @@ export interface RuntimeSession extends SessionState, SessionInput {
   projectFiles(request: ProjectFilesRequest): Promise<ProjectFilesResult>
   /** Refresh the affected auth cursors. Omit scope for the currently shown one. */
   refreshAuth(scope?: RuntimeAuthProfileWriteScope): Promise<void>
+  /** Reads the background index of the shown session again now, as for Retry. */
+  rereadBackground(): void
   /** Updates the supplied session titles and preserves omitted fields. */
   rename(sessionId: string, patch: SessionTitlePatch): Promise<void>
   /** Removes a chat permanently. The runtime tombstones it; there is no undo,
@@ -677,6 +679,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     openNew: navigation.openNew,
     newChat: navigation.newChat,
     refreshAuth: (scope) => refreshScope(scope, "auth"),
+    rereadBackground: () => { visible()?.rereadBackground() },
     async invokeCommand(target, name, args) {
       const argument = args === undefined || args.length === 0 ? undefined : args
       const builtIn = commands.builtIn(name)

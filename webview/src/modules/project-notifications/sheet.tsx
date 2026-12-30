@@ -7,7 +7,8 @@ import { projectNotificationsDomain, visibleNotifications, type ProjectNotificat
 import { actionKey } from "../../client/action-key.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 import { useClient } from "../../app/client-context.js"
-import { Sheet, SheetEmpty, SheetLoading } from "../../app/sheets/sheet.js"
+import { ModuleView } from "../../app/sheets/module-view.js"
+import { Sheet, SheetEmpty } from "../../app/sheets/sheet.js"
 import "./sheet.css"
 
 /** Project notifications: what the runtime needs the person to know, each with
@@ -35,7 +36,7 @@ export function NotificationsSheet() {
 
   return (
     <Sheet title={NOTIFICATIONS_COMMAND_NAME} onClose={client.closeSheet}>
-      <Show when={episodes()} fallback={<SheetLoading />}>{(rows) =>
+      <ModuleView of={episodes()}>{(rows) =>
       <Show when={rows().length > 0} fallback={<SheetEmpty>{NO_NOTIFICATIONS}</SheetEmpty>}>
         <Key each={rows()} by={(episode) => JSON.stringify([episode.sourceId, episode.id])}>
           {(episode) => {
@@ -58,7 +59,7 @@ export function NotificationsSheet() {
           }}
         </Key>
       </Show>
-      }</Show>
+      }</ModuleView>
     </Sheet>
   )
 }

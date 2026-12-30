@@ -77,6 +77,8 @@ export interface ResidentSession {
   /** The session's background index, followed from its first show
    *  (ARCH-PROTOCOL-069), so the background sheet opens on held rows. */
   readonly background: BackgroundIndexState
+  /** Reads the index again now, without the wait of a failed read, as for Retry. */
+  rereadBackground(): void
   readonly modules: SessionModuleMonitors
   readonly auth: AuthMonitor
   readonly seat: SeatReading
@@ -158,6 +160,12 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
   return {
     transcript,
     get background() { return backgroundIndexState(background) },
+    rereadBackground() {
+      // A new read of the session would wait out the backoff of the one that failed.
+      backgroundReadings.retire(sessionId)
+      backgroundReadings.ensure([sessionId])
+      changed()
+    },
     modules,
     auth,
     seat,

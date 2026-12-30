@@ -3,6 +3,9 @@
 .side-question-source { font-size: var(--fw-text-lg); overflow-wrap: anywhere; margin: 0; }
 .side-question-answer { min-width: 0; overflow-wrap: anywhere; }
 .side-question-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--fw-s2); }
+/* As high as Stop, also without it. */
+.side-question-status { display: flex; align-items: center; justify-content: space-between; gap: var(--fw-s2); min-height: 2.25rem; }
+@media (pointer: coarse) { .side-question-status { min-height: 44px; } }
 .side-question-form { display: flex; flex-direction: column; gap: var(--fw-s2); width: 100%; }
 .side-question-footer { display: flex; flex-direction: column; gap: var(--fw-s2); width: 100%; min-width: 0; }
 .side-question-form textarea { width: 100%; resize: vertical; box-sizing: border-box; font-family: var(--fw-font); font-size: var(--fw-text-field); color: var(--fw-input-fg); background: var(--fw-input-bg); border: 1px solid var(--fw-input-border); border-radius: var(--fw-radius); padding: var(--fw-s2); }

@@ -1,10 +1,10 @@
 import { createRoot, createSignal } from "solid-js"
-import { mountSemanticComponent, type SemanticPublication } from "../../test-support/semantic-rows-fixture.js"
-import type { FakeConnectionScript } from "../../test-support/runtime-connection-fixture.js"
-import type { RemoteHostCapability, RemoteHostSnapshot } from "../../host.js"
-import { useClient } from "../../app/client-context.js"
-import { RemoteSheet } from "./sheet.js"
-import { RuntimesSheet, RuntimesStage } from "./runtimes.js"
+import { mountSemanticComponent, type SemanticPublication } from "../../../test-support/semantic-rows-fixture.js"
+import type { FakeConnectionScript } from "../../../test-support/runtime-connection-fixture.js"
+import type { RemoteHostCapability, RemoteHostSnapshot } from "../../../host.js"
+import { useClient } from "../../../app/client-context.js"
+import { RemoteSheet } from "../sheet.js"
+import { RuntimesSheet, RuntimesStage } from "../runtimes.js"
 
 /** A device that has paired with no machine yet. */
 const UNPAIRED: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }
@@ -29,7 +29,7 @@ export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial
       forget: async (id) => { mounted.calls().push(id) },
       setLabel: async (label) => { mounted.calls().push(label); await options.setLabel?.(label) },
       pair: options.pair ?? (async () => { throw new Error("The fixture pairs no machine") }),
-      createProject: async () => { throw new Error("The fixture creates no project") },
+      createProject: async (id, repository) => { mounted.calls().push(["create", id, repository]); throw new Error("The fixture creates no project") },
     }
     const mounted = mountSemanticComponent(kind === "remote" ? RemoteSheet : kind === "stage" ? RuntimesStage : RuntimesSheet, initial, options.connection, { remote })
     const client = useClient()

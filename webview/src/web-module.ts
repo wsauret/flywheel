@@ -67,6 +67,17 @@ export interface ModuleCount {
   readonly action: { readonly kind: "surface" | "command"; readonly id: string }
 }
 
+/** What a module reads each time Status opens. */
+export type WebModuleStatus = {
+  /** Names what is read in the person's words, which completes "Could not read". */
+  readonly what: string
+} & (
+  /** Answers rows for one session, or for the defaults, under the profile that it uses. */
+  | { readonly rows: (connection: RuntimeConnection, sessionId: string | undefined) => Promise<readonly ModuleRow[]> }
+  /** Has the runtime read the module's workspace report again. The module's own status rows draw the report. */
+  | { readonly refresh: (connection: RuntimeConnection) => Promise<void> }
+)
+
 export interface WebModule {
   readonly id: ModuleId
   /** Replaces the stage's unavailable view after its error boundary catches an error. */
@@ -77,7 +88,7 @@ export interface WebModule {
   readonly runtimeFaultDetail?: Component<{ readonly health: RuntimeHealth }>
   readonly createClient?: (host: WebModuleClientHost) => WebModuleClient
   /** Read only when Status is open. */
-  readonly status?: (connection: RuntimeConnection, sessionId: string | undefined) => Promise<readonly ModuleRow[]>
+  readonly status?: WebModuleStatus
   /** Rendered above the composer for the open session, in registry order. */
   readonly strip?: Component<{ readonly sessionId: string }>
   /** A client-wide notice that stays visible on the session list as well as a chat. */

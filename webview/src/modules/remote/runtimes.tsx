@@ -64,12 +64,15 @@ function placementDetail(placement: Placement, snapshot: RemoteHostSnapshot, run
 }
 
 /** Creating a project on a machine from a repository (PI-REMOTE-021): the
- *  row of the project being created, and the form that names a repository.
- *  The machine clones it with its own git access and derives the folder, so
- *  the person names only the repository. */
-function NewProject(props: { readonly remote: RemoteHostCapability; readonly snapshot: RemoteHostSnapshot; readonly runtime: RemoteRuntimeSummary; readonly onSelected?: () => void }) {
+ *  form that names a repository, and under it the row of the project being
+ *  created. The machine clones it with its own git access and derives the
+ *  folder, so the person names only the repository. It lives as long as the
+ *  machine's row: a machine that is away takes no request, and an open form
+ *  keeps its text until it is back. */
+function NewProject(props: { readonly remote: RemoteHostCapability; readonly snapshot: RemoteHostSnapshot; readonly runtime: RemoteRuntimeSummary; readonly onSelected?: (() => void) | undefined }) {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
+  const available = () => canCreateProject(props.runtime)
   const [open, setOpen] = createSignal(false)
   const [repository, setRepository] = createSignal("")
   const creation = () => creationOn(props.snapshot, props.runtime.runtimeId)
@@ -79,7 +82,7 @@ function NewProject(props: { readonly remote: RemoteHostCapability; readonly sna
   }
   const create = async () => {
     const text = repository().trim()
-    if (text.length === 0 || working()) return
+    if (text.length === 0 || working() || !available()) return
     try {
       await props.remote.createProject(props.runtime.runtimeId, text)
     } catch {
@@ -93,6 +96,13 @@ function NewProject(props: { readonly remote: RemoteHostCapability; readonly sna
   }
   return (
     <>
+      <Show when={open()} fallback={<Show when={available()}><button class="ghost-text new-project-open" onClick={() => setOpen(true)}>New project from repository</button></Show>}>
+        <form class="new-project-form" onSubmit={(event) => { event.preventDefault(); void create() }}>
+          <input class="pair-input" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck={false} enterkeyhint="go" placeholder="owner/repo or a git URL" aria-label={`Repository to clone on ${props.runtime.label}`} value={repository()} onInput={(event) => setRepository(event.currentTarget.value)} />
+          <button class="secondary" type="submit" disabled={repository().trim().length === 0} aria-disabled={working() || !available() || undefined} aria-busy={working() || undefined}>Clone</button>
+          <button class="ghost-text" type="button" onClick={() => setOpen(false)}>Cancel</button>
+        </form>
+      </Show>
       <Show when={creation()}>
         {(current) => {
           const detail = () => creationDetail(current())
@@ -103,13 +113,6 @@ function NewProject(props: { readonly remote: RemoteHostCapability; readonly sna
             </div>
           )
         }}
-      </Show>
-      <Show when={open()} fallback={<button class="ghost-text new-project-open" onClick={() => setOpen(true)}>New project from repository</button>}>
-        <form class="new-project-form" onSubmit={(event) => { event.preventDefault(); void create() }}>
-          <input class="pair-input" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck={false} enterkeyhint="go" placeholder="owner/repo or a git URL" aria-label={`Repository to clone on ${props.runtime.label}`} value={repository()} onInput={(event) => setRepository(event.currentTarget.value)} />
-          <button class="secondary" type="submit" disabled={repository().trim().length === 0} aria-disabled={working() || undefined} aria-busy={working() || undefined}>Clone</button>
-          <button class="ghost-text" type="button" onClick={() => setOpen(false)}>Cancel</button>
-        </form>
       </Show>
     </>
   )
@@ -307,50 +310,47 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
                 <Icon path={ICONS.close} size={13} />
               </button>
             </div>
-            <Show when={runtime().placements.length > 0} fallback={<p class="runtime-note">Wake the machine, or open Flywheel on it, and it appears here. With Remote process initiation on in Flywheel's Remote view, an awake machine lists its projects here even when Flywheel is closed.</p>}>
-              <div class="placement-list">
-                <Key each={projectPlacements(runtime())} by="id">
-                  {(placement) => {
-                    onMount(() => {
-                      if (placement().state === "live") void props.remote.projects?.refreshRelease({ runtimeId: runtime().runtimeId, placementId: placement().id })
-                    })
-                    const selected = () => props.snapshot.selected?.runtimeId === runtime().runtimeId && props.snapshot.selected.placementId === placement().id
-                    const control = () => props.snapshot.controls?.find(({ selection }) => selection.runtimeId === runtime().runtimeId && selection.placementId === placement().id)
-                    const status = () => control()?.status
-                    const busy = () => client.actions.working(actionKey("remote.forget-project", placement().id)) || status() === "request" || status() === "cancel" || status() === "status" || status() === "open"
-                    const detail = () => placementDetail(placement(), props.snapshot, runtime().runtimeId, control())
-                    return (
-                      <div class="placement-row">
-                        <div class="placement-group" classList={{ selected: selected(), dormant: placement().state === "dormant" }}>
-                          <button class="placement" aria-disabled={busy() || undefined} onClick={() => { if (!busy()) void open(runtime(), placement()) }}>
-                            <span class="placement-name">{placement().projectLabel}</span>
-                            <span class="placement-detail" role="status" classList={{ warn: detail().warn, plain: placement().state === "dormant" || !!control() }}>{detail().text}</span>
-                            <span class="placement-version">{placement().state === "live" ? placement().version : "asleep"}</span>
-                          </button>
-                          <ProjectActions runtime={runtime()} placement={placement()} control={control()} projects={props.remote.projects}
-                            snapshot={props.snapshot}
-                            attached={attachedTo(runtime()) !== undefined} busy={busy()} onMenuOpen={() => { lastChoice++ }} />
-                        </div>
-                        <Show when={props.remote.projects?.openInOtherLane && placement().state === "dormant" && control()?.destination}>
-                          {(destination) => (
-                            <button class="secondary placement-action" aria-disabled={busy() || undefined} aria-busy={busy() || undefined} onClick={() => { if (!busy()) void open(runtime(), placement(), props.remote.projects?.openInOtherLane) }}>
-                              {destination().lane === "dev" ? "Open in Dev" : "Open in Installed"}
-                            </button>
-                          )}
-                        </Show>
+            <Show when={runtime().placements.length === 0}><p class="runtime-note">Wake the machine, or open Flywheel on it, and it appears here. With Remote process initiation on in Flywheel's Remote view, an awake machine lists its projects here even when Flywheel is closed.</p></Show>
+            <div class="placement-list">
+              <Key each={projectPlacements(runtime())} by="id">
+                {(placement) => {
+                  onMount(() => {
+                    if (placement().state === "live") void props.remote.projects?.refreshRelease({ runtimeId: runtime().runtimeId, placementId: placement().id })
+                  })
+                  const selected = () => props.snapshot.selected?.runtimeId === runtime().runtimeId && props.snapshot.selected.placementId === placement().id
+                  const control = () => props.snapshot.controls?.find(({ selection }) => selection.runtimeId === runtime().runtimeId && selection.placementId === placement().id)
+                  const status = () => control()?.status
+                  const busy = () => client.actions.working(actionKey("remote.forget-project", placement().id)) || status() === "request" || status() === "cancel" || status() === "status" || status() === "open"
+                  const detail = () => placementDetail(placement(), props.snapshot, runtime().runtimeId, control())
+                  return (
+                    <div class="placement-row">
+                      <div class="placement-group" classList={{ selected: selected(), dormant: placement().state === "dormant" }}>
+                        <button class="placement" aria-disabled={busy() || undefined} onClick={() => { if (!busy()) void open(runtime(), placement()) }}>
+                          <span class="placement-name">{placement().projectLabel}</span>
+                          <span class="placement-detail" role="status" classList={{ warn: detail().warn, plain: placement().state === "dormant" || !!control() }}>{detail().text}</span>
+                          <span class="placement-version">{placement().state === "live" ? placement().version : "asleep"}</span>
+                        </button>
+                        <ProjectActions runtime={runtime()} placement={placement()} control={control()} projects={props.remote.projects}
+                          snapshot={props.snapshot}
+                          attached={attachedTo(runtime()) !== undefined} busy={busy()} onMenuOpen={() => { lastChoice++ }} />
                       </div>
-                    )
-                  }}
-                </Key>
-                <Show when={props.onAdd && projectPlacements(runtime()).length === 0 && props.remote.offersOn?.(runtime().runtimeId)}>{offers => <>
-                  <p class="runtime-note">{ADD_PROJECT_COPY.meaning}</p>
-                  <button class="primary new-project-first" onClick={() => props.onAdd?.(runtime().runtimeId, offers())}>{ADD_PROJECT_COPY.action}</button>
-                </>}</Show>
-                <Show when={canCreateProject(runtime())}>
-                  <NewProject remote={props.remote} snapshot={props.snapshot} runtime={runtime()} {...(props.onSelected === undefined ? {} : { onSelected: props.onSelected })} />
-                </Show>
-              </div>
-            </Show>
+                      <Show when={props.remote.projects?.openInOtherLane && placement().state === "dormant" && control()?.destination}>
+                        {(destination) => (
+                          <button class="secondary placement-action" aria-disabled={busy() || undefined} aria-busy={busy() || undefined} onClick={() => { if (!busy()) void open(runtime(), placement(), props.remote.projects?.openInOtherLane) }}>
+                            {destination().lane === "dev" ? "Open in Dev" : "Open in Installed"}
+                          </button>
+                        )}
+                      </Show>
+                    </div>
+                  )
+                }}
+              </Key>
+              <Show when={props.onAdd && projectPlacements(runtime()).length === 0 && props.remote.offersOn?.(runtime().runtimeId)}>{offers => <>
+                <p class="runtime-note">{ADD_PROJECT_COPY.meaning}</p>
+                <button class="primary new-project-first" onClick={() => props.onAdd?.(runtime().runtimeId, offers())}>{ADD_PROJECT_COPY.action}</button>
+              </>}</Show>
+              <NewProject remote={props.remote} snapshot={props.snapshot} runtime={runtime()} onSelected={props.onSelected} />
+            </div>
             <Show when={attachedTo(runtime())}>
               {(remote) => <Show when={remote().processInitiation}>{(state) => <>
                 <p class="runtime-note">{state() === "unavailable" ? "Process initiation is unavailable. Open this machine's Remote view to repair it." : state() === "on" ? "Process initiation: on. This machine starts Flywheel for a project you tap while it is awake." : "Process initiation: off. Turn it on with /remote in Flywheel, or `flywheel serve install`."}</p>

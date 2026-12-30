@@ -105,7 +105,7 @@ describe("action owner", () => {
       }
       const captureSurfaceOpener = createSurfaceOpener({
         sessionId: () => session.sessionId, placement: () => session.navigationVersion ?? 0,
-        surfaces: () => [navigation.sheet(), navigation.panel()],
+        surfaces: () => [navigation.sheet(), navigation.workspace()],
         openSurface: (surface) => opened.push(surface),
       })
       const { actions } = actionsFixture(session, fakeRuntimeConnection(), captureSurfaceOpener)

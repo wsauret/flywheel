@@ -190,6 +190,55 @@ test("Cancel asks first, then ends the row's launching call", async () => {
   }
 })
 
+test("the rows of the chat that was shown stay through a change of chat, act on nothing, and give way in place", async () => {
+  const mounted = await mountBackgroundSheet(ROWS)
+  try {
+    await mounted.ready()
+    mounted.stream("toolu_server", "first line")
+    mounted.click("Output", "bun run dev")
+    const row = mounted.row("bun run dev")
+    const body = mounted.elements().find(node => String(node.properties.class).includes("sheet-body"))
+    assert.ok(body)
+    mounted.show("next")
+    assert.equal(mounted.row("bun run dev"), row)
+    assert.match(mounted.text(), /first line/)
+    assert.match(mounted.text(), /Updating…/)
+    // A press on a row of the chat that was left reaches neither chat.
+    mounted.tap("bun run dev")
+    mounted.click("Open", "Reviewer")
+    mounted.enter("Reviewer")
+    mounted.click("Cancel", "Reviewer")
+    mounted.click("Stop", "bun run dev")
+    await mounted.ready()
+    assert.deepEqual([mounted.landings(), mounted.selected(), mounted.mutations(), mounted.closed()], [[], [], [], 0])
+    assert.throws(() => mounted.settleConfirmation(true), /No pending confirmation/)
+    // The second change drops the first chat's answer.
+    mounted.show("last")
+    mounted.answer("next", [{ ...ROWS[0]!, id: "other", title: "next server" }])
+    assert.equal(mounted.row("bun run dev"), row)
+    mounted.answer("last", [ROWS[0]!, { ...ROWS[0]!, id: "tail", title: "last server" }])
+    assert.equal(mounted.row("bun run dev"), row, "an equal row keeps its nodes")
+    assert.ok(mounted.row("last server"))
+    assert.throws(() => mounted.row("Reviewer"), /Missing row/)
+    assert.doesNotMatch(mounted.text(), /Updating…/)
+    mounted.tap("last server")
+    assert.deepEqual(mounted.landings(), [["last", "toolu_server"]])
+    // A failed reread keeps the rows; a failure for another chat does not.
+    mounted.fail("last", "The index is locked")
+    assert.equal(mounted.row("bun run dev"), row)
+    assert.match(mounted.text(), /Not updated: The index is locked/)
+    mounted.show("broken")
+    mounted.fail("broken", "The index is locked")
+    assert.throws(() => mounted.row("bun run dev"), /Missing row/)
+    assert.match(mounted.text(), /Could not read the background work: The index is locked/)
+    mounted.click("Retry")
+    assert.deepEqual(mounted.rereads(), ["broken"])
+    mounted.show(undefined)
+    assert.match(mounted.text(), /Select a session to see its background work/)
+  } finally {
+    mounted.dispose()
+  }
+})
 test("the sheet remembers All with finished outcomes, then Agents with only active agents", async () => {
   const stored: { [key: string]: string } = {}
   const first = await mountBackgroundSheet(ROWS, stored)

@@ -20,6 +20,7 @@ export function mountReclaimStorage(options: {
     const mutations: FrontendMutation[] = []
     let answered = options.preview
     let previewReads = 0
+    let held: PromiseWithResolvers<StorageReclaimPreview> | undefined
     const lifetime = new AbortController()
     const [view, setView] = createSignal<RuntimeStorageView | null>(options.view ?? null)
     const idle = fakeViewState()
@@ -28,7 +29,7 @@ export function mountReclaimStorage(options: {
       state: () => ({ ...idle, modules: { ...idle.modules, reclaim_storage: view() } }),
       connection: fakeRuntimeConnection({
         onDispatch: (mutation) => { mutations.push(mutation) },
-        queries: { "storage.reclaimPreview": () => { previewReads++; return answered } },
+        queries: { "storage.reclaimPreview": () => { previewReads++; const late = held; held = undefined; return late?.promise ?? answered } },
         mutations: { "storage.reclaim": () => options.result ?? { ok: true } },
       }),
     })
@@ -46,6 +47,11 @@ export function mountReclaimStorage(options: {
       previewReads: () => previewReads,
       /** The service measures `next`, which the next preview read answers. */
       measure(next: StorageReclaimPreview) { answered = next },
+      /** The next preview read answers when the test says. */
+      holdPreview() {
+        held = Promise.withResolvers<StorageReclaimPreview>()
+        return held
+      },
       click(label: string) {
         const run = button(label)?.properties.onClick
         if (typeof run !== "function") throw new TypeError(`Missing click: ${label}`)

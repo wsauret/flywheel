@@ -77,8 +77,9 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     compactionThreshold: 270_000,
     ...written,
   })
+  let selectedSession = options.child ? "chat-1" : options.chat ? "chat" : undefined
   const session = fakeRuntimeSession({
-    sessionId: options.child ? "chat-1" : options.chat ? "chat" : undefined, rootSessionId: options.chat || options.child ? "chat" : undefined,
+    get sessionId() { return selectedSession }, rootSessionId: options.chat || options.child ? "chat" : undefined,
     get projectRoot() { return held.projectRoot },
     get providerSetup() { return held.providerSetup },
     get health() { return held.health },
@@ -156,6 +157,11 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
       held.localSubmissions = []
       for (const listener of changes) listener()
     },
+    /** Another session is selected, as by the runtime, Back or a notification. */
+    select(sessionId: string) {
+      selectedSession = sessionId
+      for (const listener of changes) listener()
+    },
     views(modules: HeldProject["modules"]) {
       held.modules = modules
       for (const listener of changes) listener()
@@ -225,10 +231,11 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
       elements: () => nodes(root),
       textOf: textContent,
       text: () => textContent(root),
-      layout() {
+      /** Lays the page out with a pane of `paneWidth`; a workspace panel needs 600. */
+      layout(paneWidth = 1000) {
         const client = nodes(root).find(node => node.properties.class === "client")
         if (client) client.clientWidth = options.phone && !options.wide ? 390 : 1600
-        for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : 1000 }) })
+        for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : node.properties.class === "workspace-panel" ? 0 : paneWidth }) })
         for (const resize of resizes) resize()
       },
       dispose() {

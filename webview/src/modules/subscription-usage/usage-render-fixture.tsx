@@ -2,6 +2,8 @@ import { createComponent } from "solid-js"
 
 import { RuntimeLaneLost } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import type { UsageAccountsResult, UsageMetadataResult, UsageMutationResult, UsageSpendResult } from "../../../../src/protocol/modules/subscription-usage.js"
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
+import { authView } from "../../test-support/session-connection-fixture.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { mountClientSheet } from "../../test-support/budget-render-fixture.js"
 import { nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
@@ -28,11 +30,12 @@ export interface UsageAnswers {
 export function mountUsageSheet(answers: UsageAnswers) {
   const lanes = fakeLanes()
   const check = answers.check ?? (async () => checked)
+  let asked = 0
   const unscripted = async (): Promise<never> => { throw new Error("No scripted spend reading") }
   const mounted = mountClientSheet(() => createComponent(UsageSheet, {}), {
     queries: { "usage.metadata": () => (answers.metadata ?? unscripted)(), "usage.accounts": () => answers.accounts(), "usage.spend": () => (answers.spend ?? unscripted)() },
     mutations: { "usage.open": () => check("usage.open"), "usage.refresh": () => check("usage.refresh") },
-  }, lanes.client)
+  }, lanes.client, { confirm: async () => { asked += 1; return false } })
   const options = (label: string) => {
     const segment = mounted.elements().find((node) => node.properties.role === "radiogroup" && node.properties["aria-label"] === label)
     return segment === undefined ? [] : nodes(segment).filter((node) => node.tag === "button")
@@ -40,6 +43,13 @@ export function mountUsageSheet(answers: UsageAnswers) {
   return {
     ...mounted,
     refresh: () => mounted.clickButton(["Refresh"]),
+    /** How many questions the sheet asked. */
+    asked: () => asked,
+    /** The shown chat uses the auth profile `id`. The default profile, which Usage reads, stays. */
+    profile(id: string) {
+      const auth = authView([])
+      mounted.publish({ authStatus: currentHeld({ snapshotPosition: 1, auth: { ...auth, profile: { ...auth.profile, id } } }) })
+    },
     /** Opens a new lane, as the connection does once it is back. */
     openLane: () => lanes.open(),
     /** Chooses `option` on the segment labelled `label`. */

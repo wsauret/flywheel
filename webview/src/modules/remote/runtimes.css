@@ -42,6 +42,7 @@
   font-size: var(--fw-text-sm);
 }
 .runtime-note.warn { color: var(--fw-warning); }
+.placement-list:empty { display: none; }
 .placement-list {
   display: flex;
   flex-direction: column;

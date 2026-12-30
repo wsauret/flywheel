@@ -138,12 +138,12 @@ function rowLabelled(root: ReturnType<typeof createElement>, label: string) {
 
 /** Mounts a sheet in the shared client context with controllable queries and session selection. `lanes` replaces the
  *  connection's open first lane, for a sheet that reads again when a lane opens. */
-export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectionScript, lanes: Parameters<typeof fakeRuntimeConnection>[1] = {}) {
+export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectionScript, lanes: Parameters<typeof fakeRuntimeConnection>[1] = {}, context: Partial<ClientContextValue> = {}) {
   return createRoot((dispose) => {
     const [current, setCurrent] = createSignal(state())
     const root = createElement("root")
     insert(root, createComponent(ClientContext.Provider, {
-      value: client(current, script, undefined, lanes),
+      value: { ...client(current, script, undefined, lanes), ...context },
       get children() { return sheet() },
     }))
     return {
@@ -151,6 +151,7 @@ export function mountClientSheet(sheet: () => JSX.Element, script: FakeConnectio
       elements: () => nodes(root),
       row: (label: string) => rowLabelled(root, label),
       setSession(sessionId: string) { setCurrent({ ...state(), sessionId }) },
+      publish(next: Partial<ClientViewState>) { setCurrent((held) => ({ ...held, ...next })) },
       settle: async () => { for (let index = 0; index < 20; index += 1) await Promise.resolve() },
       text: () => textContent(root),
       rowText: (label: string) => {

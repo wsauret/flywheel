@@ -142,6 +142,8 @@ export interface ClientActions {
   applySetting(action: InlineSettingAction): Promise<SettingOutcome>
   /** Reads the shown chat's auth, seat and settings again now, as for Retry. */
   rereadShown(): Promise<void>
+  /** Reads the background work of the shown session again, as for Retry. */
+  rereadBackground(): void
   reconnect(): void
   /** Host reach. Each is a no-op that reports nothing when the host lacks the
    *  capability, because the components already hide the control. */
@@ -475,6 +477,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       const answer = session.recallQueued()
       return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
     },
+    rereadBackground: () => { session.rereadBackground() },
     rereadShown: async () => { await Promise.all([session.refreshAuth(), session.refreshSettings()]) },
     applySetting(action) {
       const keys = ({ settings, seat }: SettingsTarget) => settingKeys(action, settings?.value, seat?.value)

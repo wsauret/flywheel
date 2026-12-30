@@ -383,7 +383,7 @@ export function App(props: AppProps) {
   const captureSurfaceOpener = createSurfaceOpener({
     sessionId: () => props.session.sessionId,
     placement: () => props.session.navigationVersion,
-    surfaces: () => [sheet(), moduleSheet(), navigation.panel(), surfaceIntent],
+    surfaces: () => [sheet(), moduleSheet(), navigation.workspace(), surfaceIntent],
     openSurface: (id, _isCurrent, opening) => openSurface(id, opening),
   })
   onCleanup(props.onCaptureSurfaceOpener(captureSurfaceOpener))
@@ -577,11 +577,12 @@ export function App(props: AppProps) {
   }
 
   const surfaces = {
-    sessions: SessionsSheet, status: StatusSheet, capabilities: CapabilitiesSheet,
+    sessions: SessionsSheet, capabilities: CapabilitiesSheet,
     model: ModelSheet, providers: ProvidersSheet, profiles: ProfilesSheet,
     models: ModelsSheet, "provider-models": ProviderModelsSheet, settings: () => <SettingsSheet suspended={navigation.dockedFromSettings()} />,
-    background: BackgroundSheet, commands: CommandsSheet, shortcuts: ShortcutsSheet,
-  } satisfies { readonly [Id in ClientSheetId]: Component }
+    commands: CommandsSheet, shortcuts: ShortcutsSheet,
+  } satisfies { readonly [Id in Exclude<ClientSheetId, "status" | "background">]: Component }
+  const workspacePlace = navigation.place(() => moduleSheet() !== undefined, closeSheet)
   const origins = new Map<ClientSheetId, string>([
     ["settings", KERNEL_COMMAND_NAMES.settings], ["models", KERNEL_COMMAND_NAMES.model],
     ["model", KERNEL_COMMAND_NAMES.effort], ["providers", KERNEL_COMMAND_NAMES.auth],
@@ -689,16 +690,12 @@ export function App(props: AppProps) {
           </PersistentPane>
         </div>
 
-        {/* Session-scoped reads and subscriptions restart only when selection changes. */}
-        <Show when={hasProject() && navigation.panel()} keyed>
-          {id => <For each={[state().sessionId]}>
-            {() => id === "background" ? <BackgroundSheet docked onClose={navigation.closePanel} /> : <StatusSheet docked onClose={navigation.closePanel} onBack={navigation.dockedFromSettings() ? navigation.back : undefined} />}
-          </For>}
-        </Show>
-
         </div>
         <Toasts toasts={toasts()} onDismiss={dismissToast} />
         <Show when={!moduleSheet() || sheet() === "settings"}>{sheetAt(0)}</Show>
+        <Show when={hasProject() || !navigation.docked() ? navigation.workspace() : undefined} keyed>
+          {id => id === "background" ? <BackgroundSheet place={workspacePlace} /> : <StatusSheet place={workspacePlace} />}
+        </Show>
         <Show when={moduleSheet()} keyed>{surface =>
           <SheetOrigin.Provider value={sheet() === "settings" ? { label: KERNEL_COMMAND_NAMES.settings, back: () => setModuleSheet(undefined) } : undefined}>
             <surface.sheet argument={surface.argument} />

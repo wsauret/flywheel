@@ -7,6 +7,17 @@ interface Destination {
   readonly focus: WebSheetFocus | undefined
 }
 
+/** Where the page shows its workspace destination. */
+export interface WorkspacePlace {
+  /** It stands beside the transcript. */
+  readonly docked: boolean
+  /** Another sheet covers it until it docks again. */
+  readonly covered: boolean
+  readonly onClose: () => void
+  /** Returns to Settings, when it was opened from there. */
+  readonly onBack: (() => void) | undefined
+}
+
 function keepsOrigin(origin: ClientSheetId | undefined, next: ClientSheetId) {
   return origin === "settings"
     || (origin === "providers" && next === "profiles")
@@ -18,24 +29,37 @@ function keepsOrigin(origin: ClientSheetId | undefined, next: ClientSheetId) {
 export function createWorkspaceNavigation(canDock: Accessor<boolean>) {
   const [path, setPath] = createSignal<readonly Destination[]>([])
   const [workspace, setWorkspace] = createSignal<"background" | "status">()
-  const undocked = () => canDock() ? undefined : workspace()
+  const docked = () => canDock() && workspace() !== undefined
   const nestedWorkspace = () => workspace() !== undefined && path().at(-1)?.id === workspace()
-  const dockedFromSettings = () => canDock() && nestedWorkspace()
+  const dockedFromSettings = () => docked() && nestedWorkspace()
   const clearModal = () => setPath([])
+  const back = () => batch(() => {
+    if (nestedWorkspace()) setWorkspace(undefined)
+    setPath(current => current.slice(0, -1))
+  })
+  const closePanel = () => batch(() => {
+    if (nestedWorkspace()) clearModal()
+    setWorkspace(undefined)
+  })
   return {
     dockedFromSettings,
-    sheet: () => dockedFromSettings() ? undefined : path().at(-1)?.id ?? undocked(),
-    sheets: (): readonly ClientSheetId[] => {
-      if (dockedFromSettings()) return ["settings"]
-      const panel = undocked()
-      return path().length === 0 && panel ? [panel] : path().map(destination => destination.id)
-    },
+    /** The open workspace destination. It is one surface, whether it docks or lies over the page as a sheet. */
+    workspace,
+    docked,
+    /** The modal sheet in front. */
+    sheet: (): ClientSheetId | undefined => dockedFromSettings() ? undefined : path().at(-1)?.id ?? (docked() ? undefined : workspace()),
+    /** The other mounted sheets, each over the one before it and all under the workspace destination. */
+    sheets: () => path().flatMap(({ id }) => id === "status" || id === "background" ? [] : [id]),
     focus: (id: ClientSheetId) => path().find(destination => destination.id === id)?.focus,
-    back: () => batch(() => {
-      if (nestedWorkspace()) setWorkspace(undefined)
-      setPath(current => current.slice(0, -1))
+    back,
+    /** The one place of the workspace destination. `modulesCover` says that a module's sheet is open, and `closeSheets`
+     *  closes the sheets of the page. */
+    place: (modulesCover: Accessor<boolean>, closeSheets: () => void): WorkspacePlace => ({
+      get docked() { return docked() },
+      get covered() { return !docked() && (modulesCover() || (path().length > 0 && !nestedWorkspace())) },
+      onClose: () => { if (docked()) closePanel(); else closeSheets() },
+      get onBack() { return nestedWorkspace() ? back : undefined },
     }),
-    panel: () => canDock() ? workspace() : undefined,
     open: (id: ClientSheetId, focus?: WebSheetFocus) => batch(() => {
       const origin = path().at(-1)?.id
       if (id === "background" || id === "status") {
@@ -60,9 +84,6 @@ export function createWorkspaceNavigation(canDock: Accessor<boolean>) {
       clearModal()
     }),
     clearModal,
-    closePanel: () => batch(() => {
-      if (nestedWorkspace()) clearModal()
-      setWorkspace(undefined)
-    }),
+    closePanel,
   }
 }

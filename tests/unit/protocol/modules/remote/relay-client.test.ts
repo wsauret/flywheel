@@ -4,6 +4,7 @@ import { Exit } from "effect"
 import * as channel from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { canCreateProject, machineStatus, needsRuntime, projectPlacements, projectStatus, selectedMachine, type MachinePickerSnapshot, type RemoteRuntimeSummary } from "../../../../../src/protocol/modules/remote/machine-picker.js"
 import type { PairedRuntime } from "../../../../../src/protocol/modules/remote/relay-device.js"
+import * as creating from "../../../../../src/protocol/modules/remote/project-creation.js"
 import * as pairing from "../../../../../src/protocol/modules/remote/relay-pairing.js"
 import type { Placement } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { closeClients, endedChannel, live, nextChange, openClient, paired, restores, runSocket, selected, watches } from "./relay-client-fixture.js"
@@ -223,6 +224,29 @@ describe("relay client pairing", () => {
     }
   })
 
+  test("pairing again with a listed machine keeps its projects and what they say until its first report", async () => {
+    const { client } = await openClient(selected)
+    const ask = spyOn(creating, "controlProject").mockResolvedValue("waiting")
+    const pair = spyOn(pairing, "pairDevice").mockResolvedValue({ ...paired, label: "Machine again" })
+    restores.push(() => pair.mockRestore(), () => ask.mockRestore())
+    const machine = { ...live, id: "machine", protocolVersion: 133 }
+    watches[0]![3]([machine, live])
+    await client.releaseProject(selected, "request")
+    const controls = [{ selection: selected, status: "waiting" as const }]
+    expect(client.snapshot().controls).toEqual(controls)
+    const asked = ask.mock.calls.length
+    const seen: (readonly Placement[])[] = []
+    const unsubscribe = client.onChange((snapshot) => seen.push(snapshot.runtimes[0]!.placements))
+    await client.pair("https://remote.example/#p=code")
+    expect(seen.every((placements) => placements.length === 2)).toBe(true)
+    expect(client.snapshot().runtimes[0]).toMatchObject({ label: "Machine again", presence: "watching", placements: [machine, live] })
+    expect(client.snapshot().controls).toEqual(controls)
+    // The new pairing follows the release that the old one followed.
+    expect(ask.mock.calls.length).toBe(asked + 1)
+    watches.at(-1)![3]([machine])
+    expect(client.snapshot().runtimes[0]?.placements).toEqual([machine])
+    unsubscribe()
+  })
   test("a failed pairing carries the reason in the snapshot and the rejection", async () => {
     const { client, stored } = await openClient(selected)
     const pair = spyOn(pairing, "pairDevice").mockRejectedValue(new Error("This pairing code has expired. Show a new one on the machine."))
