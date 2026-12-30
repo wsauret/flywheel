@@ -43,3 +43,15 @@ export function drawerTerminals(terminal: ReturnType<typeof terminals>) {
 
 /** The first column of the list, or undefined while none shows. A margin, the mark of the search, and its caret stand before the word. */
 export const listAt = (t: TestTerminal): number | undefined => { const at = Math.max(...t.screen().split("\n").map((line) => line.indexOf("Search"))); return at < 0 ? undefined : at - 3 }
+
+type DrawerTerminal = Awaited<ReturnType<ReturnType<typeof drawerTerminals>>>
+export const downTo = async (t: DrawerTerminal, steps: number, text: string): Promise<void> => {
+  for (let step = 0; step < steps; step++) t.mockInput.pressArrow("down")
+  await waitUntil(t, text)
+}
+/** The screen of each frame from now on. */
+export const framesOf = (t: TestTerminal): string[] => {
+  const frames: string[] = []
+  t.renderer.on("frame", () => { frames.push(t.screen()) })
+  return frames
+}

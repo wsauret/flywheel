@@ -7,10 +7,17 @@ import type { FoundChat } from "../../../protocol/transcript/transcript-protocol
 import type { SessionListKey } from "../../terminal/keymap/session-list-keys.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import type { AddProjectRow } from "../../../protocol/client/projects/add-project.js"
+import type { Held, Unanswered } from "../../../protocol/client/reading.js"
 import type { SessionPreviewAppService } from "./use-session-preview.js"
 
 /** Every row's `id` is its identity: it stays while the row moves, and a chat's names its project too. */
-export type PickerRow = PickerHeaderRow | PickerNoteRow | SelectablePickerRow
+export type PickerRow = PickerHeaderRow | PickerNoteRow | PickerReadingRow | SelectablePickerRow
+
+/** A row that a read can still replace: it answers an earlier search or path than the typed one, or it is an offer that is
+ *  read again. It is drawn muted, and its actions wait. */
+interface HeldRow {
+  readonly waits?: boolean
+}
 
 /** The rows that the cursor can land on. */
 export type SelectablePickerRow = PickerChatRow | PickerCorruptRow | PickerCommandRow
@@ -27,12 +34,14 @@ interface PickerHeaderRow {
 }
 
 /** A folder that the machine offers to add. Enter makes it a project or opens the one that it has. */
-export interface PickerOfferRow {
+export interface PickerOfferRow extends HeldRow {
   readonly kind: "offer"
   readonly id: string
   readonly row: AddProjectRow
   /** Its line starts with "Add project", as among the results of a search for sessions. */
   readonly named?: true
+  /** The row waits, and Enter looks up the typed path. */
+  readonly checks?: true
   /** It was chosen, and its session is not in front yet. */
   readonly opening?: true
   /** Why it was refused. */
@@ -40,7 +49,7 @@ export interface PickerOfferRow {
 }
 
 /** One line that the cursor passes over: why a project's chats are missing,
- *  that they are still read, or how far a message search is. */
+ *  or that they are still read. */
 interface PickerNoteRow {
   readonly kind: "note"
   readonly id: string
@@ -50,7 +59,27 @@ interface PickerNoteRow {
   readonly whole?: true
 }
 
-interface ChatRow {
+/** A read of the list's own that `ReadingView` draws in the place of a row. */
+interface ReadRow {
+  /** One id through the read, its failure and the next read, so all of them stand in one place. */
+  readonly id: "read"
+  /** What is read, as `ReadingView` names it. */
+  readonly what: string
+}
+
+/** A first read that runs. The cursor passes over it. */
+interface PickerReadingRow extends ReadRow {
+  readonly kind: "reading"
+  readonly of: Exclude<Held<unknown>, { readonly kind: "ready" | "failed" }>
+}
+
+/** A read that failed. Enter reads again. */
+interface PickerRetryRow extends ReadRow {
+  readonly kind: "retry"
+  readonly of: Extract<Unanswered, { readonly kind: "failed" }>
+}
+
+interface ChatRow extends HeldRow {
   readonly pinned?: boolean
   readonly id: string
   readonly chat: AccountFeedChat
@@ -82,7 +111,7 @@ export interface PickerFoundRow extends ChatRow {
 /** A session whose metadata facts cannot be projected. Synthesized by the
  *  picker from the catalog's error channel, never from catalog rows, so it
  *  stays out of every other session surface (tabs, strips, snapshots). */
-export interface PickerCorruptRow {
+export interface PickerCorruptRow extends HeldRow {
   readonly kind: "corrupt"
   readonly id: string
   readonly project: FeedProjectChats
@@ -97,9 +126,15 @@ export type PickerCommandRow =
   | { readonly kind: "more"; readonly id: string; readonly project: FeedProjectChats; readonly count: number }
   | { readonly kind: "waiting"; readonly id: string; readonly project: FeedProjectChats }
   | { readonly kind: "search"; readonly id: string; readonly projects: readonly FeedProjectChats[] }
+  | PickerRetryRow
   /** Add project, which the list draws in its own place and never scrolls. */
-  | { readonly kind: "retry"; readonly id: "retry" }
   | { readonly kind: "add"; readonly id: "add" }
+
+/** What the list says of its rows as a whole, in the line under the search field. */
+export interface PickerStatus {
+  readonly text: string
+  readonly failed?: boolean
+}
 
 /** The rows the session picker shows for the current filter. */
 export interface SessionPickerResult {
@@ -114,6 +149,7 @@ export interface SessionPickerResult {
   readonly effectiveHighlightQuery: string
   /** True while the filter's search of the chats' messages has not answered yet. */
   readonly searchingMessages: boolean
+  readonly status?: PickerStatus | undefined
 }
 
 /** The parts of a project heading that act on a press. */
@@ -165,5 +201,8 @@ export interface PreviewedSessionList {
   previewClient(project: FeedProjectChats): (() => SessionPreviewAppService) | undefined
   /** Opens the previewed chat, then a view that the person opened from its preview over it. */
   openFromPreview(row: PickerChatRow, open: () => void): void
+  /** Hears how to read the previewed messages again while the preview offers Retry, else undefined. The list has the
+   *  keys, so its Retry key runs it. */
+  onPreviewRetry(retry: (() => void) | undefined): void
   pickerNow: Accessor<number>
 }

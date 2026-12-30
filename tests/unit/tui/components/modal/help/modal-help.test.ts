@@ -56,6 +56,7 @@ describe("ModalHelp shortcuts", () => {
         "ctrl+n - Start a session in the selected project",
         "enter - Open, start a session on a project heading, view all, search more projects, or join the waiting sessions",
         "ctrl+a - Add project",
+        "ctrl+f - Read the preview again after a failure",
         "tab - Complete a folder path",
         "esc - Close",
         "left arrow (right for a left drawer) - Back to projects or close the overview when search is empty",

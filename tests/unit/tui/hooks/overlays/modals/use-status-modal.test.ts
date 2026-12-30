@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import type { BudgetView } from "../../../../../../src/protocol/session/budget-protocol-types.js"
+import { NO_MODULE_STATUS } from "../../../../../helpers/module-status.js"
 import { chatRow, headerDisplay, readyBudget } from "../../../header-fixtures.js"
 import { contextGaugeCopy } from "../../../../../../src/protocol/client/chat/context-compaction.js"
 import { createModalStack, type ModalContext } from "../../../../../../src/tui/components/modal-stack.js"
@@ -43,6 +44,7 @@ function harness(rows: readonly StatusRow[] | (() => readonly StatusRow[]) = ROW
     const hook = useStatusModal({
       modal,
       renderModal: () => null,
+      followModules: () => NO_MODULE_STATUS,
       rows: typeof rows === "function" ? rows : () => rows,
       copy: async (text) => { copied.push(text); return outcome },
       activate: (action) => { activated.push(action) },

@@ -20,8 +20,8 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
   const row = () => props.model.selected()
   const state = () => props.model.request()?.state ?? "done"
   const disabled = () => !!props.model.pending()
-  const canAsk = () => !disabled() && props.model.view()?.current?.state !== "running" && props.model.draft().trim().length > 0 && props.model.draft().trim().length <= props.model.questionLimit
-  return <ModalFrame title={SIDE_QUESTION_COMMAND_NAME} width={modalWidth()} height={Math.max(1, termHeight() - 2)} onClose={props.model.close} gap={compact() ? 0 : 1}>
+  const asks = () => props.model.view()?.current?.state !== "running" && props.model.draft().trim().length > 0 && props.model.draft().trim().length <= props.model.questionLimit
+  return <ModalFrame title={SIDE_QUESTION_COMMAND_NAME} width={modalWidth()} height={Math.max(1, termHeight() - 2)} busy={props.model.pending()} onClose={props.model.close} gap={compact() ? 0 : 1}>
     <Show when={props.model.history()}>
       <box flexDirection="row" flexShrink={0} gap={1} flexWrap="wrap">
         <Button label="Previous" focused={props.model.focus() === 1} disabled={!props.model.canBrowse(-1)} onPress={() => props.model.browse(-1)} />
@@ -43,13 +43,13 @@ export function SideQuestionModal(props: { model: SideQuestionModel }) {
     <Show when={props.model.running()}><text flexShrink={0} fg={theme.textMuted}>Answering...</text></Show>
     <Show when={state() === "stopped"}><text flexShrink={0} fg={theme.warning}>Stopped</text></Show>
     <Show when={state() === "error"}><text flexShrink={0} fg={theme.error}>{props.model.request()?.error ?? "The side question failed."}</text></Show>
-    <ModalFooter rows={[props.model.pending() ?? SIDE_QUESTION_CONTROLS]} align="left" />
+    <ModalFooter rows={[SIDE_QUESTION_CONTROLS]} align="left" />
     <box flexShrink={0}>
-      <ComposerBody theme={theme} width={modalWidth() - MODAL_FRAME_HORIZONTAL_INSET} lines={3} text={props.model.draft()} placeholder="Ask a question or follow up" attach={props.model.attach} onSubmit={() => { if (canAsk()) void props.model.ask() }} />
+      <ComposerBody theme={theme} width={modalWidth() - MODAL_FRAME_HORIZONTAL_INSET} lines={3} text={props.model.draft()} placeholder="Ask a question or follow up" attach={props.model.attach} onSubmit={() => { if (asks()) void props.model.ask() }} />
     </box>
     <Show when={props.model.draft().trim().length > props.model.questionLimit}><text flexShrink={0} fg={theme.error}>{`Use at most ${props.model.questionLimit} characters.`}</text></Show>
     <box flexDirection="row" flexShrink={0} gap={compact() ? 0 : 1} flexWrap="wrap">
-      <Show when={canAsk()}><Button label="Ask" onPress={() => { void props.model.ask() }} /></Show>
+      <Show when={asks()}><Button label="Ask" disabled={disabled()} onPress={() => { void props.model.ask() }} /></Show>
       <For each={props.model.visibleActions()}>{(action) =>
         <Button label={action.label} focused={props.model.focus() === action.id} disabled={action.mutation && disabled()} onPress={() => { void action.press() }} />
       }</For>

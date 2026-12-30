@@ -36,6 +36,7 @@ import { newProjectView, planAnswer, profilesAnswer } from "../../../../../fixtu
 import { fakeAccountProjects, projectRow } from "../../../../../helpers/account-projects.js"
 import { fakeLanes } from "../../../../../helpers/fake-lanes.js"
 import { feedChat, feedProject } from "../../../../../helpers/feed-projects.js"
+import { NO_MODULE_STATUS } from "../../../../../helpers/module-status.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 import { workflowDetail } from "../../../../../helpers/runtime-views.js"
 import { testRender } from "../../../../../helpers/tui-render.js"
@@ -198,7 +199,7 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
   }],
   ["status", (ids, acted, modal) => {
     const hook = useStatusModal({
-      modal, renderModal: () => null, rows: () => ids().map((id) => ({ label: id, value: id, action: { kind: "command", id } as const })),
+      modal, renderModal: () => null, followModules: () => NO_MODULE_STATUS, rows: () => ids().map((id) => ({ label: id, value: id, action: { kind: "command", id } as const })),
       copy: async () => "clipboard", showToast: () => {}, activate: (action) => { if (action.kind === "command") acted(action.id) },
     })
     hook.openStatusModal()
@@ -250,27 +251,29 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
     return { highlighted: () => hook.rows()[hook.cursor()]?.id, act: () => { modal.input({ name: "return" }) } }
   }, { pressSelects: true }],
   ...(["accounts", "spend"] as const).map((view): readonly [string, Mount, Traits] => [`usage ${view}`, async (ids, acted, modal) => {
-    const hook = useUsageModal({
-      initialView: view, modal, renderModal: () => null, foregroundId: () => undefined, effectiveProfileId: () => "profile",
-      appService: {
-        dispatch: async ({ type }) => type === "usage.open" ? usageOpenResult : usageRefreshResult,
-        query: async ({ type }) => type === "usage.spend"
-          ? { ...usageSpend, sources: usageSpend.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId, models: [] }))) }
-          : { ...usageAccounts, sources: usageAccounts.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId }))) },
-      },
-    })
+    const client = {
+      onLane: () => () => {},
+      dispatch: runtimeDispatch({ "usage.open": () => usageOpenResult, "usage.refresh": () => usageRefreshResult }),
+      query: runtimeQuery({
+        "usage.accounts": () => ({ ...usageAccounts, sources: usageAccounts.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId }))) }),
+        "usage.spend": () => ({ ...usageSpend, sources: usageSpend.sources.slice(0, 1).flatMap((source) => ids().map((sourceId) => ({ ...source, sourceId, models: [] }))) }),
+      }),
+    }
+    const auth = authView([])
+    const hook = useUsageModal({ initialView: view, modal, renderModal: () => null, foregroundId: () => undefined, client, auth: () => currentHeld({ ...auth, profile: { ...auth.profile, id: "profile" } }) })
+    const selected = () => hook.selectedIn(hook.usageView()).sourceId
     const settle = async () => { await tick(); await tick() }
     hook.openUsageModal()
     await settle()
     return {
-      highlighted: hook.selectedSourceId, reread: hook.refreshUsage, settle,
+      highlighted: selected, reread: hook.refreshUsage, settle,
       // Enter reviews the reset of an account, and goes from Spend to the account.
       act: async () => {
         modal.input({ name: "return" })
         await settle()
         const attempt = hook.resetAttempt()
         if (attempt.kind === "reviewing") acted(attempt.sourceId)
-        else if (hook.usageView() !== view) acted(hook.selectedSourceId() ?? "none")
+        else if (hook.usageView() !== view) acted(selected() ?? "none")
       },
     }
   }, { pressSelects: true }]),
@@ -278,7 +281,7 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
   ["context view", async (ids, acted, modal) => {
     const view = (): ContextView => ({ reading: 0, resetSince: false, request: null, own: ids().map((requestId) => ({ requestId, purpose: "session-title", model: "gpt", sentAt: 0, tokens: 1 })) })
     const model = createContextViewModel({
-      contextTokens: () => 0, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} },
+      onLane: fakeLanes().onLane, contextTokens: () => 0, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} },
       client: { query: runtimeQuery({ "context.request": ({ requestId }) => { if (requestId !== undefined) acted(requestId); return view() } }) },
     }, "chat", () => {})
     modal.push(() => null, { onKey: model.key })
@@ -447,7 +450,7 @@ it("the context view opens the switch of a section only on the second key, after
       const opened: unknown[] = []
       const pages: ContextText[] = [{ text: "first", next: 1 }, { text: "last", next: null }]
       const model = createContextViewModel({
-        contextTokens: () => 0, navigate: { openSettings: async (destination) => { opened.push(destination) }, openSurface: () => {}, navigateSession: () => {} },
+        onLane: fakeLanes().onLane, contextTokens: () => 0, navigate: { openSettings: async (destination) => { opened.push(destination) }, openSurface: () => {}, navigateSession: () => {} },
         client: { query: runtimeQuery({
           "context.request": () => ({ reading: 1, resetSince: false, own: [], request: { requestId: "r", model: "gpt", sentAt: 0, total: 1, exact: true, groups: [{ id: "system", parts: [{ id: "section:logging", name: "Logging", tokens: 1, section: { switch: "logging" } }] }] } }),
           "context.text": ({ offset }) => pages[offset]!,
@@ -455,10 +458,10 @@ it("the context view opens the switch of a section only on the second key, after
       }, "chat", () => {})
       await tick()
       for (const name of ["return", "down", "return", "down"]) { model.key({ name }); await tick() }
-      expect(model.selected()).toBe("r/section:logging#action")
+      expect(model.selected()).toBe("latest/section:logging#action")
       model.key({ name: "return" })
       await tick()
-      expect(model.selected()).toBe("r/section:logging")
+      expect(model.selected()).toBe("latest/section:logging")
       model.key({ name: "s" })
       expect(opened).toEqual([])
       model.key({ name: "s" })

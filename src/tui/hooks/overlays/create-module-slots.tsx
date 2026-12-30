@@ -1,21 +1,25 @@
 /** @jsxImportSource @opentui/solid */
 
-import { createComponent, createEffect, createMemo, createSignal, ErrorBoundary, on, onCleanup, untrack, type Accessor, type JSX } from "solid-js"
+import { createComponent, createEffect, createMemo, createSignal, ErrorBoundary, on, onCleanup, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { AttachedRuntimeClient } from "../../../protocol/runtime/app-service-types.js"
-import { readModuleStatusRows, sameModuleStatusScope, type ModuleStatusScope } from "../../../protocol/client/modules/module-status.js"
+import { explainedByConnection } from "../../../protocol/client/runtime/connection-failures.js"
 import { moduleComposerStatus, moduleRows } from "../../../protocol/modules.js"
 import type { ModuleComposerStatus, ModuleRow, ModuleSettingsRow } from "../../../protocol/protocol-module.js"
 import { createLazyTuiView } from "../../components/lazy-tui-view.js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
+import { offersRetry, READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
+import type { FrameReading } from "../../components/modal/reading-view.js"
 import { createModalScrollController } from "../../components/modal/scroll/modal-scroll-controller.js"
 import type { ModalContext, ModalHandle } from "../../components/modal-stack.js"
 import type { ToastInput } from "../../context/toast.js"
+import type { StatusRow } from "../../modals/status-modal-types.js"
 import type { TuiComponentSurface, TuiControllerHost, TuiModule, TuiNavigation, TuiPresenceProps, TuiSurface, TuiSurfaceHost } from "../../tui-module.js"
 import { createDomainReader, type ModuleDomainIntakes } from "../state/domains/create-module-domain-intakes.js"
+import { createReading } from "../state/domains/create-reading.js"
 import { createLazyController } from "./lazy-controller.js"
-import { currentOf } from "../../../protocol/client/reading.js"
+import { currentOf, shownOf, standsIn, type Held } from "../../../protocol/client/reading.js"
 import type { SurfaceRequest } from "../../commands/command-surfaces.js"
 
 const log = Log.create({ service: "module-slots" })
@@ -42,15 +46,26 @@ interface ModuleSlotDeps {
   readonly settings: TuiPresenceProps["settings"]
 }
 
+/** What the modules add to an open Status. */
+interface ModuleStatus {
+  /** In registry order: the rows that the runtime publishes, then the rows that a module reads. */
+  readonly rows: Accessor<readonly StatusRow[]>
+  /** The reading that the frame's border speaks for: a failed one before one that runs. */
+  readonly reading: Accessor<FrameReading | undefined>
+  /** Reads again what could not be read. */
+  readonly retry: () => void
+}
+
 export interface ModuleSlots {
-  /** The rows every module contributes to the welcome card, the status
-   *  modal, and Settings, for the foreground session, in registry order. */
+  /** The rows every module contributes to the welcome card and Settings,
+   *  for the foreground session, in registry order. */
   readonly composerStatus: Accessor<readonly ModuleComposerStatus[]>
   readonly runShell: Accessor<TuiModule["runShell"]>
   readonly introRows: Accessor<readonly ModuleRow[]>
-  readonly statusRows: Accessor<readonly ModuleRow[]>
   readonly settingsRows: Accessor<readonly ModuleSettingsRow[]>
-  readonly refreshStatus: () => void
+  /** Follows the status of every enabled module for the foreground session and its profile while `open` holds. It reads
+   *  nothing while Status is closed. The caller's owner disposes it. */
+  readonly followStatus: (open: Accessor<boolean>) => ModuleStatus
   /** Every module strip for one session, in registry order. */
   readonly Strips: (props: { readonly sessionId: string; readonly width: Accessor<number> }) => JSX.Element
   /** One opener per surface id. Controllers recheck optional presentation
@@ -72,27 +87,49 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   const settingsRows = createMemo(() => moduleRows("settings", foreground, deps.enabled()))
   // Until the runtime publishes a selection, every module counts as enabled.
   const enabled = (module: TuiModule): boolean => deps.enabled()?.includes(module.id) ?? true
-  const statusScope = createMemo<ModuleStatusScope, undefined>(() => ({ sessionId: deps.foregroundId(), profileId: currentOf(deps.auth())?.value.profile.id, moduleIds: deps.enabled() ?? deps.modules.map((module) => module.id) }), undefined, { equals: sameModuleStatusScope })
-  const [queriedRows, setQueriedRows] = createSignal<{ readonly scope: ModuleStatusScope; readonly rows: readonly ModuleRow[] }>()
-  const statusRows = createMemo(() => {
-    const result = queriedRows()
-    return [...moduleRows("status", foreground, deps.enabled()), ...(result?.scope === statusScope() ? result.rows : [])]
-  })
-  let statusGeneration = 0
-  function refreshStatus(): void {
-    const generation = ++statusGeneration
-    const scope = statusScope()
-    const current = (): boolean => generation === statusGeneration && statusScope() === scope
-    setQueriedRows(undefined)
-    void readModuleStatusRows(deps.modules, scope, (module, sessionId) => module.status?.({ client: deps.client, foregroundId: () => sessionId }), (module, error) => {
-      if (untrack(current)) contain(module, "status", error)
-    }, deps.answering).then((rows) => { if (untrack(current)) setQueriedRows({ scope, rows }) })
+
+  function followStatus(open: Accessor<boolean>): ModuleStatus {
+    // The read waits for the auth of a new session, so one change of session starts one read. An auth that cannot be
+    // read holds no row back.
+    const scope = createMemo(() => {
+      const [sessionId, auth] = [deps.foregroundId(), deps.auth()]
+      const profileId = currentOf(auth)?.value.profile.id
+      return { sessionId, key: JSON.stringify([sessionId, profileId]), known: profileId !== undefined || auth.kind === "failed" }
+    })
+    const readings = deps.modules.flatMap((module) => {
+      const { status } = module
+      if (status === undefined) return []
+      const read = async (sessionId: string | undefined): Promise<readonly ModuleRow[]> => {
+        try {
+          return await status({ client: deps.client, foregroundId: () => sessionId })
+        } catch (error) {
+          if (!explainedByConnection(error)) recordFailure(module, "status", error)
+          throw error
+        }
+      }
+      const reading = createReading(deps.client, () => {
+        if (!open() || !enabled(module)) return undefined
+        return { key: scope().key, read: scope().known ? () => read(scope().sessionId) : undefined }
+      })
+      return [{ ...reading, what: `the ${module.id} status` }]
+    })
+    const rows = createMemo<readonly StatusRow[]>(() => [
+      ...moduleRows("status", foreground, deps.enabled()),
+      ...readings.flatMap(({ held }) => (shownOf(held()) ?? []).map((row) => standsIn(held()) ? { ...row, waits: true } : row)),
+    ])
+    const reading = createMemo<FrameReading | undefined>(() => {
+      const unsettled = readings.flatMap(({ held, what }) => settled(held()) ? [] : [{ of: held(), what, retryHotkey: READING_RETRY_HOTKEY }])
+      return unsettled.find(({ of }) => offersRetry(of)) ?? unsettled[0]
+    })
+    return { rows, reading, retry: () => { for (const { held, refresh } of readings) if (offersRetry(held())) void refresh() } }
   }
-  createEffect(on(statusScope, () => { statusGeneration += 1; setQueriedRows(undefined) }, { defer: true }))
-  onCleanup(() => { statusGeneration += 1 })
+
+  function recordFailure(module: TuiModule, slot: string, error: unknown): void {
+    log.error("module slot render failed", { module: module.id, slot, error: errorMessage(error) })
+  }
 
   function contain(module: TuiModule, slot: string, error: unknown): void {
-    log.error("module slot render failed", { module: module.id, slot, error: errorMessage(error) })
+    recordFailure(module, slot, error)
     deps.showToast({ message: `The ${module.id} module could not render its ${slot}: ${errorMessage(error)}`, variant: "error" })
   }
 
@@ -201,7 +238,11 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
     })
   }
 
-  return { composerStatus, runShell, introRows, statusRows, settingsRows, refreshStatus, Strips, surfaces }
+  return { composerStatus, runShell, introRows, settingsRows, followStatus, Strips, surfaces }
+}
+
+function settled(held: Held<unknown>): boolean {
+  return held.kind === "idle" || (held.kind === "ready" && held.newer === undefined)
 }
 
 /** The keys every surface answers: the surface's own handler first, then

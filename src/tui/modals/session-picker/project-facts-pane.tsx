@@ -2,6 +2,7 @@
 
 import { useTheme } from "@tui/context/theme"
 import { createMemo, Index, type JSX } from "solid-js"
+import { HIDDEN } from "../../terminal/text-attributes.js"
 import { truncateToWidth, useWrappedLineCount } from "../../terminal/text.js"
 import { ADD_PROJECT_COPY } from "../../../protocol/client/projects/add-project.js"
 import { formatTimeAgo } from "../../../protocol/client/format.js"
@@ -18,6 +19,8 @@ interface Fact {
   readonly text: string
   readonly color: "text" | "textMuted" | "error"
   readonly long?: true
+  /** It says what Enter does on an offer. It keeps its cells but does not show while the offer waits. */
+  readonly enter?: true
 }
 
 /** The pane of a row that shows no messages: the project and its state, what
@@ -33,6 +36,7 @@ export function ProjectFactsPane(props: { readonly row: FactsRow; readonly now: 
     [props.row.project.label, projectStateWords(props.row.project.state)].filter(Boolean).join(" · "),
     props.row.project.root,
   ])
+  const waits = () => props.row.kind === "offer" && props.row.waits === true
   const facts = createMemo(() => rowFacts(props.row, props.now))
   const spaced = createMemo(() => {
     const width = textWidth()
@@ -43,7 +47,7 @@ export function ProjectFactsPane(props: { readonly row: FactsRow; readonly now: 
       <Index each={place()}>{(line) => <text flexShrink={0} fg={theme.textMuted} overflow="hidden" wrapMode="none">{line()}</text>}</Index>
       <Index each={facts()}>{(fact) => (
         <box flexShrink={0} paddingTop={spaced() ? 1 : 0}>
-          <text fg={theme[fact().color]} wrapMode="word">{spaced() || fact().long ? fact().text : truncateToWidth(fact().text, textWidth(), "…")}</text>
+          <text fg={theme[fact().color]} attributes={fact().enter && waits() ? HIDDEN : undefined} wrapMode="word">{spaced() || fact().long ? fact().text : truncateToWidth(fact().text, textWidth(), "…")}</text>
         </box>
       )}</Index>
     </box>
@@ -82,12 +86,12 @@ function offerFacts({ row, opening, problem }: PickerOfferRow): readonly Fact[] 
   if (opening) return [{ text: `Opening ${row.name}…`, color: "text" }]
   if (problem !== undefined) return [{ text: problem, color: "error", long: true }]
   const { offer } = row
-  if (offer.completion) return [{ text: "Enter completes the path to this folder.", color: "textMuted" }]
+  if (offer.completion) return [{ text: "Enter completes the path to this folder.", color: "textMuted", enter: true }]
   if (offer.heldBy !== undefined) return [{ text: `${row.detail}. It cannot open here until you close it there.`, color: "text", long: true }]
   switch (offer.kind) {
-    case "used": return [{ text: `You used ${row.name} before.`, color: "text" }, { text: "Enter puts it in your list with its earlier sessions and starts a new one.", color: "textMuted", long: true }]
-    case "listed": return [{ text: `${row.name} is in your list.`, color: "text" }, { text: "Enter starts a session in it.", color: "textMuted", long: true }]
-    default: return [{ text: `Flywheel has not worked in ${row.name} yet.`, color: "text" }, { text: "Enter makes it a project, puts it in your list, and starts a session.", color: "textMuted", long: true }]
+    case "used": return [{ text: `You used ${row.name} before.`, color: "text" }, { text: "Enter puts it in your list with its earlier sessions and starts a new one.", color: "textMuted", long: true, enter: true }]
+    case "listed": return [{ text: `${row.name} is in your list.`, color: "text" }, { text: "Enter starts a session in it.", color: "textMuted", long: true, enter: true }]
+    default: return [{ text: `Flywheel has not worked in ${row.name} yet.`, color: "text" }, { text: "Enter makes it a project, puts it in your list, and starts a session.", color: "textMuted", long: true, enter: true }]
   }
 }
 

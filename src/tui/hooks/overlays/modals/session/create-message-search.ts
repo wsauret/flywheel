@@ -17,6 +17,8 @@ interface MessageSearchDeps {
 
 interface ProjectResults extends ContentResults {
   readonly project: FeedProjectChats
+  /** The query that the chats answer. */
+  readonly answers: string | undefined
 }
 
 /** The search of the messages of several projects, each through its own
@@ -68,7 +70,7 @@ export function createMessageSearch(deps: MessageSearchDeps) {
     const projects = new Map(deps.projects().map((project) => [project.id, project]))
     return [...shown()].flatMap(([id, answer]) => {
       const project = projects.get(id)
-      return project ? [{ project, ...contentResults(answer, deps.query(), new Set(deps.titleMatches(id))) }] : []
+      return project ? [{ project, answers: answer?.query, ...contentResults(answer, deps.query(), new Set(deps.titleMatches(id))) }] : []
     })
   })
 

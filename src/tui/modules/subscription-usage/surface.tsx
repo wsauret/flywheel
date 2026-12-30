@@ -1,40 +1,41 @@
 /** @jsxImportSource @opentui/solid */
-import { currentOf, shownOf } from "../../../protocol/client/reading.js"
+import { createMemo } from "solid-js"
+import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
+import { shownOf } from "../../../protocol/client/reading.js"
 import type { TuiControllerHost } from "../../tui-module.js"
 import type { ModalContext } from "../../components/modal-stack.js"
 import { UsageModal } from "./modal.js"
 import { useUsageModal, type UsageModalView } from "./use-usage-modal.js"
 
-type Host = Pick<TuiControllerHost, "modal" | "foregroundId" | "auth"> & { readonly client: Pick<TuiControllerHost["client"], "query" | "dispatch"> }
+type Host = Pick<TuiControllerHost, "modal" | "foregroundId" | "auth" | "client" | "onLane">
 
 export function createUsageSurface(host: Host, initialView: UsageModalView = "accounts") {
-  const currentAuth = () => currentOf(host.auth())?.value
   const usageModal = useUsageModal({
     initialView,
     modal: host.modal,
-    appService: host.client,
+    client: { query: host.client.query, dispatch: host.client.dispatch, onLane: host.onLane },
     foregroundId: host.foregroundId,
-    effectiveProfileId: () => currentAuth()?.profile.id,
-    auth: currentAuth,
+    auth: host.auth,
     renderModal: (back) => (
       <UsageModal
         onBack={back}
         view={usageModal.usageView()}
-        auth={shownOf(host.auth())}
+        shownView={usageModal.usageShownView()}
+        body={usageModal.usageBody()}
+        selected={usageModal.selectedIn}
+        auth={auth()}
         accounts={usageModal.usageAccounts()}
-        selectedModel={usageModal.selectedModel()}
         onSpendSelect={usageModal.selectSpendRow}
         spend={usageModal.usageSpend()}
         history={usageModal.usageHistory()}
         loading={usageModal.usageLoading()}
+        waits={usageModal.usageWaits()}
         failure={usageModal.usageFailure()}
-        selectedSourceId={usageModal.selectedSourceId()}
         spendRange={usageModal.usageSpendRange()}
         historyRange={usageModal.usageHistoryRange()}
         showDetailMetrics={usageModal.usageShowDetailMetrics()}
         resetAttempt={usageModal.resetAttempt()}
-        currentScroll={usageModal.currentScroll}
-        spendScroll={usageModal.spendScroll}
+        scrolls={usageModal.scrolls}
         onClose={usageModal.closeUsageModal}
         onRefresh={usageModal.refreshUsage}
         onViewChange={usageModal.setUsageView}
@@ -46,6 +47,12 @@ export function createUsageSurface(host: Host, initialView: UsageModalView = "ac
         onCancelReset={usageModal.cancelApplyReset}
       />
     ),
+  })
+  // The paid-use words belong to the accounts on screen, so another profile's auth waits for its accounts.
+  const auth = createMemo<RuntimeAuthView | undefined>((previous) => {
+    const next = shownOf(host.auth())
+    const shown = usageModal.usageAccounts()?.profileId
+    return previous?.profile.id === shown && next?.profile.id !== shown ? previous : next
   })
   return (_argument?: string, push?: ModalContext["push"]) => usageModal.openUsageModal(push)
 }

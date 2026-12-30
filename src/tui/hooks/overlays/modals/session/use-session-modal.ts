@@ -1,8 +1,7 @@
-import { batch, createMemo, createSignal, onCleanup } from "solid-js"
+import { batch, createMemo, createSignal } from "solid-js"
 import { errorMessage as extractErrorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
-import { contentSearchable } from "../../../../../protocol/client/session/session-search.js"
 import { groupAccountSessions, type AccountSessionList } from "../../../../../protocol/client/session/session-list-groups.js"
 import { dispatchInterrupt, isInterruptible, offeredSessionControls, resumeNotice } from "../../../../../protocol/client/work/session-controls.js"
 import type { AccountFeedChat } from "../../../../../protocol/rpc/account-feed.js"
@@ -13,8 +12,8 @@ import { firstSelectableRow, matchAction } from "../../../../components/modal/se
 import { commandNotice } from "../../../../context/toast.js"
 import { chooseProjectColor } from "../../../../modals/session-picker/project-color-picker.js"
 import { chatName } from "../../../../modals/session-picker/picker-helpers.js"
-import { chatRowId, firstHiddenChat, firstPreview, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
-import type { HeadingMark, PickerChatRow, PickerCorruptRow, PickerFoundRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
+import { chatRowId, firstHiddenChat, firstPreview, heldProjectAdvice, isSelectablePickerRow, pickerRowsFor, shownPickerRows, type ConnectedCatalog } from "../../../../modals/session-picker/picker-rows.js"
+import type { HeadingMark, PickerChatRow, PickerCorruptRow, PickerRow, SelectablePickerRow, SessionPickerResult, SessionRenameState } from "../../../../modals/session-picker/picker-types.js"
 import { copyNotice } from "../../../../terminal/clipboard.js"
 import { ADD_PROJECT_KEYS, SESSION_LIST_KEYS, SESSION_ROW_KEYS } from "../../../../terminal/keymap/session-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY, type TextEditorPresentation } from "../../../../terminal/keymap/text-entry.js"
@@ -22,7 +21,7 @@ import { createKeyedListSelection } from "../../../../components/modal/select/cr
 import { createSessionPins } from "./create-session-pins.js"
 import { ADD_PROJECT_COPY } from "../../../../../protocol/client/projects/add-project.js"
 import { createAddProject, removeProject } from "./create-add-project.js"
-import { createMessageSearch } from "./create-message-search.js"
+import { createSessionSearch } from "./create-session-search.js"
 import type { SessionModalAction, SessionModalDeps, SessionModalHook } from "./use-session-modal-types.js"
 
 /** Whether two readings of the chats state the same. A connected project
@@ -30,6 +29,13 @@ import type { SessionModalAction, SessionModalDeps, SessionModalHook } from "./u
 function sameProjects(before: readonly FeedProjectChats[], after: readonly FeedProjectChats[]): boolean {
   return before.length === after.length && before.every((project, index) => project === after[index] || JSON.stringify(project) === JSON.stringify(after[index]))
 }
+
+/** The rows that stand below every chat, which a search that runs can still find. */
+const belowChats = (row: PickerRow): boolean => row.kind === "offer" || row.kind === "retry" || row.kind === "search" || row.kind === "add"
+
+const rowWaits = (row: SelectablePickerRow): boolean => "waits" in row && row.waits === true
+
+const isCtrlChord = (evt: ListModalKeyEvent): boolean => evt.ctrl === true && !evt.meta && !evt.shift && !evt.super
 
 /** Names the list's entry on the dialog stack. The terminal draws the list beside the chat. */
 const LIST_ENTRY = (): undefined => undefined
@@ -54,6 +60,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   // The modal entry of the currently open list. An asynchronous action
   // captures it, so a late completion can only touch its own list.
   let entry: ModalHandle | undefined
+  let retryPreview: (() => void) | undefined
 
   const nowMinute = createMemo(() => Math.floor(deps.now() / 60_000) * 60_000)
   const isOpen = createMemo(() => deps.modal.stack.some((modal) => modal.element === LIST_ENTRY))
@@ -78,22 +85,6 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const several = () => list().projects.length > 1
   const catalogs = createMemo<ReadonlyMap<string, ConnectedCatalog>>(() => new Map(isOpen() ? [...deps.connected()].map(([id, signals]) =>
     [id, { rows: new Map(signals.listedSessions().map((row) => [row.id, row])), errors: signals.sessionCatalogErrors() }]) : []))
-  const titleRows = createMemo<PickerRows>(() => pickerRowsFor({
-    list: list(), removalFor, colorFor, catalogOf: (id) => catalogs().get(id), query: filterQuery(), tabRows: tabRows(),
-    scoped: scope() !== undefined, previewSize: deps.previewSize?.(),
-  }))
-  const titleMatches = createMemo<ReadonlyMap<string, readonly string[]>>(() => {
-    const matches = new Map<string, string[]>()
-    for (const row of titleRows().rows) {
-      if (row.kind !== "session") continue
-      const { id } = row.project
-      const found = matches.get(id)
-      if (found) found.push(row.chat.id)
-      else matches.set(id, [row.chat.id])
-    }
-    return matches
-  })
-
   const adding = deps.offers && createAddProject(deps.offers, filterQuery, (path) => {
     handleSessionFilter(path)
     filterEditor.resetEphemeralState({ cursor: path.length })
@@ -102,24 +93,16 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const canAdd = () => adding !== undefined && !scope() && !addPage()
   // The fixed action is reachable by arrows, but never takes the cursor from
   // an exact session id or a search still waiting for its first result.
-  const [projectAction, setProjectAction] = createSignal<"add" | "offer">()
+  const [projectAction, setProjectAction] = createSignal<"add" | "below">()
 
-  // Chats found by their messages go below every title match, so an answer
-  // never moves a row above it (PI-INTERACTION-178).
-  const search = () => createMessageSearch({
-    client: connections.client,
-    query: filterQuery,
-    projects: () => list().projects.map(({ project }) => project),
-    titleMatches: (id) => titleMatches().get(id) ?? [],
-    fail: reportSearchFailure,
-    ...(contentSearchDelayMs === undefined ? {} : { delayMs: contentSearchDelayMs }),
+  const search = createSessionSearch({
+    query: filterQuery, list, scoped: () => scope() !== undefined, catalogs, pinned: pins.pinned, client: connections.client, fail: reportSearchFailure, delayMs: contentSearchDelayMs,
+    rowsFor: (query, waits) => pickerRowsFor({
+      list: list(), removalFor, colorFor, catalogOf: (id) => catalogs().get(id), query, waits, tabRows: tabRows(),
+      scoped: scope() !== undefined, previewSize: deps.previewSize?.(),
+    }),
   })
-  // A scoped search can use a project with no tab. It must not add that project to global searches.
-  const globalSearch = search()
-  const projectSearch = search()
-  const messages = () => scope() ? projectSearch : globalSearch
-  onCleanup(globalSearch.stop)
-  onCleanup(projectSearch.stop)
+  const { titleRows, searching } = search
   /** The projects added to the search that already said why they cannot be searched. */
   const unsearchable = new Set<string>()
   function reportSearchFailure(id: string, cause: unknown): void {
@@ -128,58 +111,25 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     if (!deps.connected().has(id)) unsearchable.add(id)
     deps.toastAbout(project)({ message: `Message search failed: ${extractErrorMessage(cause)}`, variant: "warning" })
   }
-  const searching = () => messages().results().some((result) => result.searching)
-  const foundRows = createMemo((): readonly PickerRow[] => {
-    const rows: PickerRow[] = []
-    for (const { project, chats } of messages().results()) {
-      if (chats.length === 0) continue
-      const byId = new Map(project.listed.map((chat) => [chat.id, chat]))
-      const found = chats.flatMap((hit): readonly PickerFoundRow[] => {
-        const chat = byId.get(hit.sessionId)
-        const catalog = catalogs().get(project.id)?.rows.get(hit.sessionId)
-        return chat ? [{ kind: "found", id: chatRowId(project.id, chat.id), chat, project, pinned: pins.pinned(project.id, chat.id), found: hit, lastActiveAt: hit.lastActivityAt ?? chat.lastActiveAt, ...(catalog ? { catalog } : {}) }] : []
-      })
-      if (found.length === 0) continue
-      if (rows.length > 0 || titleRows().rows.length > 0) rows.push({ kind: "header", id: `spacer:messages:${project.id}`, label: "" })
-      const path = paths().get(project.id)
-      const label = several() ? `In messages · ${project.label}` : "In messages"
-      rows.push({ kind: "header", id: `header:messages:${project.id}`, label, ...(several() ? { messageProject: project } : {}), ...(path === undefined ? {} : { path }) }, ...found)
-    }
-    return rows
-  })
-  // The end of a list of several projects says that a search runs, and then
-  // offers to search the projects that it left out. So the cursor waits for
-  // the first chat that is found. A session id is opened, not searched for,
-  // when no row shows it.
-  const searchRows = createMemo((): readonly PickerRow[] => {
-    if (!several()) return []
-    if (searching()) return [{ kind: "note", id: "searching", text: "Searching messages…", failed: false }]
-    const query = filterQuery().trim()
-    if (!contentSearchable(query) || isSessionId(query.toLowerCase())) return []
-    const others = list().projects.flatMap(({ project }) => project.listed.length > 0 && !globalSearch.searches(project.id) ? [project] : [])
-    if (others.length === 0) return []
-    return [{ kind: "search", id: "search", projects: others }]
-  })
-
   const trailingRows = createMemo((): readonly PickerRow[] => {
     const offers = canAdd() ? adding?.inSearch() ?? [] : []
-    const rows = [...foundRows(), ...searchRows()]
+    const rows = [...search.foundRows(), ...search.moreRows()]
     if (offers.length && (titleRows().rows.length || rows.length)) rows.push({ kind: "header", id: "spacer:offers", label: "" })
     return [...rows, ...offers]
   })
   const selection = createKeyedListSelection(() => {
     const rows = adding?.page() ? adding.rows() : [...titleRows().rows, ...trailingRows()]
-    // Keep offers reachable by arrow while the automatic cursor waits for a chat.
-    const wait = canAdd() && searching() && !projectAction()
+    // Keep these rows reachable by arrow while the automatic cursor waits for a chat.
+    const wait = !addPage() && searching() && !projectAction()
     return rows.map((row) => {
-      if (wait && (row.kind === "offer" || row.kind === "retry")) return undefined
+      if (wait && belowChats(row)) return undefined
       return isSelectablePickerRow(row) ? row.id : undefined
     })
   })
   const currentResult = createMemo<SessionPickerResult>(() => {
     if (adding?.page()) return {
       rows: adding.rows(), addView: { backArrow: deps.keys.closingArrow(), back: leaveAdd },
-      totalMatches: 0, capped: false, effectiveHighlightQuery: "", searchingMessages: false,
+      totalMatches: 0, capped: false, effectiveHighlightQuery: "", searchingMessages: false, status: adding.status(),
     }
     const titles = titleRows()
     const { totalMatches, capped, effectiveHighlightQuery } = titles
@@ -188,7 +138,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     if (canAdd()) rows.push({ kind: "add", id: "add" })
     const focused = scope()
     return {
-      rows, totalMatches, capped, effectiveHighlightQuery, searchingMessages: searching(),
+      rows, totalMatches, capped, effectiveHighlightQuery, searchingMessages: searching(), status: search.status() ?? adding?.status(),
       ...(canAdd() && !several() ? { meaning: ADD_PROJECT_COPY.meaning } : {}),
       ...(focused ? { projectView: { name: focused.name, count: projectAt(focused.id)?.listedCount ?? 0, colorSlot: projectAt(focused.id)?.colorSlot, backArrow: deps.keys.closingArrow(), backToProjects } } : {}),
     }
@@ -197,11 +147,12 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     if (projectAction() === "add" && canAdd()) return currentResult().rows.length - 1
     const selected = selection.key()
     const index = currentResult().rows.findIndex((row) => isSelectablePickerRow(row) && row.id === selected)
-    return index === -1 && currentResult().rows[0]?.kind === "add" ? -1 : Math.max(0, index)
+    const [first] = currentResult().rows
+    return index === -1 && first && belowChats(first) ? -1 : Math.max(0, index)
   })
   const setModalCursor = (index: number): void => {
     const row = currentResult().rows[index]
-    setProjectAction(row?.kind === "add" ? "add" : row?.kind === "offer" || row?.kind === "retry" ? "offer" : undefined)
+    setProjectAction(row?.kind === "add" ? "add" : row && belowChats(row) ? "below" : undefined)
     selection.choose(isSelectablePickerRow(row) ? row.id : undefined)
   }
 
@@ -225,8 +176,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
 
   function listClosed(): void {
     adding?.close()
-    globalSearch.stop()
-    projectSearch.stop()
+    search.stop()
     unsearchable.clear()
     connections.release()
     setDeletes((held) => new Map([...held].filter(([, state]) => state === "waits")))
@@ -247,7 +197,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     })
     resetEditors()
     connections.keep()
-    globalSearch.start(list().projects.flatMap(({ project }) => deps.connected().has(project.id) ? [project.id] : []))
+    search.inAll.start(list().projects.flatMap(({ project }) => deps.connected().has(project.id) ? [project.id] : []))
   }
 
   function close(): void {
@@ -331,7 +281,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       setFilterQuery("")
       resetEditors()
       setScope({ id, name, returnTo: row.id })
-      if (row.project.state.kind !== "held") projectSearch.extend([id])
+      if (row.project.state.kind !== "held") search.inProject.extend([id])
       selection.choose(first)
     })
   }
@@ -339,7 +289,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   function backToProjects(): void {
     const returnTo = scope()?.returnTo
     batch(() => {
-      projectSearch.stop()
+      search.inProject.stop()
       setFilterQuery("")
       resetEditors()
       setScope(undefined)
@@ -376,7 +326,7 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
 
   function activateRow(rowIndex: number, mark?: HeadingMark): void {
     const row = currentResult().rows[rowIndex]
-    if (!isSelectablePickerRow(row)) return
+    if (!isSelectablePickerRow(row) || rowWaits(row)) return
     const claimed = claimHighlight()
     // Add project returns to the highlight that it left, so a press on it moves none. A project's rows leave the list.
     if (!claimed || row.kind === "offer" || row.kind === "retry") selectModalItem(rowIndex)
@@ -390,7 +340,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
       case "new": return mark === "remove" || mark === "color" ? row[mark]?.() : startChat(row.project)
       case "more": return viewAll(row)
       case "waiting": return deps.joinWaiting(row.project)
-      case "search": return globalSearch.extend(row.projects.filter((project) => !heldElsewhere(project)).map((project) => project.id))
+      case "search":
+        setProjectAction(undefined)
+        return search.inAll.extend(row.projects.filter((project) => !heldElsewhere(project)).map((project) => project.id))
       case "corrupt":
     }
   }
@@ -564,19 +516,20 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   const sessionModalActions = (): readonly SessionModalAction[] => {
     if (renameState() !== undefined) return []
     const row = selectedPickerRow()
-    if (adding?.path()) return [
-      ...(!row ? [{ ...ADD_PROJECT_KEYS.checkPath, onTrigger: () => { void adding.resolvePath(false) } }] : []),
+    if (adding?.path()) return !adding.takesPath() ? [] : [
+      ...(!row || rowWaits(row) ? [{ ...ADD_PROJECT_KEYS.checkPath, onTrigger: () => { void adding.resolvePath(false) } }] : []),
       { ...SESSION_LIST_KEYS.complete, onTrigger: () => { void adding.resolvePath(true, selectedPickerRow()) } },
     ]
-    return row ? actionsForRow(row) : []
+    return row && !rowWaits(row) ? actionsForRow(row) : []
   }
 
   /** Every row action is a ctrl chord, so it never competes with the
    *  search text and acts on the selected row whatever the box holds
    *  (PI-INTERACTION-180). It goes before the filter editor, whose own ctrl
-   *  bindings (such as ctrl+e for line end) yield to the footer's actions. */
+   *  bindings (such as ctrl+e for line end) yield to the footer's actions.
+   *  A row that waits offers none, and its chords still never reach the text. */
   function handleActionKey(evt: ListModalKeyEvent): boolean {
-    if (!evt.ctrl || evt.meta || evt.shift || evt.super) return false
+    if (!isCtrlChord(evt)) return false
     if (canAdd() && evt.name.toLowerCase() === "a") {
       evt.preventDefault?.()
       showAdd()
@@ -584,9 +537,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     }
     const row = selectedPickerRow()
     const action = row ? matchAction(`ctrl+${evt.name.toLowerCase()}`, actionsForRow(row)) : undefined
-    if (!action) return false
+    if (!row || !action) return false
     evt.preventDefault?.()
-    if (claimHighlight()) action.onTrigger()
+    if (!rowWaits(row) && claimHighlight()) action.onTrigger()
     return true
   }
 
@@ -630,13 +583,18 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     selectable: isSelectablePickerRow,
     onSelect: () => {
       const row = selectedPickerRow()
-      if (row) activateRow(modalCursor())
+      if (row && !rowWaits(row)) activateRow(modalCursor())
       else if (adding?.page()) void adding.resolvePath(false)
       else openUnlisted()
     },
     onClose: close,
     extra: (evt) => {
       const name = evt.name.toLowerCase()
+      if (retryPreview && isCtrlChord(evt) && `ctrl+${name}` === SESSION_LIST_KEYS.retryPreview.key) {
+        evt.preventDefault?.()
+        retryPreview()
+        return true
+      }
       if (renameState()) {
         if (name === "tab") {
           evt.preventDefault?.()
@@ -673,15 +631,16 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     batch(() => {
       setFilterQuery(query)
       if (!scope()) adding?.change()
+      setProjectAction(undefined)
       // Clearing search keeps Enter on a chat, not the new session action above it.
       const rows = currentResult().rows
-      const first = firstPreview(rows)
-      setProjectAction(undefined)
-      const row = rows[first]
-      selection.choose(isSelectablePickerRow(row) ? row.id : undefined)
+      const row = rows[firstPreview(rows)]
+      // Rows that wait are the ones that the person already saw, so the highlight stays on its own.
+      if (!isSelectablePickerRow(row)) selection.choose(undefined)
+      else if (!rowWaits(row)) selection.choose(row.id)
       setModalConfirmDelete(undefined)
     })
-    if (!addPage()) messages().update()
+    if (!addPage()) search.update()
   }
 
   return {
@@ -703,7 +662,8 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
     closeSessionsModal: close,
     selectModalItem,
     activateRow,
-    openFromPreview: openChat,
+    onPreviewRetry: (retry) => { retryPreview = retry },
+    openFromPreview: (row, then) => { if (!rowWaits(row)) openChat(row, then) },
     handleSessionFilter,
     filterQuery,
     renameState,

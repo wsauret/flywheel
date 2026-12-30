@@ -12,7 +12,10 @@ import { TranscriptRows } from "../../transcript/output-blocks/transcript-rows.j
 import { useTheme } from "../../context/theme.js"
 import { plainScroll, ScrollPreserveProvider } from "../../context/transcript/scroll-preserve.js"
 import { BlockDisclosureProvider, createBlockDisclosureChannel } from "../../context/transcript/block-disclosure.js"
-import type { SessionPreviewReader, SessionPreviewState } from "./use-session-preview.js"
+import type { Held } from "../../../protocol/client/reading.js"
+import { ReadingView } from "../../components/modal/reading-view.js"
+import type { PreviewMessages, SessionPreviewReader } from "./use-session-preview.js"
+import { SESSION_LIST_KEYS } from "../../terminal/keymap/session-list-keys.js"
 import { createMountedRowRegistry } from "../../transcript/output-window/output-window-scroll.js"
 import { patchScrollBoxLayoutHooks } from "../../components/modal/scroll/scrollbox-layout-hooks.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
@@ -27,7 +30,9 @@ interface SessionPreviewPaneProps {
   readonly foreign: boolean
   /** Follows a link in a project. */
   readonly onFollowLink: (project: string, uri: string) => void
-  readonly preview: SessionPreviewState
+  readonly preview: Held<PreviewMessages>
+  /** Reads the chat again after its first read failed. */
+  readonly onRetry: () => void
   readonly width: number
   readonly height: number
   readonly showThinking?: boolean
@@ -37,6 +42,11 @@ interface SessionPreviewPaneProps {
 
 /** The messages of a chat to read only, at their newest output. */
 export function SessionPreviewPane(props: SessionPreviewPaneProps): JSX.Element {
+  const Messages = () => (
+    <ReadingView of={props.preview} what="the messages" retry={{ hotkey: SESSION_LIST_KEYS.retryPreview.key, run: () => props.onRetry() }}>
+      {(messages) => <PreviewTranscript {...props} messages={messages()} />}
+    </ReadingView>
+  )
   return (
     <box width={props.width} height={props.height} flexDirection="column">
       <Show when={props.subject} keyed>
@@ -46,7 +56,7 @@ export function SessionPreviewPane(props: SessionPreviewPaneProps): JSX.Element 
           const followLink = (uri: string): void => { props.onFollowLink(initialProject, uri) }
           return (
             <NavigationProvider value={followLink}>
-              {initiallyForeign ? <OutsideProject><PreviewTranscript {...props} /></OutsideProject> : <PreviewTranscript {...props} />}
+              {initiallyForeign ? <OutsideProject><Messages /></OutsideProject> : <Messages />}
             </NavigationProvider>
           )
         }}
@@ -64,7 +74,7 @@ function OutsideProject(props: ParentProps): JSX.Element {
   )
 }
 
-function PreviewTranscript(props: SessionPreviewPaneProps): JSX.Element {
+function PreviewTranscript(props: Pick<SessionPreviewPaneProps, "height" | "showThinking" | "diffColors" | "onReader"> & { readonly messages: PreviewMessages }): JSX.Element {
   const { theme } = useTheme()
   const disclosure = createBlockDisclosureChannel()
   const registry = createMountedRowRegistry()
@@ -118,20 +128,13 @@ function PreviewTranscript(props: SessionPreviewPaneProps): JSX.Element {
       return block.kind === "toolRun" ? block.children.map(child => child.disclosureId ?? blockIdentity(child)) : [blockIdentity(block)]
     })
     if (visible.length > 0) {
-      const blocks = props.preview.blocks
+      const blocks = props.messages.blocks
       const first = blocks.findIndex(block => blockIdentity(block) === visible[0])
       props.onReader?.({ kind: "residentSpan", blockIds: visible, candidates: blocks.slice(Math.max(0, first - 8), first).toReversed().map(blockIdentity) })
     }
   }
 
-  return <Show when={props.preview.blocks.length > 0} fallback={
-    <Show when={props.preview.status !== "idle"}>
-      <text fg={theme.textMuted} wrapMode="word">{
-        props.preview.status === "unavailable" ? props.preview.unavailable?.message ?? "Preview unavailable"
-          : props.preview.status === "ready" ? "No messages to preview" : "Loading Preview…"
-      }</text>
-    </Show>
-  }>
+  return <Show when={props.messages.blocks.length > 0} fallback={<text fg={theme.textMuted}>No messages to preview</text>}>
     <BlockDisclosureProvider value={disclosure}>
       <ScrollPreserveProvider value={plainScroll}>
         <scrollbox
@@ -140,7 +143,7 @@ function PreviewTranscript(props: SessionPreviewPaneProps): JSX.Element {
           viewportOptions={{ paddingRight: 1 }}
           verticalScrollbarOptions={{ paddingLeft: 1, trackOptions: { foregroundColor: theme.border, backgroundColor: theme.backgroundElement } }}
         >
-          <TranscriptRows blocks={props.preview.blocks} sessionId={props.preview.sessionId} streamingToolText={props.preview.streamingToolText}
+          <TranscriptRows blocks={props.messages.blocks} sessionId={props.messages.sessionId} streamingToolText={props.messages.streamingToolText}
             showThinking={props.showThinking} diffColors={props.diffColors} settled={true}
             frameRow={(block, children) => {
               const key = nextKey++

@@ -11,11 +11,14 @@ import type { BudgetView } from "../../../../protocol/session/budget-protocol-ty
 import type { UpdateStatusView } from "../../../../protocol/runtime/update-protocol-types.js"
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
 import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
+import { asksRetry } from "../../../components/modal/reading-retry.js"
+import type { FrameReading } from "../../../components/modal/reading-view.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext, ModalHandle } from "../../../components/modal-stack.js"
 import { copyNotice, type Clipboard } from "../../../terminal/clipboard.js"
 import type { ShellServices } from "../../state/shell-state.js"
 import { statusRowKey, type StatusRow } from "../../../modals/status-modal-types.js"
+import type { ModuleSlots } from "../create-module-slots.js"
 
 export interface StatusRowsInput {
   sessionId?: string
@@ -83,10 +86,11 @@ export function statusRows(input: StatusRowsInput): readonly StatusRow[] {
 }
 
 interface StatusModalDeps {
-  readonly onOpen?: () => void
   modal: Pick<ModalContext, "replace">
-  renderModal: (rows: Accessor<readonly StatusRow[]>) => JSX.Element
+  renderModal: (rows: Accessor<readonly StatusRow[]>, reading: Accessor<FrameReading | undefined>) => JSX.Element
+  /** The kernel's own rows. The rows of the modules follow them. */
   rows: () => readonly StatusRow[]
+  followModules: ModuleSlots["followStatus"]
   /** Clipboard writer (Clipboard.copy in production; injected for tests). */
   copy: Clipboard["copy"]
   /** Runs a row's action once the modal has closed. */
@@ -104,7 +108,10 @@ export interface StatusModalHook {
 
 export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
   const [entry, setEntry] = createSignal<ModalHandle>()
-  const rows = createMemo(() => entry()?.isOpen() ? deps.rows() : [])
+  const isOpen = createMemo(() => entry()?.isOpen() === true)
+  // oxlint-disable-next-line solid/reactivity -- boundary: each module reading tracks this accessor in its own source.
+  const modules = deps.followModules(isOpen)
+  const rows = createMemo(() => isOpen() ? [...deps.rows(), ...modules.rows()] : [])
   const selection = createKeyedListSelection(() => rows().map(statusRowKey), { startsEmpty: true })
   // Serialize copies so rapid input cannot land an earlier row's payload
   // on the clipboard after a later one.
@@ -115,7 +122,7 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
    *  a modal that closed before the copy settled reports nothing. */
   function copyRow(rowIndex: number): void {
     const row = rows()[rowIndex]
-    if (!row || !selection.claim(rowIndex)) return
+    if (!row || row.waits || !selection.claim(rowIndex)) return
     const owner = entry()
     copyChain = copyChain
       .then(() => deps.copy(row.copy ?? row.value))
@@ -125,12 +132,13 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
   /** A row with an action runs it in place of the copy; the modal closes
    *  first so what the action opens is not replaced by it. */
   function activateRow(rowIndex: number): void {
-    const action = rows()[rowIndex]?.action
+    const row = rows()[rowIndex]
+    const action = row?.action
     if (!action) {
       copyRow(rowIndex)
       return
     }
-    if (!selection.claim(rowIndex)) return
+    if (row.waits || !selection.claim(rowIndex)) return
     closeStatusModal()
     deps.activate(action)
   }
@@ -149,6 +157,8 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
     },
     onClose: closeStatusModal,
     extra: (evt) => {
+      const reading = modules.reading()
+      if (reading && asksRetry(evt, reading.of)) { evt.preventDefault?.(); modules.retry(); return true }
       if (evt.name !== "c") return false
       evt.preventDefault?.()
       copyRow(selection.cursor())
@@ -158,10 +168,9 @@ export function useStatusModal(deps: StatusModalDeps): StatusModalHook {
 
   return {
     openStatusModal: () => {
-      deps.onOpen?.()
       selection.reset()
       // oxlint-disable-next-line solid/reactivity -- boundary: the modal stack renders this callback inside its own tracked root.
-      setEntry(deps.modal.replace(() => deps.renderModal(rows), { onKey: handleKey }))
+      setEntry(deps.modal.replace(() => deps.renderModal(rows, modules.reading), { onKey: handleKey }))
     },
     closeStatusModal,
     statusCursor: selection.cursor,

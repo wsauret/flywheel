@@ -28,6 +28,7 @@ function lines(rows: readonly PickerRow[]): string[] {
       case "header": return [row.label, row.path].filter(Boolean).join("  ")
       case "new": return [row.project.label, row.path, row.state].filter(Boolean).join("  ")
       case "note": return `  ${row.text}`
+      case "reading": return `  reading ${row.what}`
       case "corrupt": return `  ! ${row.sessionId}`
       case "session":
       case "found": return `  ${row.chat.id} [${[row.projectName, formatTimeAgo(row.lastActiveAt, NOW)].filter(Boolean).join("  ")}]`

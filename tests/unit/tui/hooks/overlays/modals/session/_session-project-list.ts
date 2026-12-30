@@ -2,6 +2,7 @@ import { mock } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 
 import type { FeedProjectChats } from "../../../../../../../src/protocol/client/session/account-feed-reader.js"
+import type { ProjectOffers } from "../../../../../../../src/protocol/client/projects/add-project.js"
 import type { ForgetProjectOutcome } from "../../../../../../../src/protocol/runtime/account-attach.js"
 import { createModalStack } from "../../../../../../../src/tui/components/modal-stack.js"
 import { useSessionModal } from "../../../../../../../src/tui/hooks/overlays/modals/session/use-session-modal.js"
@@ -24,6 +25,7 @@ export async function withList(options: {
   readonly answer?: () => Promise<{ ok: true } | { ok: false; error: string }>
   readonly search?: { readonly [id: string]: QueryAnswer<"chatSearch"> }
   readonly forget?: (id: string) => Promise<ForgetProjectOutcome>
+  readonly offers?: ProjectOffers
 }, run: (t: ProjectList) => Promise<void> | void): Promise<void> {
   await createRoot(async (dispose) => {
     try { await run(createList(options)) } finally { dispose() }
@@ -49,7 +51,7 @@ function createList(options: Parameters<typeof withList>[0]) {
   const connected = new Map((options.connected ?? []).map((id) => [id, signals(id)]))
   const front = () => ({ project: options.front?.project ?? "a", sessionId: options.front?.sessionId })
   const hook = useSessionModal({
-    userDataRoot: options.userDataRoot ?? "/scratch/account",
+    userDataRoot: options.userDataRoot ?? "/scratch/account", offers: options.offers,
     modal: modals, keys: { resolve: createKeymap().keymap.resolve, closingArrow: () => "left", lastChat: () => {}, nextNeedsYou: () => {} }, now: () => 1_000_000,
     chats: { projects, forget: options.forget }, connected: () => connected,
     connections: {
@@ -84,6 +86,7 @@ function createList(options: Parameters<typeof withList>[0]) {
       case undefined: return "none"
       case "header": return row.label
       case "note": return row.text
+      case "reading": return `reading ${row.what}`
       case "corrupt": return row.sessionId
       case "session":
       case "found": return `${row.project.id}/${row.chat.id}`
@@ -99,6 +102,7 @@ function createList(options: Parameters<typeof withList>[0]) {
   return {
     hook, modals, calls, toasts, clients, renames, keep, release, setProjects,
     labels: () => rows().map(labelOf),
+    status: () => hook.sessionModalResult().status?.text,
     selected: () => labelOf(rows()[hook.modalCursor()]),
     /** Selects the row with this label. */
     select(label: string) {

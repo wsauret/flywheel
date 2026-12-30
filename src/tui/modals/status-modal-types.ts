@@ -10,6 +10,8 @@ export interface StatusRow {
   copy?: string
   hint?: string
   tone?: "warning"
+  /** The row is of another session or profile, and stands in until the wanted one answers. Neither Copy nor its action runs. */
+  waits?: boolean
   /** Enter and a click run this instead of copying the row. */
   action?: ModuleRowAction
 }

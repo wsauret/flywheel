@@ -280,6 +280,51 @@ test.each([{ width: 100, height: 18 }, { width: 42, height: 20 }, { width: 90, h
   } finally { rendered.renderer.destroy() }
 })
 
+test.each([
+  { name: "Clear", focus: 4, type: "side-question.clear" }, { name: "Stop", focus: 5, type: "side-question.stop" }, { name: "Ask", focus: 0, type: "side-question.ask" },
+] as const)("a refused $name keeps the answer's place and the focus, and a second try repeats it", async ({ name, focus, type }) => {
+  const answer = Array.from({ length: 80 }, (_, index) => `Answer line ${index}`).join("\n")
+  const current = { id: "live", question: "Question", answer, state: name === "Stop" ? "running" as const : "done" as const }
+  const requests: FrontendMutation[] = []
+  let reply = Promise.withResolvers<{ ok: false; error: string }>()
+  const late = async (request: FrontendMutation) => { requests.push(request); return reply.promise }
+  let model: ReturnType<typeof createSideQuestionModel> | undefined
+  function Harness() {
+    model = createSideQuestionModel({ enabled: () => true, read: sideQuestionReader(() => ({ revision: 1, exchanges: [], current })), client: { dispatch: runtimeDispatch({ "side-question.ask": late, "side-question.clear": late, "side-question.stop": late }), query }, clipboard: { copy: async () => "clipboard" }, navigate: { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }, showToast: () => {} }, "parent", () => {})
+    return <SideQuestionModal model={model} />
+  }
+  const rendered = await testRender(() => <ThemeProvider mode="dark"><Harness /></ThemeProvider>, { width: 60, height: 32 })
+  try {
+    await rendered.renderOnce()
+    if (!model) throw new Error("Model did not mount")
+    const { key, focus: focused, scroll, ask, setDraft } = model
+    const settle = async () => { for (let turn = 0; turn < 4; turn++) await Promise.resolve(); await rendered.renderOnce(); await rendered.renderOnce() }
+    const rows = () => rendered.captureCharFrame().split("\n")
+    const row = (text: string) => rows().findIndex((line) => line.includes(text))
+    const firstLine = () => rows().find((line) => line.includes("Answer line"))
+    if (focus === 0) setDraft("why?")
+    else for (let step = 0; step < 10 && focused() !== focus; step++) key({ name: "tab" })
+    const act = () => { if (focus === 0) void ask(); else key({ name: "enter" }) }
+    scroll.scrollTo(30)
+    await settle()
+    const [place, buttons, controls] = [firstLine(), row(" Close "), row("esc close")]
+    expect(place).not.toContain("Answer line 0 ")
+    act()
+    await settle()
+    expect([firstLine(), row(" Close "), row("esc close"), focused()], "while the answer is late").toEqual([place, buttons, controls, focus])
+    act()
+    expect(requests.map((request) => request.type)).toEqual([type])
+    reply.resolve({ ok: false, error: "The request was refused." })
+    await settle()
+    expect(rendered.captureCharFrame()).toContain("The request was refused.")
+    expect([firstLine(), row(" Close "), focused()], "after the refusal").toEqual([place, buttons, focus])
+    reply = Promise.withResolvers()
+    act()
+    await settle()
+    expect(requests.map((request) => request.type)).toEqual([type, type])
+  } finally { rendered.renderer.destroy() }
+})
+
 test("automatic retirement during ask admission leaves the admitted request running", async () => {
   const admitted = Promise.withResolvers<{ ok: true; requestId: string }>()
   const requests: unknown[] = []

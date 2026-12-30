@@ -6,7 +6,7 @@ test("startup defers the kernel modal controllers and the Remote surface", async
   const compiler = new Bun.Transpiler({ loader: "ts" })
   const registry = compiler.scanImports(await Bun.file(new URL("modals/lazy-modal-registry.ts", tui)).text())
   const controllers = registry.filter(({ path }) => path.startsWith("../hooks/overlays/modals/"))
-  expect(controllers).toHaveLength(12)
+  expect(controllers).toHaveLength(13)
   expect(controllers.filter(({ kind }) => kind !== "dynamic-import")).toEqual([])
   // The Sessions list has no view of its own to register: its code loads with its controller.
   expect(registry.filter(({ path, kind }) => path.startsWith("./session-picker/") && kind !== "dynamic-import")).toEqual([])
