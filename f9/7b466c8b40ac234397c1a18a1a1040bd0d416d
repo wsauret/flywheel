@@ -1,0 +1,34 @@
+src/tui/components/modal/scroll/modal-scroll-controller.ts
+  h_4b47e9e4a8b456 15-16,24-27,40-43,45-72,84,109-111,113,124-132,151-153,180,204,212,218-219,223
+src/tui/components/modal/scroll/use-list-selection-reveal.ts
+  h_4b47e9e4a8b456 4,6-16,24-37,39,45,55-60,63,68,79,87,90,123,125
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 105,107
+src/tui/modals/status-modal.tsx
+  h_4b47e9e4a8b456 42
+src/tui/modules/mcp/list.ts
+  h_4b47e9e4a8b456 5,45-46,48-49,148-149,157-158,172
+src/tui/modules/mcp/modal.tsx
+  h_4b47e9e4a8b456 4,25,54,59,61,70
+src/tui/modules/project-notifications/modal.tsx
+  h_4b47e9e4a8b456 48,50
+tests/unit/tui/components/modal/scroll/modal-scroll-controller.test.tsx
+  h_4b47e9e4a8b456 46-48,50,52
+tests/unit/tui/modules/mcp/modal.test.tsx
+  h_4b47e9e4a8b456 125,253,277
+tests/unit/tui/modules/mcp/tall-rows.test.tsx
+  h_4b47e9e4a8b456 1-44
+tests/unit/tui/modules/subscription-usage/use-usage-modal.test.ts
+  h_4b47e9e4a8b456 70-75,343-344,458
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f97b466c8b40ac234397c1a18a1a1040bd0d416d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
