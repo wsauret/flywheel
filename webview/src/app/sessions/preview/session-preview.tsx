@@ -1,5 +1,6 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js"
+import { hold, READING, type Held, type Reading } from "../../../../../src/protocol/client/reading.js"
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { formatCostSplit, formatDuration, formatTokens } from "../../../../../src/protocol/client/format.js"
@@ -13,13 +14,14 @@ import { controlActionKey } from "../../../client/action-key.js"
 import type { SessionSummary } from "../../../client/session/view-state.js"
 import { useClient } from "../../client-context.js"
 import { Markdown } from "../../transcript/blocks/text/markdown-view.js"
-import { Sheet } from "../../sheets/sheet.js"
+import { ReadingView, Sheet } from "../../sheets/sheet.js"
 import { feedSummary } from "../rows/account-items.js"
 import type { SessionListActions, SessionRowActions } from "../rows/session-rows.js"
 import { Icon, ICONS } from "../../controls/icons.js"
 
-function previewStats(row: SessionRow | AccountFeedChat["usage"]): string {
-  if (!row || ("totalsLoading" in row && row.totalsLoading)) return "Loading totals..."
+type ReadTotals = Extract<SessionRow, { readonly totalsLoading: false }>
+
+function previewStats(row: ReadTotals | NonNullable<AccountFeedChat["usage"]>): string {
   const context = Math.round(row.contextPercent)
   return [Math.round(row.durationMs) > 0 && formatDuration(row.durationMs), formatCostSplit(row.totalCost, row.totalBilledCost), row.priceUnavailable && "price unavailable",
     row.totalTokens > 0 && `${formatTokens(row.totalTokens)} tokens`, context > 0 && `${context}% context`].filter(Boolean).join(" · ")
@@ -166,11 +168,11 @@ function SessionDiff(props: { session: SessionSummary }) {
 }
 
 /** The viewport scrolls whole paragraphs so the newest words stay reachable. */
-function PreviewStep(props: { block: FrontendOutputBlock }) {
+function PreviewStep(props: { block: FrontendOutputBlock; ref: (element: HTMLElement) => void }) {
   const prose = () => props.block.kind === "text" || props.block.kind === "thinking"
   const tool = () => props.block.kind === "tool" ? props.block : undefined
   return (
-    <div class="peek-step" classList={{
+    <div class="peek-step" ref={props.ref} classList={{
       "peek-tool": props.block.kind === "tool",
       "peek-person": props.block.kind === "userMessage",
       "peek-question": props.block.kind === "question",
@@ -238,32 +240,50 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
   const needs = createMemo(() => client.state().needsYou)
   const unread = createMemo(() => needs().unread.has(id) || needs().rows.some(row => row.sessionId === id && row.kind === "stopped"))
   const control = createRunControl(id)
+  const totals = createMemo<Held<ReadTotals>>((held) => {
+    const row = control.detail()
+    return hold(held, id, row === undefined || row.totalsLoading ? READING : { kind: "ready", value: row })
+  }, READING)
   const updating = () => control.detail()?.totalsUpdating === true
   // Once shown, the mark keeps its room until the sheet closes, so exact
   // totals never move the steps that the person reads below it.
   const marked = createMemo<boolean>((was) => was || updating(), false)
-  const [blocks, setBlocks] = createSignal<readonly FrontendOutputBlock[]>([])
+  const [output, setOutput] = createSignal<Held<readonly FrontendOutputBlock[]>>(READING)
   const showThinking = createMemo(() => client.state().settings?.showThinking === true)
-  const visible = createMemo(() => showThinking() ? blocks() : blocks().filter((block) => block.kind !== "thinking"))
-  const [notice, setNotice] = createSignal("Loading preview...")
-  let output: HTMLDivElement | undefined
+  let pane: HTMLDivElement | undefined
+  const steps = new Map<string, HTMLElement>()
+  let reread = () => {}
+  let scrolled = () => {}
+  const atEnd = () => pane === undefined || pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1
+  /** The steps in view, which the bounded window must keep while the person reads them. */
+  const stepsInView = () => {
+    const view = pane!.getBoundingClientRect()
+    return [...steps].flatMap(([step, element]) => {
+      const { top, bottom } = element.getBoundingClientRect()
+      return bottom > view.top && top < view.bottom ? [step] : []
+    })
+  }
   onMount(() => {
     // The preview watches output only. It never selects the chat or activates a runner.
     const transcript = createTranscriptStore({
       connection: client.connection, sessionId: id, pageBlocks: 32, maxResidentBlocks: 32, pageBytes: 256 * 1024,
+      reader: () => atEnd() ? { following: true, blockIds: [] } : { following: false, blockIds: stepsInView() },
     })
     onCleanup(transcript.dispose)
+    reread = () => { setOutput((held) => hold(held, id, READING)); void transcript.refresh() }
+    // Output that arrived while the person read earlier steps lies past the window, so its end asks for the latest.
+    scrolled = () => { if (atEnd() && !transcript.view.atTail) void transcript.jumpToLatest() }
+    const read = (): Reading<readonly FrontendOutputBlock[]> => {
+      if (transcript.status === "ready") return { kind: "ready", value: transcript.view.blocks }
+      // The message of a read that failed only says that it failed. That of an unavailable session gives the reason.
+      if (transcript.status === "recovery-failed") return { kind: "failed", cause: transcript.unavailable?.diagnostic }
+      if (transcript.status === "unavailable") return { kind: "failed", cause: transcript.unavailable?.message }
+      return READING
+    }
     onCleanup(transcript.onChange(() => {
-      if (transcript.status === "unavailable" || transcript.status === "recovery-failed") {
-        setNotice(transcript.unavailable?.message ?? "Preview unavailable")
-        return
-      }
-      if (transcript.status !== "ready") return
-      const next = transcript.view.blocks
-      const following = !blocks().length || (output && output.scrollTop + output.clientHeight >= output.scrollHeight - 1)
-      setBlocks(next)
-      setNotice(next.length ? "" : "No messages to preview")
-      if (following && output) output.scrollTop = output.scrollHeight
+      const following = untrack(output).kind !== "ready" || atEnd()
+      setOutput((held) => hold(held, id, read()))
+      if (following && pane) pane.scrollTop = pane.scrollHeight
     }))
   })
   createEffect(() => { if (!session()) dismiss() })
@@ -275,11 +295,22 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
       <div class="peek-head">
         <Show when={props.project}>{name => <span>{name()}</span>}</Show>
-        <div class="peek-stats"><span>{previewStats(control.detail())}</span><Show when={marked()}><span style={{ visibility: updating() ? "visible" : "hidden" }}>totals updating</span></Show><SessionDiff session={row()} /></div>
+        <div class="peek-stats">
+          {/* The detail reads again by itself, and its source publishes no failure. */}
+          <ReadingView of={totals()} what="the totals" remark="peek-notice" onRetry={() => {}}>{read => <span>{previewStats(read())}</span>}</ReadingView>
+          <Show when={marked()}><span style={{ visibility: updating() ? "visible" : "hidden" }}>totals updating</span></Show>
+          <SessionDiff session={row()} />
+        </div>
       </div>
-      <div class="peek-steps" tabIndex={0} ref={element => { output = element }} aria-label="Latest steps">
-        <Key each={visible()} by={blockIdentity}>{block => <PreviewStep block={block()} />}</Key>
-        <Show when={notice()}><div role="status" class="peek-notice">{notice()}</div></Show>
+      <div class="peek-steps" tabIndex={0} ref={element => { pane = element }} onScroll={() => scrolled()} aria-label="Latest steps">
+        <ReadingView of={output()} what="this session" remark="peek-notice" onRetry={() => reread()}>{blocks => <>
+          <Key each={showThinking() ? blocks() : blocks().filter((block) => block.kind !== "thinking")} by={blockIdentity}>{block => {
+            const step = untrack(() => blockIdentity(block()))
+            onCleanup(() => steps.delete(step))
+            return <PreviewStep block={block()} ref={element => { steps.set(step, element) }} />
+          }}</Key>
+          <Show when={blocks().length === 0}><div role="status" class="peek-notice">No messages to preview</div></Show>
+        </>}</ReadingView>
       </div>
       <div class="peek-actions">
         <SessionButtons session={row()} unread={unread()} actions={props.actions} dismiss={dismiss} />

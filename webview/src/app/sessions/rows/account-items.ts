@@ -111,16 +111,24 @@ interface ItemSource {
   groups: ReturnType<typeof createAccountGroups>
   local: string | undefined
   scope(): string | undefined
-  filter(): string
   previewSize(): number | undefined
 }
 
+/** Whether a chat in the list's scope has a title that `filter` matches. */
+export function hasTitleMatch(browser: ItemSource, filter: string): boolean {
+  const groups = browser.groups()
+  const scope = browser.scope()
+  const matches = sessionTitleMatcher(filter)
+  return groups !== undefined && [groups.needsYou, groups.working, groups.recent].some(entries => entries.some(({ project, row }) =>
+    (!scope || project.id === scope) && matches([row.title, row.shortTitle, row.id])))
+}
+
 /** A single keyed sequence lets a chat move between sections without remounting. */
-export function accountItems(browser: ItemSource, selected: string | undefined): ListItem[] {
+export function accountItems(browser: ItemSource, selected: string | undefined, filter: string): ListItem[] {
   const groups = browser.groups()
   if (!groups) return []
   const scope = browser.scope()
-  const query = browser.filter().trim()
+  const query = filter.trim()
   const matches = sessionTitleMatcher(query)
   const items: ListItem[] = []
   const add = (entry: AccountListedChat, heading?: string) => {

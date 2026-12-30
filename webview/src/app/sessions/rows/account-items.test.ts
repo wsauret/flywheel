@@ -26,7 +26,7 @@ for (const size of [30, 300]) {
         const [projects, setProjects] = createSignal([local, remote("Start")])
         const groups = createAccountGroups({ projects, pinned: reads.reader.pinned }, () => "local", () => { throw new Error("A listed project needs no catalog") })
         const browser = { groups, local: "local", previewSize: () => 2, scope: () => undefined, filter: () => "" }
-        const first = accountItems(browser, undefined)
+        const first = accountItems(browser, undefined, "")
         const visible = first.find(item => item.key === "chat:local/0")
         const sibling = first.find(item => item.key === "chat:remote/same")?.row
         assert.ok(sibling)
@@ -35,13 +35,13 @@ for (const size of [30, 300]) {
         reads.take()
         for (const step of ["Read", "Write"]) {
           setProjects([local, remote(step)])
-          const next = accountItems(browser, undefined)
+          const next = accountItems(browser, undefined, "")
           assert.equal(next[0]?.row?.session.step, step)
           assert.equal(reads.take().filter(request => request.aggregateId === "local").length, 0)
           assert.equal(next.find(item => item.key === visible.key), visible)
           assert.equal(next.find(item => item.key === "chat:remote/same")?.row, sibling)
         }
-        const selected = accountItems(browser, "same")
+        const selected = accountItems(browser, "same", "")
         assert.deepEqual(selected.map(item => item.key), ["chat:remote/busy", "project:remote", "chat:remote/same", "project:local", "chat:local/0", "chat:local/1", "chat:local/2", "chat:local/same", "more:local"])
         assert.ok(reads.take().length <= 6)
         assert.equal(selected.find(item => item.key === visible.key), visible)
@@ -69,7 +69,7 @@ test("the attached project's own chats file like listed ones until the feed list
       const [projects, setProjects] = createSignal([reading, remote])
       const [local, setLocal] = createSignal<string>()
       const groups = createAccountGroups({ projects, pinned: () => false }, local, catalog)
-      const items = (filter = "") => accountItems({ groups, local: local(), previewSize: () => 2, scope: () => undefined, filter: () => filter }, undefined)
+      const items = (filter = "") => accountItems({ groups, local: local(), previewSize: () => 2, scope: () => undefined }, undefined, filter)
       assert.ok(!items().some(item => item.key.startsWith("chat:local")), "a project that is not attached has no own rows")
       setLocal("local")
       const first = items()

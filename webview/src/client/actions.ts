@@ -100,8 +100,8 @@ export interface ClientActions {
   searchTranscripts(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
   searchChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
   /** Project files and folders matching `query`, best first, for a mention.
-   *  A failure is reported, and answers its message instead of no files. */
-  projectFiles(query: string, limit: number): Promise<ProjectFilesAnswer>
+   *  Rejects when the list cannot be read, and the caller says why. */
+  projectFiles(query: string, limit: number): Promise<readonly ProjectFileEntry[]>
   /** Answers the identity of the block the transcript landed on, if any. */
   openAround: RuntimeSession["openAround"]
   compact(): void
@@ -159,10 +159,6 @@ export interface ClientActions {
    *  client, after which no reader wakes again. */
   dispose(): void
 }
-
-type ProjectFilesAnswer =
-  | { readonly kind: "found"; readonly entries: readonly ProjectFileEntry[] }
-  | { readonly kind: "failed"; readonly message: string }
 
 export interface ClientActionDeps {
   readonly session: RuntimeSession
@@ -403,15 +399,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     readAhead: (on) => session.readAhead(on),
     searchTranscripts: (request) => session.searchTranscripts(request),
     searchChats: (request, signal) => session.searchChats(request, signal),
-    projectFiles: async (query, limit) => {
-      try {
-        return { kind: "found", entries: (await session.projectFiles({ query, limit })).entries }
-      } catch (cause) {
-        const message = describeFailure(cause)
-        deps.report("warning", `Flywheel could not list the project's files: ${message}`)
-        return { kind: "failed", message }
-      }
-    },
+    projectFiles: async (query, limit) => (await session.projectFiles({ query, limit })).entries,
     openAround: async (sessionId, id, mode) => {
       try {
         return await session.openAround(sessionId, id, mode)

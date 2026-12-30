@@ -2,7 +2,7 @@ import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, S
 import { sameToolBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { renderCode } from "./markdown.js"
-import { patchMarkup } from "./markdown-dom.js"
+import { patchMarkup } from "../../../controls/markdown-dom.js"
 
 /** Observe the browser's clipped viewport, including the transcript's scroll region. */
 export function observeVisibility(element: Element, change: (visible: boolean) => void): void {

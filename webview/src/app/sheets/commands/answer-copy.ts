@@ -1,7 +1,7 @@
 import { answerToCopy } from "../../../../../src/protocol/client/chat/answer-copy.js"
 import { isActiveActivity } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { ClientContextValue } from "../../client-context.js"
-import { copyText } from "../../transcript/reading/copy.js"
+import { copyText } from "../../../client/input/copy.js"
 
 /** Copies the last answer of the open session, or the code block that
  *  `argument` numbers, and reports what the browser did. The clipboard write

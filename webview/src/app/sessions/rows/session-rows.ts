@@ -29,8 +29,6 @@ export interface SessionListActions extends SessionRowActions {
   readonly searchChats?: (request: ChatSearchRequest, signal: AbortSignal) => Promise<ChatSearchResult>
   /** Opens a chat that the search found by its messages, landed on the best matching entry. */
   readonly onOpenAt?: (sessionId: string, entryId: string) => void
-  /** Reports a failed search of the messages. */
-  readonly onSearchFailed?: (cause: unknown) => void
 }
 
 /** One drawn row of the session list. */

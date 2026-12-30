@@ -23,7 +23,7 @@ export interface HeldReading<Value> {
  *  read that the runtime left silent is read again with backoff, because its lane may live on. A failure of the read's
  *  own waits for Retry. The result is derived in one step, so no computation sees a new scope with the old value as
  *  current. */
-export function createReading<Value>(client: Pick<AttachedRuntimeClient, "query" | "onLane">, wanted: () => Wanted<Value> | undefined, timers?: ReadTimers): HeldReading<Value> {
+export function createReading<Value>(client: Pick<AttachedRuntimeClient, "onLane"> & { readonly query: object }, wanted: () => Wanted<Value> | undefined, timers?: ReadTimers): HeldReading<Value> {
   const source = createMemo(wanted, undefined, {
     equals: (before, after) => before?.key === after?.key && before?.revision === after?.revision && (before?.read === undefined) === (after?.read === undefined),
   })

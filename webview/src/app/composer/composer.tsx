@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { offeredControls, sessionNoun, summaryOf } from "../../client/session/view-state.js"
+import { sessionNoun, summaryOf } from "../../client/session/view-state.js"
 import { actionKey, controlActionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { childCancelRequest } from "../controls/child-cancel.js"
@@ -13,7 +13,7 @@ import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-
 import { parseSlashCommand } from "../../../../src/protocol/commands/slash-command.js"
 import { UNKNOWN_COMMAND_NOTICE, type SettledSlashRoute } from "../../../../src/protocol/client/commands/slash-route.js"
 import type { SlashOwner } from "../../client/actions.js"
-import { sessionControls, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
+import { offeredSessionControls, sessionControls, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
 import type { ConversationInput } from "../../web-module-client.js"
 import { createMentionPanel } from "./menus/mention-panel.js"
 import { createAttachMenu } from "./menus/attach-menu.js"
@@ -72,7 +72,7 @@ export function Composer(props: {
 }) {
   const client = useClient()
   const state = client.state
-  const interrupt = () => { if (offeredControls(state(), selectedRow()).primary === "interrupt") client.actions.interrupt() }
+  const interrupt = () => { if (offeredSessionControls(selectedRow(), state().interruptible).primary === "interrupt") client.actions.interrupt() }
   /** Whether a run control's action on the open session waits on the runtime. */
   const working = (control: "interrupt" | "resume" | "stop") => {
     const sessionId = state().sessionId
@@ -162,9 +162,17 @@ export function Composer(props: {
   // row admits both from durable evidence, and the live status says which
   // applies now.
   const controls = () => {
-    const { primary, stop } = offeredControls(state(), selectedRow())
+    const { primary, stop } = offeredSessionControls(selectedRow(), state().interruptible)
     return { message: sessionControls(selectedRow()).message, interrupt: primary === "interrupt", resume: primary === "resume", stop }
   }
+  /** Resume keeps its place while the window is read again, and waits for it, because the run may have resumed elsewhere. */
+  const resumeButton = (title: string) =>
+    <button data-input-focus={focusKey("resume")} class="composer-stop" title={state().windowCurrent ? title : "Waiting for the latest messages"} aria-label="Resume"
+      aria-disabled={!state().windowCurrent || undefined} aria-busy={working("resume")} onClick={() => { if (state().windowCurrent) client.actions.resume() }}>
+      <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M3 1.5v13l11-6.5z" />
+      </svg>
+    </button>
   const editable = () => !child() || controls().message
   const composerPlaceholder = () => {
     const running = startedRunning()
@@ -662,13 +670,7 @@ export function Composer(props: {
                   </svg>
                 </button>
               </Show>
-              <Show when={controls().resume}>
-                <button data-input-focus={focusKey("resume")} class="composer-stop" title="Resume this agent from where it stopped" aria-label="Resume" aria-busy={working("resume")} onClick={() => client.actions.resume()}>
-                  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                    <path d="M3 1.5v13l11-6.5z" />
-                  </svg>
-                </button>
-              </Show>
+              <Show when={controls().resume}>{resumeButton("Resume this agent from where it stopped")}</Show>
               <Show when={controls().stop}>
                 <button data-input-focus={focusKey("stop")} class="composer-stop" title="Cancel this run for good. It cannot resume." aria-label="Cancel" aria-busy={working("stop")} onClick={() => {
                   const sessionId = state().sessionId
@@ -685,13 +687,7 @@ export function Composer(props: {
               </Show>
             </>
           }>
-            <Show when={controls().resume}>
-              <button data-input-focus={focusKey("resume")} class="composer-stop" title="Resume from where it stopped, with no new message" aria-label="Resume" aria-busy={working("resume")} onClick={() => client.actions.resume()}>
-                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                  <path d="M3 1.5v13l11-6.5z" />
-                </svg>
-              </button>
-            </Show>
+            <Show when={controls().resume}>{resumeButton("Resume from where it stopped, with no new message")}</Show>
             <Show
               when={controls().interrupt && draft().trim().length === 0 && attachments.items().length === 0}
               fallback={

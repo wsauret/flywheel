@@ -2,6 +2,7 @@ import { Key } from "@solid-primitives/keyed"
 import { batch, createEffect, createMemo, createSignal, For, on, Show } from "solid-js"
 import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
 import { PROJECT_COLORS } from "../../../../src/protocol/settings/project-colors.js"
+import { hold, IDLE, READING, type Held } from "../../../../src/protocol/client/reading.js"
 import { refusalStands } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createAccountGroups } from "./rows/account-items.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
@@ -10,7 +11,7 @@ import { openProject, projectActions } from "./session-actions.js"
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { Icon, ICONS } from "../controls/icons.js"
-import { Sheet, SheetRow } from "../sheets/sheet.js"
+import { ReadingView, Sheet, SheetRow } from "../sheets/sheet.js"
 import { PlacementButton } from "./placement-button.js"
 
 export type SessionBrowser = ReturnType<typeof useSessionBrowser>
@@ -21,6 +22,13 @@ export function projectColor(slot: number | undefined) {
 }
 
 const colorKey = (id: string) => actionKey("setting", "project-color", id)
+
+/** A part of the list that shows nothing until its source answers: undefined is not answered yet. Nothing here can
+ *  fail, because the account feed connects again by itself and the list states a failed message search. */
+export function firstRead<Value>(answer: Value | undefined): Held<Value> {
+  return hold(IDLE, "list", answer === undefined ? READING : { kind: "ready", value: answer })
+}
+const NO_RETRY = () => {}
 
 function stateOf(project: FeedProjectChats) {
   switch (project.state.kind) {
@@ -38,7 +46,10 @@ export function useSessionBrowser(newLocal: () => void) {
   const client = useClient()
   const account = client.account
   const attached = createMemo(() => client.state().stage !== "starting" && !refusalStands(client.state().health))
-  const local = () => attached() ? account?.host.projectId : undefined
+  /** The project whose own catalog this list shows. A refused connection still shows it; its rows then act through the
+   *  project switch, as `attached` says. */
+  const local = () => client.state().stage !== "starting" ? account?.host.projectId : undefined
+  const attachedId = () => attached() ? local() : undefined
   const loading = () => account?.projects().length === 0
   const [filter, setFilter] = createSignal("")
   const current = Symbol("current project")
@@ -59,7 +70,8 @@ export function useSessionBrowser(newLocal: () => void) {
   const title = () => adding() ? ADD_PROJECT_COPY.action : scoped()?.label ?? account?.host.machineName
   const subtitle = () => {
     if (adding()) return account?.host.machineName
-    if (loading()) return "Loading projects..."
+    // The list below says that the projects are read. The line keeps its place in the heading.
+    if (loading()) return "Projects"
     const count = scoped()?.listedCount ?? projects().length
     return `${count} ${scoped() ? "session" : "project"}${count === 1 ? "" : "s"}`
   }
@@ -85,7 +97,7 @@ export function useSessionBrowser(newLocal: () => void) {
   }
   const showAdd = () => enter(offers()!)
   const added = async (id: string, signal: AbortSignal) => {
-    if (id !== local()) return openProject(client, id, { kind: "new" }, signal)
+    if (id !== attachedId()) return openProject(client, id, { kind: "new" }, signal)
     setPage(undefined)
     newLocal()
   }
@@ -103,7 +115,7 @@ export function useSessionBrowser(newLocal: () => void) {
     search.focus({ preventScroll: true })
   }
   const start = (id: string | undefined) => {
-    if (!account || (id && id === local())) newLocal()
+    if (!account || (id && id === attachedId())) newLocal()
     else if (id) openProject(client, id, { kind: "new" })
     else setPicker("new")
   }
@@ -146,15 +158,14 @@ export function useSessionBrowser(newLocal: () => void) {
       }
       return <Sheet title={kind === "new" ? "New session" : "Search messages"} onClose={dismiss}>
         <div class="session-group-label">{kind === "new" ? "Start in" : "Search in"}</div>
-        <Show when={loading()}><div class="session-list-empty">Loading projects...</div></Show>
-        <Key each={projects().filter(p => kind === "new" || p.id !== local())} by="id">{project =>
+        <ReadingView of={firstRead(loading() ? undefined : projects())} what="the projects" remark="session-list-empty" onRetry={NO_RETRY}>{listed => <Key each={listed().filter(p => kind === "new" || p.id !== attachedId())} by="id">{project =>
           <SheetRow label={<span style={projectColor(project().colorSlot)}>{project().label}</span>} value={stateOf(project())} disabled={project().state.kind === "held"} onClick={() => {
             const id = project().id
             dismiss()
             if (kind === "new") start(id)
             else openProject(client, id, { kind: "search", query: filter() })
           }} />
-        }</Key>
+        }</Key>}</ReadingView>
         <Show when={kind === "new" && offers()}>
           <SheetRow label={<span class="add-choice"><Icon path={ICONS.folderAdd} size={16} />{ADD_PROJECT_COPY.action}</span>} onClick={showAdd} />
         </Show>
@@ -183,7 +194,7 @@ export function useSessionBrowser(newLocal: () => void) {
       onClick={() => start(id())}><Icon path={ICONS.plus} /></button></Show>
   }
   function Search(props: { sheet?: boolean; autofocus?: boolean }) {
-    if (account) createEffect(on(() => local() && (props.sheet || client.stack?.screen() === "sessions"), visible => {
+    if (account) createEffect(on(() => attachedId() && (props.sheet || client.stack?.screen() === "sessions"), visible => {
       if (!visible) return
       const query = account.search()
       if (query === undefined) return
@@ -213,6 +224,8 @@ export function useSessionBrowser(newLocal: () => void) {
     listRef: (node: HTMLElement) => { list = node },
     get account() { return loading() && local() ? undefined : account },
     get local() { return local() },
+    /** Whether actions and searches may use this page's connection. */
+    attached,
     projectId: account?.host.projectId,
     localVisible, unnamed, loading, groups, scope, title, subtitle, filter, viewAll: enter, back, searchAll, messages, forget, more,
     chooseColor: account?.host.setProjectColor && ((project: string) => setPicker({ project })),
@@ -229,9 +242,9 @@ export function ProjectHeading(props: { browser: SessionBrowser; project: FeedPr
   const [busy, setBusy] = createSignal(false)
   const removable = () => !project().attended && (project().state.kind === "asleep" || project().state.kind === "failed")
   const note = () => {
-    if (project().chats.kind === "unreadable") return "Sessions unavailable."
+    if (project().chats.kind === "unreadable") return firstRead("Sessions unavailable.")
     if (project().listedCount || project().state.kind === "failed" || project().state.kind === "held") return undefined
-    return project().chats.kind === "reading" ? "Reading sessions..." : "No sessions yet."
+    return firstRead(project().chats.kind === "reading" ? undefined : "No sessions yet.")
   }
   const NewButton = props.browser.NewButton
   const changing = () => props.browser.changingColor(project().id)
@@ -255,6 +268,6 @@ export function ProjectHeading(props: { browser: SessionBrowser; project: FeedPr
       </Show>
       <NewButton project={project()} />
     </div>
-    <Show when={note()}>{line => <div class="session-project-note">{line()}</div>}</Show>
+    <Show when={note()}>{held => <ReadingView of={held()} what="the sessions" remark="session-project-note" onRetry={NO_RETRY}>{line => <div class="session-project-note">{line()}</div>}</ReadingView>}</Show>
   </>
 }

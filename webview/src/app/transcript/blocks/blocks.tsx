@@ -16,7 +16,7 @@ import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText 
 import { disclosedCommand, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { WriteSyntaxThemeId } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
-import type { HydratedOutputBlockBody } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { ResidentBody, TranscriptView } from "../../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import type { MutationEvidenceReader } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import type { BlockDisclosure } from "./block-disclosure.js"
 import { FileDiff } from "./text/file-diff.js"
@@ -26,10 +26,10 @@ import { mergeableRead, readRowLabel, readRowPath, showsMadePicture, type CallLi
 import { ToolOutcome, toolRowDetail } from "./compact-tool-row.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
-import type { SessionReadingSource } from "./agents/session-reading.js"
+import type { SessionReadingSource } from "../../../client/reading/session-reading.js"
 import { ProcessActions } from "./process-actions.js"
 import { createToolHydration, ToolText } from "./text/tool-output.js"
-import { GrowingText } from "./text/growing-text.js"
+import { GrowingText } from "../../controls/growing-text.js"
 import { PersonShellRow } from "./text/person-shell.js"
 import { Markdown } from "./text/markdown-view.js"
 import { ImageBoxes } from "./message/image-boxes.js"
@@ -71,8 +71,8 @@ export interface BlockProps {
   block: PresentedWebBlock
   sessionId: string
   disclosure: BlockDisclosure
-  /** The full body, once fetched. Absent means the wire form is all we have. */
-  body?: HydratedOutputBlockBody | undefined
+  /** The full body, once fetched, or with `newer` what the row showed before it. Absent means the wire form is all we have. */
+  body?: ResidentBody | undefined
   mutationEvidence?: MutationEvidenceReader | undefined
   /** Whether the host can open a path. Without it a diff is evidence to read,
    *  not a door into an editor, and it must not offer one. */
@@ -98,6 +98,8 @@ export interface BlockProps {
   statuses: SessionReadingSource<StatusView>
   /** The children fetched for this block, when it is an agent group. */
   group?: { readonly children: readonly FrontendToolEntry[]; readonly total: number } | undefined
+  /** The read of those children, while it runs or when it failed. */
+  groupRequest?: TranscriptView["groupRequests"][string] | undefined
   /** Live text for this block, when it is a tool that is still running. */
   streaming?: FrontendToolStreamingText | undefined
   processStatus?: ProcessStatus | undefined
@@ -206,6 +208,7 @@ function OrdinaryBlock(props: BlockProps) {
           <AgentGroup
             block={block()}
             children={props.group}
+            request={props.groupRequest}
             onSelectSession={props.onSelectSession}
             onTerminateBackground={props.onTerminateBackground}
             working={props.working}
@@ -377,7 +380,7 @@ export function ToolRow(props: {
   const head = (heading: ReturnType<typeof createToolPresentation>["heading"]) =>
     <div class="tool-head" classList={{ "line-head": heading.line() !== undefined }} data-expansion-pending={(props.tool.continuation() && heading.expansionPending()) || undefined}>
       <Show when={!props.tool.continuation()}>
-        <button class="disclosure" classList={{ static: heading.static() }} aria-expanded={heading.expanded()} title={heading.hint()}
+        <button class="disclosure" classList={{ static: heading.static() }} aria-expanded={heading.expanded()} aria-busy={heading.updating() || undefined} title={heading.hint()}
           onClick={() => {
             heading.activate()
             if (heading.expanded()) props.onOpenOutput?.()
@@ -442,18 +445,17 @@ export function createToolPresentation(props: ToolProps) {
     const o = omitted()
     return o.contentLines > 0 || o.invocationBytes > 0
   }
-  const hydrated = () => props.body
-  const fileChangeBody = createMemo(() => selectFileChangeBody(props.entry, props.streaming, hydrated()))
+  const fileChangeBody = createMemo(() => selectFileChangeBody(props.entry, props.streaming, props.body))
   const hasEvidenceReference = () => {
     const body = fileChangeBody()
     return body.kind === "actual" && body.mutationEvidence !== undefined
   }
   // A watched edit has two independent bodies: file evidence and command output. Images are a body of their own too.
-  const needsBody = () => hydrated() === undefined && (!hasEvidenceReference() || imageCount() > 0 || (watch() !== undefined && omitted().contentLines > 0))
+  const needsBody = () => (props.body === undefined || props.body.newer !== undefined) && (!hasEvidenceReference() || imageCount() > 0 || (watch() !== undefined && omitted().contentLines > 0))
   const fileBodyMode = createMemo(() => toolFileBodyMode(props.entry, fileChangeBody()))
   const singleFileChange = () => props.entry.fileChangeKind === "create" || props.entry.fileChangeKind === "replace"
   const suppressesShellOutput = () => !watch() && isShellMutationEntry(props.entry)
-    && !showsShellMutationOutput(props.entry, activity().active, hydrated())
+    && !showsShellMutationOutput(props.entry, activity().active, props.body)
 
   // A body the wire dropped entirely still has something to show, so the row
   // must not disable its own disclosure and assert there is nothing there.
@@ -464,7 +466,7 @@ export function createToolPresentation(props: ToolProps) {
       || (watch()?.lineCount ?? 0) > 0
       || command() !== undefined
       || anyOmitted()
-      || hydrated() !== undefined
+      || props.body !== undefined
       || fileChangeBody().kind !== "unavailable"
       || (props.entry.name === "message_session" && (props.entry.status === "error" || props.entry.status === "blocked"))
       || imageCount() > 0
@@ -473,9 +475,9 @@ export function createToolPresentation(props: ToolProps) {
   // The error line of a refused launch wraps, so it states the whole reason and leaves nothing to open.
   const contentBody = () => hidesMessageOutput() || isRefusedLaunchEntry(props.entry)
     ? undefined
-    : props.streaming?.content ?? hydrated()?.content ?? props.entry.content
-  const invocationBody = () => hydrated()?.invocationBody ?? props.entry.invocationBody
-  const filetype = () => hydrated()?.filetype ?? props.entry.filetype ?? props.streaming?.filetype
+    : props.streaming?.content ?? props.body?.content ?? props.entry.content
+  const invocationBody = () => props.body?.invocationBody ?? props.entry.invocationBody
+  const filetype = () => props.body?.filetype ?? props.entry.filetype ?? props.streaming?.filetype
   // A Write body is file rows or plain code, so its palette scopes the whole body.
   const writeSyntax = createMemo(() => writeSyntaxPresentation(props.entry.fileChangeKind, props.writeSyntaxTheme))
 
@@ -490,6 +492,8 @@ export function createToolPresentation(props: ToolProps) {
     line,
     /** Opening a line of calls loads no body. */
     expansionPending: () => (line() === undefined || reads() !== undefined) && expansionPending(),
+    /** The open row shows its earlier text while the text that replaces it is read. */
+    updating: () => line() === undefined && open() && props.body?.newer !== undefined && expansionPending(),
     // A row with nothing to open is static, never disabled: a disabled button
     // dims, and a dimmed row reads as work that failed or was skipped.
     static: () => line() === undefined && !hasBody() && linkedSession() === undefined && readPath() === undefined,
@@ -612,7 +616,7 @@ export function createToolPresentation(props: ToolProps) {
             {body => <ToolText message={props.entry.name === "message_session"} marked={client?.markedBlock() === blockIdentity(props.entry)}
               content={body().content} filetype={body().filetype} />}
           </Show>
-          <ImageBoxes count={imageCount()} names={props.entry.imageText} body={hydrated()} />
+          <ImageBoxes count={imageCount()} names={props.entry.imageText} body={props.body} />
           <Show when={fileChangeBody().kind !== "unavailable"}>
             <FileDiff
               body={fileChangeBody()}
@@ -639,7 +643,7 @@ export function createToolPresentation(props: ToolProps) {
             const omittedLines = createMemo(() => {
               if (selectedText() !== undefined) return 0
               const text = contentBody()
-              if (!text && omitted().contentLines > 0 && !hydrated()) return 0
+              if (!text && omitted().contentLines > 0 && !props.body) return 0
               return current().lineCount - (text ? text.replace(/\n$/, "").split("\n").length : 0)
             })
             return <>

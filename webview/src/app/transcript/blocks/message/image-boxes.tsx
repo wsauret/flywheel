@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Index, Show } from "solid-js"
 
-import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { ResidentBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import { ImageViewer } from "./image-viewer.js"
 import "../../../../styles/question-image.css"
 
@@ -10,12 +10,12 @@ import "../../../../styles/question-image.css"
  *  saved image in the viewer. An image that the fetched body does not hold
  *  keeps its box, which says so. `names` holds one line for each image, which
  *  stands for the picture where it cannot show. */
-export function ImageBoxes(props: { readonly count: number; readonly names: string | undefined; readonly body: HydratedOutputBlockBody | undefined }) {
+export function ImageBoxes(props: { readonly count: number; readonly names: string | undefined; readonly body: ResidentBody | undefined }) {
   const [viewing, setViewing] = createSignal<number>()
   const boxes = createMemo(() => Array.from({ length: props.count }, (_, index) => props.body?.images?.[index]))
   const viewed = () => { const index = viewing(); return index === undefined ? undefined : boxes()[index] }
   const names = createMemo(() => props.names?.split("\n") ?? [])
-  const missing = () => props.body !== undefined
+  const missing = () => props.body !== undefined && props.body.newer === undefined
   return <>
     <Show when={props.count > 0}>
       <div class="image-boxes">

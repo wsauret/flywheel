@@ -92,7 +92,8 @@ export interface TranscriptStore {
    *  reads again by itself (PI-INTERACTION-063), so the promise resolves when
    *  the body arrives, or when its block changes, leaves the window, or the
    *  store is disposed. Overlapping reads of the same owner share one promise,
-   *  and asking again ends a backoff; held bodies are not re-read. */
+   *  and asking again ends a backoff; a held body is read only while it has
+   *  `newer`. */
   hydrateBody(blockId: string): Promise<void>
   /** Drops every fetched body, for a client that bounds what its hidden
    *  sessions keep. A row the person opened reads its body again when shown. */
@@ -348,11 +349,11 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
    *  delta costs, and a client applies deltas for every session it keeps. */
   function commitWindow(next: TranscriptView, settings: {
     keep?: "newest" | "oldest"; page?: "older" | "newer"; protect?: boolean; read?: ReadWindow
-    index?: Map<string, number>; rewrites?: readonly BlockReplacement[]
+    index?: Map<string, number>; rewrites?: readonly BlockReplacement[]; endedLive?: readonly string[]
   } = {}): number {
-    const { keep = "newest", page, protect = true, index: preparedIndex, rewrites } = settings
+    const { keep = "newest", page, protect = true, index: preparedIndex, rewrites, endedLive = [] } = settings
     const previous = view
-    const rewritten = rewrites && rewrittenWindow(next, view, blockIndex, rewrites)
+    const rewritten = rewrites && rewrittenWindow(next, view, blockIndex, rewrites, endedLive)
     if (rewritten) { view = rewritten; retainTranscriptEvidence(mutationEvidence, previous, view, rewrites); return 0 }
     const reader = protect ? options.reader?.() : undefined
     const span = settings.read ? recoveredSpan(settings.read) : seeding?.span ?? []
@@ -410,24 +411,23 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       return
     }
     const streamingChanged = draft.streamingToolText !== view.streamingToolText
+    const endedLive = delta.streamingToolTextOps?.flatMap((op) => op.kind === "remove" ? [op.toolUseId] : []) ?? []
+    const previousBodies = view.bodies
     const droppedHead = commitWindow({
+      ...view,
       appliedOutputPosition: position,
       blocks: draft.blocks,
       streamingToolText: draft.streamingToolText,
-      bodies: view.bodies,
       groups,
-      groupRequests: view.groupRequests,
       startBlockIndex: view.startBlockIndex === null ? (draft.blocks.length > 0 ? 0 : null) : view.startBlockIndex + before,
       totalBlocks: totalAfterDelta(view, placed, draft.blocks.length),
       visibleMessageCount,
       streamingOutputChars,
-      hasBefore: view.hasBefore,
-      atTail: view.atTail,
-      hasNewer: view.hasNewer,
-      consistencyToken: view.consistencyToken,
-    }, { index: draftIndex, rewrites: slotsOnly ? replaced : undefined })
+    }, { index: draftIndex, rewrites: slotsOnly ? replaced : undefined, endedLive })
     const structural = before > 0 || delta.truncateTo !== undefined || droppedHead > 0 || displaced || draft.blocks.length !== view.blocks.length
     emit({ kind: "deltas", replaced, structural, streamingChanged })
+    // The text that ended can stay as the body of a block that this delta did not touch.
+    for (const id of endedLive) if (view.bodies[id] !== previousBodies[id]) emit({ kind: "body", blockId: id })
     // A patch that a seed drains belongs to that read's render.
     if (seeding === undefined) emptyRenders.note(view, "patch")
   }
@@ -572,7 +572,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
         do {
           rejoinAgain = false
           if (disposed) return
-          if (view.blocks.length === 0 && status !== "ready") setStatus("loading")
+          // A later read keeps what an earlier one published, also why it failed, until it answers.
+          if (status === "idle") setStatus("loading")
           const intent = rejoinIntent
           rejoinIntent = "merge"
           const anchor: OutputRangeAnchor = windowGeneration === 0 && options.initialBlockIndex !== undefined && intent !== "latest"
@@ -714,7 +715,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       emit({ kind: "window", reason: "drop", adopted: [] })
     },
     hydrateBody(blockId) {
-      if (disposed || view.bodies[blockId] !== undefined) return Promise.resolve()
+      const held = view.bodies[blockId]
+      if (disposed || (held !== undefined && held.newer === undefined)) return Promise.resolve()
       const pending = pendingBodies.get(blockId)
       if (pending !== undefined && unchangedOwner(view, blockIndex, pending.owner)) {
         pending.read.expedite()

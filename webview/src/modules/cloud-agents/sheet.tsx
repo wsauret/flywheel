@@ -7,7 +7,7 @@ import { type CloudAgentsSurfaceDriver, driveCloudAgentsSurface } from "../../..
 import { useClient } from "../../app/client-context.js"
 import { SettingRow, SheetSegment, SheetSwitch } from "../../app/sheets/controls.js"
 import { Sheet, SheetLoading, SheetRow } from "../../app/sheets/sheet.js"
-import { copyText } from "../../app/transcript/reading/copy.js"
+import { copyText } from "../../client/input/copy.js"
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 import "./sheet.css"

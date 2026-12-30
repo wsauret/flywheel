@@ -264,7 +264,8 @@ function SheetNotUpdated(props: { readonly marks: readonly ReadingMark[] }) {
 
 /** Draws one reading inside a `Sheet`. It alone decides between the content, the words of a first read, and the reason
  *  why a first read failed. Content stays mounted while the reading has a value, also another scope's, and the sheet's
- *  frame says that a newer one is on its way or why it did not come (PI-INTERACTION-298). */
+ *  frame says that a newer one is on its way or why it did not come (PI-INTERACTION-298). Outside a sheet the surface
+ *  marks its own content as updating, and the view itself says under it why a newer one did not come. */
 export function ReadingView<Value>(props: {
   readonly of: Held<Value>
   /** What is read, which completes "Could not read". */
@@ -279,7 +280,9 @@ export function ReadingView<Value>(props: {
 }) {
   // A memo, because the frame reads the mark, and `props.of` of a nested region can throw once the content around it left.
   const newer = createMemo(() => newerOf(props.of))
-  useContext(ReadingMarks)?.({ newer, retry: () => props.onRetry() })
+  const mark: ReadingMark = { newer, retry: () => props.onRetry() }
+  const addMark = useContext(ReadingMarks)
+  addMark?.(mark)
   const ready = createMemo(() => props.of.kind === "ready" ? props.of : undefined)
   const failure = createMemo(() => props.of.kind === "failed" ? describeFailure(props.of.cause) : undefined)
   return <>
@@ -289,6 +292,7 @@ export function ReadingView<Value>(props: {
     <Show when={props.of.kind === "reading" || props.of.kind === "delayed"}><SheetLoading class={props.remark} /></Show>
     <Show when={props.of.kind === "idle"}>{props.idle}</Show>
     <Show when={ready()}>{(held) => props.children(() => held().value)}</Show>
+    <Show when={addMark === undefined}><SheetNotUpdated marks={[mark]} /></Show>
   </>
 }
 

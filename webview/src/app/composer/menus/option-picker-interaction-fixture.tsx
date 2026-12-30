@@ -61,7 +61,7 @@ export function mountOptionPickers() {
   const client = fakeClient({
     state: () => view,
     actions: fakeClientActions({
-      projectFiles: async () => ({ kind: "found", entries: [entry] }),
+      projectFiles: async () => [entry],
       searchTranscripts: async ({ page }) => {
         pages.push(page)
         return { total: 2, page, pageSize: 1, hits: [{ sessionId: "chat", entryId: `entry-${page}`, role: "assistant", snippet: "match" }] }

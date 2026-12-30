@@ -1,11 +1,18 @@
 import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../transcript/transcript-protocol-types.js"
 import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
+import type { Unanswered } from "../../reading.js"
 
 /** The transcript contract a client reads: the resident window the store
  *  publishes, the slots a delta rewrote, and the reader position the client
  *  reports back. The store and its paging, evidence, and render helpers all
  *  share it, so it sits below them. */
+
+/** A block's full body as this client holds it. With `newer`, it is what the block showed before a change whose text the
+ *  wire left out: draw it, but never as the final result, and still ask for the body of the block. */
+export interface ResidentBody extends HydratedOutputBlockBody {
+  readonly newer?: Unanswered
+}
 
 export interface TranscriptView {
   /** Highest output cursor whose covered bytes are installed in this attached
@@ -18,8 +25,11 @@ export interface TranscriptView {
    *  The wire truncates a tool body to a preview and states the loss in
    *  `contentOmittedLines` / `invocationBodyOmittedBytes`. A view that renders
    *  the preview and ignores those values tells the reader that a 20-line
-   *  excerpt is the whole body. */
-  readonly bodies: { readonly [blockId: string]: HydratedOutputBlockBody }
+   *  excerpt is the whole body.
+   *
+   *  A tool block that changes and leaves out text that was on screen keeps
+   *  that text here, marked `newer`, until its own body is read. */
+  readonly bodies: { readonly [blockId: string]: ResidentBody }
   /** Children fetched for an agent group, by group block id. */
   readonly groups: { readonly [groupBlockId: string]: { readonly children: readonly FrontendToolEntry[]; readonly total: number } }
   /** Children reads in flight or failed, by group block id, so a client can

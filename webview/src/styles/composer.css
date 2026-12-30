@@ -201,9 +201,9 @@
 
 .composer-send { background: var(--fw-accent); color: var(--fw-accent-fg); }
 .composer-send:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--fw-accent-hover); }
-.composer-send:is(:disabled, [aria-disabled="true"]) { opacity: 0.45; cursor: default; }
+.composer-send:is(:disabled, [aria-disabled="true"]), .composer-stop[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .composer-stop { background: var(--fw-secondary); color: var(--fw-secondary-fg); }
-.composer-stop:hover { background: var(--fw-secondary-hover); }
+.composer-stop:hover:not([aria-disabled="true"]) { background: var(--fw-secondary-hover); }
 /* A solid square that scales with its control, so the glyph reads as a stop
    sign at both rungs rather than a fixed-size outline. */
 .composer-stop svg { display: block; width: 44%; height: 44%; }

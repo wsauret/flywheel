@@ -159,6 +159,26 @@ describe("transcript store", () => {
     } finally { store.dispose() }
   })
 
+  test("a first read that failed keeps its failure while the transcript is read again", async () => {
+    const answer = Promise.withResolvers<WindowSpec>()
+    const fake = fakeConnection({ windowFailures: [new Error("runtime busy")], windows: [answer.promise] })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, recoveryMaxAttempts: 1 })
+    const seen: string[] = []
+    store.onChange(() => seen.push(store.status))
+    try {
+      await settle()
+      assert.equal(store.status, "recovery-failed")
+      const reread = store.refresh()
+      await settle()
+      assert.equal(store.status, "recovery-failed")
+      assert.ok(store.unavailable)
+      answer.resolve({ blocks: [], startBlockIndex: 0, totalBlocks: 0 })
+      await reread
+      assert.equal(store.status, "ready")
+      assert.ok(!seen.includes("loading"), "the reason stays until an answer replaces it")
+    } finally { store.dispose() }
+  })
+
   test("refreshes a missing image row without caching a missing body", async () => {
     const old = { kind: "userMessage" as const, id: "temporary", content: "[Image #1]", timestamp: 0, pending: false, injected: false, imageCount: 1 }
     const current = { ...old, id: "committed" }
