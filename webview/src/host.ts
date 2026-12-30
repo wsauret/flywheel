@@ -161,10 +161,11 @@ export interface HostCapabilities {
   /** Loads the client again from the runtime that serves it. A host whose page
    *  is a document reloads it; the editor mounts its webview again. Absent, the
    *  client reloads the document itself. The client prepares again after a
-   *  failure or a return to the foreground. `signal` ends a step whose result
-   *  is no longer wanted. */
+   *  failure, and when a preparation shows no life after a return to the
+   *  foreground: `progress` tells it that something arrived. `signal` ends a
+   *  step whose result is no longer wanted. */
   readonly replacement?: {
-    prepare(signal: AbortSignal): Promise<void>
+    prepare(signal: AbortSignal, progress?: () => void): Promise<void>
     commit(signal: AbortSignal): Promise<void>
   }
   /** Finds the runtime or starts it again, when the lane found nothing

@@ -4,8 +4,9 @@ import type { PhoneBootstrap } from "../../src/protocol/modules/remote/phone-boo
 import { pairDevice } from "../../src/protocol/modules/remote/relay-pairing.js"
 import { deviceIdentity, type PairedRuntime } from "../../src/protocol/modules/remote/relay-device.js"
 import { scanPairingCode } from "../../webview/phone/qr-scan.js"
-import { assetOrigin, currentClient, type ClientSource, type KnownRuntime } from "./client-choice.js"
-import { downloadClient } from "./client-files.js"
+import { clientAddress, currentClient, type ClientSource, type KnownRuntime } from "./client-choice.js"
+import type { ClientFiles } from "../../src/protocol/modules/remote/kept-client.js"
+import { openClient, settleClients } from "./client-store.js"
 import { openDeviceStore, type PageDeviceStore } from "./device-store.js"
 import { installManifestHref, openCarriedStore } from "./install-carry.js"
 import { createPageStart, type PairingRequest } from "./page-start.js"
@@ -26,6 +27,9 @@ import { DRAW_SILENCE_MS, NETWORK_SILENCE_MS, STORAGE_SILENCE_MS, type StartWatc
  *  host contract it states on `#root` and the device store it hands over. */
 
 const CURRENT_POLL_MS = 1_000
+/** How long after the first drawing the page does its upkeep. The client
+ *  attaches to its machine in that time, which the person waits for. */
+const UPKEEP_DELAY_MS = 3_000
 const PRIVACY_URL = "https://github.com/wsauret/flywheel/blob/main/docs/privacy.md"
 
 /** `localStorage`, or a store that keeps nothing where the browser refuses it. */
@@ -99,16 +103,15 @@ async function currentClients(watch: StartWatch, paired: readonly PairedRuntime[
 }
 
 /** Loads one client build's phone shell, both files whole before either
- *  applies, so the client never draws unstyled. Resolves once the client has
- *  drawn, or when the relay cannot serve it. */
-async function loadShell(watch: StartWatch, root: HTMLElement, source: ClientSource, bootstrap: PhoneBootstrap): Promise<"drawn" | "not-served"> {
-  const base = `${assetOrigin(source.relay)}/client/${source.runtimeId}/${source.identity}/phone`
-  const files = await downloadClient(base, {
+ *  applies, so the client never draws unstyled. Resolves with the files once
+ *  the client has drawn, or with nothing when the relay cannot serve it. */
+async function loadShell(watch: StartWatch, root: HTMLElement, source: ClientSource, bootstrap: PhoneBootstrap): Promise<ClientFiles | undefined> {
+  const files = await openClient(source, {
     fetch: (url, signal) => fetch(url, { signal }),
     signal: watch.signal,
     progress: () => watch.expect(NETWORK_SILENCE_MS),
   })
-  if (files === undefined) return "not-served"
+  if (files === undefined) return undefined
   watch.expect(DRAW_SILENCE_MS)
   // From here the client owns `#root`, where a pairing screen would join it.
   document.querySelector("#start .pair-instead")?.remove()
@@ -120,11 +123,18 @@ async function loadShell(watch: StartWatch, root: HTMLElement, source: ClientSou
   // (`webview/build.ts`). As text it runs on insertion. The comment gives its
   // errors and stack traces the address it came from.
   const script = document.createElement("script")
-  script.textContent = `${files.script}\n//# sourceURL=${base}/webview.js`
+  script.textContent = `${files.script}\n//# sourceURL=${clientAddress(source)}/webview.js`
   window.flywheelPhoneBootstrap = bootstrap
   document.head.append(style, script)
   await watch.drawn
-  return "drawn"
+  return files
+}
+
+/** Registers the service worker, which also opens this page while its host is
+ *  slow and which the client registers only for notifications. A page that asks
+ *  again finds the same registration. */
+async function installWorker(): Promise<void> {
+  await navigator.serviceWorker.register("/sw.js")
 }
 
 /** Adds the way to the pairing screen to the loading screen, whose styles show
@@ -223,6 +233,8 @@ async function boot(watch: StartWatch): Promise<void> {
   if (store.device !== undefined) void keepPairing()
   store.onRuntimePut(() => { void keepPairing() })
   if (!installed()) await insertManifest(store)
+  let known: readonly KnownRuntime[] = []
+  let opened: { readonly source: ClientSource; readonly files: ClientFiles } | undefined
   const page = createPageStart({
     store,
     installed: installed(),
@@ -230,14 +242,21 @@ async function boot(watch: StartWatch): Promise<void> {
     reload: () => location.reload(),
     takePairingCode,
     notificationAddress: () => readNotificationAddress(location.hash),
-    currentClients: (paired, preferred, waitMs) => currentClients(watch, paired, preferred, waitMs),
+    currentClients: async (paired, preferred, waitMs) => {
+      const answers = await currentClients(watch, paired, preferred, waitMs)
+      known = answers
+      return answers
+    },
     pairDevice: (code, device) => pairDevice(code, { publicKey: device.publicKey, sign: deviceIdentity(device).sign, label: store.label() }),
     // A shell loads only for a phone that has paired, so its key exists. The
     // shell's store is the page's, with the key it reads as a plain field.
     loadShell: async (source) => {
       const device = await store.committedDevice()
       if (device === undefined) throw new Error("this phone has machines but no key")
-      return loadShell(watch, root, source, { store: { ...store, device } })
+      const files = await loadShell(watch, root, source, { store: { ...store, device } })
+      if (files === undefined) return "not-served"
+      opened = { source, files }
+      return "drawn"
     },
     showPairing: (request) => showPairing(root, store, request),
     offerPairing: (request) => offerPairing(() => showPairing(root, store, request)),
@@ -245,6 +264,15 @@ async function boot(watch: StartWatch): Promise<void> {
   // A try that was given up must not take the pairing code from the URL.
   watch.expect(STORAGE_SILENCE_MS)
   await page.start()
+  setTimeout(() => {
+    void store.runtimes().then(async (paired) => {
+      // A phone that never pairs keeps nothing, so it gets no worker either.
+      await Promise.all([settleClients({ opened, known, paired }), paired.length > 0 ? installWorker() : undefined])
+    }).catch((cause: unknown) => {
+      // oxlint-disable-next-line no-console -- boundary: the browser console is the only diagnostics sink this page has
+      console.warn("Flywheel could not prepare its next opening", cause)
+    })
+  }, UPKEEP_DELAY_MS)
 }
 
 const watch = window.flywheelStart

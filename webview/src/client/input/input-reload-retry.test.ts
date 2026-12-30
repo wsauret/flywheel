@@ -72,23 +72,64 @@ test("a replacement that failed while hidden waits without a notice and runs aga
   } finally { lifetime.abort(); jest.useRealTimers() }
 })
 
-test("a preparation frozen while the page was away starts afresh on return, and the old one changes nothing", async () => {
+test("a preparation that shows no life after the return starts afresh, and the old one changes nothing", async () => {
+  jest.useFakeTimers()
   const frozen = Promise.withResolvers<void>()
   const signals: AbortSignal[] = []
-  const { state, reload } = drivenReload({ prepare: (signal) => { signals.push(signal); return signals.length === 1 ? frozen.promise : Promise.resolve() } })
-  const work = reload.replace()
-  await settle()
-  // Until the replacement saves its own checkpoint, the page keeps its outbox saved.
-  expect(reload.replacing).toBe(false)
-  reload.foreground()
-  await work
-  expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
-  frozen.resolve()
-  await settle()
-  expect(state).toMatchObject({ commits: 1, reports: 0 })
-  expect(reload.replacing).toBe(true)
+  const { state, reload, lifetime } = drivenReload({ prepare: (signal) => { signals.push(signal); return signals.length === 1 ? frozen.promise : Promise.resolve() } })
+  try {
+    const work = reload.replace()
+    await settle()
+    // Until the replacement saves its own checkpoint, the page keeps its outbox saved.
+    expect(reload.replacing).toBe(false)
+    reload.foreground()
+    jest.advanceTimersByTime(2_999)
+    await settle()
+    expect(signals).toHaveLength(1)
+    jest.advanceTimersByTime(1)
+    await work
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
+    frozen.resolve()
+    await settle()
+    expect(state).toMatchObject({ commits: 1, reports: 0 })
+    expect(reload.replacing).toBe(true)
+  } finally { lifetime.abort(); jest.useRealTimers() }
 })
 
+test("a preparation that still delivers after the return goes on to its end, however long that takes", async () => {
+  jest.useFakeTimers()
+  const download = Promise.withResolvers<void>()
+  let arrive = () => {}
+  const signals: AbortSignal[] = []
+  const { state, reload, lifetime } = drivenReload({ prepare: (signal, progress) => { signals.push(signal); arrive = progress; return download.promise } })
+  try {
+    const work = reload.replace()
+    reload.foreground()
+    jest.advanceTimersByTime(2_000)
+    arrive()
+    jest.advanceTimersByTime(60_000)
+    await settle()
+    download.resolve()
+    await work
+    expect(signals.map((signal) => signal.aborted)).toEqual([false])
+    expect(state).toMatchObject({ commits: 1, reports: 0 })
+  } finally { lifetime.abort(); jest.useRealTimers() }
+})
+
+test("a preparation that the suspension broke starts again on the return without a notice", async () => {
+  jest.useFakeTimers()
+  const broken = Promise.withResolvers<void>()
+  let prepares = 0
+  const { state, reload, lifetime } = drivenReload({ prepare: () => ++prepares === 1 ? broken.promise : Promise.resolve() })
+  try {
+    const work = reload.replace()
+    reload.foreground()
+    broken.reject(new TypeError("Load failed"))
+    await work
+    expect(prepares).toBe(2)
+    expect(state).toMatchObject({ commits: 1, reports: 0 })
+  } finally { lifetime.abort(); jest.useRealTimers() }
+})
 test("a retry never reloads past input that is not saved", async () => {
   jest.useFakeTimers()
   let refusal: Error | undefined = new NewChatInputPending()

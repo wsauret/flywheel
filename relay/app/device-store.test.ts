@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 
 import { deviceIdentity } from "../../src/protocol/modules/remote/relay-device.js"
+import { readPairedRuntimes } from "./device-database.js"
 import { openDeviceStore } from "./device-store.js"
 import { installManifestHref, readInstallCarry } from "./install-carry.js"
 
@@ -48,14 +49,17 @@ class FakeTransaction extends EventTarget {
   }
 }
 
-function fakeIndexedDb() {
+/** `absent`: the browser holds no such database yet. */
+function fakeIndexedDb(options: { readonly absent?: true } = {}) {
   const data = new Map<string, unknown>()
   const held: FakeTransaction[] = []
   let holding = false
   let closed = false
+  let closes = 0
   const database = {
     objectStoreNames: { contains: () => true },
     createObjectStore() {},
+    close() { closes += 1 },
     transaction(_store: string, mode: "readonly" | "readwrite") {
       // A browser throws here, not in a request, once the connection closes.
       if (closed) throw new DOMException("The database connection is closing.", "InvalidStateError")
@@ -73,10 +77,18 @@ function fakeIndexedDb() {
     held,
     hold: () => { holding = true },
     close: () => { closed = true },
+    closes: () => closes,
     factory: {
       open() {
         const request = new FakeRequest()
-        request.succeed(database)
+        if (options.absent) {
+          // Aborting the first upgrade leaves no database behind.
+          const abort = () => {
+            request.error = new DOMException("The transaction was aborted.", "AbortError")
+            request.dispatchEvent(new Event("error"))
+          }
+          setTimeout(() => Object.assign(request, { transaction: { abort } }).dispatchEvent(new Event("upgradeneeded")), 0)
+        } else request.succeed(database)
         return request
       },
     },
@@ -222,4 +234,14 @@ test("a write on a closed connection fails as a rejected promise, so a caller th
   let writing: Promise<void> | undefined
   expect(() => { writing = store.setSelection({ runtimeId: "desk", placementId: "p2" }) }).not.toThrow()
   await expect(writing).rejects.toThrow("The database connection is closing.")
+})
+
+test("the worker reads the paired machines and closes the database, and never creates one that is not there", async () => {
+  await (await openDeviceStore()).putRuntime(DESK)
+  expect(await readPairedRuntimes()).toEqual([DESK])
+  expect(fake.closes()).toBe(1)
+
+  fake = fakeIndexedDb({ absent: true })
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: fake.factory })
+  await expect(readPairedRuntimes()).rejects.toThrow("aborted")
 })

@@ -126,7 +126,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   let pendingComposer = checkpoint?.composer
   const hadCheckpoint = checkpoint !== undefined
   const replacement = host.capabilities.replacement ?? {
-    prepare: (signal: AbortSignal) => prepareDocumentReplacement(location.href, signal),
+    prepare: (signal: AbortSignal, progress: () => void) => prepareDocumentReplacement(location.href, signal, progress),
     async commit() { location.reload() },
   }
   let replacementFailure: { readonly stack: HTMLElement; readonly toast: HTMLElement } | undefined

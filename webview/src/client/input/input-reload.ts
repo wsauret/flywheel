@@ -1,6 +1,11 @@
 import { reconnectBackoffMs } from "../../../../src/protocol/runtime/reconnect-backoff.js"
 import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
 
+/** How long a preparation may show no life after the page returns. A live link
+ *  delivers again within it, also after the phone's radio wakes; a request that
+ *  iOS froze for good never does, and the person is waiting. */
+const RETURN_SILENCE_MS = 3_000
+
 /** A first submission cannot be replayed until its chat has an address. */
 export class NewChatInputPending extends Error {}
 
@@ -9,14 +14,16 @@ export class NewChatInputPending extends Error {}
  *
  *  A refused build is reported once and cannot attach again, so a replacement
  *  that failed is tried again until one commits: after a growing wait while the
- *  page shows, and at once when the page returns to the foreground. An Exit is
+ *  page shows, and at once when the page returns to the foreground. A
+ *  preparation that is still delivering then goes on. An Exit is
  *  the person's own request and is never repeated. */
 export function createInputReload(options: {
   /** The mount's lifetime. Its abort ends every attempt and wait. */
   readonly signal?: AbortSignal
   /** Whether the page shows. Absent, it always does. */
   readonly visible?: () => boolean
-  readonly prepare: (signal: AbortSignal) => Promise<void>
+  /** Calls `progress` each time something arrives. */
+  readonly prepare: (signal: AbortSignal, progress: () => void) => Promise<void>
   readonly settled: () => Promise<void>
   readonly capture: () => InputReloadCheckpoint
   readonly save: (checkpoint: InputReloadCheckpoint) => Promise<void>
@@ -29,8 +36,9 @@ export function createInputReload(options: {
   const lifetime = options.signal ?? new AbortController().signal
   const visible = options.visible ?? (() => true)
   let replacing: { readonly exiting: boolean; readonly done: Promise<void> } | undefined
-  /** The preparation in flight. Its abort starts a fresh one. */
-  let preparation: AbortController | undefined
+  /** The preparation in flight. `returned` has it show life soon, or a fresh
+   *  one starts. */
+  let preparation: { returned(): void } | undefined
   /** The failed replacement that waits for its next attempt. */
   let retry: { readonly timer: ReturnType<typeof setTimeout> | undefined } | undefined
   let failures = 0
@@ -46,17 +54,28 @@ export function createInputReload(options: {
   const prepare = async () => {
     for (;;) {
       const current = new AbortController()
-      preparation = current
+      let doubt: ReturnType<typeof setTimeout> | undefined
+      const alive = () => {
+        clearTimeout(doubt)
+        doubt = undefined
+      }
+      preparation = { returned() {
+        clearTimeout(doubt)
+        doubt = setTimeout(() => current.abort(), RETURN_SILENCE_MS)
+      } }
       const signal = AbortSignal.any([lifetime, current.signal])
       const ended = Promise.withResolvers<void>()
       const end = () => ended.resolve()
       signal.addEventListener("abort", end)
       try {
-        await Promise.race([options.prepare(signal), ended.promise])
+        await Promise.race([options.prepare(signal, alive), ended.promise])
         if (!current.signal.aborted) return
       } catch (cause) {
-        if (!current.signal.aborted) throw cause
+        // What the suspension broke shows as a failure on the return, before
+        // anything arrives. A fresh preparation answers it, not a notice.
+        if (doubt === undefined || lifetime.aborted) throw cause
       } finally {
+        alive()
         signal.removeEventListener("abort", end)
         preparation = undefined
       }
@@ -123,11 +142,12 @@ export function createInputReload(options: {
   }
   return {
     replace,
-    /** The page shows again. iOS freezes the requests of a suspended page, so
-     *  a preparation from before the return starts afresh, and a failed
-     *  replacement does not wait out its delay. */
+    /** The page shows again. iOS freezes the requests of a suspended page, and
+     *  some of them never go on, so a preparation from before the return must
+     *  show life or start afresh. A failed replacement does not wait out its
+     *  delay. */
     foreground(): void {
-      if (preparation) preparation.abort()
+      if (preparation) preparation.returned()
       else if (retry) {
         endRetry()
         failures = 0
@@ -137,8 +157,8 @@ export function createInputReload(options: {
     /** True from the first capture until the attempt fails, and for good once
      *  it commits: the checkpoint it saves is then the one the next page
      *  reads, and no other write may replace it. A preparation saves nothing
-     *  yet and can wait as long as the page is hidden, so meanwhile the page
-     *  keeps saving its own input. */
+     *  yet and can take as long as the link needs, so meanwhile the page keeps
+     *  saving its own input. */
     get replacing(): boolean { return replacing !== undefined && preparation === undefined },
   }
 }
