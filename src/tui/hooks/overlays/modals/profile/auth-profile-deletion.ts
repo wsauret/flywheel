@@ -1,80 +1,132 @@
-import { createSignal, untrack, type Accessor } from "solid-js"
+import { batch, createMemo, createSignal, type Accessor } from "solid-js"
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
-import type { RuntimeAuthProfileDeletionPreview } from "../../../../../protocol/auth/auth-profile-selection-protocol-types.js"
+import type { RuntimeAuthView } from "../../../../../protocol/auth/auth-status-protocol-types.js"
+import { currentOf, IDLE } from "../../../../../protocol/client/reading.js"
 import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
-import type { SettingsSelectionConfirmation } from "../../../../modals/settings/settings-modal-types.js"
+import { asksRetry } from "../../../../components/modal/reading-retry.js"
+import type { ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
+import { profileSuccessor, type ProfileDeletionQuestion } from "../../../../modals/auth/profile-deletion-question.js"
+import { createReading } from "../../../state/domains/create-reading.js"
 import type { ShellServices } from "../../../state/shell-state.js"
-import type { SettingsModalController } from "../settings/settings-modal-controller.js"
+
+/** One profile of the published list. */
+export type ListedProfile = RuntimeAuthView["profile"]["availableProfiles"][number]
 
 interface ProfileDeletion {
-  readonly pending: Accessor<boolean>
-  /** Opens the question that deletes the profile. */
-  readonly ask: (id: string, displayName: string) => void
+  /** The open question, or undefined when no deletion is asked. */
+  readonly question: Accessor<ProfileDeletionQuestion | undefined>
+  /** Whether a deletion runs. The runtime cannot stop one, so the question cannot be left meanwhile. */
+  readonly deleting: Accessor<boolean>
+  /** Opens the question about `profile`, one of `profiles`. `leave` returns to the place that asked, after Cancel or a deletion. */
+  readonly ask: (profile: ListedProfile, profiles: readonly ListedProfile[], leave: () => void) => void
+  /** The question owns the keyboard while it is open. */
+  readonly handleKey: (event: ListModalKeyEvent) => void
+  /** Forgets the question because its modal closed. */
+  readonly dismiss: () => void
 }
 
 /** Deletes a profile after the person saw where its sessions move and confirmed it. One deletion runs at a time. */
 export function createProfileDeletion(deps: {
-  readonly appService: Pick<AttachedRuntimeClient, "dispatch" | "query">
+  readonly appService: Pick<AttachedRuntimeClient, "dispatch" | "query" | "onLane">
   readonly showToast: ShellServices["showToast"]
-  readonly confirm: SettingsModalController["confirmSelection"]
 }): ProfileDeletion {
-  const [pending, setPending] = createSignal(false)
+  const [asked, setAsked] = createSignal<{ readonly id: string; readonly displayName: string; readonly others: readonly string[]; readonly leave: () => void }>()
+  const [successorId, setSuccessorId] = createSignal<string>()
+  const [choice, setChoice] = createSignal<ProfileDeletionQuestion["choice"]>("cancel")
+  const [deleting, setDeleting] = createSignal(false)
+  const [error, setError] = createSignal<string>()
+  // Each question owns its reading, so a closed question reads nothing and never stands in for the next one.
+  const preview = createMemo(() => {
+    const id = asked()?.id
+    return id === undefined ? undefined : createReading(deps.appService, () => ({ key: id, read: () => deps.appService.query({ type: "authProfileDeletionPreview", id }) }))
+  })
+  const heldPreview = (): ProfileDeletionQuestion["preview"] => preview()?.held() ?? IDLE
 
-  function ask(id: string, displayName: string): void {
-    if (pending()) return
-    const [state, setState] = createSignal<
-      | { phase: "loading"; preview?: never; error?: never; successorId?: never }
-      | { phase: "preview-error"; error: string; preview?: never; successorId?: never }
-      | { phase: "ready"; preview: RuntimeAuthProfileDeletionPreview; successorId?: string; error?: string }
-    >({ phase: "loading" })
-    const load = async () => {
-      setState({ phase: "loading" })
-      try {
-        const preview = await deps.appService.query({ type: "authProfileDeletionPreview", id })
-        setState({ phase: "ready", preview })
-      } catch (error) {
-        setState({ phase: "preview-error", error: errorMessage(error) })
-      }
-    }
-    // A plain derivation, not a memo. The `d` hotkey runs with no Solid owner.
-    // A memo made here has no owner to dispose it, so it runs again on every
-    // later change of `pending`. The controller view memo tracks
-    // these reads, and the key handlers read them once.
-    const details = (): SettingsSelectionConfirmation => {
-      const current = state()
-      const base = { kind: "confirmation", label: "Delete Profile", choice: "cancel" } as const
-      if (current.phase === "loading") return { ...base, phase: "loading", message: "Loading deletion preview...", actionLabel: "Delete" }
-      if (current.phase === "preview-error") return { ...base, phase: "preview-error", message: `Could not preview deletion of ${displayName}.`, actionLabel: "Retry", error: current.error }
-      const preview = current.preview
-      const destination = preview?.kind === "automatic" ? `Sessions will move to ${preview.successor.displayName}. ` : preview?.kind === "fresh-default" ? "A fresh Default will be created. Sessions will move to it. " : ""
-      return { ...base, phase: "ready", pending: pending(), message: `Delete ${displayName}? ${destination}Credentials and profile settings will be removed.`, actionLabel: "Delete", ...(preview.kind === "choose" ? { candidates: preview.candidates } : {}), ...(current.successorId ? { selectedId: current.successorId } : {}), ...(current.error ? { error: current.error } : {}) }
-    }
-    untrack(() => deps.confirm(details, (successorId) => {
-      const current = untrack(state)
-      if (current.phase === "ready") setState({ ...current, successorId })
-    }, async () => {
-      if (untrack(pending)) return false
-      const current = untrack(state)
-      if (current.phase === "loading") return false
-      if (current.phase === "preview-error") { await load(); return false }
-      const preview = current.preview
-      const successorId = preview.kind === "fresh-default" ? null : preview.kind === "automatic" ? preview.successor.id : current.successorId
-      if (successorId === undefined) return false
-      setPending(true)
-      try {
-        const result = await deps.appService.dispatch({ type: "auth.profile.delete", scope: { kind: "defaults" }, id, successorId })
-        if ("warning" in result && result.warning) deps.showToast({ message: result.warning, variant: "warning", duration: 8000 })
-        else deps.showToast({ message: `Profile ${displayName} deleted`, variant: "success" })
-        return true
-      } catch (error) {
-        setState({ ...current, error: errorMessage(error) })
-        return false
-      } finally {
-        setPending(false)
-      }
-    }))
-    void load()
+  function question(): ProfileDeletionQuestion | undefined {
+    const current = asked()
+    return current && { displayName: current.displayName, others: current.others, preview: heldPreview(), successorId: successorId(), choice: choice(), deleting: deleting(), error: error() }
   }
 
-  return { pending, ask }
+  function ask({ id, displayName }: ListedProfile, profiles: readonly ListedProfile[], leave: () => void): void {
+    if (deleting()) return
+    batch(() => {
+      setSuccessorId(undefined)
+      setChoice("cancel")
+      setError(undefined)
+      setAsked({ id, displayName, others: profiles.filter((other) => other.id !== id).map((other) => other.displayName), leave })
+    })
+  }
+
+  function dismiss(): void {
+    setAsked(undefined)
+  }
+
+  function close(): void {
+    const current = asked()
+    dismiss()
+    current?.leave()
+  }
+
+  /** Reads the preview again. The highlight returns to Cancel, so a second Enter never confirms a deletion. */
+  function retry(): void {
+    setChoice("cancel")
+    void preview()?.refresh()
+  }
+
+  async function submit(): Promise<void> {
+    const current = asked()
+    const successor = profileSuccessor({ preview: heldPreview(), successorId: successorId() })
+    if (current === undefined || successor === undefined || deleting()) return
+    setDeleting(true)
+    const failed = (message: string): void => {
+      setDeleting(false)
+      if (asked() === current) setError(message)
+      else deps.showToast({ message, variant: "error" })
+    }
+    try {
+      const result = await deps.appService.dispatch({ type: "auth.profile.delete", scope: { kind: "defaults" }, id: current.id, successorId: successor })
+      if (result === undefined) { failed("Profile deletion returned no result"); return }
+      if ("ok" in result && result.ok === false) { failed(result.error); return }
+      setDeleting(false)
+      if ("warning" in result && typeof result.warning === "string") deps.showToast({ message: result.warning, variant: "warning", duration: 8000 })
+      else deps.showToast({ message: `Profile ${current.displayName} deleted`, variant: "success" })
+      if (asked() === current) close()
+    } catch (cause) {
+      failed(errorMessage(cause))
+    }
+  }
+
+  function chooseSuccessor(step: 1 | -1): void {
+    const value = currentOf(heldPreview())?.value
+    if (value?.kind !== "choose" || value.candidates.length === 0) return
+    const { candidates } = value
+    const index = candidates.findIndex(({ id }) => id === successorId())
+    setSuccessorId(candidates[(index + (step === 1 ? 1 : candidates.length - 1)) % candidates.length]?.id)
+  }
+
+  function handleKey(event: ListModalKeyEvent): void {
+    const held = heldPreview()
+    const name = event.name.toLowerCase()
+    event.preventDefault?.()
+    if (deleting()) return
+    if (asksRetry(event, held)) { retry(); return }
+    switch (name) {
+      case "escape": close(); return
+      case "up": chooseSuccessor(-1); return
+      case "down": chooseSuccessor(1); return
+      case "left":
+      case "right":
+      case "tab":
+        // Nothing can be confirmed before the preview, so the highlight stays on Cancel.
+        if (held.kind === "ready" || held.kind === "failed") setChoice(choice() === "confirm" ? "cancel" : "confirm")
+        return
+      case "enter":
+      case "return":
+        if (choice() === "cancel") close()
+        else if (held.kind === "failed") retry()
+        else void submit()
+    }
+  }
+
+  return { question, deleting, ask, handleKey, dismiss }
 }

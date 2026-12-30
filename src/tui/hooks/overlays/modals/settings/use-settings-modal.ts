@@ -19,7 +19,7 @@ import type { ModalContext } from "../../../../components/modal-stack.js"
 import type { TerminalRowAction } from "../../../../commands/command-surfaces.js"
 import { createSettingsModalController } from "./settings-modal-controller.js"
 import { AUTH_PROFILE_PENDING, type AuthProfileSelection } from "../profile/auth-profile-selection.js"
-import { createProfileDeletion } from "../profile/auth-profile-deletion.js"
+import { createProfileDeletion, type ListedProfile } from "../profile/auth-profile-deletion.js"
 import { createProfileEdit, renameProfileEdit } from "../profile/auth-profile-edits.js"
 import { cycleRowActions, simpleSettingRow, type SettingsEditResult, type SettingsRow, type SettingsView } from "../../../../modals/settings/settings-modal-types.js"
 import { capabilityRows, type CapabilityRowDeps } from "./settings-capability-rows.js"
@@ -86,6 +86,8 @@ export interface SettingsModalHook {
   settingsItems: Accessor<readonly SettingsRow[]>
   settingsView: Accessor<SettingsView>
   settingsModalCursor: Accessor<number>
+  /** The write that runs, which the border of the frame names. */
+  settingsBusy: Accessor<string | undefined>
   openSettingsModal: () => void
   /** Opens the switches of the built-in instructions on `section`, over whatever modal is open. */
   openPromptSection: (section: PromptSectionSwitch) => void
@@ -110,7 +112,18 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   const authWaits = () => standsIn(deps.auth())
   const [fontStatus, setFontStatus] = createSignal(deps.operations.getFontStatus(deps.directories))
   const [updatingRuntimePolicy, setUpdatingRuntimePolicy] = createSignal(false)
-  const profileDeletion = createProfileDeletion({ appService: deps.appService, showToast: deps.showToast, confirm: (...question) => controller.confirmSelection(...question) })
+  const [installingFont, setInstallingFont] = createSignal(false)
+  const profileDeletion = createProfileDeletion({ appService: deps.appService, showToast: deps.showToast })
+  const busy = (): string | undefined => profileDeletion.deleting() ? "Deleting..."
+    : updatingRuntimePolicy() || controller.saving() ? "Saving..." : installingFont() ? "Installing..." : undefined
+
+  function askProfileDeletion(profile: ListedProfile, profiles: readonly ListedProfile[]): void {
+    profileDeletion.ask(profile, profiles, () => leave())
+    const leave = controller.openNested({
+      view: () => { const question = profileDeletion.question(); return question && { kind: "profile-deletion", label: "Delete Profile", question } },
+      handleKey: profileDeletion.handleKey, locked: profileDeletion.deleting, onClose: profileDeletion.dismiss,
+    })
+  }
 
   function dispatchProfile(command: Parameters<SettingsModalDeps["appService"]["dispatch"]>[0], success: string): void {
     void deps.appService.dispatch(command).then((result) => {
@@ -207,6 +220,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
   }
 
   function installFont(): void {
+    if (installingFont()) return
+    setInstallingFont(true)
     const owner = controller.handle()
     void deps.operations.installBundledFont(deps.directories, { run: ownedCommandRunner(deps.launcher) })
       .then((result) => {
@@ -217,6 +232,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
       .catch((err) => {
         if (owner?.isOpen()) deps.showToast({ message: `Font install failed: ${errorMessage(err)}`, variant: "error" })
       })
+      .finally(() => { setInstallingFont(false) })
   }
 
   /** Opens a surface over Settings, which stays open under it. */
@@ -345,8 +361,9 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         },
         run: (optionId: string) => {
           const id = profileIdFromOptionId(optionId)
-          const profile = shownAuth()?.profile.availableProfiles.find((available) => available.id === id)
-          if (profile !== undefined) profileDeletion.ask(profile.id, profile.displayName)
+          const profiles = shownAuth()?.profile.availableProfiles ?? []
+          const profile = profiles.find((available) => available.id === id)
+          if (profile !== undefined) askProfileDeletion(profile, profiles)
         },
       }],
     }],
@@ -586,7 +603,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     modal: deps.modal,
     renderModal: deps.renderModal,
     retry: (event) => { const asked = asksRetry(event, deps.auth()); if (asked) deps.refreshAuth(); return asked },
-    blocked: () => updatingRuntimePolicy() || profileDeletion.pending(),
+    blocked: updatingRuntimePolicy,
     onError: (message) => deps.showToast({ message, variant: "error" }),
   })
 
@@ -608,6 +625,7 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     settingsItems: items,
     settingsView: controller.view,
     settingsModalCursor: controller.cursor,
+    settingsBusy: busy,
     openSettingsModal,
     openPromptSection: instructions.open,
     settingsModalOpen: () => controller.handle()?.isOpen() ?? false,

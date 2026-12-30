@@ -406,9 +406,11 @@ export function createModalModals(deps: ModalsDeps) {
         serverDialog={authModal.serverDialog()}
         onConfirmServerRemove={authModal.confirmServerRemove}
         onLeaveServerDialog={authModal.leaveServerDialog}
-        profileAttemptPending={authModal.profileAttemptPending()}
+        busy={authModal.authBusy()}
+        working={authModal.authWorking()}
         rows={authModal.authRows()}
         cursor={authModal.authModalCursor()}
+        navigationRevision={authModal.authNavigationRevision()}
         inputPresentation={authModal.authInputPresentation()}
         consent={authModal.subscriptionSpendConsent.state}
         onClose={() => authModal.closeAuthModal()}
@@ -417,6 +419,7 @@ export function createModalModals(deps: ModalsDeps) {
         onSelectModel={authModal.selectProviderModel}
         onToggleAutoEnable={authModal.toggleAutoEnable}
         onRecheckModels={authModal.recheckProviderModels}
+        onRetryModels={authModal.retryProviderModels}
         onOpenModels={authModal.openAccountModels}
         onToggleFreeRoutes={authModal.toggleFreeRoutes}
         onToggleConsent={authModal.subscriptionSpendConsent.toggle}
@@ -443,6 +446,7 @@ export function createModalModals(deps: ModalsDeps) {
         <LazySettingsModal
           cursor={settingsModal.settingsModalCursor()}
           view={settingsModal.settingsView()}
+          busy={settingsModal.settingsBusy()}
           auth={signals.auth()}
           onClose={() => settingsModal.closeSettingsModal()}
           onEditBlur={settingsModal.finishSettingsEdit}

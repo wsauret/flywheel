@@ -5,7 +5,7 @@ import { useTheme } from "@tui/context/theme"
 import { Button } from "@tui/components/controls/button"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { BOLD } from "@tui/terminal/text-attributes"
-import { displayWidth } from "@tui/terminal/text"
+import { displayWidth, truncateToWidth } from "@tui/terminal/text"
 import { createReadingMarks, type FrameReading } from "./reading-view.js"
 
 const MODAL_SIDE_PADDING = 2
@@ -95,9 +95,10 @@ export function ModalFrame(props: {
   const { theme } = useTheme()
   const accent = () => props.accentColor ?? theme.primary
   const contentWidth = createMemo(() => props.width - MODAL_FRAME_HORIZONTAL_INSET)
-  const marks = createReadingMarks(() => props.width - BORDER_WORDS_INSET, () => props.reading)
+  const statusRoom = () => props.width - BORDER_WORDS_INSET
+  const marks = createReadingMarks(statusRoom, () => props.reading)
   // In the border, which every frame draws, so the words take no row and no column from the title.
-  const status = () => { const words = props.busy ?? marks.words(); return words && ` ${words} ` }
+  const status = () => { const words = props.busy ? truncateToWidth(props.busy, statusRoom()) : marks.words(); return words && ` ${words} ` }
   return (
     <OpaqueBox title={status()} titleAlignment="right" flexDirection="column" borderColor={accent()} border={["top", "bottom", "left", "right"]} borderStyle="rounded" paddingLeft={MODAL_SIDE_PADDING} paddingRight={MODAL_SIDE_PADDING} paddingTop={1} paddingBottom={1} width={props.width} height={props.height} maxHeight={props.maxHeight} gap={props.gap} onMouseDown={props.onMouseDown}>
       <box flexDirection="row" flexShrink={props.height === undefined && props.maxHeight === undefined ? undefined : 0} justifyContent="space-between">

@@ -8,7 +8,7 @@ import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import { ModalFrame } from "@tui/components/modal/modal-frame"
 import { READING_RETRY_HOTKEY } from "@tui/components/modal/reading-retry"
 import type { Held } from "../../../protocol/client/reading.js"
-import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, Show, Switch, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, Match, Show, Switch, type Accessor } from "solid-js"
 import { ControlledTextField } from "../../components/controls/controlled-text-field.js"
 import type { TextEditorPresentation } from "../../terminal/keymap/text-entry.js"
 import { authRowKey, type AuthRow, type AuthView, type DisconnectConfirmation, type ServerDialog } from "./auth-modal-options.js"
@@ -22,6 +22,7 @@ import { ModalFooter } from "../../components/modal/modal-footer.js"
 import { AUTH_LIST_FOOTERS, listFooter } from "./auth-list-footer.js"
 import { ModelAccountsView, ProviderModelsView, providerModelsFooterRows } from "./available-models.js"
 import { MaskedLength } from "./masked-length.js"
+import { ProfileDeletionQuestionView, profileDeletionReading } from "./profile-deletion-question.js"
 import { ServerDialogView } from "./server-dialog.js"
 import { SERVER_COPY, serverApiNote } from "../../../protocol/client/auth/server-copy.js"
 import { Facts, Section, type Fact } from "../../components/modal/modal-section.js"
@@ -29,7 +30,7 @@ import { Button } from "../../components/controls/button.js"
 import { AUTH_CONTROL_COPY, MODAL_FRAME_WIDTHS, SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../components/modal/modal-copy.js"
 import { CONSENT_ACTION_CURSOR, type SubscriptionSpendConsentControlState } from "./subscription-spend-consent-types.js"
 import { paidUseQuestionFooterRows, paidUseQuestionLines, subscriptionSpendConsentDetail, subscriptionSpendFooterRows, subscriptionSpendWarnsPrepaid } from "./subscription-spend-consent-modal.js"
-import { displayWidth, truncateToWidth } from "../../terminal/text.js"
+import { displayWidth, truncateToWidth, useWrappedLineCount } from "../../terminal/text.js"
 import { providerCatalogStatusText } from "./provider-catalog-text.js"
 import { useKeyedListScroll } from "../../components/modal/scroll/use-keyed-list-scroll.js"
 import { BOLD } from "../../terminal/text-attributes.js"
@@ -49,15 +50,22 @@ interface AuthModalProps {
   serverDialog?: ServerDialog | undefined
   onConfirmServerRemove?: () => void
   onLeaveServerDialog?: () => void
-  profileAttemptPending?: boolean
+  /** The write that runs, which the border names. What `view` itself waits for shows without it. */
+  busy?: string | undefined
+  /** Whether a login or a disconnect that the provider page started runs, so its other controls wait. */
+  working?: boolean | undefined
   rows: AuthRow[]
+  /** The highlighted row of the list that shows. */
   cursor: number
+  /** Changes when the person moves that highlight. */
+  navigationRevision?: number | undefined
   inputPresentation: TextEditorPresentation
   consent?: Accessor<SubscriptionSpendConsentControlState>
   onSelect: (index: number) => void
   onSelectModel?: (index: number) => void
   onToggleAutoEnable?: () => void
   onRecheckModels?: () => void
+  onRetryModels?: () => void
   onClose: () => void
   onRenameBlur?: () => void
   onToggleConsent?: (envelopeId: string) => void
@@ -82,7 +90,7 @@ export function AuthModal(props: AuthModalProps) {
   // at the screen edge and the prose gives up rows to its controls. Every
   // other view keeps its natural height, so its fields never shrink.
   return (
-    <ModalFrame title={props.serverDialog !== undefined ? `${AUTH} › ${props.serverDialog.kind === "remove" ? "Remove server" : SERVER_COPY.action}` : props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} reading={props.auth && { of: props.auth, what: "authentication", retryHotkey: READING_RETRY_HOTKEY }} maxHeight={props.view.kind === "paid-use-question" && props.disconnect === undefined && props.serverDialog === undefined ? termHeight() : undefined} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
+    <ModalFrame title={props.serverDialog !== undefined ? `${AUTH} › ${props.serverDialog.kind === "remove" ? "Remove server" : SERVER_COPY.action}` : props.disconnect === undefined ? viewTitle(props.view) : `${AUTH} › Disconnect`} width={modalWidth()} busy={props.busy ?? waitsFor(props.view, props.serverDialog, props.consent?.())} reading={props.view.kind === "profile-deletion" ? profileDeletionReading(props.view.question) : props.auth && { of: props.auth, what: "authentication", retryHotkey: READING_RETRY_HOTKEY }} maxHeight={props.view.kind === "paid-use-question" && props.disconnect === undefined && props.serverDialog === undefined ? termHeight() : undefined} onClose={() => props.onClose()} onMouseDown={props.onRenameBlur}>
       <Show when={"ownerLabel" in props.view && props.view.ownerLabel} fallback={<Show when={props.view.kind === "list" && offersFirstProvider(props.rows)} fallback={<box height={1} flexShrink={0} />}><text fg={theme.text} flexShrink={0}>Connect a model provider to start.</text></Show>}>
         {(label) => <text fg={theme.textMuted} wrapMode="word">{label()}</text>}
       </Show>
@@ -94,19 +102,19 @@ export function AuthModal(props: AuthModalProps) {
           {(v) => <LoginConfirmationView view={v()} onAnswer={props.onAnswerLoginConfirmation ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "list"}>
-          <ProviderList rows={props.rows} cursor={props.cursor} maxHeight={listMaxHeight()} rowWidth={modalWidth() - 9} onSelect={props.onSelect} />
+          <ProviderList rows={props.rows} cursor={props.cursor} navigationRevision={props.navigationRevision} maxHeight={listMaxHeight()} rowWidth={modalWidth() - 9} onSelect={props.onSelect} />
           <box paddingTop={1}>
             <ModalFooter rows={listFooter(props.rows, props.cursor)} lines={footerLines()} />
           </box>
         </Match>
         <Match when={props.view.kind === "model-accounts" ? props.view : undefined}>
-          {(v) => <ModelAccountsView view={v()} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} />}
+          {(v) => <ModelAccountsView view={v()} cursor={props.cursor} navigationRevision={props.navigationRevision} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "provider-models" ? props.view : undefined}>
-          {(v) => <ProviderModelsView view={v()} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} maxHeight={listMaxHeight()} onSelect={props.onSelectModel ?? (() => {})} onToggleAutoEnable={props.onToggleAutoEnable ?? (() => {})} onRecheck={props.onRecheckModels ?? (() => {})} />}
+          {(v) => <ProviderModelsView view={v()} cursor={props.cursor} navigationRevision={props.navigationRevision} presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} height={listMaxHeight()} onRetry={props.onRetryModels ?? (() => {})} onSelect={props.onSelectModel ?? (() => {})} onToggleAutoEnable={props.onToggleAutoEnable ?? (() => {})} onRecheck={props.onRecheckModels ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "provider-settings" ? props.view : undefined}>
-          {(v) => <ProviderSettingsView view={v()} consent={props.consent?.()} onOpenModels={props.onOpenModels ?? (() => {})} onToggleFreeRoutes={props.onToggleFreeRoutes ?? (() => {})} onToggle={props.onToggleConsent ?? (() => {})} />}
+          {(v) => <ProviderSettingsView view={v()} waits={props.working === true} consent={props.consent?.()} onOpenModels={props.onOpenModels ?? (() => {})} onToggleFreeRoutes={props.onToggleFreeRoutes ?? (() => {})} onToggle={props.onToggleConsent ?? (() => {})} />}
         </Match>
         <Match when={props.view.kind === "paid-use-question" ? props.view : undefined}>
           {(v) => <PaidUseQuestionView view={v()} consent={props.consent?.()} onToggle={props.onToggleConsent ?? (() => {})} onContinue={props.onContinueConsent ?? (() => {})} />}
@@ -115,19 +123,19 @@ export function AuthModal(props: AuthModalProps) {
           {(v) => <ApiKeyInputView presentation={props.inputPresentation} keyPrefix={v().keyPrefix} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
         <Match when={props.view.kind === "login-prompt" ? props.view : undefined}>
-          {(v) => <LoginPromptView presentation={props.inputPresentation} prompt={v().prompt} width={Math.max(1, modalWidth() - 10)} />}
+          {(v) => <LoginPromptView presentation={props.inputPresentation} submitted={v().submitted === true} prompt={v().prompt} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
-        <Match when={props.view.kind === "rename-input" ? props.view : undefined}>
-          {(v) => <RenameInputView presentation={props.inputPresentation} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
+        <Match when={props.view.kind === "rename-input"}>
+          <RenameInputView presentation={props.inputPresentation} width={Math.max(1, modalWidth() - 10)} />
         </Match>
         <Match when={props.view.kind === "profile-create-input" ? props.view : undefined}>
-          {(v) => <ProfileInputView presentation={props.inputPresentation} error={v().error} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
+          {(v) => <ProfileInputView presentation={props.inputPresentation} error={v().error} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
         <Match when={props.view.kind === "profile-rename-input" ? props.view : undefined}>
-          {(v) => <ProfileInputView presentation={props.inputPresentation} renaming error={v().error} saving={v().saving} width={Math.max(1, modalWidth() - 10)} />}
+          {(v) => <ProfileInputView presentation={props.inputPresentation} renaming error={v().error} width={Math.max(1, modalWidth() - 10)} />}
         </Match>
-        <Match when={props.view.kind === "profile-delete-confirmation" ? props.view : undefined}>
-          {(v) => <ProfileDeleteConfirmationView view={v()} pending={props.profileAttemptPending === true} maxHeight={listMaxHeight()} />}
+        <Match when={props.view.kind === "profile-deletion" ? props.view : undefined}>
+          {(v) => <ProfileDeletionQuestionView question={v().question} maxHeight={listMaxHeight()} />}
         </Match>
         <Match when={props.view.kind === "device-code" ? props.view : undefined}>
           {(v) => <DeviceCodeView userCode={v().userCode} url={v().url} question={v().question} />}
@@ -145,41 +153,41 @@ export function AuthModal(props: AuthModalProps) {
 }
 
 
-function ProviderList(props: { rows: AuthRow[]; cursor: number; maxHeight: number; rowWidth: number; onSelect: (index: number) => void }) {
+function ProviderList(props: { rows: AuthRow[]; cursor: number; navigationRevision: number | undefined; maxHeight: number; rowWidth: number; onSelect: (index: number) => void }) {
   const { theme } = useTheme()
+  const wrappedLineCount = useWrappedLineCount()
   const [viewportWidth, setViewportWidth] = createSignal(0)
+  const [scrollbox, setScrollbox] = createSignal<ScrollBoxRenderable>()
   const rowWidth = () => viewportWidth() ? viewportWidth() - 3 : props.rowWidth
-  let scroll: ScrollBoxRenderable | undefined
-  function revealSelection(): void {
-    if (!scroll) return
-    const cursor = props.cursor
-    const children = scroll.getChildren()
-    const selected = children[cursor]
-    if (!selected) return
-    let first = cursor
+  /** The lines that a row takes: a heading stands off from the rows above it, and a file problem wraps. */
+  const linesOf = (row: AuthRow, index: number): number => {
+    if (row.kind === "heading") return index === 0 ? 1 : 2
+    if (row.kind !== "file-attention") return 1
+    const width = Math.max(1, (viewportWidth() || props.rowWidth + 3) - 4)
+    return 2 + wrappedLineCount(row.attention.message, width) + wrappedLineCount(row.attention.path, width)
+  }
+  const lines = createMemo(() => props.rows.flatMap((row, index) => Array.from({ length: linesOf(row, index) }, (_, line) => ({ index, key: `${authRowKey(row)}:${line}` }))))
+  const lineOf = (index: number): number => lines().findIndex((line) => line.index === index)
+  /** The first line to show with the highlighted row: the heading and the provider name right above it. */
+  const anchor = (): number => {
+    let first = props.cursor
     while (first > 0 && (props.rows[first - 1]?.kind === "heading" || props.rows[first - 1]?.kind === "provider-group")) first--
-    // SAFETY: Each AuthRow renders one child, and first is within the confirmed selected child's range.
-    if (first < cursor) scroll.scrollChildIntoView(children[first]!.id)
-    scroll.scrollChildIntoView(selected.id)
+    return lineOf(first)
   }
-  let revealTimer: ReturnType<typeof setTimeout> | undefined
-  function revealAfterLayout(): void {
-    clearTimeout(revealTimer)
-    revealTimer = setTimeout(revealSelection, 0)
-  }
-  onCleanup(() => clearTimeout(revealTimer))
-  createEffect(on(() => props.cursor, revealSelection))
+  useKeyedListScroll({
+    scrollbox, keys: () => lines().map((line) => line.key), cursor: () => lineOf(props.cursor), anchor,
+    height: () => props.maxHeight, navigationRevision: () => props.navigationRevision,
+  })
   function rowOf<K extends AuthRow["kind"]>(row: AuthRow, kind: K): Extract<AuthRow, { kind: K }> | undefined {
     const matches = (candidate: AuthRow): candidate is Extract<AuthRow, { kind: K }> => candidate.kind === kind
     return matches(row) ? row : undefined
   }
   return (
     <scrollbox
-      ref={(element: ScrollBoxRenderable) => { scroll = element }}
-      maxHeight={props.maxHeight}
+      ref={setScrollbox}
+      height={props.maxHeight}
       viewportOptions={{ onSizeChange() { setViewportWidth(this.width) } }}
       verticalScrollbarOptions={{ trackOptions: { foregroundColor: theme.border, backgroundColor: theme.backgroundElement } }}
-      onSizeChange={revealAfterLayout}
     >
       <Key each={props.rows} by={authRowKey}>
         {(row, index) => <Switch>
@@ -200,7 +208,7 @@ function FileAttentionRow(props: { row: Extract<AuthRow, { kind: "file-attention
   const { theme } = useTheme()
   return <box selectable={false} flexDirection="column" paddingLeft={3} paddingRight={1} paddingTop={1}>
     <text fg={theme.warning}>Authentication file needs attention</text>
-    <text fg={theme.textMuted}>{props.row.attention.message}</text>
+    <text fg={theme.textMuted} wrapMode="word">{props.row.attention.message}</text>
     <text fg={theme.text} selectable wrapMode="word">{props.row.attention.path}</text>
   </box>
 }
@@ -248,7 +256,7 @@ function ProviderRow(props: { row: Extract<AuthRow, { kind: "provider" }>; index
 function rowStatus(row: Extract<AuthRow, { kind: "account" | "provider" }>, theme: TuiTheme, status: AuthStatusInput) {
   const { text, tone } = authStatusReading(status, row.capabilityAccount?.providerStatus)
   return {
-    text: row.saving ? "Saving..." : text,
+    text,
     color: tone === "healthy" ? theme.success : tone === "warning" ? theme.warning : theme.textMuted,
   }
 }
@@ -293,9 +301,9 @@ function profileRowContent(row: Extract<AuthRow, { kind: "profile" }>, active: b
   const cursor = active ? ">" : " "
   const environment = row.profile.source === "environment" ? " (environment)" : ""
   const label = ` Profile: ${row.profile.displayName}${environment}`
-  const detail = row.saving ? "Saving..." : `${row.position}/${row.total} · ${row.scopeLabel}${row.pending ? " · pending" : ""}`
+  const detail = `${row.position}/${row.total} · ${row.scopeLabel}`
   const pad = Math.max(1, rowWidth - cursor.length - label.length - detail.length)
-  return new StyledText([stFg(active ? theme.primary : theme.textMuted)(cursor), stFg(theme.text)(label), stFg(theme.textMuted)(" ".repeat(pad)), stFg(row.pending ? theme.warning : theme.textMuted)(detail)])
+  return new StyledText([stFg(active ? theme.primary : theme.textMuted)(cursor), stFg(theme.text)(label), stFg(theme.textMuted)(" ".repeat(pad)), stFg(theme.textMuted)(detail)])
 }
 
 type SettingsCapability = NonNullable<Extract<Extract<AuthView, { kind: "provider-settings" }>["target"], { kind: "account" }>["capability"]>
@@ -312,7 +320,7 @@ function connectionFact(status: AuthStatusInput, usage?: SettingsCapability["pro
   return { label: "Status", value: reconnect ? `${text} · reconnect to continue` : text, tone: tone === "healthy" ? "success" : tone }
 }
 
-function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider-settings" }>; consent?: SubscriptionSpendConsentControlState; onOpenModels: () => void; onToggleFreeRoutes: () => void; onToggle: (envelopeId: string) => void }) {
+function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider-settings" }>; waits: boolean; consent?: SubscriptionSpendConsentControlState; onOpenModels: () => void; onToggleFreeRoutes: () => void; onToggle: (envelopeId: string) => void }) {
   const { theme } = useTheme()
   const accountTarget = () => props.view.target.kind === "account" ? props.view.target : undefined
   const capability = () => accountTarget()?.capability
@@ -346,17 +354,22 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
       : props.view.option.loginMethod === "none" ? [AUTH_CONTROL_COPY.keylessProviderSettingsActions] : props.view.option.loginMethod === "api-key" ? [AUTH_CONTROL_COPY.replaceKeyActions] : [AUTH_CONTROL_COPY.providerSettingsActions]
     return props.view.freeRoutes === undefined ? rows : [`f free routes · ${rows[0]}`, ...rows.slice(1)]
   }
+  // A row of the paid-use list and the button above it name different keys, so the footer holds the most lines of both.
+  const footerLines = () => accountTarget() !== undefined && capability() !== undefined ? 2 : undefined
   return <box flexDirection="column">
     <Section title="Account" first><Facts rows={facts()} /></Section>
-    <Show when={capability()}>{(cap) => <PaidUse title="Paid use in Flywheel" capability={cap()} detail={detail()} onToggle={props.onToggle} />}</Show>
+    <Show when={capability()}>{(cap) => <PaidUse title="Paid use in Flywheel" capability={cap()} detail={detail()} waits={props.waits} onToggle={props.onToggle} />}</Show>
     <Show when={props.view.freeRoutes}>{(freeRoutes) => <Section title="Routing">
       <box onMouseDown={() => { if (!freeRoutes().changing) props.onToggleFreeRoutes() }}>
-        <text fg={freeRoutes().changing ? theme.textMuted : freeRoutes().enabled ? theme.success : theme.text}>{`  [${freeRoutes().enabled ? "x" : " "}] Include and prefer free routes${freeRoutes().changing ? " · Saving..." : ""}`}</text>
+        <text fg={freeRoutes().changing || props.waits ? theme.textMuted : freeRoutes().enabled ? theme.success : theme.text}>{`  [${freeRoutes().enabled ? "x" : " "}] Include and prefer free routes`}</text>
       </box>
-      <Show when={freeRoutes().feedback}>{(feedback) => <text fg={theme.warning}>{feedback()}</text>}</Show>
+      <Feedback of={freeRoutes().feedback} />
     </Section>}</Show>
-    <Show when={props.view.option.modelSelectionAvailable}><box marginTop={1}><Button label={KERNEL_COMMAND_NAMES.available} hotkey="enter" focused={modelsFocused()} onPress={props.onOpenModels} /></box></Show>
-    <box marginTop={1}><ModalFooter rows={footer()} align="left" /></box>
+    <Show when={props.view.option.modelSelectionAvailable}><box marginTop={1}>
+      {/* A disabled button drops its marker, which would move the label. */}
+      <Button label={props.waits && modelsFocused() ? `> ${KERNEL_COMMAND_NAMES.available}` : KERNEL_COMMAND_NAMES.available} hotkey="enter" focused={modelsFocused()} disabled={props.waits} onPress={props.onOpenModels} />
+    </box></Show>
+    <box marginTop={1}><ModalFooter rows={footer()} align="left" lines={footerLines()} /></box>
   </box>
 }
 
@@ -380,8 +393,14 @@ function PaidUseQuestionView(props: { view: Extract<AuthView, { kind: "paid-use-
   </box>
 }
 
+/** Why the last change of a section was refused. Its line is there before, so a refusal moves nothing. */
+function Feedback(props: { of: string | undefined }) {
+  const { theme } = useTheme()
+  return <text fg={theme.warning} wrapMode="word">{props.of ?? " "}</text>
+}
+
 /** Each supported paid mode has a consent checkbox; usage evidence is information only. */
-function PaidUse(props: { title: string; capability: SettingsCapability; detail: ReturnType<typeof subscriptionSpendConsentDetail>; onToggle: (envelopeId: string) => void }) {
+function PaidUse(props: { title: string; capability: SettingsCapability; detail: ReturnType<typeof subscriptionSpendConsentDetail>; waits?: boolean; onToggle: (envelopeId: string) => void }) {
   const { theme } = useTheme()
   const modes = () => props.detail?.consent.accounts[0]?.modes ?? props.capability.modes
   const label = (mode: SettingsCapability["modes"][number]) => PAID_USE_MODE_LABELS[mode.mode]
@@ -395,15 +414,15 @@ function PaidUse(props: { title: string; capability: SettingsCapability; detail:
       const saving = () => props.detail?.savingEnvelopeIds.includes(mode().envelopeId) === true
       const onToggle = () => props.onToggle(mode().envelopeId)
       return <box backgroundColor={focused() ? theme.backgroundElement : undefined} onMouseDown={props.detail === undefined ? undefined : onToggle}>
-        <text fg={props.detail === undefined || saving() ? theme.textMuted : checked() ? theme.success : theme.text}>{props.detail === undefined
+        <text fg={props.detail === undefined || saving() || props.waits ? theme.textMuted : checked() ? theme.success : theme.text}>{props.detail === undefined
           ? `  ${label(mode())}  ${[checked() ? "On" : "Off", reading().status].filter(Boolean).join(" · ")}`
-          : `${focused() ? ">" : " "} [${checked() ? "x" : " "}] ${label(mode()).padEnd(width())}  ${saving() ? "Saving..." : reading().status}`}</text>
+          : `${focused() ? ">" : " "} [${checked() ? "x" : " "}] ${label(mode()).padEnd(width())}  ${reading().status}`}</text>
         <Show when={reading().details.length > 0}><text fg={theme.textMuted}>{`${props.detail === undefined ? "  " : "      "}${reading().details.join(" · ")}`}</text></Show>
       </box>
     }}</Index>
+    <Feedback of={props.detail?.feedback} />
     <Show when={subscriptionSpendWarnsPrepaid(props.detail, props.capability)}><text fg={theme.warning}>{SUBSCRIPTION_SPEND_CONSENT_COPY.prepaidWarning}</text></Show>
     <Show when={props.capability.billingUrl}>{(url) => <Facts rows={[{ label: "Billing", value: url(), tone: "muted" }]} />}</Show>
-    <Show when={props.detail?.feedback}>{(feedback) => <text fg={theme.warning}>{feedback()}</text>}</Show>
   </Section>
 }
 
@@ -423,67 +442,34 @@ function ApiKeyInputView(props: { presentation: TextEditorPresentation; keyPrefi
   )
 }
 
-function RenameInputView(props: { presentation: TextEditorPresentation; width: number; saving?: boolean }) {
+function RenameInputView(props: { presentation: TextEditorPresentation; width: number }) {
   const { theme } = useTheme()
   return <box flexDirection="column" gap={1}>
     <text fg={theme.textMuted}>Name: (leave blank to clear)</text>
     <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1} onMouseDown={(event) => event.stopPropagation()}><ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} width={props.width} textColor={theme.text} /></box>
-    <ModalFooter rows={[props.saving ? "Saving..." : AUTH_CONTROL_COPY.done]} align="left" />
+    <ModalFooter rows={[AUTH_CONTROL_COPY.done]} align="left" />
   </box>
 }
 
-function ProfileInputView(props: { presentation: TextEditorPresentation; width: number; renaming?: boolean; error?: string; saving?: boolean }) {
+function ProfileInputView(props: { presentation: TextEditorPresentation; width: number; renaming?: boolean; error?: string }) {
   const { theme } = useTheme()
   return <box flexDirection="column" gap={1}>
     <text fg={theme.textMuted}>Name:</text>
     <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1} onMouseDown={(event) => event.stopPropagation()}><ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} width={props.width} textColor={theme.text} /></box>
-    <Show when={props.error}>{(error) => <text fg={theme.error}>{error()}</text>}</Show>
-    <ModalFooter rows={[props.saving ? "Saving..." : props.renaming ? AUTH_CONTROL_COPY.done : AUTH_CONTROL_COPY.save]} align="left" />
+    <text fg={theme.error} wrapMode="word">{props.error ?? " "}</text>
+    <ModalFooter rows={[props.renaming ? AUTH_CONTROL_COPY.done : AUTH_CONTROL_COPY.save]} align="left" />
   </box>
-}
-
-function ProfileDeleteConfirmationView(props: { view: Extract<AuthView, { kind: "profile-delete-confirmation" }>; pending: boolean; maxHeight: number }) {
-  const { theme } = useTheme()
-  const [scroll, setScroll] = createSignal<ScrollBoxRenderable>()
-  const candidates = () => props.view.preview?.kind === "choose" ? props.view.preview.candidates : []
-  const cursor = () => candidates().findIndex((candidate) => candidate.id === props.view.successorId)
-  const height = () => Math.min(candidates().length, Math.max(1, props.maxHeight - 8))
-  const deleting = () => props.view.phase === "ready" && props.pending
-  const disabled = () => props.view.phase === "loading" || (props.view.preview?.kind === "choose" && props.view.successorId === undefined)
-  useKeyedListScroll({ scrollbox: scroll, keys: () => candidates().map((candidate) => candidate.id), cursor, anchor: cursor, height })
-  return (
-    <box flexDirection="column" gap={1}>
-      <text fg={theme.text} wrapMode="word">Delete {props.view.label}? {props.view.preview?.kind === "automatic" ? `Sessions will move to ${props.view.preview.successor.displayName}. ` : props.view.preview?.kind === "fresh-default" ? "A fresh Default will be created. Sessions will move to it. " : ""}Credentials and profile settings will be removed.</text>
-      <Show when={props.view.phase === "loading"}><text fg={theme.textMuted}>Loading deletion preview...</text></Show>
-      <Show when={props.view.error}><text fg={theme.error} wrapMode="word">{props.view.error}</text></Show>
-      <Show when={props.view.preview?.kind === "choose" ? props.view.preview : undefined}>{(preview) => <>
-        <text fg={theme.textMuted}>Move sessions to (required, Up/Down to choose)</text>
-        <scrollbox ref={setScroll} height={height()} scrollbarOptions={{ visible: false }}>
-          <For each={preview().candidates}>{(candidate) => <text fg={candidate.id === props.view.successorId ? theme.primary : theme.text} wrapMode="none" overflow="hidden">{candidate.id === props.view.successorId ? "> " : "  "}{candidate.displayName}</text>}</For>
-        </scrollbox>
-      </>}</Show>
-      <Show when={!deleting()} fallback={<text fg={theme.textMuted}>Deleting...</text>}>
-        <box flexDirection="row" gap={2}>
-          <text fg={disabled() ? theme.textMuted : props.view.choice === "confirm" ? theme.primary : theme.text}>{props.view.choice === "confirm" ? "> " : "  "}{props.view.phase === "preview-error" ? "Retry" : "Delete"}{disabled() ? " (disabled)" : ""}</text>
-          <text fg={props.view.choice === "cancel" ? theme.primary : theme.text}>{props.view.choice === "cancel" ? "> " : "  "}Cancel</text>
-        </box>
-        <ModalFooter rows={[AUTH_CONTROL_COPY.confirmation]} align="left" />
-      </Show>
-    </box>
-  )
 }
 
 function LoginQuestionView(props: { view: Extract<AuthView, { kind: "login-question" }>; onAnswer: (login: boolean) => void }) {
   const { theme } = useTheme()
   return <box flexDirection="column" gap={1}>
     <text fg={theme.text} wrapMode="word">{LOGIN_QUESTION_COPY.detail(props.view.question)}</text>
-    <Show when={!props.view.submitting} fallback={<><text fg={theme.textMuted}>{LOGIN_QUESTION_COPY.starting}</text><ModalFooter rows={[LOGIN_QUESTION_COPY.cancelHint]} /></>}>
-      <box flexDirection="row" gap={1}>
-        <Button label={LOGIN_QUESTION_COPY.confirm} focused={props.view.choice === "login"} onPress={() => props.onAnswer(true)} />
-        <Button label={LOGIN_QUESTION_COPY.decline} focused={props.view.choice === "decline"} onPress={() => props.onAnswer(false)} />
-      </box>
-      <ModalFooter rows={["←/→/tab choose", "enter answer", "esc end waiting runs"]} />
-    </Show>
+    <box flexDirection="row" gap={1}>
+      <Button label={LOGIN_QUESTION_COPY.confirm} focused={props.view.choice === "login"} disabled={props.view.submitting} onPress={() => props.onAnswer(true)} />
+      <Button label={LOGIN_QUESTION_COPY.decline} focused={props.view.choice === "decline"} disabled={props.view.submitting} onPress={() => props.onAnswer(false)} />
+    </box>
+    <ModalFooter rows={props.view.submitting ? [LOGIN_QUESTION_COPY.cancelHint] : ["←/→/tab choose", "enter answer", LOGIN_QUESTION_COPY.cancelHint]} lines={3} />
   </box>
 }
 
@@ -492,13 +478,11 @@ function LoginConfirmationView(props: { view: Extract<AuthView, { kind: "login-c
   const { theme } = useTheme()
   return <box flexDirection="column" gap={1}>
     <text fg={theme.text} wrapMode="word">{props.view.message}</text>
-    <Show when={!props.view.submitting} fallback={<><text fg={theme.textMuted}>{REPLACING_FREE_PLAN}</text><ModalFooter rows={["esc close"]} /></>}>
-      <box flexDirection="row" gap={1}>
-        <Button label="Replace" focused={props.view.choice === "replace"} onPress={() => props.onAnswer(true)} />
-        <Button label="Keep free account" focused={props.view.choice === "keep"} onPress={() => props.onAnswer(false)} />
-      </box>
-      <ModalFooter rows={["←/→/tab choose", "enter answer", "esc keep free account"]} />
-    </Show>
+    <box flexDirection="row" gap={1}>
+      <Button label="Replace" focused={props.view.choice === "replace"} disabled={props.view.submitting} onPress={() => props.onAnswer(true)} />
+      <Button label="Keep free account" focused={props.view.choice === "keep"} disabled={props.view.submitting} onPress={() => props.onAnswer(false)} />
+    </box>
+    <ModalFooter rows={props.view.submitting ? ["esc close"] : ["←/→/tab choose", "enter answer", "esc keep free account"]} lines={3} />
   </box>
 }
 
@@ -520,13 +504,13 @@ function DisconnectConfirmationView(props: { confirmation: DisconnectConfirmatio
   )
 }
 
-function LoginPromptView(props: { presentation: TextEditorPresentation; prompt: RuntimeAuthLoginPrompt; width: number }) {
+function LoginPromptView(props: { presentation: TextEditorPresentation; submitted: boolean; prompt: RuntimeAuthLoginPrompt; width: number }) {
   const { theme } = useTheme()
   return (
     <box flexDirection="column" gap={1}>
       <text fg={theme.textMuted}>{`${props.prompt.message}:`}</text>
       <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
-        <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={props.prompt.placeholder ?? ""} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
+        <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={props.prompt.placeholder ?? ""} width={props.width} textColor={props.submitted ? theme.textMuted : theme.text} placeholderColor={theme.textMuted} />
       </box>
       <ModalFooter rows={[AUTH_CONTROL_COPY.continue]} align="left" />
     </box>
@@ -567,15 +551,13 @@ function BrowserAuthView(props: { view: Extract<AuthView, { kind: "browser-auth"
         <text fg={theme.textMuted} wrapMode="word">{instructed() ? `${lead()} ${instructions()}` : lead()}</text>
         <Show when={instructed() ? props.view.token : undefined}>{(token) => <text fg={theme.textMuted} wrapMode="word">{token().hint}</text>}</Show>
       </box>
-      <Show when={!props.view.submitted} fallback={<text fg={theme.textMuted}>{BROWSER_LOGIN_COPY.submitted}</text>}>
-        <Show when={props.view.refusal}>{(refusal) => <text fg={theme.error} wrapMode="word">{refusal()}</text>}</Show>
-        <box flexDirection="column">
-          <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={theme.primary} paddingLeft={1} paddingRight={1}>
+      <Show when={props.view.refusal}>{(refusal) => <text fg={theme.error} wrapMode="word">{refusal()}</text>}</Show>
+      <box flexDirection="column">
+        <box border={["top", "bottom", "left", "right"]} borderStyle="rounded" borderColor={props.view.submitted ? theme.border : theme.primary} paddingLeft={1} paddingRight={1}>
             <ControlledTextField presentation={props.presentation} focused selectionForeground={theme.selectionForeground} selectionBackground={theme.selectionBackground} placeholder={BROWSER_LOGIN_COPY.placeholder} width={props.width} textColor={theme.text} placeholderColor={theme.textMuted} />
           </box>
           <MaskedLength presentation={props.presentation} />
         </box>
-      </Show>
       <ModalFooter rows={[props.view.question ? LOGIN_QUESTION_COPY.finishHint : AUTH_CONTROL_COPY.browserCode]} align="left" />
     </box>
   )
@@ -584,6 +566,21 @@ function BrowserAuthView(props: { view: Extract<AuthView, { kind: "browser-auth"
 /** The screen heads with the name of the command that opens it, then the
  *  nested view; the project-wide login question stands alone. */
 const AUTH = KERNEL_COMMAND_NAMES.auth
+
+/** The request that `view` or the dialog over it waits for, in the words of the frame's border. */
+function waitsFor(view: AuthView, dialog: ServerDialog | undefined, consent: SubscriptionSpendConsentControlState | undefined): string | undefined {
+  if (dialog?.kind === "address" && dialog.phase === "checking" || dialog?.kind === "key" && dialog.checking) return SERVER_COPY.checking
+  if (dialog?.kind === "remove" && dialog.removing) return "Removing..."
+  switch (view.kind) {
+    case "login-question": return view.submitting && LOGIN_QUESTION_COPY.starting
+    case "login-confirmation": return view.submitting && REPLACING_FREE_PLAN
+    case "login-prompt": return view.submitted && "Connecting..."
+    case "browser-auth": return view.submitted && BROWSER_LOGIN_COPY.submitted
+    case "provider-settings":
+    case "paid-use-question": return (consent?.kind === "detail" && consent.savingEnvelopeIds.length > 0) || ("freeRoutes" in view && view.freeRoutes?.changing) ? "Saving..." : undefined
+    default: return undefined
+  }
+}
 
 /** The list offers providers to add, and the person connected none that serves models. */
 function offersFirstProvider(rows: readonly AuthRow[]): boolean {
@@ -605,7 +602,7 @@ function viewTitle(view: AuthView): string {
     case "rename-input": return `${AUTH} › Rename ${view.label}`
     case "profile-create-input": return `${AUTH} › Create profile`
     case "profile-rename-input": return `${AUTH} › Rename ${view.label}`
-    case "profile-delete-confirmation": return `${AUTH} › Delete profile`
+    case "profile-deletion": return `${AUTH} › Delete profile`
     case "device-code":
     case "browser-auth": return view.question ? LOGIN_QUESTION_COPY.title : `${AUTH} › ${view.label}`
   }

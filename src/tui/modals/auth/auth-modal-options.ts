@@ -5,6 +5,8 @@ import type { AuthFileAttention, AuthProviderAccountStatus, AuthProviderAttentio
 import type { AuthProfileScopeLabel } from "../../hooks/overlays/modals/profile/auth-profile-selection.js"
 import type { RuntimeAuthProfileWriteScope } from "../../../protocol/auth/auth-profile-selection-protocol-types.js"
 import type { ProviderCatalogDiscovery, ProviderModelRow, ProviderModelTarget, ProviderModelView } from "../../../protocol/auth/provider-model-preference-protocol-types.js"
+import { shownOf, type Held } from "../../../protocol/client/reading.js"
+import type { ProfileDeletionQuestion } from "./profile-deletion-question.js"
 import { authStatusPresentation } from "./auth-status-presentation.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginToken } from "../../../protocol/auth/auth-login-protocol-types.js"
 
@@ -52,12 +54,12 @@ export interface DisconnectConfirmation {
 }
 
 export type AuthRow =
-  | { kind: "profile"; profile: RuntimeAuthProfileView; position: number; total: number; scopeLabel: AuthProfileScopeLabel; pending: boolean; saving?: boolean }
+  | { kind: "profile"; profile: RuntimeAuthProfileView; position: number; total: number; scopeLabel: AuthProfileScopeLabel }
   | { kind: "file-attention"; attention: AuthFileAttention }
   | { kind: "heading"; label: string }
   | { kind: "provider-group"; option: ProviderOption }
-  | { kind: "provider"; option: ProviderOption; add?: true; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
-  | { kind: "account"; option: ProviderOption; account: AuthProviderAccountStatus; capabilityAccount?: SubscriptionCapabilityAccount; saving?: boolean }
+  | { kind: "provider"; option: ProviderOption; add?: true; capabilityAccount?: SubscriptionCapabilityAccount }
+  | { kind: "account"; option: ProviderOption; account: AuthProviderAccountStatus; capabilityAccount?: SubscriptionCapabilityAccount }
   /** Opens Add server; it ends the Add list. */
   | { kind: "add-server" }
 
@@ -83,22 +85,19 @@ export type ProviderSettingsTarget =
 export type AuthView =
   | { kind: "list" }
   | { kind: "login-question"; question: RuntimeAuthLoginQuestion; choice: "login" | "decline"; submitting?: true }
-  | { kind: "model-accounts"; profileId?: string; profileName?: string; choices: readonly ProviderModelChoice[]; cursor: number }
-  | { kind: "provider-models"; profileId?: string; profileName?: string; accountDetail?: string; returnTo?: "chooser" | "pop"; eligibilityRevision?: number; autoEnableNewModels?: boolean; savingAutoEnable?: boolean; target: ProviderModelTarget; providerTitle: string; catalog?: ProviderCatalogDiscovery; rows: readonly ProviderModelRow[]; preferenceAvailable?: boolean; recheckAvailable?: boolean; audit?: ProviderModelView["audit"]; rechecking?: boolean; notice?: string; query: string; loading: boolean; error?: string; cursor: number; originCursor: number }
-  | { kind: "provider-settings"; option: ProviderOption; target: ProviderSettingsTarget; originCursor: number; attentionPath?: string; freeRoutes?: { readonly enabled: boolean; readonly eligibilityRevision: number; readonly changing: boolean; readonly feedback?: string } }
+  | { kind: "model-accounts"; profileId?: string; profileName?: string; choices: readonly ProviderModelChoice[] }
+  /** One account's models. `error` and `notice` say how the last write ended. */
+  | { kind: "provider-models"; profileId: string; profileName?: string; accountDetail?: string; returnTo?: "chooser" | "pop"; target: ProviderModelTarget; providerTitle: string; models: Held<ProviderModelView>; savingAutoEnable?: boolean; rechecking?: boolean; notice?: string; error?: string; query: string }
+  | { kind: "provider-settings"; option: ProviderOption; target: ProviderSettingsTarget; attentionPath?: string; freeRoutes?: { readonly enabled: boolean; readonly eligibilityRevision: number; readonly changing: boolean; readonly feedback?: string } }
   /** One account's paid-use question: closing it records an answer (PI-MODEL-018). */
-  | { kind: "paid-use-question"; option: ProviderOption; account: AuthProviderAccountStatus; capability: SubscriptionCapabilityAccount; originCursor: number; returnTo: "list" | "close" }
+  | { kind: "paid-use-question"; option: ProviderOption; account: AuthProviderAccountStatus; capability: SubscriptionCapabilityAccount; returnTo: "list" | "close" }
   | { kind: "api-key-input"; providerId: CredentialProviderId; label: string; keyPrefix?: string; reconnectInstanceId?: string; ownerLabel?: string }
-  | { kind: "rename-input"; profileId: string; providerId: CredentialProviderId; instanceId: string; accountCorrelationId: string; label: string; saving?: boolean; error?: string }
-  | { kind: "profile-create-input"; scope: RuntimeAuthProfileWriteScope; saving?: boolean; error?: string }
-  | { kind: "profile-rename-input"; id: string; label: string; error?: string; saving?: boolean }
-  | ({ kind: "profile-delete-confirmation"; id: string; label: string; choice: "confirm" | "cancel" } & (
-    | { phase: "loading"; preview?: never; successorId?: never; error?: never }
-    | { phase: "preview-error"; error: string; preview?: never; successorId?: never }
-    | { phase: "ready"; preview: import("../../../protocol/auth/auth-profile-selection-protocol-types.js").RuntimeAuthProfileDeletionPreview; successorId?: string; error?: string }
-  ))
-  /** A question the provider's login flow asks before it starts. */
-  | { kind: "login-prompt"; providerId: CredentialProviderId; label: string; ownerLabel?: string; prompt: RuntimeAuthLoginPrompt }
+  | { kind: "rename-input"; profileId: string; providerId: CredentialProviderId; instanceId: string; accountCorrelationId: string; label: string }
+  | { kind: "profile-create-input"; scope: RuntimeAuthProfileWriteScope; error?: string }
+  | { kind: "profile-rename-input"; id: string; label: string; error?: string }
+  | { kind: "profile-deletion"; question: ProfileDeletionQuestion }
+  /** A question the provider's login flow asks before it starts; `submitted` once the person answered it. */
+  | { kind: "login-prompt"; providerId: CredentialProviderId; label: string; ownerLabel?: string; prompt: RuntimeAuthLoginPrompt; submitted?: true }
   /** The runtime asks before a new paid account replaces the free-plan accounts of its provider (PI-MODEL-069). */
   | { kind: "login-confirmation"; providerId: CredentialProviderId; label: string; ownerLabel?: string; message: string; choice: "replace" | "keep"; submitting?: true }
   | { kind: "device-code"; providerId: CredentialProviderId; label: string; ownerLabel?: string; userCode?: string; url: string; question?: RuntimeAuthLoginQuestion }
@@ -130,10 +129,10 @@ export function filterProviderModelRows(rows: readonly ProviderModelRow[], query
 
 /** Whether ctrl+d can clear the provider's model list. The model list footer shows the shortcut under the same condition. */
 export function providerModelsCanDeselect(view: AuthView): boolean {
-  return view.kind === "provider-models"
-    && view.catalog?.kind === "available"
-    && view.catalog.liveOutcome !== "authentication-invalid"
-    && view.rows.length > 0
+  const models = view.kind === "provider-models" ? shownOf(view.models) : undefined
+  return models?.catalog.kind === "available"
+    && models.catalog.liveOutcome !== "authentication-invalid"
+    && models.rows.length > 0
 }
 
 
@@ -160,7 +159,7 @@ export function buildProviderOptions(statuses: readonly AuthProviderStatus[], co
   }))
 }
 
-export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New sessions", pending = false, consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention, order?: Map<string, number>): AuthRow[] {
+export function buildAuthRows(providers: readonly ProviderOption[], profile?: RuntimeAuthProfileView, scopeLabel: AuthProfileScopeLabel = "New sessions", consent?: SubscriptionSpendConsentView, fileAttention?: AuthFileAttention, order?: Map<string, number>): AuthRow[] {
   const profileIndex = profile?.availableProfiles.findIndex((candidate) => candidate.id === profile.id) ?? -1
   const profileRow: AuthRow[] = profile === undefined ? [] : [{
     kind: "profile",
@@ -168,7 +167,6 @@ export function buildAuthRows(providers: readonly ProviderOption[], profile?: Ru
     position: Math.max(0, profileIndex) + 1,
     total: Math.max(1, profile.availableProfiles.length),
     scopeLabel,
-    pending,
   }]
   const { yours, add } = authProviderSections(providers, consent, order)
   const rows: AuthRow[] = [...profileRow]
@@ -199,22 +197,23 @@ export function soleAccount(option: ProviderOption): AuthProviderAccountStatus |
   return option.accounts.length === 1 ? option.accounts[0] : undefined
 }
 
-interface ProviderSettingsRefresh {
-  readonly view: AuthView
-  readonly cursor?: number
-}
-
-/** Reconciles a nested settings target against the current provider inventory. */
-export function refreshProviderSettings(view: Extract<AuthView, { kind: "provider-settings" }>, providers: readonly ProviderOption[]): ProviderSettingsRefresh {
+/** The settings page with the published account that it is about, or the list when that account left. The page keeps its
+ *  own free routes, which can be newer than the publication, until `anotherProfile` is the one that is published. */
+export function refreshProviderSettings(view: Extract<AuthView, { kind: "provider-settings" }>, providers: readonly ProviderOption[], anotherProfile: boolean): AuthView {
+  const { freeRoutes: own, ...page } = view
+  const routesOf = (published: ProviderOption["freeRoutes"]) => {
+    const freeRoutes = anotherProfile ? published && { ...published, changing: false } : own
+    return freeRoutes === undefined ? {} : { freeRoutes }
+  }
   const option = providers.find((candidate) => candidate.id === view.option.id)
-  if (option === undefined) return { view: { kind: "list" }, cursor: view.originCursor }
-  if (view.target.kind === "provider") return { view: { ...view, option } }
+  if (option === undefined) return { kind: "list" }
+  if (view.target.kind === "provider") return { ...page, option, ...routesOf(option.freeRoutes) }
   const target = view.target
   const account = option.accounts.find((candidate) => candidate.instanceId === target.account.instanceId)
-  if (account === undefined) return { view: { kind: "list" }, cursor: view.originCursor }
+  if (account === undefined) return { kind: "list" }
   const capabilityId = target.capability?.accountCorrelationId
   const capability = capabilityId === undefined ? undefined : option.capabilityAccounts.find((candidate) => candidate.accountCorrelationId === capabilityId)
-  return { view: { ...view, option, target: { ...target, account, ...(capability === undefined ? {} : { capability }) } } }
+  return { ...page, option, ...routesOf(account.freeRoutes), target: { ...target, account, ...(capability === undefined ? {} : { capability }) } }
 }
 
 export function statusText(option: ProviderOption): string {

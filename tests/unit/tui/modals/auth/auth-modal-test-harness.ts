@@ -116,6 +116,8 @@ function runtimeAnswers() {
     "auth.profile.rename": mock<DispatchAnswer<"auth.profile.rename">>(async (request) => ({ id: request.id, displayName: request.displayName })),
     "auth.profile.select": mock<DispatchAnswer<"auth.profile.select">>(async (request) => ({ id: request.id })),
     "auth.profile.delete": mock<DispatchAnswer<"auth.profile.delete">>(async (request) => ({ id: request.id })),
+    "auth.server.add": mock<DispatchAnswer<"auth.server.add">>(async () => { throw new Error("No scripted answer for the auth.server.add mutation") }),
+    "provider_free_routes.set": mock<DispatchAnswer<"provider_free_routes.set">>(async () => { throw new Error("No scripted answer for the provider_free_routes.set mutation") }),
     "subscription_spend_consent.save": mock<DispatchAnswer<"subscription_spend_consent.save">>(async () => { throw new Error("No scripted answer for the subscription_spend_consent.save mutation") }),
   } satisfies DispatchAnswers
 }
@@ -124,6 +126,8 @@ function runtimeAnswers() {
  *  mock per kind: the provider's model list, and the auth status of `auth`. */
 function queryAnswers(auth: AuthModalDeps["auth"]) {
   return {
+    "serverSuggestion": mock<QueryAnswer<"serverSuggestion">>(async () => ({ address: null })),
+    "authProfileDeletionPreview": mock<QueryAnswer<"authProfileDeletionPreview">>(async () => { throw new Error("No scripted answer for the authProfileDeletionPreview query") }),
     "provider_models.query": mock<QueryAnswer<"provider_models.query">>(async () => providerModelView),
     "authStatusSnapshot": mock<QueryAnswer<"authStatusSnapshot">>(async () => {
       const view = shownOf(auth())

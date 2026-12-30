@@ -192,7 +192,8 @@ describe("useSettingsModal controls", () => {
       activate(modal, id)
       modals.paste(value)
       modals.input({ name: "return" })
-      expect(modal.settingsView()).toMatchObject({ kind: "edit", saving: true })
+      expect(modal.settingsView()).toMatchObject({ kind: "edit" })
+      expect(modal.settingsBusy()).toBe("Saving...")
       modals.input({ name: "tab" })
       expect(modal.settingsView().kind).toBe("list")
       const displayedValue = () => {
@@ -200,9 +201,11 @@ describe("useSettingsModal controls", () => {
         const row = view.kind === "list" ? view.rows.find((candidate) => candidate.id === id) : undefined
         return row?.kind === "edit" ? row.value() : undefined
       }
-      expect(displayedValue()).toBe("Saving...")
+      expect(displayedValue()).toBe(saved)
+      expect(modal.settingsBusy()).toBe("Saving...")
       pending.reject(new Error("disk unavailable"))
       await flush()
+      expect(modal.settingsBusy()).toBeUndefined()
       expect(displayedValue()).toBe(saved)
       expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error", message: expect.stringContaining("disk unavailable") }))
       dispose()
