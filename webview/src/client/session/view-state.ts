@@ -24,6 +24,7 @@ import type { DesktopPermission } from "../notifications/desktop-notifier.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { ProviderSummary } from "../../../../src/protocol/client/providers/provider-summary.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
+import type { Reading } from "../../../../src/protocol/client/reading.js"
 import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionNoticeSummary, SessionState } from "./session-state.js"
 
@@ -42,7 +43,7 @@ export interface ClientViewState extends ShownReadings {
   readonly stage: "starting" | "needs_provider" | "ready"
   readonly providers: readonly ProviderSummary[]
   /** The effective default for new chats. Never use it as a pending chat's profile. */
-  readonly defaultAuthStatus?: RuntimeAuthStatusSnapshotResult
+  readonly defaultAuthStatus: Reading<RuntimeAuthStatusSnapshotResult>
   /** The built-in commands the runtime publishes, in publication order. */
   readonly builtInCommands: readonly BuiltInCommandDescriptor[]
   readonly offCommands: readonly OffCommandDescriptor[]
@@ -393,7 +394,7 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     seat: session.seat,
     seatEfforts: session.seatEfforts,
     panelSettings: session.panelSettings,
-    ...(session.defaultAuthStatus === undefined ? {} : { defaultAuthStatus: session.defaultAuthStatus }),
+    defaultAuthStatus: session.defaultAuthStatus,
     builtInCommands: session.commands.builtInCommands,
     offCommands: session.commands.offCommands,
     notices: session.notices,

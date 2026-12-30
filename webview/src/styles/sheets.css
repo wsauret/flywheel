@@ -245,6 +245,12 @@
   overflow-wrap: anywhere;
 }
 
+/* The access checks of an account keep one line and one mark for each model, whether or not a check runs. */
+.access-recheck { display: flex; align-items: center; gap: var(--fw-s2); }
+.access-recheck > button { flex: none; }
+.access-checks { min-width: 0; overflow: hidden; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.access-mark { display: inline-block; width: 1.5em; }
+
 .sheet-empty {
   padding: var(--fw-s5) var(--fw-s3);
   color: var(--fw-fg-muted);
@@ -400,7 +406,8 @@
 .sheet-field-full > :is(.sheet-field-value, .sheet-field-input) { width: 100%; text-align: left; }
 .sheet-field-input[aria-invalid="true"] { border-color: var(--fw-error); }
 .sheet-field-problem { color: var(--fw-error); font-size: var(--fw-text-2xs); }
-.sheet-field-status { color: var(--fw-fg-muted); font-size: var(--fw-text-2xs); }
+.sheet-field-input[aria-busy="true"] { cursor: progress; animation: working 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .sheet-field-input[aria-busy="true"] { animation: none; box-shadow: inset 0 0 0 100vmax var(--fw-press); } }
 
 /* The header editor's one list. While a reading is dragged, `order` places the
    shown ones between the two group names. */

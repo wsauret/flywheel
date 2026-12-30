@@ -250,6 +250,13 @@ test("a mouse drag moves a reading, a press acts, and a finger only presses", as
     const stats = mounted.invoked.length
     touch.down(250); touch.up(250)
     assert.equal(mounted.invoked.length, stats + 1, "a tap after a mouse drag is a press")
+    again.down(250); again.move(10)
+    const { changes, invoked } = mounted
+    const before = [changes.length, invoked.length]
+    mounted.setFrame({ panelSettings: { kind: "failed", cause: new Error("offline") } })
+    assert.deepEqual(mounted.readings().map(mounted.order), [undefined, undefined, undefined], "a drag ends when the settings are not there")
+    again.up(10)
+    assert.deepEqual([changes.length, invoked.length], before, "and its release neither moves nor presses")
   } finally { mounted.dispose() }
   const narrow = fixture.mountToolbarBudget("wide", ["money-spent", "subscription-value", "token-speed"])
   try {

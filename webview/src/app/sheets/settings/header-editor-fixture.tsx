@@ -2,6 +2,7 @@ import { createRoot, createSignal, Show, type Component } from "solid-js"
 
 import { DEFAULT_HEADER } from "../../../../../src/protocol/client/session/header/header-choice.js"
 import type { InlineSettingAction, SettingOutcome } from "../../../client/settings-actions.js"
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createElement, insert, nodes, resizeElements, textContent, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
 import { ClientContext } from "../../client-context.js"
@@ -23,7 +24,7 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
       budget: options.newChat === true
         ? { totalsLoading: false, totalTokens: 0, contextPromptTokens: 0, cost: 0, billedCost: 0, priceUnavailable: false, contextPercent: 0, compactionThreshold: 100_000 }
         : { totalsLoading: false, totalTokens: 10, contextPromptTokens: 4000, cost: 1.25, billedCost: 0.5, priceUnavailable: false, contextPercent: 25, compactionThreshold: 100_000 },
-      settings: settings({ header, headerTabs: 1 }),
+      panelSettings: currentHeld(settings({ header, headerTabs: 1 })),
     }))
     const writes: InlineSettingAction[] = []
     const client = fakeClient({
@@ -95,7 +96,10 @@ export function mountHeaderEditor(header: readonly string[] = DEFAULT_HEADER, op
       tabsInput: () => nodes(root).find((node) => node.tag === "input"),
       settle,
       leaveOut: (ids: readonly string[]) => client.header.hidden[1](ids),
-      publish: (ids: readonly string[], headerTabs = 1) => setState((frame) => ({ ...frame, settings: settings({ header: ids, headerTabs }) })),
+      publish: (ids: readonly string[], headerTabs = 1) => setState((frame) => {
+        const next = settings({ header: ids, headerTabs })
+        return { ...frame, settings: next, panelSettings: currentHeld(next) }
+      }),
       /** The inline `order` of each line that has one, by its text. */
       orders: () => Object.fromEntries((list()?.children ?? []).flatMap((node) => {
         const order = new Map(Object.entries(node.properties.style ?? {})).get("order")

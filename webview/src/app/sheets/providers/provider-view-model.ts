@@ -1,5 +1,6 @@
-import { currentOf } from "../../../../../src/protocol/client/reading.js"
-import type { RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
+import { createMemo } from "solid-js"
+import { hold, IDLE, readingOf, shownOf, type Held } from "../../../../../src/protocol/client/reading.js"
+import type { RuntimeAuthStatusScope, RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { authProviderSections, compareAuthProviders } from "../../../../../src/protocol/client/providers/provider-summary.js"
 import { authStatusReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
@@ -19,17 +20,24 @@ export function firstProviderSetup(): boolean {
   return true
 }
 
-/** Models can open either sheet on the defaults while another profile owns the chat. Never carry an account id across profiles. */
-export function providerSheetSource(client: ClientContextValue) {
-  const focus = client.sheetFocus()
-  const origin = focus?.kind === "provider-models" ? focus : undefined
-  const { sessionId, authStatus, defaultAuthStatus } = client.state()
-  const review = focus?.kind === "review-paid-use"
-  const scope = origin?.scope ?? (review || sessionId === undefined ? { kind: "defaults" } as const : { kind: "session", sessionId } as const)
-  const snapshot = review || origin?.scope.kind === "defaults" ? defaultAuthStatus : currentOf(authStatus)?.value
-  const changed = (scope.kind === "session" && scope.sessionId !== sessionId)
-    || (origin !== undefined && snapshot !== undefined && origin.profileId !== snapshot.auth.profile.id)
-  return { origin, scope, changed, snapshot: changed ? undefined : snapshot }
+/** The auth snapshot that a provider sheet manages: the shown chat's, or the defaults'. A sheet that Models opened keeps
+ *  the kind of scope that was chosen there and follows it when its chat or profile changes. An account that the opener
+ *  named belongs to the opener's profile, so `account` is undefined for every other profile. */
+export function createProviderSheetSource(client: ClientContextValue) {
+  const origin = () => { const focus = client.sheetFocus(); return focus?.kind === "provider-models" ? focus : undefined }
+  const scope = (): RuntimeAuthStatusScope => {
+    const { sessionId } = client.state()
+    const defaults = sessionId === undefined || client.sheetFocus()?.kind === "review-paid-use" || origin()?.scope.kind === "defaults"
+    return defaults ? { kind: "defaults" } : { kind: "session", sessionId }
+  }
+  /** Names the scope, for a reading that depends on this one. */
+  const name = createMemo(() => { const wanted = scope(); return wanted.kind === "session" ? `session:${wanted.sessionId}` : "defaults" })
+  const held = createMemo<Held<RuntimeAuthStatusSnapshotResult>>((previous) => {
+    const { authStatus, defaultAuthStatus } = client.state()
+    return hold(previous, name(), scope().kind === "session" ? readingOf(authStatus) : defaultAuthStatus)
+  }, IDLE)
+  const account = () => { const opener = origin(); return opener?.profileId === shownOf(held())?.auth.profile.id ? opener?.target : undefined }
+  return { origin, scope, name, held, account }
 }
 
 /** The provider list as the Authentication sheet shows it: every model provider,

@@ -1,7 +1,7 @@
 import { createSignal, Show } from "solid-js"
 
-import type { LoginStep } from "../../../../../src/protocol/client/auth-login.js"
-import { BROWSER_LOGIN_COPY } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
+import type { LoginStep } from "../../../../../../src/protocol/client/auth-login.js"
+import { BROWSER_LOGIN_COPY } from "../../../../../../src/protocol/client/auth/provider-account-copy.js"
 
 /** The browser step of a login: the provider's page, and one field for what the person brings back from it. When the
  *  runtime refuses a login token, the step says why and the same field takes the next one. It lives as long as its

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { createComponent, createRoot, createSignal } from "solid-js"
 
+import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { countStateRequests } from "../../../../tests/helpers/state-requests.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import { DEFAULT_HEADER, type HeaderChange } from "../../../../src/protocol/client/session/header/header-choice.js"
@@ -49,8 +50,11 @@ const isOut = (node: FixtureNode | undefined) => Object.entries(node?.properties
 /** Mounts the toolbar with `header` as the chosen readings and the module that owns Stats turned on. */
 export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow" = "wide", header: readonly string[] = DEFAULT_HEADER) {
   return createRoot((dispose) => {
-    const withHeader = (ids: readonly string[], moduleIds: EnabledModules = ["github-status", "subscription-usage"]) => fakePanelSettings({ header: ids, moduleIds })
-    const [current, setCurrent] = createSignal(frame({ settings: withHeader(header) }))
+    const withHeader = (ids: readonly string[], moduleIds: EnabledModules = ["github-status", "subscription-usage"]) => {
+      const settings = fakePanelSettings({ header: ids, moduleIds })
+      return { settings, panelSettings: currentHeld(settings) }
+    }
+    const [current, setCurrent] = createSignal(frame(withHeader(header)))
     const root = createElement("root")
     let compactions = 0
     let answerCompaction = () => {}
@@ -131,8 +135,8 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         reads = 0
         return () => reads
       },
-      setModules(moduleIds: EnabledModules) { setCurrent((value) => ({ ...value, settings: withHeader(header, moduleIds) })) },
-      setHeader(ids: readonly string[]) { setCurrent((value) => ({ ...value, settings: withHeader(ids) })) },
+      setModules(moduleIds: EnabledModules) { setCurrent((value) => ({ ...value, ...withHeader(header, moduleIds) })) },
+      setHeader(ids: readonly string[]) { setCurrent((value) => ({ ...value, ...withHeader(ids) })) },
       async answerSetting(saved: boolean) { answerSetting(saved); await settle() },
       /** Gives the name and the readings `width` to share. A character is 8 wide. */
       setRoom(width: number) {

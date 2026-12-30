@@ -53,6 +53,7 @@
 @media (pointer: coarse) { .panel-row { padding-top: 8px; padding-bottom: 8px; } }
 .panel-row > .panel-copy, .panel-row > .panel-label { grid-column: 1; }
 .panel-row > .panel-control { grid-column: 2; justify-self: stretch; }
+.panel-row[aria-disabled="true"] > .panel-control { opacity: 0.4; }
 .panel-row[data-active="true"] { background: var(--fw-list-active-bg); color: var(--fw-list-active-fg); }
 
 .panel-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -19,6 +19,7 @@ import type { CommandRoster } from "../commands/command-choices.js"
 import type { WorkspaceSettings } from "../session-settings.js"
 import type { DesktopNotifier } from "../notifications/desktop-notifier.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
+import type { Reading } from "../../../../src/protocol/client/reading.js"
 import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionDestination } from "./navigation/session-navigation.js"
 
@@ -62,7 +63,7 @@ export interface SessionState extends ShownReadings {
    *  they cannot act on from where they are standing. */
   readonly providers: readonly ProviderSummary[]
   /** The effective profile for new chats, independent of the open chat. */
-  readonly defaultAuthStatus: RuntimeAuthStatusSnapshotResult | undefined
+  readonly defaultAuthStatus: Reading<RuntimeAuthStatusSnapshotResult>
   /** Whether a model provider can serve a send, by the one shared rule. */
   readonly providerSetup: ProviderSetup
   /** The runtime's command catalog as this client reads it. */

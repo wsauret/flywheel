@@ -1,4 +1,4 @@
-import { shownOf } from "../../../../../src/protocol/client/reading.js"
+import { shownOf, type Unanswered } from "../../../../../src/protocol/client/reading.js"
 import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 import type { EffortOptionRow, ModelAssignmentRow, ModelOptionRow, ModelSelectionSlot } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
@@ -17,7 +17,7 @@ const tick = async (): Promise<void> => {
 }
 
 /** Mounts the real Models sheet against a replaceable app frame. */
-export function mountModelsSheet(kind: "models" | "model" = "models", held: { auth?: boolean; save?: boolean; roleId?: string; family?: string; savedModel?: string; sessionKind?: "chat" | "subagent" | "workflow-agent"; efforts?: boolean; differentProfiles?: boolean; fromSettings?: boolean; seat?: Pick<ModelAssignmentRow, "speed" | "runsFast"> } = {}) {
+export function mountModelsSheet(kind: "models" | "model" = "models", held: { auth?: boolean; defaultAuth?: Unanswered; save?: boolean; roleId?: string; family?: string; savedModel?: string; sessionKind?: "chat" | "subagent" | "workflow-agent"; efforts?: boolean; differentProfiles?: boolean; fromSettings?: boolean; seat?: Pick<ModelAssignmentRow, "speed" | "runsFast"> } = {}) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
     const roleId = held.roleId ?? "chat"
@@ -33,7 +33,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
     const [state, setState] = createSignal(fakeViewState({
       sessionId: "session-a",
       ...(held.auth ? {} : { authStatus: currentHeld({ snapshotPosition: 1, auth: auth(1) }) }),
-      defaultAuthStatus: { snapshotPosition: 1, auth: auth(1, held.differentProfiles) },
+      defaultAuthStatus: held.defaultAuth ?? { kind: "ready", value: { snapshotPosition: 1, auth: auth(1, held.differentProfiles) } },
       panelSettings: currentHeld(fakePanelSettings()),
       seat: currentHeld<PanelSeat>({ seatSlot: { kind: "role", roleId } }),
       seatEfforts: currentHeld<readonly PanelEffortOption[]>(held.efforts ? [{ effort: "low", label: "Low", current: true, selectable: true }, { effort: "max", label: "Max", current: false, selectable: true }] : []),
@@ -118,7 +118,7 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
       async publishAuth(revision: number, scope: "session" | "defaults" = "session", position = revision, work = false): Promise<void> {
         setState((current) => {
           const snapshot = { snapshotPosition: position, auth: auth(revision, work) }
-          return scope === "defaults" ? { ...current, defaultAuthStatus: snapshot } : { ...current, authStatus: currentHeld(snapshot) }
+          return scope === "defaults" ? { ...current, defaultAuthStatus: { kind: "ready", value: snapshot } } : { ...current, authStatus: currentHeld(snapshot) }
         })
         await tick()
       },
@@ -164,6 +164,8 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         setState((current) => ({ ...current, seat: currentHeld({ ...shownOf(current.seat)!, ...seat }) }))
         await tick()
       },
+      /** Forgets the option reads that no page waits for. */
+      dropOptions(): void { pendingOptions.length = 0 },
       rejectOptions(): void { pendingOptions.shift()?.reject(new Error("offline")) },
       resolveEfforts(count: number, inherit = false): void {
         const resolve = pendingEfforts.shift()

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { ProviderModelRow } from "../../../src/protocol/auth/provider-model-preference-protocol-types.js"
 import { loadStabilityFixture } from "../modules/workflows/stability-fixture-loader.js"
+import { nodes, textContent } from "./render-ownership-host-fixture.js"
 import { authView } from "./session-connection-fixture.js"
 
 const fixture = await loadStabilityFixture()
@@ -77,6 +78,67 @@ for (const [order, returnsList, reads] of [
     } finally { mounted.dispose() }
   })
 }
+
+for (const listed of ["read", "pending"] as const) {
+  test(`Available models keeps the list of a later change over the older list of a write's reply (later list ${listed})`, async () => {
+    const mounted = fixture.mountProviderModels()
+    try {
+      const alpha = { modelId: "alpha", checked: false, optInAvailable: true, configured: true }
+      const newer = [alpha, { ...alpha, modelId: "newer" }]
+      mounted.resolveRows([alpha])
+      await mounted.ready()
+      mounted.toggle("Include and prefer free routes")
+      await mounted.ready()
+      await mounted.authRevision()
+      mounted.resolveRows([alpha])
+      await mounted.ready()
+      await mounted.authRevision()
+      if (listed === "read") mounted.resolveRows(newer)
+      await mounted.ready()
+      mounted.settleDispatch({
+        profileId: "personal", target: { kind: "singleton", providerId: "openai" }, eligibilityRevision: 2, rows: [alpha], providerDisplayName: "OpenAI", autoEnableNewModels: true,
+        catalog: { kind: "available", provenance: "static", liveOutcome: "valid" }, freeRoutes: { enabled: true },
+      })
+      await mounted.ready()
+      if (listed === "pending") mounted.resolveRows(newer)
+      await mounted.ready()
+      assert.ok(mounted.rowNamed("newer"))
+      assert.equal(mounted.queryCount(), 3)
+      assert.ok(mounted.press("alpha"))
+      await mounted.ready()
+      assert.deepEqual(mounted.mutations().at(-1), {
+        type: "provider_model.set", target: { kind: "singleton", providerId: "openai" }, modelId: "alpha", checked: true, queriedProfileId: "personal", queriedEligibilityRevision: 3,
+      })
+    } finally { mounted.dispose() }
+  })
+}
+
+test("Available models reads the list again when a write's reply is older than a later list that could not be read", async () => {
+  const mounted = fixture.mountProviderModels()
+  try {
+    const alpha = { modelId: "alpha", checked: false, optInAvailable: true, configured: true }
+    mounted.resolveRows([alpha])
+    await mounted.ready()
+    mounted.toggle("Include and prefer free routes")
+    await mounted.ready()
+    await mounted.authRevision()
+    await mounted.authRevision()
+    mounted.reject("offline")
+    mounted.reject("offline")
+    await mounted.ready()
+    assert.match(mounted.text(), /Not updated: offline/)
+    mounted.settleDispatch({
+      profileId: "personal", target: { kind: "singleton", providerId: "openai" }, eligibilityRevision: 2, rows: [{ ...alpha, modelId: "old" }], providerDisplayName: "OpenAI", autoEnableNewModels: true,
+      catalog: { kind: "available", provenance: "static", liveOutcome: "valid" },
+    })
+    await mounted.ready()
+    mounted.resolveRows([{ ...alpha, modelId: "newer" }])
+    await mounted.ready()
+    assert.ok(mounted.rowNamed("newer"))
+    assert.equal(mounted.rowNamed("old"), undefined)
+    assert.doesNotMatch(mounted.text(), /Not updated/)
+  } finally { mounted.dispose() }
+})
 
 function subscriptions(names: string[], id = "personal"): ReturnType<typeof authView> {
   const auth = authView([])
@@ -259,7 +321,7 @@ test("Provider Models rechecks access explicitly and moves focus to the nearest 
     const gamma = mounted.rowNamed("gamma")
     assert.ok(beta)
     assert.ok(gamma)
-    beta.dispatch("focus")
+    beta.focus()
     assert.equal(mounted.press("Recheck access"), true)
     await mounted.ready()
     assert.deepEqual(mounted.mutations(), [{
@@ -280,7 +342,6 @@ test("Provider Models rechecks access explicitly and moves focus to the nearest 
     assert.equal(gamma.properties.focused, true)
     assert.doesNotMatch(mounted.text(), /Access pending/)
     assert.match(mounted.text(), /1 access check pending/)
-    gamma.dispatch("focus")
     await mounted.authRevision()
     mounted.resolveRows([], { remaining: 0, refused: 3 })
     await mounted.ready()
@@ -342,6 +403,13 @@ test("Provider Models can retry an initial failure and retains rows after refres
     refresh.reject("offline")
     await refresh.ready()
     assert.match(refresh.text(), /Could not read the catalog: offline/)
+    const retry = refresh.rowNamed("Retry")
+    assert.ok(refresh.press("Retry"))
+    assert.equal(refresh.working("Retry"), true)
+    refresh.reject("offline again")
+    await refresh.ready()
+    assert.match(refresh.text(), /Could not read the catalog: offline again/)
+    assert.ok(refresh.rowNamed("Retry") === retry, "a second failure keeps the pressed button")
     assert.ok(refresh.press("Retry"))
     refresh.resolve("model-1")
     await refresh.ready()
@@ -352,8 +420,8 @@ test("Provider Models can retry an initial failure and retains rows after refres
     await refresh.ready()
     assert.equal(refresh.dispatchCount(), 0)
     assert.match(refresh.text(), /model-1/)
-    assert.equal(refresh.reports().length, 1)
-    assert.match(refresh.reports().at(-1) ?? "", /refresh failed/)
+    assert.match(refresh.text(), /Not updated: refresh failed/)
+    assert.deepEqual(refresh.reports(), [])
     assert.equal(refresh.press("Retry"), true)
     refresh.resolve("recovered")
     await refresh.ready()
@@ -391,4 +459,46 @@ test("Provider Models cancels queued toggles on exit, reports missing models and
       mounted.dispose()
     }
   }
+})
+
+test("Available models moves no row when access checks come and go or a refresh fails", async () => {
+  const mounted = fixture.mountProviderModels()
+  try {
+    const rows: readonly ProviderModelRow[] = [{ modelId: "alpha", checked: true, optInAvailable: true, configured: true, accessState: "verified" }]
+    const pending = rows.map((row) => ({ ...row, accessState: "pending" as const }))
+    mounted.resolveRows(rows, { remaining: 0, refused: 0 })
+    await mounted.ready()
+    const row = mounted.rowNamed("alpha")
+    /** What lies above the row, and the lines of the row itself. */
+    const layout = () => {
+      const siblings = row?.parent?.children ?? []
+      return [...siblings.slice(0, siblings.indexOf(row!)).filter(({ tag }) => tag), ...nodes(row!).filter((node) => node.properties.class === "sheet-row-detail")]
+    }
+    const before = layout()
+    // Each place is there before a check runs, so neither the account nor a model id gives room to it.
+    const places = () => nodes(mounted.body()!).filter(({ properties }) => properties.class === "access-checks" || properties.class === "access-mark")
+    const kept = places()
+    assert.equal(kept.length, 2)
+    const unmoved = (when: string) => assert.deepEqual(layout().map((node, index) => node === before[index]), before.map(() => true), when)
+    await mounted.authRevision()
+    mounted.resolveRows(pending, { remaining: 2, refused: 0 })
+    await mounted.ready()
+    assert.match(mounted.text(), /2 access checks pending/)
+    assert.match(textContent(row!), /Access pending/)
+    assert.deepEqual(places().map((node, index) => node === kept[index]), [true, true])
+    assert.deepEqual(kept.map(textContent), ["2 access checks pending", "…Access pending"])
+    assert.equal(nodes(mounted.body()!).filter((node) => node.properties.class === "sheet-row-value" && textContent(node).includes("checks")).length, 0)
+    unmoved("checks are pending")
+    await mounted.authRevision()
+    mounted.reject("offline")
+    await mounted.ready()
+    assert.match(mounted.text(), /Not updated: offline/)
+    assert.equal(row?.properties["aria-disabled"], true)
+    unmoved("the refresh failed")
+    assert.ok(mounted.press("Retry"))
+    mounted.resolveRows(rows, { remaining: 0, refused: 0 })
+    await mounted.ready()
+    assert.doesNotMatch(mounted.text(), /pending|Not updated/)
+    unmoved("the refresh succeeded")
+  } finally { mounted.dispose() }
 })

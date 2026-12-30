@@ -22,7 +22,7 @@ export interface HeldReading<Value> {
  *  clears the value. Only the newest read answers. A new lane reads again, because a one-shot read hears no patch. A
  *  read that the runtime left silent is read again with backoff, because its lane may live on. A failure of the read's
  *  own waits for Retry. The result is derived in one step, so no computation sees a new scope with the old value as
- *  current. */
+ *  current, or a new read with the old failure. */
 export function createReading<Value>(client: Pick<AttachedRuntimeClient, "query" | "onLane">, wanted: () => Wanted<Value> | undefined, timers?: ReadTimers): HeldReading<Value> {
   const source = createMemo(wanted, undefined, {
     equals: (before, after) => before?.key === after?.key && before?.revision === after?.revision && (before?.read === undefined) === (after?.read === undefined),
@@ -35,28 +35,28 @@ export function createReading<Value>(client: Pick<AttachedRuntimeClient, "query"
       // Each scope and revision owns its backoff, so a change drops the wait, and a late failure starts none.
       const retry = createReadRetry(client, "one-shot reading", () => { void refetch() }, undefined, timers)
       onCleanup(retry.dispose)
-      return { key: asked.key, read: asked.read, retry }
+      return { asked, read: asked.read, retry }
     },
     // oxlint-disable-next-line solid/reactivity -- boundary: the resource tracks its source, and the shown value only keeps the reference of an equal answer.
-    async ({ key, read, retry }): Promise<{ readonly key: string; readonly reading: Reading<Value> }> => {
+    async ({ asked, read, retry }): Promise<{ readonly asked: Wanted<Value>; readonly reading: Reading<Value> }> => {
       const attempt = ++newest
       // This read takes the place of one that waits.
       retry.expedite()
       try {
         const value = await read()
         if (attempt === newest) retry.succeeded()
-        return { key, reading: { kind: "ready", value: keepEqual(shownOf(untrack(held)), value) } }
+        return { asked, reading: { kind: "ready", value: keepEqual(shownOf(untrack(held)), value) } }
       } catch (cause) {
         const reading = failedReading(cause)
         if (attempt === newest && reading.kind === "delayed") retry.failed(cause)
-        return { key, reading }
+        return { asked, reading }
       }
     },
   )
   const held: Accessor<Held<Value>> = createMemo<Held<Value>>((previous) => {
     const asked = source()
     const last = answer.latest
-    return hold(previous, asked?.key, asked?.read === undefined || answer.loading || last?.key !== asked.key ? READING : last.reading)
+    return hold(previous, asked?.key, asked?.read === undefined || answer.loading || last?.asked !== asked ? READING : last.reading)
   }, IDLE)
   onCleanup(client.onLane(() => { if (!untrack(() => answer.loading)) void refetch() }))
   return { held, refresh: async () => { await refetch() } }

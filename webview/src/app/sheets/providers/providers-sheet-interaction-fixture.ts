@@ -68,9 +68,10 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
         sessionId: options.sessionId,
         sessions: [], children: [],
         authStatus: currentHeld({ snapshotPosition: 1, auth: { ...initialAuth, profile: profile() } }),
-        defaultAuthStatus: { auth: { ...initialAuth, profile: options.defaults ?? profile() } },
+        defaultAuthStatus: { kind: "ready", value: { snapshotPosition: 1, auth: { ...initialAuth, profile: options.defaults ?? profile() } } },
       }),
       connection: {
+        onLane: () => () => {},
         query: async () => {
           if (previewFailure) throw new Error("preview unavailable")
           return preview
@@ -114,7 +115,7 @@ export function mountProfileDeletion(preview: RuntimeAuthProfileDeletionPreview,
       fail: (value: boolean) => { fail = value },
       failPreview: (value: boolean) => { previewFailure = value },
       retireSource: () => setProfile({ ...profile(), id: "survivor", displayName: "Survivor", availableProfiles: [] }),
-      disabled: (label: string) => button(label).properties.disabled === true,
+      disabled: (label: string) => button(label).properties.disabled === true || button(label).properties["aria-disabled"] === true,
       focused: (label: string) => button(label).properties.focused === true,
       /** Focus leaves the button, as when the person moves to another control. */
       blur: (label: string) => { button(label).properties.focused = false },
@@ -174,7 +175,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       state: () => {
         const current = defaults()
         return { ...idle, sessionId: "chat", authStatus: currentHeld({ snapshotPosition: 1, auth: auth() }),
-          ...(current === undefined ? {} : { defaultAuthStatus: { snapshotPosition: 2, auth: current } }) }
+          ...(current === undefined ? {} : { defaultAuthStatus: { kind: "ready", value: { snapshotPosition: 2, auth: current } } }) }
       },
       openSheet: (...args) => { sheets.push(args) },
       sheetFocus: focus,

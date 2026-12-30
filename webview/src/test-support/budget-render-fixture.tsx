@@ -50,7 +50,7 @@ const READY_BUDGET = {
 
 function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = { kind: "healthy" }): ClientViewState {
   return {
-    stage: "ready", authStatus: READING, panelSettings: READING, seat: READING, seatEfforts: READING,
+    stage: "ready", defaultAuthStatus: READING, authStatus: READING, panelSettings: READING, seat: READING, seatEfforts: READING,
     desktopPermission: "unsupported",
     providers: [],
     builtInCommands: [],

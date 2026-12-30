@@ -14,6 +14,8 @@ export function mountReports(options: {
   readonly kind: "crash" | "manual" | "runtime"
   readonly argument?: string
   readonly response?: Promise<BugReportResult>
+  /** Answers each submit in turn, in place of `response`. */
+  readonly respond?: () => Promise<BugReportResult>
   /** The answer to a submit after the person answered the crash screen's question. */
   readonly afterConsent?: BugReportResult
   readonly error?: Error
@@ -44,7 +46,7 @@ export function mountReports(options: {
         onDispatch: (mutation) => { mutations.push(mutation) },
         queries: { "bugReport.failed": () => options.faultReport ?? null },
         mutations: {
-          "bugReport.submit": () => mutations.some(mutation => mutation.type === "bugReport.consent") && options.afterConsent !== undefined ? options.afterConsent : options.response ?? { ok: true, reportId: "FW-example" },
+          "bugReport.submit": () => mutations.some(mutation => mutation.type === "bugReport.consent") && options.afterConsent !== undefined ? options.afterConsent : options.respond?.() ?? options.response ?? { ok: true, reportId: "FW-example" },
           "bugReport.consent": (mutation) => options.consent?.() ?? { ok: true, automatic: mutation.allow },
         },
       }),

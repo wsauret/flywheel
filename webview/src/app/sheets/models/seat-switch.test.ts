@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import { buildMemoryHostFixture } from "../../../test-support/budget-render-test-loader.js"
+import { mountModelsSheet } from "./models-sheet-loader-fixture.js"
 
 const { mountSeatSwitch }: typeof import("./seat-switch-fixture.js") = await buildMemoryHostFixture(new URL("seat-switch-fixture.tsx", import.meta.url))
 
@@ -137,7 +138,7 @@ test("the Effort row keeps its node when another client changes the model, waits
   } finally { page.dispose() }
 })
 
-test("a failed read of the next chat's roles takes the old rows away with the reason, and Retry says that it reads", async () => {
+test("a failed read of the next chat's roles takes the old rows away with the reason, and Retry works until it answers", async () => {
   const page = mountSeatSwitch()
   try {
     await page.settle()
@@ -152,8 +153,8 @@ test("a failed read of the next chat's roles takes the old rows away with the re
     assert.ok(!page.button().properties["aria-disabled"], "the button opens the sheet that says why")
     page.hold("roles")
     await page.press("Retry")
-    assert.match(page.sheet(), /Reading…/)
-    assert.doesNotMatch(page.sheet(), /Could not read/)
+    assert.match(page.sheet(), /Could not read the models: offline/)
+    assert.equal(page.retry()?.properties["aria-busy"], true)
     await page.fail("roles")
     assert.match(page.sheet(), /Could not read the models: offline/)
     await page.press("Retry")
@@ -188,7 +189,7 @@ test("a failed reread of the shown chat's roles keeps its rows and its reason, a
   } finally { page.dispose() }
 })
 
-test("with no chat, Retry of a seat or of its efforts says that it reads, and a second failure is a new answer", async () => {
+test("with no chat, Retry of a seat or of its efforts keeps its button and the reason until it answers, also when it fails again", async () => {
   for (const [first, reason] of [["options", /Could not read the models: offline/], ["efforts", /Could not read the efforts: offline/]] as const) {
     const page = mountSeatSwitch()
     try {
@@ -198,15 +199,70 @@ test("with no chat, Retry of a seat or of its efforts says that it reads, and a 
       assert.equal(page.state().sessionId, undefined)
       await page.fail(first)
       assert.match(page.sheet(), reason)
+      const retry = page.retry()
       page.hold(first)
       await page.press("Retry")
-      assert.match(page.sheet(), /Reading…/)
-      assert.doesNotMatch(page.sheet(), reason)
+      assert.match(page.sheet(), reason)
+      assertSame([page.retry()], [retry])
+      assert.equal(retry?.properties["aria-busy"], true)
       await page.fail(first)
       assert.match(page.sheet(), reason)
+      assertSame([page.retry()], [retry])
+      assert.equal(retry?.properties["aria-busy"], undefined)
       await page.press("Retry")
       assert.ok(page.effortRow())
       assert.doesNotMatch(page.sheet(), /Reading…|Could not read/)
     } finally { page.dispose() }
+  }
+})
+
+test("the Effort sheet does not give the reason of the last chat's failed read for the next seat after Retry", async () => {
+  for (const [read, reason] of [["options", /Could not read the models: offline/], ["efforts", /Could not read the efforts: offline/]] as const) {
+    const page = mountSeatSwitch()
+    try {
+      await page.settle()
+      await page.select("a")
+      page.hold(read)
+      await page.select("b")
+      await page.fail(read)
+      assert.match(page.sheet(), reason)
+      page.hold(read)
+      await page.press("Retry")
+      assert.match(page.sheet(), reason)
+      await page.leaveChats()
+      assert.doesNotMatch(page.sheet(), /Could not read/)
+      assert.match(page.sheet(), /Reading…/)
+      await page.answer(read)
+      assert.ok(page.effortRow())
+    } finally { page.dispose() }
+  }
+})
+
+test("Both writes nothing until the profile of new sessions is known, and says why when it cannot be read", async () => {
+  for (const defaultAuth of [{ kind: "reading" }, { kind: "failed", cause: new Error("offline") }] as const) {
+    const mounted = mountModelsSheet("models", { defaultAuth })
+    try {
+      await mounted.ready()
+      const both = mounted.row("Both")
+      mounted.click("Both")
+      await mounted.ready()
+      const queries = mounted.queryCount()
+      if (defaultAuth.kind === "reading") {
+        assert.match(mounted.text(), /Updating…/)
+        mounted.click("Main agent")
+        mounted.click("Reset every role")
+      } else {
+        assert.match(mounted.text(), /Could not read the roles: offline/)
+        assert.equal(mounted.row("Reset every role"), undefined)
+        assert.ok(mounted.row("Retry"))
+      }
+      assert.deepEqual([mounted.queryCount(), mounted.prompts, mounted.mutations()], [queries, [], []])
+      await mounted.publishAuth(1, "defaults")
+      assert.ok(mounted.row("Both") === both)
+      mounted.click("Reset every role")
+      mounted.settleConfirmation(true)
+      await mounted.ready()
+      assert.deepEqual(mounted.mutations().map(({ type, scope }) => [type, scope]), [["model.reset_assignments", { kind: "defaults-and-session", sessionId: "session-a" }]])
+    } finally { mounted.dispose() }
   }
 })

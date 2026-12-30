@@ -106,7 +106,7 @@ function Instructions(props: {
           <span class="sheet-row-detail">{promptSectionHead(promptSectionState(shown(), props.disabled), preview())}</span>
         </div>
         <div ref={(element) => { text = element; scrollEdges(element) }} class="instructions-text scroll-edges" tabIndex={0}><div>
-          <ReadingView of={texts.held()} what="the text" remark="instructions-remark" idle={<p class="instructions-remark">{PROMPT_SECTIONS_NO_CHAT}</p>} onRetry={() => { void texts.refresh() }}>{() => <Show when={preview()}>{(section) => <>
+          <ReadingView of={texts.held()} what="the text" scope={client.state().rootSessionId} remark="instructions-remark" idle={<p class="instructions-remark">{PROMPT_SECTIONS_NO_CHAT}</p>} onRetry={() => { void texts.refresh() }}>{() => <Show when={preview()}>{(section) => <>
             <Show when={section().reason}>{(reason) => <p class="instructions-remark">{reason()}</p>}</Show>
             <Index each={section().texts}>{(readerText) => <>
               <Show when={promptSectionReaderHeading(readerText().reader)}>{(heading) => <h3 class="instructions-remark">{heading()}</h3>}</Show>

@@ -29,7 +29,7 @@ const holds = (element: HTMLElement | undefined, { clientX, clientY }: PointerEv
  *  out stays mounted and hidden, so it keeps its node and can be measured. */
 export function HeaderReadings(props: { readonly children: JSX.Element; readonly location?: ReturnType<typeof sessionLocationOf> }) {
   const client = useClient()
-  const { rows, statistics, move } = client.header
+  const { rows, statistics, waiting, move } = client.header
   const drawn = createMemo(() => rows().chosen.filter(({ parts }) => parts.length > 0))
   const context = () => { const budget = statistics()?.context; return budget && contextGaugeCopy(budget) }
   const totalValue = createMemo(() => totalValueCopy(statistics()))
@@ -113,7 +113,7 @@ export function HeaderReadings(props: { readonly children: JSX.Element; readonly
     return action?.kind === "command" && client.actions.commandWorking(sessionId, action.id)
   }
   const onScreen = (id: string) => (hidden().some((row) => row.id === id) ? undefined : elements.get(id))
-  const reorder = createReorder({ axis: "x", ids: () => rows().chosen.map(({ id }) => id), element: onScreen, move })
+  const reorder = createReorder({ axis: "x", ids: () => rows().chosen.map(({ id }) => id), element: onScreen, waiting, move })
   const { onPointerMove, onPointerUp, onPointerCancel } = reorder.list
   const [, setBackdrop] = client.header.backdrop
   onMount(() => setBackdrop({

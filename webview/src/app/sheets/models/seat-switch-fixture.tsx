@@ -94,6 +94,7 @@ export function mountSeatSwitch({ providers = true }: { readonly providers?: boo
       sheet: () => textContent(classed("sheet")[0]!),
       title: () => textContent(classed("sheet-title")[0]!),
       row: (label: string) => nodes(root).find((node) => node.tag === "button" && String(node.properties.class).includes("sheet-row") && textContent(node).includes(label)),
+      retry: () => nodes(root).find((node) => node.tag === "button" && textContent(node) === "Retry"),
       /** The Effort control above the models: its row, and the buttons in it. */
       effortRow: () => classed("setting-row").find((node) => textContent(node).startsWith("Effort")),
       press: async (label: string) => {

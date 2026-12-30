@@ -14,13 +14,14 @@ const WITHHELD = new Set<string>(["not-release", "not-allowed", "do-not-track"])
  *  has not answered whether crash reports send automatically, the status asks instead. */
 function ReportStatus(props: { readonly submission: ReturnType<typeof createReportSubmission>; readonly kind: BugReportInput["kind"] }) {
   const result = () => props.submission.result()
-  const asking = () => { const current = result(); return current?.ok === false && current.kind === "consent-needed" }
+  const asking = () => { const current = result(); return !props.submission.pending() && current?.ok === false && current.kind === "consent-needed" }
   // The question is the live status while it waits for an answer; while the answer saves, or after a save
   // failed, the status says so and the question stays in view below it.
   const message = () => {
     const current = result()
     if (asking()) return props.submission.answering() ? "Saving your answer…" : props.submission.answerFailure() ?? AUTOMATIC_REPORTS_QUESTION
-    if (props.submission.pending()) return "Sending report…"
+    // The reason of a failed send stays until the next answer; the Send button says that it works.
+    if (props.submission.pending() && (current?.ok !== false || current.kind === "consent-needed")) return "Sending report…"
     if (!current) return ""
     if (current.ok) return reportSentStatus(current.reportId, props.kind === "crash")
     return WITHHELD.has(current.kind) ? current.error : `Could not send report: ${current.error}`
