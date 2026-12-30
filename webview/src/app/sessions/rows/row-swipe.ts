@@ -52,7 +52,9 @@ export interface Tray {
 }
 
 /** Binds the row swipe to the list. One listener set for every row, found
- *  from the touch's target, so a list of hundreds of rows pays for none. */
+ *  from the touch's target, so a list of hundreds of rows pays for none. The
+ *  page is listened to only from the time that a tray rests open, so a touch
+ *  outside the list closes it and still does what it does there. */
 export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, setTray: (next: Tray | undefined) => void, preview: (id: string, projectId?: string) => void): () => void {
   interface Gesture {
     readonly id: string
@@ -68,13 +70,25 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
     lastTime: number
     velocity: number
   }
+  // Read at each use: a ref runs while the list is still in its template's document.
+  const page = () => root.ownerDocument
   let gesture: Gesture | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let held = false
   const cancelHold = () => {
     clearTimeout(timer)
     timer = undefined
-    root.ownerDocument.removeEventListener("scroll", cancelHold, true)
+    page().removeEventListener("scroll", cancelHold, true)
+  }
+
+  const settle = (next: Tray | undefined) => {
+    setTray(next)
+    if (next) page().addEventListener("touchstart", touchOutside, { capture: true, passive: true })
+    else page().removeEventListener("touchstart", touchOutside, true)
+  }
+  // On capture, because a control outside the list can stop its own touch.
+  const touchOutside = (event: TouchEvent) => {
+    if (event.target instanceof Element && !root.contains(event.target)) settle(undefined)
   }
 
   const rowUnder = (target: EventTarget | null): HTMLElement | null =>
@@ -102,11 +116,11 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
     const open = tray()
     // A touch anywhere but the open row closes it. A tap that follows on
     // another row still selects that row.
-    if (open !== undefined && open.id !== id) setTray(undefined)
+    if (open !== undefined && open.id !== id) settle(undefined)
     if (row === null || id === undefined) return
     gesture = { id, row, startX: touch.clientX, startY: touch.clientY, rest: open?.id === id ? open.reveal : 0, trayWidth: 0, owned: false, lastX: touch.clientX, lastTime: event.timeStamp, velocity: 0 }
     if (event.target instanceof Element && event.target.closest(".session-row-body") && !row.closest(".session-row-unreadable")) {
-      root.ownerDocument.addEventListener("scroll", cancelHold, true)
+      page().addEventListener("scroll", cancelHold, true)
       timer = setTimeout(() => {
         cancelHold()
         gesture = undefined
@@ -153,7 +167,7 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
     gesture = undefined
     if (!done.owned) return
     const reveal = rowReveal(done.lastX - done.startX, done.rest, done.trayWidth)
-    setTray(rowSettlesOpen(reveal, done.trayWidth, done.velocity) ? { id: done.id, reveal: done.trayWidth, dragging: false } : undefined)
+    settle(rowSettlesOpen(reveal, done.trayWidth, done.velocity) ? { id: done.id, reveal: done.trayWidth, dragging: false } : undefined)
   }
   const touchCancel = () => {
     cancelHold()
@@ -163,7 +177,7 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
     gesture = undefined
     if (!done.owned) return
     // The browser took the touch: the row goes back to where it rested.
-    setTray(done.rest > 0 ? { id: done.id, reveal: done.rest, dragging: false } : undefined)
+    settle(done.rest > 0 ? { id: done.id, reveal: done.rest, dragging: false } : undefined)
   }
   // Start and move stay passive so a scroll never waits for the main thread.
   root.addEventListener("contextmenu", contextMenu)
@@ -173,6 +187,7 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
   root.addEventListener("touchcancel", touchCancel)
   return () => {
     cancelHold()
+    page().removeEventListener("touchstart", touchOutside, true)
     root.removeEventListener("contextmenu", contextMenu)
     root.removeEventListener("touchstart", touchStart)
     root.removeEventListener("touchmove", touchMove)

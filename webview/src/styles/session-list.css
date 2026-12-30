@@ -35,13 +35,19 @@
   z-index: var(--fw-z-popover);
   pointer-events: none;
 }
+/* The strip takes the list's own ground, which is opaque, and stands in the
+   place of the first heading. The shadows draw its lower edge and cover the
+   padding above the list in a sheet. */
 .session-opening > div {
-  padding: var(--fw-s2) var(--fw-s3);
-  background: var(--fw-bg-raised);
-  color: var(--fw-fg);
+  padding: var(--fw-s1) var(--session-edge);
+  background: var(--session-ground, var(--fw-menu-bg));
+  box-shadow: 0 1px var(--fw-hairline), 0 calc(-1 * var(--fw-s2)) var(--session-ground, var(--fw-menu-bg));
+  color: var(--fw-fg-prose);
   font-size: var(--fw-text-sm);
   overflow-wrap: anywhere;
 }
+/* A scrolled list fades at its top, which would fade the strip's words. */
+.scroll-edges.scroll-above:has(.session-opening) { --fw-fade-top: 0px; }
 
 .session-group-label {
   /* The label's text sits on the row card's inset, so both share one edge. */
@@ -56,7 +62,8 @@
   color: var(--fw-fg-prose);
   font-size: var(--fw-text-sm);
 }
-.session-list > .session-group-label:first-child { padding-top: var(--fw-s1); }
+/* Also under the strip, so the rows stay in place when it comes and goes. */
+.session-list > :is(.session-group-label:first-child, .session-opening + .session-group-label) { padding-top: var(--fw-s1); }
 
 .session-list-empty {
   padding: var(--fw-s3) var(--fw-s2);
@@ -378,7 +385,10 @@ button.add-offer {
 .session-row[data-tier] .session-meta { grid-area: 2 / 3 / 3 / 5; min-height: 1lh; }
 /* What a working session does now, and what a stopped one stopped with. */
 .session-row[data-tier="card"] .session-step { flex: 1 1 auto; color: var(--fw-fg-prose); font-family: var(--fw-font-mono); letter-spacing: -0.03em; }
-.session-row[data-tier="card"] .session-project-tag { order: 1; margin-inline-start: auto; }
+/* The activity gets the room first: it changes, and the block already names the
+   project. The limit does not follow the text beside it, so a new activity never
+   moves the name. About 14 characters show whole, and fewer on a narrow line. */
+.session-row[data-tier="card"] .session-project-tag { order: 1; margin-inline-start: auto; max-width: min(8.5em, 35%); }
 /* A question's parts are the face's own lines. The question is what the
    person reads, so it takes two lines before it is cut. */
 .session-row[data-tier="ask"] .session-meta { display: contents; }
