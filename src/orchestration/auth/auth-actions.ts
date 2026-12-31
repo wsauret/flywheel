@@ -6,7 +6,7 @@
  * a fresh AuthContext snapshot.
  */
 
-import type { AuthAccountAttention, AuthProviderAttention, AuthServerEntry } from "../../protocol/auth/auth-status-protocol-types.js";
+import type { AuthAccountAttention, AuthFileAttention, AuthProviderAttention, AuthServerEntry } from "../../protocol/auth/auth-status-protocol-types.js";
 import { Redacted } from "effect";
 import { oauthCredentialDto, resolveAuthContext, runtimeCredential, type AuthContext } from "../../infra/providers/auth/auth-context.js";
 import { openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../infra/providers/auth/store/auth-profile-store.js";
@@ -696,6 +696,15 @@ export function getAuthStatusWithDiagnostics(authDir: string, load?: AuthStoreLo
   };
 }
 
-export function getAuthStatus(authDir: string): readonly ProviderAuthStatus[] {
-  return getAuthStatusWithDiagnostics(authDir).providers;
+/** Why the authentication file itself cannot be read, or undefined when it can. Every provider that it could hold a
+ *  credential for then reads as unconfigured. */
+export function authFileAttention(conditions: readonly AuthStoreCondition[]): AuthFileAttention | undefined {
+  const condition = conditions.find((candidate) => candidate.scope === "file");
+  if (condition === undefined) return undefined;
+  if (condition.kind === "malformed") return { kind: "malformed", path: condition.path, message: "The authentication file is malformed." };
+  return {
+    kind: condition.category,
+    path: condition.path,
+    message: condition.category === "oversized" ? "The authentication file is too large to read." : "The authentication file path is unsafe.",
+  };
 }

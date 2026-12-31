@@ -716,6 +716,7 @@
 }
 
 .sheet-problem {
+  overflow-wrap: anywhere;
   margin: 0 var(--fw-s2) var(--fw-s2);
   padding: var(--fw-s2) var(--fw-s3);
   color: var(--fw-error);

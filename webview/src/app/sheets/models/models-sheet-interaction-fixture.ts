@@ -135,6 +135,18 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         if (!request) throw new Error("No pending model options query")
         request.resolve([{ slot: { kind: "role", roleId: "chat" }, label, model: label, tier: "mid", selectable, current: true, efforts: ["medium", "high"], effort: "medium", providers, reason: selectable ? undefined : "Account cannot use this model.", ...fields }])
       },
+      /** Answers with several models of one tier. */
+      resolveModels(...models: readonly string[]): void {
+        const request = pendingOptions.shift()
+        if (!request) throw new Error("No pending model options query")
+        request.resolve(models.map((model) => ({ slot: { kind: "role", roleId: "chat" }, label: model, model, tier: "mid", selectable: true, efforts: ["medium", "high"], effort: "medium", providers: [] })))
+      },
+      filter: () => nodes(root).find((node) => node.properties["aria-label"] === "Filter models"),
+      typeFilter(value: string): void {
+        const onInput = nodes(root).find((node) => node.properties["aria-label"] === "Filter models")?.properties.onInput
+        if (typeof onInput !== "function") throw new TypeError("Missing model filter")
+        onInput({ currentTarget: { value } })
+      },
       /** The row's one-line detail, its element nodes for identity checks, and the providers in it that carry the serving emphasis. */
       detail(label: string) {
         const row = nodes(root).find((node) => node.tag === "button" && textContent(node).includes(label))

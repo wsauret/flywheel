@@ -1,11 +1,11 @@
 import { createMemo, createSignal, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import type { EffortOptionRow, ModelOptionRow, ModelTier, RuntimeSaveModelEffortMutation } from "../../../../../src/protocol/auth/model-assignment-protocol-types.js"
-import { fastOfferText, formatTokenPrice, FAST_UNAVAILABLE } from "../../../../../src/protocol/client/format.js"
+import type { EffortOptionRow, ModelOptionRow, ModelTier, RuntimeSaveModelEffortMutation } from "../../../../../../src/protocol/auth/model-assignment-protocol-types.js"
+import { fastOfferText, formatTokenPrice, FAST_UNAVAILABLE } from "../../../../../../src/protocol/client/format.js"
 import { ModelOptionDetail } from "./model-option-detail.js"
-import { SettingRow, SheetSwitch } from "../controls.js"
-import { SheetEmpty, SheetRow } from "../sheet.js"
+import { SettingRow, SheetSwitch } from "../../controls.js"
+import { SheetEmpty, SheetRow } from "../../sheet.js"
 
 const TIERS: readonly { readonly tier: ModelTier | undefined; readonly title: string }[] = [
   { tier: "default", title: "Default" },
@@ -25,9 +25,16 @@ function servedProviders(option: ModelOptionRow, fast: boolean) {
   return fast && option.fastProviders !== undefined ? option.fastProviders : option.providers
 }
 
+/** The prices beside the input price, in the words of every price line. */
+function pricesAfterInput(cost: NonNullable<ModelOptionRow["cost"]>): string {
+  const cached = cost.cacheRead === undefined ? "" : `${formatTokenPrice(cost.cacheRead)} cached · `
+  return `${cached}${formatTokenPrice(cost.output)} out`
+}
+
 /** The models that a seat can use, grouped by tier, each with its providers,
  *  its price, and why it cannot serve when it cannot. Every picker of the
- *  client lists a seat's models with it. */
+ *  client lists a seat's models with it. The picker owns the filter, because
+ *  its efforts page takes the list away and Back returns to the same rows. */
 export function ModelOptionList(props: {
   readonly options: readonly ModelOptionRow[]
   /** A live seat reading takes precedence over the speed of the option snapshot. */
@@ -35,21 +42,36 @@ export function ModelOptionList(props: {
   readonly scope?: string
   /** The rows of another seat stand in, so no row acts. */
   readonly waiting?: boolean
+  readonly filter: string
+  readonly onFilter: (filter: string) => void
   readonly working: (option: ModelOptionRow) => boolean
   readonly onChoose: (option: ModelOptionRow) => void
 }) {
   // A catalog update can move a model to a different tier. The model, not the tier, owns its button.
-  const rows = createMemo(() => TIERS.flatMap(group => props.options
-    .filter(option => option.tier === group.tier)
-    .map((option, index) => ({ option, heading: index === 0 ? group.title : undefined }))))
+  const rows = createMemo(() => {
+    const query = props.filter.trim().toLowerCase()
+    const matches = (option: ModelOptionRow) => option.label.toLowerCase().includes(query) || option.model?.toLowerCase().includes(query) === true
+    return TIERS.flatMap(group => props.options
+      .filter(option => option.tier === group.tier && matches(option))
+      .map((option, index) => ({ option, heading: index === 0 ? group.title : undefined })))
+  })
   const fast = (option: ModelOptionRow) => props.fast ?? option.speed === "fast"
-  const cost = (option: ModelOptionRow) => {
-    const served = servedCost(option, fast(option))
-    return served === undefined ? undefined : formatTokenPrice(served.input)
+  const cost = (option: ModelOptionRow) => servedCost(option, fast(option))
+  const inputPrice = (option: ModelOptionRow) => {
+    const served = cost(option)
+    return served && formatTokenPrice(served.input)
+  }
+  // The efforts page states every price. A model that opens none states them here, as does the inherited choice, which
+  // the Models sheets save at once (PI-MODEL-044).
+  const otherPrices = (option: ModelOptionRow) => {
+    const served = option.model !== null && offersEffortPage(option, option.efforts) ? undefined : cost(option)
+    return served && pricesAfterInput(served)
   }
   return (
-    <Show when={rows().length > 0} fallback={<SheetEmpty>No models are available. Connect a provider first.</SheetEmpty>}>
+    <Show when={props.options.length > 0} fallback={<SheetEmpty>No models are available. Connect a provider first.</SheetEmpty>}>
+      <input class="sheet-search" type="search" aria-label="Filter models" placeholder="Filter models" value={props.filter} onInput={event => props.onFilter(event.currentTarget.value)} />
       <div class="sheet-section model-price-heading"><span>{props.scope}</span><span>Input price per million tokens</span></div>
+      <Show when={rows().length === 0}><SheetEmpty>No matching models.</SheetEmpty></Show>
       <Key each={rows()} by={(row) => row.option.model}>
         {(row) => {
           const option = () => row().option
@@ -61,8 +83,9 @@ export function ModelOptionList(props: {
                 option().inheritModel !== undefined ? `inherits ${option().inheritModel}` : undefined,
                 option().roleDefault ? "default" : undefined,
                 option().selectable ? undefined : option().reason ?? "unavailable",
+                otherPrices(option()),
               ]} />}
-              value={cost(option())}
+              value={inputPrice(option())}
               tone={option().selectable ? undefined : "warn"}
               working={props.working(option())}
               disabled={!option().selectable || props.waiting === true}
@@ -102,7 +125,7 @@ export function FastRow(props: {
 }
 
 /** Whether a chosen model has something to choose before it is saved: an effort, or Fast beside its one effort. */
-export function offersEffortPage(option: ModelOptionRow, efforts: readonly EffortOptionRow[]): boolean {
+export function offersEffortPage(option: ModelOptionRow, efforts: readonly unknown[]): boolean {
   return efforts.length > (option.fast === undefined ? 1 : 0)
 }
 
@@ -138,9 +161,7 @@ export function EffortOptionList(props: {
   }
   const price = () => {
     const served = servedCost(props.option, fast())
-    if (served === undefined) return "Not stated"
-    const cached = served.cacheRead === undefined ? "" : ` · ${formatTokenPrice(served.cacheRead)} cached`
-    return `${formatTokenPrice(served.input)} in${cached} · ${formatTokenPrice(served.output)} out`
+    return served === undefined ? "Not stated" : `${formatTokenPrice(served.input)} in · ${pricesAfterInput(served)}`
   }
   return (
     <>
@@ -152,11 +173,11 @@ export function EffortOptionList(props: {
       <Show when={props.option.fast !== undefined || fast()}>
         <Show when={props.option.fast !== undefined}><div class="sheet-section">Speed · saved with the effort you pick</div></Show>
         <FastRow option={props.option} on={fast()} waiting={props.waiting === true} onChange={(on) => setMoved({ target: props.target, on })} />
-        <SheetRow label="Price" detail="Per million tokens" value={price()} />
         <Show when={props.option.providers.length > 0}>
           <SheetRow label="Providers" detail={<ModelOptionDetail providers={servedProviders(props.option, fast())} parts={[]} />} />
         </Show>
       </Show>
+      <SheetRow label="Price" detail="Per million tokens" value={price()} />
     </>
   )
 }

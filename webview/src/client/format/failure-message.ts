@@ -1,3 +1,5 @@
+import { lostWithDroppedLane } from "../../../../src/protocol/client/runtime/connection-failures.js"
+
 /** A failure, in words rather than in the transport's vocabulary.
  *
  *  `String(cause)` on an Effect RPC error yields its type tag,
@@ -11,8 +13,9 @@ export function describeFailure(cause: unknown): string {
   // The transport's own errors all mean the same thing from here: the
   // connection went away mid-call. The client reconnects on its own. Every
   // name the RPC and socket layers give an error counts, so none of those
-  // names reaches the screen.
-  if (/\bRpcClient|Socket[A-Za-z]*Error|socket error|ECONNREFUSED|EPIPE|closed/i.test(message)) {
+  // names reaches the screen. A lane that the runtime refused is not one of
+  // them: the refusal says what to do, and a wait does not end it.
+  if (lostWithDroppedLane(cause) || /\bRpcClient|Socket[A-Za-z]*Error|socket error|ECONNREFUSED|EPIPE|closed/i.test(message)) {
     return "the connection to Flywheel dropped. It reconnects on its own; try that again in a moment"
   }
   return message

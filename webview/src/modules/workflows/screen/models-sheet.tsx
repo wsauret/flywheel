@@ -12,7 +12,7 @@ import { currentOf, shownOf, standsIn } from "../../../../../src/protocol/runtim
 import { actionKey } from "../../../client/action-key.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
-import { EffortOptionList, effortWithoutPage, ModelOptionList, offersEffortPage } from "../../../app/sheets/models/model-option-list.js"
+import { EffortOptionList, effortWithoutPage, ModelOptionList, offersEffortPage } from "../../../app/sheets/models/options/model-option-list.js"
 import { SettingRow, SheetSegment } from "../../../app/sheets/controls.js"
 import { ReadingView, Sheet, SheetEmpty, SheetRow } from "../../../app/sheets/sheet.js"
 import type { WebModuleClientHost } from "../../../web-module-client.js"
@@ -41,6 +41,7 @@ export function WorkflowModelsSheet(props: {
 }) {
   const scope = () => ({ kind: "workflow", workflowId: props.workflowId }) as const
   const [page, setPage] = createSignal<Page>({ kind: "records" })
+  const [filter, setFilter] = createSignal("")
   let navigation = 0
   const controller = new AbortController()
   onCleanup(() => { navigation += 1; controller.abort() })
@@ -98,7 +99,9 @@ export function WorkflowModelsSheet(props: {
     void props.host.actions.run(recordKey(row), async () => {
       const read = ++navigation
       const options = await props.host.connection.query({ type: "modelOptions", scope: scope(), slot: row.slot })
-      if (read === navigation) setPage({ kind: "options", row, options })
+      if (read !== navigation) return
+      setFilter("")
+      setPage({ kind: "options", row, options })
     }).catch(failed("list the models"))
   }
   // Saves to one record run in order. A save returns to the records, which
@@ -211,7 +214,7 @@ export function WorkflowModelsSheet(props: {
         }</ReadingView>
       </Show>
       <Show when={optionsPage()}>
-        {(current) => <ModelOptionList options={current().options} fast={current().row.speed === "fast"} working={(option) => props.host.actions.working(optionKey(current().row, option))} onChoose={(option) => choose(current().row, current().options, option)} />}
+        {(current) => <ModelOptionList options={current().options} filter={filter()} onFilter={setFilter} fast={current().row.speed === "fast"} working={(option) => props.host.actions.working(optionKey(current().row, option))} onChoose={(option) => choose(current().row, current().options, option)} />}
       </Show>
       <Show when={effortPage()}>
         {(current) => <EffortOptionList option={current().option} efforts={current().efforts} fast={current().row.speed === "fast"} working={(effort) => props.host.actions.working(effortKey(current().row, current().option, effort.effort))} onChoose={(effort, speed) => { void save(current().row, current().option, effort.effort, speed) }} />}

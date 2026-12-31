@@ -36,6 +36,18 @@ export function attachRefusal(error: unknown): AccountAttachFailedError | undefi
   return refusal instanceof Socket.SocketCloseError ? new AccountAttachFailedError("Project released", { kind: "project-released" }) : refusal
 }
 
+/** Whether the runtime refused the attempt, in any of the ways it can. */
+function refusedByRuntime(error: unknown): boolean {
+  return attachRefusal(error) !== undefined || isClientMismatch(error) || protocolRefusal(error) !== undefined
+}
+
+/** Whether a call was lost with a lane that dropped, which the next lane
+ *  replaces, rather than with one that the runtime refused, whose words say
+ *  what to do. */
+export function lostWithDroppedLane(error: unknown): boolean {
+  return error instanceof RuntimeLaneLost && !refusedByRuntime(error)
+}
+
 /** Whether a failed attempt could not open its socket at all: nothing
  *  listens where the runtime was. A refusal the runtime stated is not one. */
 export function foundNothingListening(error: unknown): boolean {
@@ -236,6 +248,6 @@ export function laneEndCause(error: unknown): LaneEndCause {
   if (close !== undefined) return { kind: "closed", code: close.code }
   if (findCause(error, (cause): cause is Socket.SocketReadError => cause instanceof Socket.SocketReadError)) return { kind: "read-error" }
   if (findCause(error, (cause): cause is Socket.SocketWriteError => cause instanceof Socket.SocketWriteError)) return { kind: "write-error" }
-  if (attachRefusal(error) !== undefined || isClientMismatch(error) || protocolRefusal(error) !== undefined) return { kind: "refused" }
+  if (refusedByRuntime(error)) return { kind: "refused" }
   return { kind: "defect" }
 }

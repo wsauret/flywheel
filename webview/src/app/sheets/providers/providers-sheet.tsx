@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, t
 
 import type { RuntimeAuthLoginResult } from "../../../../../src/protocol/auth/auth-login-protocol-types.js"
 import type { AuthProviderAccountStatus, AuthProviderStatus, AuthServerEntry, RuntimeAuthLoginQuestion, RuntimeAuthProfileView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { awaitsSettlement, holdsTargetAccount, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginRefusal, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
+import { authFileRepair, awaitsSettlement, holdsTargetAccount, initialLoginStep, keptFreePlanMessage, loginConfirmation, loginOutcome, loginRefusal, loginSettlement, REPLACING_FREE_PLAN, type LoginStep, type LoginTarget } from "../../../../../src/protocol/client/auth-login.js"
 import { currentOf, shownOf, standsIn, type Held } from "../../../../../src/protocol/runtime/reading.js"
 import { actionKey } from "../../../client/action-key.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
@@ -354,7 +354,7 @@ export function ProvidersSheet() {
     // The operation id keys the runtime's settlement of this refresh; a fresh
     // one per press keeps a repeated press from cancelling the first.
     void client.actions.run(refreshKey(), () => client.connection.dispatch({ type: "auth.refresh", profileId: current.profile.id, operationId: crypto.randomUUID() })
-      .then(() => client.report("info", `Refreshing provider status for the ${current.profile.displayName} profile.`)),
+      .then(() => client.report("info", `Refreshed provider status for the ${current.profile.displayName} profile.`)),
     () => client.report("warning", PAID_USE_SETTINGS_LOAD_FAILURE))
   }
 
@@ -448,6 +448,7 @@ export function ProvidersSheet() {
             <Show when={state().profile.availableProfiles.length > 1}>
               <SheetRow label="Profile" mark={shownScope() === "defaults" ? "New sessions" : "This session"} value={state().profile.displayName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
             </Show>
+            <Show when={auth()?.fileAttention}>{(attention) => <div class="sheet-problem" role="status">{authFileRepair(attention())}</div>}</Show>
             {/* What to review, or why paid use cannot be read, comes and goes on the line of the heading, so it never moves a row that the person is about to press. */}
             <Show when={state().providers.length > 0}>
               <div class="sheet-section provider-section">Your providers<span class="provider-review" role="status" title={consentUnavailable()}>{consentUnavailable() ? PAID_USE_UNREADABLE : review(state().pendingCount)}</span></div>

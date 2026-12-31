@@ -50,7 +50,7 @@ const mockProviderLoginFlow = mock<AuthOperations["providerLoginFlow"]>((provide
 const mockLogoutProvider = mock<AuthOperations["logoutProvider"]>(async () => AUTH_CONTEXT)
 /** A status row of a provider that is not an external login, which reports no accounts. */
 const status = (providerId: string, source: ProviderAuthStatus["source"]): ProviderAuthStatus => ({ providerId, source, accounts: [] })
-const mockGetAuthStatus = mock<AuthOperations["getAuthStatus"]>(() => [status("anthropic_api", "unconfigured")])
+const mockGetAuthStatus = mock<(authDirectory: string) => readonly ProviderAuthStatus[]>(() => [status("anthropic_api", "unconfigured")])
 const mockGetAuthStatusWithDiagnostics = mock<AuthOperations["getAuthStatusWithDiagnostics"]>((authDirectory) => ({
   revision: "missing",
   providers: mockGetAuthStatus(authDirectory),
@@ -58,6 +58,7 @@ const mockGetAuthStatusWithDiagnostics = mock<AuthOperations["getAuthStatusWithD
   conditions: [],
 }))
 
+const UNSAFE_FILE = { kind: "refused", category: "unsafe_path", scope: "file", authDirectory: "/profiles/default", path: "/profiles/default/auth.json" } as const
 const mockSettleCatalog = mock(async () => {})
 const temporary = temporaryDirectories()
 const profileHome = fileTemporaryDirectory("flywheel-cli-auth-")
@@ -78,7 +79,6 @@ const dependencies: AuthCommandDependencies = {
   composition: (moduleIds) => composeRealmModuleSnapshot({ moduleIds }),
   actions: {
     credentialProviderDisplayName,
-    getAuthStatus: mockGetAuthStatus,
     getAuthStatusWithDiagnostics: mockGetAuthStatusWithDiagnostics,
     loginWithApiKey: mockLoginWithApiKey,
     logoutProvider: mockLogoutProvider,
@@ -473,6 +473,12 @@ describe("auth cli", () => {
       ])
     })
 
+    it("names an authentication file that it cannot read", async () => {
+      mockGetAuthStatusWithDiagnostics.mockReturnValueOnce({ revision: "missing", providers: mockGetAuthStatus(CREDENTIALS), diagnostics: [], conditions: [UNSAFE_FILE] })
+      await auth(["status"])
+      expect(lines).toContain("Warning: The authentication file path is unsafe. Repair /profiles/default/auth.json.")
+    })
+
     it("distinguishes stored, invalid and absent keys and active and expired subscriptions", async () => {
       mockGetAuthStatus.mockReturnValueOnce([
         status("anthropic_api", "stored_key"),
@@ -508,6 +514,22 @@ describe("auth cli", () => {
       }
     })
 
+    it("names the authentication file when the default profile cannot be opened", async () => {
+      const accountHome = mkdtempSync(join(tmpdir(), "flywheel-auth-logout-"))
+      try {
+        mockGetAuthStatusWithDiagnostics.mockReturnValueOnce({ revision: "missing", providers: [], diagnostics: [], conditions: [UNSAFE_FILE] })
+        await expect(runAuth(["logout", "--anthropic"], {
+          ...DIRECTORIES,
+          accountHome,
+          userDataRoot: join(accountHome, ".flywheel"),
+        }, dependencies)).rejects.toThrow("process.exit")
+        expect(errorLines).toEqual(["The authentication file path is unsafe. Repair /profiles/default/auth.json."])
+        expect(lines).toEqual([])
+      } finally {
+        rmSync(accountHome, { recursive: true, force: true })
+      }
+    })
+
     it("logout --anthropic removes credential", async () => {
       mockGetAuthStatus.mockReturnValueOnce([status("anthropic_api", "stored_key")])
       await auth(["logout", "--anthropic"])
@@ -520,6 +542,34 @@ describe("auth cli", () => {
       await auth(["logout", "--copilot"])
       expect(mockLogoutProvider).toHaveBeenCalledWith("github_copilot", CREDENTIALS, expect.any(Function), expect.anything())
       expect(lines.join("\n")).toContain("Copilot Subscription credentials removed")
+    })
+
+    it("names each account that logout removed", async () => {
+      const account = (instanceId: string, identity: string, label?: string) => ({ instanceId, identity, source: "oauth" as const, expired: false, ...(label === undefined ? {} : { label }) })
+      const chatgpt = (...accounts: ProviderAuthStatus["accounts"]) => mockGetAuthStatus.mockReturnValueOnce([{ ...status("chatgpt", "oauth"), accounts }])
+      chatgpt(account("a", "a@example.com"), account("b", "b@example.com", "Work"))
+      await auth(["logout", "--chatgpt"])
+      expect(lines.at(-1)).toBe("Removed 2 ChatGPT Subscription accounts: a@example.com, Work (b@example.com).")
+      chatgpt(account("a", "a@example.com"))
+      await auth(["logout", "--chatgpt"])
+      expect(lines.at(-1)).toBe("Removed 1 ChatGPT Subscription account: a@example.com.")
+    })
+
+    it("logout and login fail with the path of an authentication file that Flywheel cannot read", async () => {
+      const unreadable: ReturnType<AuthOperations["getAuthStatusWithDiagnostics"]> = { revision: "missing", providers: [status("anthropic_api", "unconfigured")], diagnostics: [], conditions: [UNSAFE_FILE] }
+      const reason = "The authentication file path is unsafe. Repair /profiles/default/auth.json."
+      mockGetAuthStatusWithDiagnostics.mockReturnValueOnce(unreadable)
+      await expect(auth(["logout", "--anthropic"])).rejects.toThrow("process.exit")
+      expect(errorLines).toEqual([reason])
+      expect(lines).toEqual([])
+      expect(mockLogoutProvider).not.toHaveBeenCalled()
+
+      promptAnswer = "key"
+      mockLoginWithApiKey.mockRejectedValueOnce(new Error("Cannot update auth.json"))
+      mockGetAuthStatusWithDiagnostics.mockReturnValueOnce(unreadable)
+      await expect(auth(["login", "--anthropic"])).rejects.toThrow("process.exit")
+      expect(errorLines.slice(1)).toEqual(["Login failed: Cannot update auth.json", reason])
+      expect(exitCodes).toEqual([1, 1])
     })
 
     it("logout treats an unconfigured provider as no stored credentials", async () => {

@@ -36,6 +36,7 @@ export function mountRunModels(script: FakeConnectionScript, initial?: WorkflowD
       profile: () => nodes(root).find(node => String(node.properties["aria-label"]).startsWith("Profile: ")),
       flipFast() { const flip = nodes(root).find(node => node.properties.role === "switch")?.properties.onClick; if (typeof flip !== "function") throw new TypeError("No Fast switch"); flip() },
       button: (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).includes(label)),
+      filter: () => nodes(root).find(node => node.properties["aria-label"] === "Filter models"),
     }
   })
 }

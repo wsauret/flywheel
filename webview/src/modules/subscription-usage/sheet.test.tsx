@@ -35,7 +35,9 @@ test("Usage updates the rendered allowance and its color in place", async () => 
     assert.doesNotMatch(row.textContent, /work@example\.com/)
     const click = row.properties.onClick
     if (typeof click !== "function") throw new TypeError("Expected the account to open")
+    assert.equal(row.properties["aria-expanded"], false)
     click()
+    assert.equal(row.properties["aria-expanded"], true)
     const elements = () => mounted.elements()
     const detail = () => elements().find((node) => node.properties.class === "usage-metric-reading")
     const bar = () => elements().find((node) => node.properties.role === "progressbar")

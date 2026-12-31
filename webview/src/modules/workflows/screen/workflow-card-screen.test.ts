@@ -113,6 +113,18 @@ test("workflow Models saves Fast with the effort of the record it opened, and na
     assert.match(mounted.text(), /plan · build/)
     tap("build")
     await settle()
+    // A filter stays through Back from the efforts, and the next record that opens starts without one.
+    const type = mounted.filter()?.properties.onInput
+    assert.ok(typeof type === "function")
+    type({ currentTarget: { value: "gpt" } })
+    tap("gpt-6")
+    await settle()
+    tap("Back")
+    assert.equal(mounted.filter()?.properties.value, "gpt")
+    tap("Back")
+    tap("build")
+    await settle()
+    assert.equal(mounted.filter()?.properties.value, "")
     tap("gpt-6")
     await settle()
     mounted.flipFast()

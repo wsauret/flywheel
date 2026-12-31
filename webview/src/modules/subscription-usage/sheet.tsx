@@ -208,7 +208,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
                 const reading = () => accountStatus(source())
                 return (
                   <div class="usage-account" classList={{ open: open() }}>
-                    <SheetRow label={source().label} detail={accountSubtitle(source(), auth(), logins().has(source().sourceId))} value={<span classList={{ [`tone-${reading().tone ?? "plain"}`]: true }}>{reading().text}</span>} onClick={() => toggle(source().sourceId)} />
+                    <SheetRow label={source().label} expanded={open()} detail={accountSubtitle(source(), auth(), logins().has(source().sourceId))} value={<span classList={{ [`tone-${reading().tone ?? "plain"}`]: true }}>{reading().text}</span>} onClick={() => toggle(source().sourceId)} />
                     <Show when={open()}>
                       <AccountDetail source={source()} now={now()} showDetail={showDetail()} onToggleDetail={() => setShowDetail((current) => !current)} applyingReset={client.actions.working(resetKey(source()))} waiting={resetWaits(source())} onApplyReset={() => applyReset(source())} />
                     </Show>

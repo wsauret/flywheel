@@ -1,10 +1,10 @@
-import { credentialProviderDisplayName, getAuthStatusWithDiagnostics, rejectedCustomProviderStatusId } from "../../auth/auth-actions.js"
+import { authFileAttention, credentialProviderDisplayName, getAuthStatusWithDiagnostics, rejectedCustomProviderStatusId } from "../../auth/auth-actions.js"
 import type { AuthProfileResolution } from "../../auth/auth-profile-manager.js"
 import type { SubscriptionUsagePublishedSnapshot } from "../../auth/provider-observations/subscription-usage-service.js"
 import { customProviderRejections } from "../../../infra/providers/llm/custom-provider-registry.js"
 import type { AccessProviderCandidate } from "../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderModelEligibilityState, ProviderModelInventoryCandidate } from "./models/provider-model-preference-service.js"
-import type { AuthFileAttention, AuthOperationNotice, AuthProviderStatus, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
+import type { AuthOperationNotice, AuthProviderStatus, RuntimeAuthStatusScope, RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
 import { webAuthProviderDefinitions, installedAccessProviderDefinitions, installedCredentialSlotClassifier } from "../../module-contract/module-composition.js"
 import type { FirstPartyModuleComposition, FirstPartyModuleSnapshot } from "../../module-contract/module-catalog.js"
 import { heldAuthStoreLoad } from "./held-auth-store-load.js"
@@ -157,18 +157,7 @@ export function createAuthStatusProjection(deps: AuthStatusProjectionDeps): Auth
           : provider.attention === undefined ? {} : { attention: provider.attention }),
       }]
     })
-    const fileCondition = currentConditions.find((condition) => condition.scope === "file")
-    const fileAttention: AuthFileAttention | undefined = fileCondition === undefined
-      ? undefined
-      : fileCondition.kind === "malformed"
-        ? { kind: "malformed", path: fileCondition.path, message: "The authentication file is malformed." }
-        : {
-            kind: fileCondition.category,
-            path: fileCondition.path,
-            message: fileCondition.category === "oversized"
-              ? "The authentication file is too large to read."
-              : "The authentication file path is unsafe.",
-          }
+    const fileAttention = authFileAttention(currentConditions)
     return {
       loginQuestions: installedAccessProviderDefinitions().flatMap((definition) => definition.auth.kind !== "external" ? [] : definition.auth.loginQuestions().flatMap((question) => {
         if (question.phase !== "asking") return []

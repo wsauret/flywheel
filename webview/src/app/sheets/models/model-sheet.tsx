@@ -14,7 +14,7 @@ import { useClient } from "../../client-context.js"
 import { SettingRow, SheetSegment } from "../controls.js"
 import { ReadingView, Sheet, SheetEmpty } from "../sheet.js"
 import { createModelCatalog } from "./model-catalog.js"
-import { EffortOptionList, effortWithoutPage, FastRow, ModelOptionList, offersEffortPage } from "./model-option-list.js"
+import { EffortOptionList, effortWithoutPage, FastRow, ModelOptionList, offersEffortPage } from "./options/model-option-list.js"
 
 /** What the runtime answers for one seat. It carries its own target and name, so a save and the heading never take
  *  them from a chat that opened since. */
@@ -203,9 +203,13 @@ export function ModelSheet() {
     if (target !== undefined && currentOf(efforts.held())) void save(target, option, effort.effort, speed)
   }
 
+  /** The page the sheet body shows, so Back returns to the place in the models. */
+  const place = () => { const option = picked(); return option === undefined ? "models" : `effort:${option.model ?? ""}` }
+
   return (
-    <Sheet title={heading()} fill onClose={client.closeSheet} onBack={picked() ? leavePicked : undefined}>
+    <Sheet title={heading()} fill place={place()} onClose={client.closeSheet} onBack={picked() ? leavePicked : undefined}>
       <ReadingView of={content()} what="the models" choice={client.state().sessionId ?? "defaults"} onRetry={retry}>{(shown) => {
+        const [filter, setFilter] = createSignal("")
         const fast = () => {
           const preview = pendingFast()
           return preview?.target === wanted() ? preview.on : shown().seat.seatSpeed === "fast"
@@ -243,7 +247,7 @@ export function ModelSheet() {
                   <FastRow option={inForce()} on={fast()} waiting={waiting()} working={working()} onChange={(next) => changeSeat({ kind: "set-fast", on: next })} />
                 </Show>
                 <Show when={shown().assignment?.savedModel}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
-                <ModelOptionList options={shown().options} fast={fast()} waiting={waiting()} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
+                <ModelOptionList options={shown().options} fast={fast()} filter={filter()} onFilter={setFilter} waiting={waiting()} working={(option) => client.actions.working(modelKey(option))} onChoose={choose} />
               </Show>
             }
           >

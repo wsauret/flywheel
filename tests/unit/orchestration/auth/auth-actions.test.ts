@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Schema } from "effect";
-import { disconnectProviderInstance, getAuthStatus, loginWithApiKey, logoutProvider, reconnectWithApiKey, renameProviderInstance } from "../../../../src/orchestration/auth/auth-actions.js";
+import { disconnectProviderInstance, getAuthStatusWithDiagnostics, loginWithApiKey, logoutProvider, reconnectWithApiKey, renameProviderInstance } from "../../../../src/orchestration/auth/auth-actions.js";
 import { AuthProfileManager } from "../../../../src/orchestration/auth/auth-profile-manager.js";
 import { isCredentialCollection, MeteredCredentialRecordSchema, type CredentialInstance } from "../../../../src/infra/providers/auth/store/auth-store-types.js";
 import { loadAuthStoreWithDiagnostics } from "../../../../src/infra/providers/auth/store/auth-store.js";
@@ -191,7 +191,7 @@ describe("auth-actions", () => {
       const auth = await login("anthropic_api", " $CORP_KEY ");
       expect(singletonApiKeyCredential(auth, "anthropic_api")).toMatchObject({ type: "api_key_variable", variable: "CORP_KEY" });
       expect(readStore(AUTH_DIR).anthropic_api).toEqual({ type: "api_key", key: "$CORP_KEY", lineageId: expect.any(String) });
-      expect(getAuthStatus(AUTH_DIR).find((status) => status.providerId === "anthropic_api")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "$CORP_KEY" }));
+      expect(getAuthStatusWithDiagnostics(AUTH_DIR).providers.find((status) => status.providerId === "anthropic_api")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "$CORP_KEY" }));
 
       await login("opencode_go", "$CORP_KEY");
       expect(subscriptionInstances("opencode_go")).toEqual([expect.objectContaining({ identity: "$CORP_KEY", credential: { type: "api_key", key: "$CORP_KEY" } })]);
@@ -291,7 +291,7 @@ describe("auth-actions", () => {
   it("reports only the stored Exa key between login and logout, ignoring EXA_API_KEY", async () => {
     const original = process.env.EXA_API_KEY;
     process.env.EXA_API_KEY = "exa_0123456789abcdef";
-    const source = () => getAuthStatus(AUTH_DIR).find((s) => s.providerId === "exa")?.source;
+    const source = () => getAuthStatusWithDiagnostics(AUTH_DIR).providers.find((s) => s.providerId === "exa")?.source;
     try {
       expect(source()).toBe("unconfigured");
       const auth = await loginWithApiKey("exa", "exa_stored", AUTH_DIR, resolveKey, undefined, settleCatalog);
@@ -305,12 +305,12 @@ describe("auth-actions", () => {
     }
   });
 
-  describe("getAuthStatus", () => {
+  describe("getAuthStatusWithDiagnostics", () => {
     it.each(["chatgpt", "github_copilot", "supergrok"])("reports %s token expiry separately from renewal", (providerId) => {
       const account = (id: string, refresh?: string) => ({
         id, identity: id, lineageId: crypto.randomUUID(), credential: { type: "oauth", access: "access", expires: 1, refresh },
       });
-      const status = () => getAuthStatus(AUTH_DIR).find((row) => row.providerId === providerId);
+      const status = () => getAuthStatusWithDiagnostics(AUTH_DIR).providers.find((row) => row.providerId === providerId);
       writeStore(AUTH_DIR, { [providerId]: [account("one", "renew"), account("two")] });
       expect(status()).toMatchObject({ expired: true, accounts: [{ expired: true, renewable: true }, { expired: true }] });
       writeStore(AUTH_DIR, { [providerId]: [account("two")] });
@@ -318,7 +318,7 @@ describe("auth-actions", () => {
     });
     it("names a stored key by its masked tail and a helper by its indirection", () => {
       writeStore(AUTH_DIR, { anthropic_api: { type: "api_key", key: "sk-ant-abcd1234wxyz" }, openrouter: { type: "api_key", key: "!op read op://vault/openrouter" } });
-      const statuses = getAuthStatus(AUTH_DIR);
+      const statuses = getAuthStatusWithDiagnostics(AUTH_DIR).providers;
       expect(statuses.find((s) => s.providerId === "anthropic_api")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "••••wxyz" }));
       expect(statuses.find((s) => s.providerId === "openrouter")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "!command" }));
       expect(statuses.find((s) => s.providerId === "openai_api")?.keyHint).toBeUndefined();

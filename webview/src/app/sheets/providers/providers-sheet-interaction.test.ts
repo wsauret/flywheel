@@ -395,6 +395,22 @@ test("the heading states what to review and why paid use cannot be read, so neit
   } finally { mounted.dispose() }
 })
 
+test("Authentication names an authentication file that it cannot read, and Refresh says when it has ended", async () => {
+  const mounted = mountProviderBrowserLogin(undefined, [provider])
+  try {
+    await mounted.ready()
+    const card = mounted.elements().find(node => node.properties.class === "provider-card")
+    assert.ok(card)
+    mounted.publishFileAttention({ kind: "unsafe_path", path: "/profiles/default/auth.json", message: "The authentication file path is unsafe." })
+    assert.match(mounted.text(), /The authentication file path is unsafe\. Repair \/profiles\/default\/auth\.json\./)
+    assert.equal(mounted.elements().find(node => node.properties.class === "provider-card"), card)
+    mounted.clickButton("Refresh")
+    await mounted.ready()
+    await mounted.ready()
+    assert.deepEqual(mounted.reports(), [{ severity: "info", message: "Refreshed provider status for the Personal profile." }])
+  } finally { mounted.dispose() }
+})
+
 test("an equal auth view keeps the Available models buttons and their focus", async () => {
   const listed = { ...provider, source: "oauth" as const }
   const mounted = mountProviderBrowserLogin(undefined, [listed], undefined, undefined, { consent, response: () => Promise.resolve({ kind: "storage-failure" }) })

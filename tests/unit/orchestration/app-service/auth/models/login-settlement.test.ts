@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdirSync } from "node:fs"
 import { Redacted } from "effect"
-import { getAuthStatus, loginWithApiKey } from "../../../../../../src/orchestration/auth/auth-actions.js"
+import { getAuthStatusWithDiagnostics, loginWithApiKey } from "../../../../../../src/orchestration/auth/auth-actions.js"
 import { AuthProfileManager, type AuthProfileResolution } from "../../../../../../src/orchestration/auth/auth-profile-manager.js"
 import { createLoginSettlement } from "../../../../../../src/orchestration/app-service/auth/models/login-settlement.js"
 import { createProviderModelPreferenceService } from "../../../../../../src/orchestration/app-service/auth/models/provider-model-preference-service.js"
@@ -41,7 +41,7 @@ describe("runtime login settlement", () => {
 
     await loginWithApiKey("exa", "exa-key", profile.directory, resolveKey, undefined, settle)
 
-    expect(getAuthStatus(profile.directory).find((status) => status.providerId === "exa")?.source).toBe("stored_key")
+    expect(getAuthStatusWithDiagnostics(profile.directory).providers.find((status) => status.providerId === "exa")?.source).toBe("stored_key")
     expect(calls).toEqual([])
     expect(admitted).toEqual([profile])
   })
@@ -51,7 +51,7 @@ describe("runtime login settlement", () => {
 
     await expect(loginWithApiKey("anthropic_api", "sk-ant-key", profile.directory, resolveKey, undefined, settle)).rejects.toThrow("No usable model catalog is available")
 
-    expect(getAuthStatus(profile.directory).find((status) => status.providerId === "anthropic_api")?.source).toBe("unconfigured")
+    expect(getAuthStatusWithDiagnostics(profile.directory).providers.find((status) => status.providerId === "anthropic_api")?.source).toBe("unconfigured")
     expect(calls).toEqual([{ mode: "fresh", freshAccount: { kind: "singleton", providerId: "anthropic_api" } }])
     expect(admitted).toEqual([])
   })

@@ -13,7 +13,7 @@ import { describeFailure } from "../../../client/format/failure-message.js"
 import { roleGroups, type ModelScope, type SeatGroup, type SeatRow } from "./model-roles.js"
 import { useClient } from "../../client-context.js"
 import { createModelCatalog } from "./model-catalog.js"
-import { EffortOptionList, ModelOptionList, effortWithoutPage, offersEffortPage } from "./model-option-list.js"
+import { EffortOptionList, ModelOptionList, effortWithoutPage, offersEffortPage } from "./options/model-option-list.js"
 import { SettingRow, SheetSegment } from "../controls.js"
 import { ReadingView, Sheet, SheetRow } from "../sheet.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
@@ -377,27 +377,30 @@ export function ModelsSheet() {
   return (
     <Sheet title={title()} mark={page().kind === "roles" ? modelProfileMark(shownOf(table())?.owner.profile) : undefined} fill place={place()} onClose={client.closeSheet} onBack={page().kind === "roles" ? undefined : back}>
       <Show when={page().kind === "roles"} fallback={
-        <ReadingView of={roleModels.held()} what="the models" choice={[appliesTo(), pageRole()].join("/")} onRetry={rereadModels}>{(models) => (
-          <Show when={effortPage()} fallback={
-            <>
-              <Show when={savedModel()}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
-              <ModelOptionList options={models().options} scope={models().note} waiting={modelsWait()}
-                working={(option) => client.actions.working(optionKey(pageRole() ?? "", option))} onChoose={choose} />
-            </>
-          }>
-            {(current) => {
-              const option = () => models().options.find(({ model }) => model === current().option.model) ?? current().option
-              return <>
-                <div class="sheet-section">{models().note}</div>
-                <ReadingView of={efforts.held()} what="the efforts" onRetry={() => { void efforts.refresh() }}>{(rows) => (
-                  <EffortOptionList option={option()} efforts={rows()} fast={option().speed === "fast"} target={modelsScope()} waiting={modelsWait() || standsIn(efforts.held())}
-                    working={(effort) => client.actions.working(effortKey(current().seat.roleId, option(), effort.effort))}
-                    onChoose={(effort, speed) => chooseEffort(option(), effort, speed)} />
-                )}</ReadingView>
+        <ReadingView of={roleModels.held()} what="the models" choice={[appliesTo(), pageRole()].join("/")} onRetry={rereadModels}>{(models) => {
+          const [filter, setFilter] = createSignal("")
+          return (
+            <Show when={effortPage()} fallback={
+              <>
+                <Show when={savedModel()}>{(saved) => <div class="sheet-section">Saved: {saved()}</div>}</Show>
+                <ModelOptionList options={models().options} scope={models().note} filter={filter()} onFilter={setFilter} waiting={modelsWait()}
+                  working={(option) => client.actions.working(optionKey(pageRole() ?? "", option))} onChoose={choose} />
               </>
-            }}
-          </Show>
-        )}</ReadingView>
+            }>
+              {(current) => {
+                const option = () => models().options.find(({ model }) => model === current().option.model) ?? current().option
+                return <>
+                  <div class="sheet-section">{models().note}</div>
+                  <ReadingView of={efforts.held()} what="the efforts" onRetry={() => { void efforts.refresh() }}>{(rows) => (
+                    <EffortOptionList option={option()} efforts={rows()} fast={option().speed === "fast"} target={modelsScope()} waiting={modelsWait() || standsIn(efforts.held())}
+                      working={(effort) => client.actions.working(effortKey(current().seat.roleId, option(), effort.effort))}
+                      onChoose={(effort, speed) => chooseEffort(option(), effort, speed)} />
+                  )}</ReadingView>
+                </>
+              }}
+            </Show>
+          )
+        }}</ReadingView>
       }>
         <SheetRow label={KERNEL_COMMAND_NAMES.available} disabled={!owner()} onClick={openAvailable} />
         <Show when={sessionId() !== undefined} fallback={<div class="sheet-section">{selected().label}</div>}>

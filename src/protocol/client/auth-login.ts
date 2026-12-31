@@ -1,6 +1,6 @@
 import type { ProviderCatalogDiscovery } from "../auth/provider-model-preference-protocol-types.js"
 import type { RuntimeAuthLoginPrompt, RuntimeAuthLoginResult, RuntimeAuthLoginToken } from "../auth/auth-login-protocol-types.js"
-import type { AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
+import type { AuthFileAttention, AuthProviderAccountStatus, AuthProviderStatus, RuntimeAuthLoginQuestion, RuntimeAuthView } from "../auth/auth-status-protocol-types.js"
 
 /** Returns the project's asking episodes in provider-owner order, independent of foreground auth scope. */
 export function loginQuestions(view: Pick<RuntimeAuthView, "loginQuestions"> | undefined): readonly RuntimeAuthLoginQuestion[] {
@@ -21,6 +21,11 @@ type LoginExpiry = Pick<AuthProviderStatus, "expired" | "renewable"> & {
 /** A login lapses only when no account can renew its expired token. */
 export function loginExpired(status: LoginExpiry): boolean {
   return status.expired && !status.renewable && !status.accounts?.some(account => account.renewable)
+}
+
+/** Why no stored login can be read, and the file that the person must repair (PI-MODEL-003). */
+export function authFileRepair({ message, path }: AuthFileAttention): string {
+  return `${message} Repair ${path}.`
 }
 
 /** Connecting a provider from a client, step by step.

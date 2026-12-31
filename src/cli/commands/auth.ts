@@ -9,12 +9,12 @@ import type { CredentialProviderId } from "../../infra/providers/auth/store/auth
 import type { CredentialProviderCli } from "../../infra/providers/auth/provider-account.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import { providerStatusReading } from "../../protocol/client/auth/auth-status-state.js"
-import { keptFreePlanMessage } from "../../protocol/client/auth-login.js"
+import { authFileRepair, keptFreePlanMessage } from "../../protocol/client/auth-login.js"
 import { moduleDisabledReason } from "../../protocol/runtime/module-ids.js"
 import {
   type AuthCatalogSettlement,
+  authFileAttention,
   credentialProviderDisplayName,
-  getAuthStatus,
   getAuthStatusWithDiagnostics,
   loginWithApiKey,
   logoutProvider,
@@ -33,7 +33,6 @@ import { PromptCancelled, promptCancelledExitCode, type ReadlinePrompt } from ".
 
 export interface AuthOperations {
   readonly credentialProviderDisplayName: typeof credentialProviderDisplayName
-  readonly getAuthStatus: typeof getAuthStatus
   readonly getAuthStatusWithDiagnostics: typeof getAuthStatusWithDiagnostics
   readonly loginWithApiKey: typeof loginWithApiKey
   readonly logoutProvider: typeof logoutProvider
@@ -60,7 +59,6 @@ export interface AuthCommandDependencies {
 
 export const AUTH_OPERATIONS: AuthOperations = {
   credentialProviderDisplayName,
-  getAuthStatus,
   getAuthStatusWithDiagnostics,
   loginWithApiKey,
   logoutProvider,
@@ -231,7 +229,7 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
         let access: AuthProfileAccess
         try { access = await manager.acquireAccess() } catch (error) {
           if (profile.source !== "default" || profile.id !== "default") throw error
-          deps.log(`No stored credentials for ${deps.actions.credentialProviderDisplayName(providerId)}.`)
+          reportNothingStored(providerId, deps.actions.getAuthStatusWithDiagnostics(profile.directory).conditions, deps)
           break
         }
         try { await logout(providerId, profile.directory, access, deps) } finally { access.close() }
@@ -322,6 +320,8 @@ async function login(selectedId: CredentialProviderId, providers: readonly Crede
     // The reason is the one the terminal and the web show: a busy callback
     // port or a dropped connection is the person's to fix, not a rejection.
     deps.error(`Login failed: ${errorMessage(error)}`)
+    const unreadable = authFileAttention(deps.actions.getAuthStatusWithDiagnostics(profile.directory).conditions)
+    if (unreadable !== undefined) deps.error(authFileRepair(unreadable))
     deps.exit(1)
   }
 }
@@ -435,6 +435,8 @@ async function loginOAuth(providerId: CredentialProviderId, flow: NonNullable<Re
 function status(profile: AuthProfileResolution, deps: AuthCommandDependencies): void {
   deps.log(`Profile: ${profile.displayName} (${profile.source})`)
   const report = deps.actions.getAuthStatusWithDiagnostics(profile.directory)
+  const unreadable = authFileAttention(report.conditions)
+  if (unreadable !== undefined) deps.log(`Warning: ${authFileRepair(unreadable)}`)
   for (const diagnostic of report.diagnostics) deps.log(`Warning: ${diagnostic.message}`)
   for (const provider of report.providers) {
     const name = provider.displayName ?? deps.actions.credentialProviderDisplayName(provider.providerId)
@@ -444,13 +446,26 @@ function status(profile: AuthProfileResolution, deps: AuthCommandDependencies): 
   if (report.providers.every((entry) => entry.source === "unconfigured")) deps.log(`Available profiles: ${profile.availableProfiles.length > 0 ? profile.availableProfiles.map((available) => available.displayName).join(", ") : "none"}`)
 }
 
+/** Says that a logout found no credential, or exits 1 when the authentication file that would hold it cannot be read. */
+function reportNothingStored(providerId: CredentialProviderId, conditions: Parameters<typeof authFileAttention>[0], deps: AuthCommandDependencies): void {
+  const unreadable = authFileAttention(conditions)
+  if (unreadable !== undefined) {
+    deps.error(authFileRepair(unreadable))
+    deps.exit(1)
+  }
+  deps.log(`No stored credentials for ${deps.actions.credentialProviderDisplayName(providerId)}.`)
+}
+
+/** Removes every credential of a provider and names the accounts among them. */
 async function logout(providerId: CredentialProviderId, credentials: string, access: AuthProfileAccess, deps: AuthCommandDependencies): Promise<void> {
-  const name = deps.actions.credentialProviderDisplayName(providerId)
-  const before = deps.actions.getAuthStatus(credentials).find((entry) => entry.providerId === providerId)
+  const { providers, conditions } = deps.actions.getAuthStatusWithDiagnostics(credentials)
+  const before = providers.find((entry) => entry.providerId === providerId)
   if (before?.source === "unconfigured" || !before) {
-    deps.log(`No stored credentials for ${name}.`)
+    reportNothingStored(providerId, conditions, deps)
     return
   }
   await deps.actions.logoutProvider(providerId, credentials, deps.resolveKey, { writeAccess: access, launcher: deps.launcher })
-  deps.log(`${name} credentials removed.`)
+  const name = deps.actions.credentialProviderDisplayName(providerId)
+  const accounts = before.accounts.map(({ label, identity }) => label === undefined ? identity : `${label} (${identity})`)
+  deps.log(accounts.length === 0 ? `${name} credentials removed.` : `Removed ${accounts.length} ${name} ${accounts.length === 1 ? "account" : "accounts"}: ${accounts.join(", ")}.`)
 }

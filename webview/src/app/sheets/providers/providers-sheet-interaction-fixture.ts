@@ -200,6 +200,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
             return { kind: "browser", operationId: "browser-operation", providerId: "chatgpt", authorizeUri: "https://provider.example/authorize" }
           },
           "auth.account.disconnect": () => ({ ok: true }),
+          "auth.refresh": () => ({ ok: true }),
           "auth.server.add": (mutation) => server?.add(mutation.address, mutation.apiKey === undefined ? undefined : Redacted.value(mutation.apiKey)) ?? { ok: false, error: "Unexpected mutation: auth.server.add" },
           "auth.server.remove": () => ({ ok: true }),
           "auth.account.rename": () => renameResponse ? renameResponse() : { ok: true },
@@ -253,6 +254,7 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
         providers: rows ?? current.providers.map((entry) => ({ ...entry, accounts: [] })),
       })),
       consentSettled: async () => { await consentAction },
+      publishFileAttention: (fileAttention: NonNullable<RuntimeAuthView["fileAttention"]>) => setAuth((current) => ({ ...current, fileAttention })),
       publishConsent: (consent: SubscriptionSpendConsentView) => setAuth((current) => ({ ...current, subscriptionSpendConsent: consent })),
       checkboxes: () => nodes(root).filter((node) => node.tag === "input" && node.properties.type === "checkbox"),
       tickMode(index: number, checked: boolean): boolean {
