@@ -1,0 +1,38 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 290-291
+src/orchestration/agent-runtime/llm/routing/exhausted-chain.ts
+  h_4b47e9e4a8b456 9
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 154-157,344-345,350-351,411,450-461,503,506
+src/orchestration/agent-runtime/llm/routing/provider-availability-types.ts
+  h_4b47e9e4a8b456 232-234
+src/orchestration/agent-runtime/llm/routing/provider-availability.ts
+  h_4b47e9e4a8b456 30,37,402-404,645,656,658-662,685
+src/orchestration/agent-runtime/llm/routing/quota-window-observation.ts
+  h_4b47e9e4a8b456 1-47
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 58
+src/orchestration/modules/provider-claude-agent-sdk/bridge/extra-usage-guard.ts
+  h_4b47e9e4a8b456 7
+tests/unit/orchestration/agent-runtime/llm/_provider-chain-harness.ts
+  h_4b47e9e4a8b456 7,223-232
+tests/unit/orchestration/agent-runtime/llm/candidate-owner-regressions.test.ts
+  h_4b47e9e4a8b456 11,25-26,28,32-33,42-43,45-47
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-pending.test.ts
+  h_4b47e9e4a8b456 2,4-7,46,48,53,66-208
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client.test.ts
+  h_4b47e9e4a8b456 22,599-600
+tests/unit/orchestration/agent-runtime/llm/routing/provider-availability-authority.test.ts
+  h_4b47e9e4a8b456 312-336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f534072190995658f7d76b92ef3a43c44f62bc46",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
