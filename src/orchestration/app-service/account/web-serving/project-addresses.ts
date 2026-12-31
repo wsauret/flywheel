@@ -92,7 +92,7 @@ export function keepProjectAddresses(options: ProjectAddressOptions): ProjectAdd
   const answer = (request: Request, id: ProjectId, origin: string): Response => {
     const headers = applyControlUiSecurityHeaders(new Headers())
     headers.set("Cache-Control", "no-store")
-    // Only this address itself starts the project, never another site or name.
+    // Another site may not start a project by pointing at its address, nor by pointing its own name at the machine.
     if (!isServedHost(request.headers, origin) || request.headers.get("Sec-Fetch-Site") === "cross-site") return respondPlainText(403, "Forbidden", headers)
     const url = new URL(request.url)
     if (url.pathname === "/account" || url.pathname.startsWith("/account/")) return respondPlainText(403, "Forbidden", headers)
