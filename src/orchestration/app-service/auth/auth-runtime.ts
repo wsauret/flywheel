@@ -168,8 +168,8 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
   // it again; the rest keep waiting (PI-MODEL-039).
   // Between those changes, a waiting agent continues as soon as its model serves again, such as after a usage reading
   // that any process published to the shared availability authority shows capacity again. Waits of one session profile
-  // and one model share one check.
-  const capacityRechecks = options.own("capacity-waits-profile-recheck", capacityWaitRechecks(options.runtimeConfig, options.capacityWaits, { serves: (sessionId, model) => admittedModelAssignments.servesNow(sessionId, model), servingKey: async (sessionId) => (await ensureSessionAuthProfile({ manager: options.manager, sessionId, authProfiles: profileManager, materialize: materializeSessionProfile })).effectiveId }), (rechecks) => rechecks.dispose())
+  // and one model at one speed share one check.
+  const capacityRechecks = options.own("capacity-waits-profile-recheck", capacityWaitRechecks(options.runtimeConfig, options.capacityWaits, { serves: (sessionId, model, speed) => admittedModelAssignments.servesNow(sessionId, model, speed), servingKey: async (sessionId) => (await ensureSessionAuthProfile({ manager: options.manager, sessionId, authProfiles: profileManager, materialize: materializeSessionProfile })).effectiveId }), (rechecks) => rechecks.dispose())
   const refreshAllDeps = async (): Promise<void> => { await Promise.all([options.sessionStore.refreshDeps(), options.workflowHosts.refreshDeps()]); capacityRechecks.afterAuthChange() }
   const resolveScopedProfile = (scope: RuntimeAuthStatusScope, defaults: AuthProfileResolution) => resolveAuthProfileScope(scope, defaults, options.manager, workflowRuns, options.userDataRoot)
   const resolveOwnedProfile = (profileId: string) => resolveOwnedAuthProfile(profileId, currentProfile, options.userDataRoot)

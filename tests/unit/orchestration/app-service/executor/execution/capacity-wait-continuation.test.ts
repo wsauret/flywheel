@@ -111,6 +111,8 @@ describe("capacity waits", () => {
     const opus = capacityWaitAuthority(reader(), "chat-1")
     await opus?.arm(AT, { model: "claude-opus-5.5", reason: "spent" })
     expect(await row("chat-1")).toMatchObject({ continuesAt: AT, unserved: { model: "claude-opus-5.5", reason: "spent" } })
+    await opus?.arm(AT, { model: "claude-opus-5.5", reason: "spent", speed: "fast" })
+    expect((await row("chat-1"))?.unserved?.speed).toBe("fast")
     const ended: string[] = []
     const waiter = (sessionId: string, model?: string) => capacityWaitAuthority(reader(), sessionId)
       ?.whileWaiting({ ...(model === undefined ? {} : { model }), recheck: () => { ended.push(sessionId) } })
@@ -127,8 +129,8 @@ describe("capacity waits", () => {
     waits.dispose()
   })
 
-  const waiter = (ended: string[], sessionId: string, model?: string) => capacityWaitAuthority(reader(), sessionId)
-    ?.whileWaiting({ ...(model === undefined ? {} : { model }), recheck: () => { ended.push(sessionId) } })
+  const waiter = (ended: string[], sessionId: string, model?: string, speed?: "fast") => capacityWaitAuthority(reader(), sessionId)
+    ?.whileWaiting({ ...(model === undefined ? {} : { model }), ...(speed ? { speed } : {}), recheck: () => { ended.push(sessionId) } })
 
   test("end a wait as soon as its model serves again: watch only while a wait runs, check a new wait once as it registers, and after each change end the waits whose model now serves, and no wait whose check fails or that names no model (PI-MODEL-039)", async () => {
     const waits = registerCapacityWaits(reader(), { reader: reader(), writer: writer() })
@@ -142,7 +144,8 @@ describe("capacity waits", () => {
         onChange = listener
         return () => { onChange = undefined }
       },
-      serves: async (sessionId, model) => {
+      serves: async (sessionId, model, speed) => {
+        if (speed === "fast") return false
         asked.push(`${sessionId} ${model}`)
         if (model === "broken") throw new Error("the check could not read the session")
         return serving.has(model)
@@ -169,11 +172,13 @@ describe("capacity waits", () => {
     await change()
     expect(asked.toSorted()).toEqual(["failing broken", "spent claude-opus-5.5"])
     expect(ended).toEqual([])
+    const fast = waiter(ended, "fast", "claude-opus-5.5", "fast")
+    await Bun.sleep(0)
     serving.add("claude-opus-5.5")
     await change()
     expect(ended).toEqual(["spent"])
 
-    for (const wait of [spent, failing, unnamed]) wait?.()
+    for (const wait of [spent, fast, failing, unnamed]) wait?.()
     expect(onChange).toBeUndefined()
 
     // A lost connection restarts the watch while the model still serves.

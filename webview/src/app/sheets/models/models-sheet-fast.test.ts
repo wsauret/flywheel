@@ -3,7 +3,12 @@ import { test } from "node:test"
 
 import { mountModelsSheet } from "./models-sheet-loader-fixture.js"
 
-const FAST = { fast: { description: "2x speed, increased usage", cost: { input: 4, output: 20 } }, cost: { input: 2, output: 10 } }
+const FAST = {
+  providers: [{ name: "Subscription", shortName: "Sub", serving: true }, { name: "API", shortName: "API", serving: false }],
+  fastProviders: [{ name: "API", shortName: "API", serving: true }],
+  fast: { description: "2x speed, increased usage", cost: { input: 4, output: 20 } },
+  cost: { input: 2, output: 10 },
+}
 
 /** Taps the Fast switch on screen. */
 function flipFast(mounted: ReturnType<typeof mountModelsSheet>): void {
@@ -23,9 +28,13 @@ test("Effort switches Fast for the model in force, prices the models with it, an
     assert.match(mounted.text(), /\$2/)
     const control = mounted.fastSwitch()
     const model = mounted.row("gpt-5")
+    const detail = mounted.detail("gpt-5")
+    assert.deepEqual(detail.serving, ["Sub"])
     assert.equal(control?.properties["aria-checked"], false)
     assert.equal(control?.properties["aria-label"], "Fast")
     flipFast(mounted)
+    assert.deepEqual(mounted.detail("gpt-5").serving, ["API"])
+    assert.equal(mounted.detail("gpt-5").elements[0], detail.elements[0])
     assert.deepEqual(mounted.settingWrites, [{ kind: "set-fast", on: true }])
     await mounted.ready()
     mounted.resolveOptions("gpt-5", true, [], FAST)
@@ -36,6 +45,7 @@ test("Effort switches Fast for the model in force, prices the models with it, an
     assert.doesNotMatch(mounted.text(), /\$2/)
     assert.equal(mounted.row("gpt-5"), model)
     flipFast(mounted)
+    assert.deepEqual(mounted.detail("gpt-5").serving, ["Sub"])
     assert.deepEqual(mounted.settingWrites.at(-1), { kind: "set-fast", on: false })
     await mounted.ready()
     mounted.resolveOptions("gpt-5", true, [], FAST)
@@ -93,6 +103,7 @@ for (const kind of ["model", "models"] as const) {
   test(`${kind} asks for an effort where a model offers Fast, and saves the speed only when the person changed it`, async () => {
     for (const { speed, flips, saved } of [
       { speed: undefined, flips: 0, saved: undefined },
+      { speed: undefined, flips: 2, saved: "standard" },
       { speed: undefined, flips: 1, saved: "fast" },
       { speed: "fast", flips: 0, saved: undefined },
       { speed: "fast", flips: 1, saved: "standard" },
@@ -114,9 +125,13 @@ for (const kind of ["model", "models"] as const) {
         assert.match(mounted.text(), speed === undefined ? /\$2 in · \$10 out/ : /\$4 in · \$20 out/)
         assert.equal(mounted.fastSwitch()?.properties["aria-checked"], speed === "fast")
         const effort = mounted.row("Medium")
-        for (let flip = 0; flip < flips; flip++) flipFast(mounted)
+        assert.match(mounted.text(), speed === "fast" ? /API/ : /Sub \+1/)
+        for (let flip = 0; flip < flips; flip++) {
+          flipFast(mounted)
+          assert.match(mounted.text(), (speed === "fast") === (flip % 2 === 0) ? /Sub \+1/ : /API/)
+        }
         assert.equal(mounted.mutations().length, 0, "the switch waits for the effort")
-        assert.match(mounted.text(), (speed === "fast") === (flips === 0) ? /\$4 in · \$20 out/ : /\$2 in · \$10 out/)
+        assert.match(mounted.text(), (speed === "fast") === (flips % 2 === 0) ? /\$4 in · \$20 out/ : /\$2 in · \$10 out/)
         assert.equal(mounted.row("Medium"), effort)
         mounted.click("Medium")
         await mounted.ready()

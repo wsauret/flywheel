@@ -51,6 +51,7 @@ describe("model assignment protocol schemas", () => {
       fast: { description: "2x speed, increased usage", cost: { input: 4, output: 20, cacheRead: 0.4 } },
       cost: { input: 2, output: 10, cacheRead: 0.2 },
       roleDefault: true,
+      fastProviders: [{ name: "ChatGPT Subscription", shortName: "ChatGPT", serving: true }],
       providers: [{ name: "ChatGPT Subscription", shortName: "ChatGPT", serving: false }, { name: "OpenAI API Key", shortName: "OpenAI", serving: true }],
     };
 

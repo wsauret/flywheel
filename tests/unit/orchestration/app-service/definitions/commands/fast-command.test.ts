@@ -32,14 +32,14 @@ function fast(input: { readonly roleId?: string; readonly runsFast?: boolean; re
 
 test("/fast switches the seat that serves the transcript in view, a child's own included, and answers in the provider's words", async () => {
   const { run, toggled } = fast({ roleId: "explorer", option: { fast: { description: "2x speed, increased usage", cost: { input: 4, output: 16 } }, cost: { input: 2, output: 8 } } })
-  expect(await run("child")).toEqual({ kind: "message", message: "Fast is on: 2x speed, increased usage." })
+  expect(await run("child")).toEqual({ kind: "message", message: "Fast is on: 2x speed, increased usage. Only providers that offer Fast can reply." })
   expect(await run("child")).toEqual({ kind: "message", message: "Fast is off." })
   expect(toggled).toEqual(["child:explorer", "child:explorer"])
 })
 
 test.each([
-  { name: "the fast price against the standard price when the provider gives no words", input: { option: { fast: { cost: { input: 10, output: 50 } }, cost: { input: 5, output: 25 } } }, message: "Fast is on: faster replies at $10 in and $50 out per million tokens, instead of $5 and $25." },
-  { name: "that the choice is saved when the model answers at standard speed", input: { runsFast: false }, message: `Fast is saved, but ${MODEL} answers at standard speed.` },
+  { name: "the fast price against the standard price when the provider gives no words", input: { option: { fast: { cost: { input: 10, output: 50 } }, cost: { input: 5, output: 25 } } }, message: "Fast is on: faster replies at $10 in and $50 out per million tokens, instead of $5 and $25. Only providers that offer Fast can reply." },
+  { name: "that the choice is saved when the model answers at standard speed", input: { runsFast: false }, message: `Fast is saved, but no eligible provider offers it for ${MODEL}. Replies use standard speed.` },
   { name: "that the choice is saved when no model can serve", input: { seat: "none" as const }, message: "Fast is saved, but no model can serve now." },
 ])("/fast says $name", async ({ input, message }) => {
   expect(await fast(input).run("chat")).toEqual({ kind: "message", message })

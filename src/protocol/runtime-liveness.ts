@@ -473,8 +473,11 @@
  *  Version 139: a workflow view that the runtime cannot read answers with
  *  `attemptsStatus` as `failed` and its `reason`, in place of an empty
  *  `unavailable` view. An older client rejects the answer.
+ *  Version 140: model options carry `fastProviders` with their own serving
+ *  marker, and a capacity wait can name its speed. An older client would
+ *  show the full provider list while Fast restricts a request.
  */
-export const RUNTIME_PROTOCOL_VERSION = 139
+export const RUNTIME_PROTOCOL_VERSION = 140
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

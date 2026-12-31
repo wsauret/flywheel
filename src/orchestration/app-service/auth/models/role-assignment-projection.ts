@@ -61,11 +61,10 @@ function workflowRoleAssignments(roles: ResolvedRoles, personas: AgentPersonas):
 
 /** What a client reads of the resolved roles and the serving seat: each model, effort, and speed, with the one
  *  `runsFast` reading. Provider options and authored-field metadata stay on the server. */
-async function roleAssignmentView(roles: readonly (readonly [string, ResolvedRole])[], seat: { readonly roleId: string; readonly role: ResolvedRole | undefined } | undefined, capture: ProviderConnectionCapture): Promise<RoleAssignmentView> {
+function roleAssignmentView(roles: readonly (readonly [string, ResolvedRole])[], seat: { readonly roleId: string; readonly role: ResolvedRole | undefined } | undefined, capture: ProviderConnectionCapture): RoleAssignmentView {
   const resolved = [...new Set([...roles.map(([, role]) => role), ...(seat?.role === undefined ? [] : [seat.role])])]
-  const entries = await withRunsFast(resolved.map(({ model, effort, speed }) => ({ model, ...(effort === undefined ? {} : { effort }), ...(speed === undefined ? {} : { speed }) })), {
-    ...capture, plan: (model) => capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.runtimeConfig.allowTrainingRoutes),
-  })
+  const entries = withRunsFast(resolved.map(({ model, effort, speed }) => ({ model, ...(effort === undefined ? {} : { effort }), ...(speed === undefined ? {} : { speed }) })), (model) =>
+    capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.runtimeConfig.allowTrainingRoutes))
   const entryOf = new Map(resolved.map((role, index) => [role, entries[index]]))
   const assignment = (role: ResolvedRole | undefined) => role === undefined ? undefined : entryOf.get(role)
   const serving = assignment(seat?.role)

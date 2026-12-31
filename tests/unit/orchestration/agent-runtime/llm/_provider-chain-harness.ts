@@ -325,7 +325,7 @@ export async function executeStream(client: LLMClient, options: StreamOptions): 
 }
 
 export async function requestEvents(client: ModelClient, options: StreamOptions = streamOptions): Promise<ProviderStreamEvent[]> {
-  const request = await client.admitRequest();
+  const request = await client.admitRequest({ speed: options.speed, providerOptions: options.providerOptions });
   return request.run<ProviderStreamEvent[]>({
     signal: options.signal,
     providerOptions: options.providerOptions,

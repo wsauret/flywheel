@@ -27,7 +27,7 @@ function pricing(row: UnknownRecord, model: string): ModelPricing {
 }
 
 function usageImpact(standard: UnknownRecord, fast: UnknownRecord, base: ModelPricing, priority: ModelPricing): string {
-  if (base.status !== "available" || priority.status !== "available") return "Faster replies use more of your Go allowance.";
+  if (base.status !== "available" || priority.status !== "available") return "Faster replies use more of your Go allowance";
   const ratio = priority.rateCard.input / base.rateCard.input;
   const monthly = asRecord(asRecord(standard.go)?.monthly_usage);
   const fastMonthly = asRecord(asRecord(fast.go)?.monthly_usage);
@@ -38,7 +38,7 @@ function usageImpact(standard: UnknownRecord, fast: UnknownRecord, base: ModelPr
     const faster = positive(fastMonthly?.[key]);
     return normal === undefined || faster === undefined ? [] : [`${Number((ratio * normal / faster).toPrecision(3))}x on ${name}`];
   });
-  return `${Number(ratio.toPrecision(3))}x token price${usage.length ? `. Monthly usage: ${usage.join(", ")}` : ""}.`;
+  return `${Number(ratio.toPrecision(3))}x token price${usage.length ? `. Monthly usage: ${usage.join(", ")}` : ""}`;
 }
 
 /** Pair before the listing groups wires by snapshot. Only a matching chat pair can enable Fast. */

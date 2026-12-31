@@ -103,7 +103,7 @@ export async function openRequestPreparation(inputs: RequestInputs, sinks: Reque
     messages,
     /** The serving attempt of the request that the loop prepares now. The runner's initial client supplies model
      *  metadata before the first request; every request replaces it from its captured composition. */
-    planned: inputs.initialPlannedAttempt ?? await client.plannedAttempt(inputs.providerOptions),
+    planned: inputs.initialPlannedAttempt ?? await client.plannedAttempt(inputs.providerOptions, { speed: inputs.speed }),
     initialInteractionProfile: inputs.initialInteractionProfile ?? resolveModelInteractionProfile(client.model, client.modelFamily),
     /** The image-limit cut that the run's requests last recorded, which every attempt of every request advances. */
     imageLimitCut: { replaced: 0 } satisfies ImageLimitCutRecord,

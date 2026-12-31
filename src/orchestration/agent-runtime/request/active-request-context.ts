@@ -42,7 +42,7 @@ export async function prepareActiveRequestVariant(input: {
   const requestRoute = providerRuntime?.mainRoute ?? modelRequestRoute(input.client, input.providerOptions, input.speed);
   const requestClient = requestRoute.client;
   const interactionProfile = providerRuntime?.interactionProfile ?? input.initialInteractionProfile;
-  const providerRequest = providerRuntime?.admittedRequest ?? await input.surface.admitProviderRequest(requestClient, input.signal);
+  const providerRequest = providerRuntime?.admittedRequest ?? await input.surface.admitProviderRequest(requestClient, input.signal, requestRoute);
   const plannedAttempt = providerRuntime?.plannedAttempt ?? await providerRequest.plannedAttempt(requestRoute.providerOptions);
   await prepareLocalTokenizer();
   await input.prepareCurrentPrompt(interactionProfile, plannedAttempt);

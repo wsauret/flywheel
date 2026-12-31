@@ -31,6 +31,11 @@ describe("CapacityWaitNotice", () => {
     expect(await rendered([wait], width)).toBe("Waiting for model capacity. mock-model: its providers cannot serve it. Mock: HTTP 500, The gateway cannot parse the tool schema. This session tries again at Oct 29, 02:00.")
   })
 
+  it("explains how to expand the Fast routes while waiting", async () => {
+    const wait = capacityWaitNotice({ sessionId: "chat-1", agentName: "Chat", own: true, atMs, now, unserved: { model: "mock-model", reason: "spent", speed: "fast" } })
+    expect(await rendered([wait], 60)).toContain("Fast limits the providers. Turn Fast off to allow other providers.")
+  })
+
   it("names a subagent or a workflow agent, and gives the clock alone for a time today", async () => {
     const soon = new Date()
     soon.setHours(23, 59, 30, 0)

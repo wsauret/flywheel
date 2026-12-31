@@ -1,5 +1,5 @@
 import type { ModelSpeed } from "../../../../infra/providers/llm/models/model-speed.js"
-import { accessProviderCandidateKey, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AdmittedFailoverPlan, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
+import { accessProviderCandidateKey, offersFast, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AdmittedFailoverPlan, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
 import { canonicalModelId } from "../../../../infra/providers/model-id.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../infra/diagnostics/log.js"
@@ -19,6 +19,7 @@ interface ServingCapture {
 /** The candidate that a request for a model would ask now. */
 interface ServingCandidate {
   readonly attribution: AccessProviderCandidateAttribution
+  readonly fastAttribution?: AccessProviderCandidateAttribution
   /** False while a rate limit or an outage stands on the candidate, or while no request rechecked its provider after
    *  an outage. A request still asks it, but nothing yet says that it can serve again. */
   readonly untroubled: boolean
@@ -57,11 +58,15 @@ export async function servingCandidates(capture: ServingCapture, plans: readonly
         ...(requestAdmission.subscriptionAllowanceFor === undefined ? {} : { subscriptionAllowanceFor: requestAdmission.subscriptionAllowanceFor }),
       }
       const readiness = plan.candidateAttributions.map((attribution) => ({ attribution, readiness: candidateReadiness(attribution.candidate, inputs) }))
-      const first = (kind: CandidateReadiness["kind"]) => readiness.find((entry) => entry.readiness.kind === kind)
-      const chosen = first("ready") ?? first("troubled") ?? first("pending")
+      const choose = (rows: typeof readiness) => {
+        const first = (kind: CandidateReadiness["kind"]) => rows.find((entry) => entry.readiness.kind === kind)
+        return first("ready") ?? first("troubled") ?? first("pending")
+      }
+      const chosen = choose(readiness)
       if (chosen === undefined) continue
       const { kind } = chosen.readiness
-      serving.set(plan.model, { attribution: chosen.attribution, untroubled: kind !== "troubled" && !(kind === "ready" && chosen.readiness.serviceProbeDue) })
+      const fastAttribution = offersFast(chosen.attribution) ? chosen.attribution : choose(readiness.filter(({ attribution }) => offersFast(attribution)))?.attribution
+      serving.set(plan.model, { attribution: chosen.attribution, ...(fastAttribution ? { fastAttribution } : {}), untroubled: kind !== "troubled" && !(kind === "ready" && chosen.readiness.serviceProbeDue) })
     }
   } catch (error) {
     // A request on these accounts would refuse for the same reason; the reader still names the models and marks none.
@@ -71,19 +76,13 @@ export async function servingCandidates(capture: ServingCapture, plans: readonly
   return serving
 }
 
-/** Marks each seat that asks for Fast and whose serving route offers it: the one derivation of `runsFast`
- *  (PI-MODEL-106). Readiness is read only for a model whose candidates disagree on Fast, such as a subscription
- *  without it before an API with it. While nothing serves such a model, its first candidate decides. */
-export async function withRunsFast<Seat extends { readonly model: string; readonly speed?: ModelSpeed }>(
+/** Fast is active when a seat requests it and any eligible route offers it, including a spent one. */
+export function withRunsFast<Seat extends { readonly model: string; readonly speed?: ModelSpeed }>(
   seats: readonly Seat[],
-  capture: ServingCapture & { readonly plan: (model: string) => FailoverPlan },
-  providerAvailability?: ProviderAvailabilityOwner,
-): Promise<readonly (Seat & { readonly runsFast?: true })[]> {
-  const offersFast = (attribution: AccessProviderCandidateAttribution | undefined) => attribution?.resolvedModelMetadata?.fast !== undefined
+  plan: (model: string) => FailoverPlan,
+): readonly (Seat & { readonly runsFast?: true })[] {
   const asked = new Set(seats.flatMap(({ model, speed }) => speed === undefined ? [] : [canonicalModelId(model)]))
-  const plans = [...asked].map(capture.plan).filter((plan) => plan.kind === "admitted")
-  const contested = plans.filter(({ candidateAttributions }) => candidateAttributions.some(offersFast) && !candidateAttributions.every(offersFast))
-  const serving = await servingCandidates(capture, contested, providerAvailability)
-  const fast = new Set(plans.filter((plan) => offersFast(serving.get(plan.model)?.attribution ?? plan.candidateAttributions[0])).map((plan) => plan.model))
+  const fast = new Set([...asked].map(plan).flatMap((planned) =>
+    planned.kind === "admitted" && planned.candidateAttributions.some(offersFast) ? [planned.model] : []))
   return seats.map((seat) => seat.speed !== undefined && fast.has(canonicalModelId(seat.model)) ? { ...seat, runsFast: true } : seat)
 }

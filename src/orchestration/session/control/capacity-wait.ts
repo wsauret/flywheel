@@ -37,6 +37,7 @@ const log = Log.create({ service: "capacity-wait" })
 
 /** The model that a capacity wait waits for, and why it cannot serve now. */
 export interface UnservedWait {
+  readonly speed?: "fast"
   readonly model: string
   readonly reason: CapacityWaitReason
   /** The HTTP status and the text with which the providers refused, for a rate limit or an outage. */
@@ -113,13 +114,14 @@ export interface CapacityWaitAuthority {
 /** A capacity wait that runs now: the model it waits for, when known, and
  *  the end of the wait, after which the agent asks its model again. */
 interface CapacityWaiter {
+  readonly speed?: "fast"
   readonly model?: string
   recheck(): void
 }
 
 /** Whether `model` can serve the agent of `sessionId` now, by the readiness
  *  rule of a request's walk under the session's current capture. */
-export type CapacityServingCheck = (sessionId: string, model: string) => Promise<boolean>
+export type CapacityServingCheck = (sessionId: string, model: string, speed?: "fast") => Promise<boolean>
 
 /** How the ledger learns that a waiting model can serve again before its
  *  time, such as after the provider's usage reading shows capacity again
@@ -131,7 +133,7 @@ export interface CapacityWake {
   watch(onChange: () => void): () => void
   readonly serves: CapacityServingCheck
   /** What the answer of `serves` for a session depends on besides the
-   *  model: the session's auth profile. Waits of one key and one model
+   *  model: the session's auth profile. Waits of one key, model, and speed
    *  share one check. */
   servingKey(sessionId: string): Promise<string>
 }
@@ -155,7 +157,7 @@ export interface CapacityWaitLedger {
   recheck(serves?: CapacityServingCheck): void
   /** Ends each wait as soon as its model changes from not serving to
    *  serving, between rechecks: the ledger watches through `wake` only while
-   *  it holds a wait, checks once per distinct pair of serving key and model
+   *  it holds a wait, checks once per serving key, model, and speed
    *  after each change, and checks a new wait once as it registers. Each
    *  wait keeps its last answer, which the check as it registers only
    *  records: a model that serves while its wait begins has a cause that no
@@ -244,7 +246,7 @@ export function registerCapacityWaits(store: AsyncEventStateReadSurface, rows: {
           continue
         }
         // A check that cannot decide ends the wait: the run asks its model, as its time would.
-        void Promise.resolve().then(() => serves(sessionId, model)).catch(() => true).then((now) => { if (now && ledger.waiting.has(waiter)) waiter.recheck() })
+        void Promise.resolve().then(() => serves(sessionId, model, waiter.speed)).catch(() => true).then((now) => { if (now && ledger.waiting.has(waiter)) waiter.recheck() })
       }
     },
     wakeWhenServing: (wake) => {
@@ -295,11 +297,11 @@ function passAfterChange(ledger: CapacityLedger, state: WakeState): void {
   })()
 }
 
-/** Ends each of `waiters` whose model serves now and did not at its last check, with one check per distinct pair of
- *  serving key and model, and records each answer as the wait's last. Never rejects: a key or a check that fails ends
+/** Ends each of `waiters` whose model serves now and did not at its last check, with one check per distinct
+ *  serving key, model, and speed, and records each answer as the wait's last. Never rejects: a key or a check that fails ends
  *  nothing and records nothing. */
 async function endServingWaits(ledger: CapacityLedger, wake: CapacityWake, waiters: readonly CapacityWaiter[]): Promise<void> {
-  const groups = new Map<string, { readonly sessionId: string; readonly model: string; readonly waiters: CapacityWaiter[] }>()
+  const groups = new Map<string, { readonly sessionId: string; readonly model: string; readonly speed: "fast" | undefined; readonly waiters: CapacityWaiter[] }>()
   await Promise.all(waiters.map(async (waiter) => {
     const entry = ledger.waiting.get(waiter)
     const { model } = waiter
@@ -310,14 +312,14 @@ async function endServingWaits(ledger: CapacityLedger, wake: CapacityWake, waite
     })
     const key = await entry.key
     if (key === undefined) return
-    const id = JSON.stringify([key, model])
+    const id = JSON.stringify([key, model, waiter.speed])
     const group = groups.get(id)
     if (group) group.waiters.push(waiter)
-    else groups.set(id, { sessionId: entry.sessionId, model, waiters: [waiter] })
+    else groups.set(id, { sessionId: entry.sessionId, model, speed: waiter.speed, waiters: [waiter] })
   }))
   const ended: string[] = []
   await Promise.all([...groups.values()].map(async (group) => {
-    const serving = await Promise.resolve().then(() => wake.serves(group.sessionId, group.model)).catch(() => undefined)
+    const serving = await Promise.resolve().then(() => wake.serves(group.sessionId, group.model, group.speed)).catch(() => undefined)
     if (serving === undefined) return
     for (const waiter of group.waiters) {
       const entry = ledger.waiting.get(waiter)

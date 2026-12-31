@@ -47,8 +47,10 @@ async function mountModels(options: { readonly height?: number; readonly records
   const source = (scope: string) => profile === "Work" ? scope : profile
   const row = (scope: string, id: string): ModelAssignmentRow => ({ ...fakeRow(id, id.startsWith("brief.") ? id.slice("brief.".length) : `Role ${id}`), model: `${scope}-model`, configured: { kind: "value", value: { model: `${scope}-saved`, effort: null } }, ...(options.savedIn === scope ? { savedModel: "lost-model" } : {}) })
   const option = (scope: string, id: string, index: number): ModelOptionRow => ({
-    slot: roleSlot(id), model: `alpha-${index}`, label: `alpha-${index}`, selectable: true, current: index === 0, efforts: ["low", "high"], effort: "high", providers: [],
-    cost: { input: scope === "session" ? 1 : 2, output: 3 }, ...(options.fast ? { fast: { cost: { input: 4, output: 6 } } } : {}),
+    slot: roleSlot(id), model: `alpha-${index}`, label: `alpha-${index}`, selectable: true, current: index === 0, efforts: ["low", "high"], effort: "high",
+    cost: { input: scope === "session" ? 1 : 2, output: 3 },
+    providers: options.fast ? [{ name: "Subscription", shortName: "Sub", serving: true }, { name: "API", shortName: "API", serving: false }] : [],
+    ...(options.fast ? { fast: { cost: { input: 4, output: 6 } }, fastProviders: [{ name: "API", shortName: "API", serving: true }] } : {}),
   })
   const dispatch = runtimeDispatch({
     "auth.catalog.refresh": async () => ({ ok: true }),
@@ -447,6 +449,19 @@ describe("the Models modal updates in place", () => {
     expect(border()).toContain("Not updated: offline · ctrl+r retry")
     await view.key("r", { ctrl: true })
     expect(border()).not.toContain("Not updated")
+    expect(view.writes).toEqual([])
+  })
+
+  test("Fast previews the provider chain and restores it before save", async () => {
+    const view = await mountModels({ fast: true })
+    view.hook().openActiveModelPicker()
+    await view.settle()
+    expect(view.frame()).toContain("Subscription → API")
+    await view.key("tab")
+    expect(view.frame()).toContain("Providers: API")
+    expect(view.frame()).not.toContain("Subscription")
+    await view.key("tab")
+    expect(view.frame()).toContain("Subscription → API")
     expect(view.writes).toEqual([])
   })
 

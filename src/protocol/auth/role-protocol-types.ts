@@ -8,7 +8,7 @@ export interface RuntimeRoleAssignmentEntry {
   readonly effort?: string
   /** The speed that the role asks for. Absent is standard speed (PI-MODEL-106). */
   readonly speed?: ModelSpeed
-  /** The role asks for Fast and the route that would serve it now offers it. Every label that says fast reads this. */
+  /** The role asks for Fast and at least one eligible route offers it. Every label that says fast reads this. */
   readonly runsFast?: true
 }
 
@@ -33,7 +33,7 @@ export function sessionServingSelection(view: RoleAssignmentView | undefined): R
 }
 
 /** What a label states after a seat's model: its effort when the model takes one, and `fast` while the seat runs fast
- *  (PI-MODEL-106). `runsFast` alone decides the last word, so a saved Fast that the serving route does not offer never
+ *  (PI-MODEL-106). `runsFast` alone decides the last word, so a saved Fast that no eligible route offers never
  *  shows. Empty when there is neither. */
 export function modelSeatPace({ effort, runsFast }: Pick<RuntimeRoleAssignmentEntry, "effort" | "runsFast">): string {
   return [...(effort === undefined ? [] : [effort]), ...(runsFast ? ["fast"] : [])].join(" ")

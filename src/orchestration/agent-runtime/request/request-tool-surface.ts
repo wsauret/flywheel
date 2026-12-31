@@ -211,7 +211,7 @@ interface RequestToolSurface extends RequestCapture {
   prepareStablePrompt(build: () => SystemPromptTiers | Promise<SystemPromptTiers>, profile: ModelInteractionProfile): Promise<RequestStablePrompt>;
   prepareAttempt(attempt: Pick<ServingAttempt, "model" | "toolPresentation"> & Partial<Pick<ServingAttempt, "modelFamily" | "tokenizerIdentity">>): PreparedRequestAttempt;
   /** Captures the one immutable provider candidate chain this surface plans and dispatches. */
-  admitProviderRequest(client: ModelClient, signal?: AbortSignal): Promise<AdmittedModelRequest>;
+  admitProviderRequest(client: ModelClient, signal?: AbortSignal, route?: ModelRequestRoute): Promise<AdmittedModelRequest>;
 }
 
 export interface RequestToolSurfaceOwner {
@@ -379,9 +379,9 @@ function pin(
       };
       return stablePrompt;
     },
-    admitProviderRequest(client, signal) {
+    admitProviderRequest(client, signal, route) {
       signal?.throwIfAborted();
-      admittedProviderRequest ??= client.admitRequest();
+      admittedProviderRequest ??= client.admitRequest(route);
       return admittedProviderRequest;
     },
     prepareAttempt(attempt) {

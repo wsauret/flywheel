@@ -10,7 +10,7 @@ import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "
 import { offeringTransportFamily, type ModelFamily } from "../models/model-family.js";
 import { canonicalModelId, type CatalogDataUse } from "../../model-id.js";
 import type { ModelInfo } from "../models/models.js";
-import type { CacheRetentionPolicy } from "./provider-options.js";
+import { providerOptionsUnservableReason, type ProviderRequestOptions, type CacheRetentionPolicy } from "./provider-options.js";
 /** Open provider identity. Installed membership belongs to the injected catalog. */
 export type AccessProviderId = string;
 export const AccessProviderIdSchema = Schema.NonEmptyString;
@@ -476,6 +476,28 @@ export type FailoverPlan =
   | AdmittedFailoverPlan
   | { readonly kind: "unavailable"; readonly connectionId: string; readonly model: string; readonly reason: string; readonly missing: ModelUnavailableMissing };
 
+/** Whether this exact offering includes Fast, regardless of its current availability. */
+export function offersFast(attribution: AccessProviderCandidateAttribution): boolean {
+  return attribution.resolvedModelMetadata?.fast !== undefined;
+}
+
+/** Fast restricts the eligible plan before account selection and spend admission. With no matching offer the
+ *  request keeps its standard plan, including any explicit service tier (PI-MODEL-107). */
+export function fastProviderPlan(plan: AdmittedFailoverPlan, options?: ProviderRequestOptions): AdmittedFailoverPlan | undefined {
+  const candidateAttributions = plan.candidateAttributions.filter((attribution) =>
+    offersFast(attribution) && providerOptionsUnservableReason(attribution.candidate.providerId, plan.family, options) === undefined);
+  if (candidateAttributions.length === 0) return undefined;
+  if (candidateAttributions.length === plan.candidateAttributions.length) return plan;
+  return Object.freeze({ ...plan, ...planCandidates(candidateAttributions) });
+}
+
+function planCandidates(candidateAttributions: readonly AccessProviderCandidateAttribution[]) {
+  return {
+    candidates: Object.freeze([...new Map(candidateAttributions.map(({ candidate }) => [accessProviderCandidateKey(candidate), candidate])).values()]),
+    candidateAttributions: Object.freeze(candidateAttributions),
+  };
+}
+
 export interface AccessProviderSelection {
   readonly definitions: readonly AccessProviderDefinition[];
   readonly getConfigured: (auth: AuthContext) => AccessProviderId[];
@@ -625,8 +647,7 @@ function planProviderChain(model: string, connection: ProviderConnection, eligib
       connectionId: connection.id,
       model: normalized,
       family,
-      candidates: Object.freeze([...new Map(candidateAttributions.map(({ candidate }) => [accessProviderCandidateKey(candidate), candidate])).values()]),
-      candidateAttributions: Object.freeze(candidateAttributions),
+      ...planCandidates(candidateAttributions),
     });
   }
   return unavailable(`Provider catalog eligibility is not ready for "${normalized}".`);

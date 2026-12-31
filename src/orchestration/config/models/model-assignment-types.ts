@@ -22,8 +22,11 @@ export type SelectedModelRoute =
       readonly providerHint: string;
       readonly dataUse: CatalogDataUse;
       readonly providers: readonly ModelOptionProvider[];
+      readonly fastProviders?: readonly ModelOptionProvider[];
       readonly metadata?: ModelInfo;
-      /** The Fast service of the candidate that would serve now, else of the selected one. */
+      /** Standard price follows readiness. Effort options stay with the model selection. */
+      readonly servingMetadata?: ModelInfo;
+      /** The Fast service of the Fast winner, else of the first Fast offering. */
       readonly fast?: ModelFast;
       readonly reason?: never;
     }

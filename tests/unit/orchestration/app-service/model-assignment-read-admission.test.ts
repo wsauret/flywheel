@@ -37,7 +37,6 @@ import { countStateRequests } from "../../../helpers/state-requests.js"
 import { isRecord } from "../../../../src/infra/guards/record.js"
 import { accessProviderCandidateKey } from "../../../../src/infra/providers/llm/access/access-provider.js"
 import { unusedProviderModelWrites } from "../../../helpers/provider-model-writes.js"
-import { withRunsFast } from "../../../../src/orchestration/agent-runtime/llm/routing/serving-candidates.js"
 import { diskAuthObservation } from "../../../helpers/profile-auth-observation.js"
 import { refusingEventWriter } from "../../../helpers/event-writer-doubles.js"
 
@@ -393,6 +392,9 @@ test("a save says when its saved model cannot serve and that its agents wait, na
     // A save of the speed alone names no model, and warns by the model that the seat holds.
     expect(await service.saveEffort({ scope: session, slot: roleSlot("chat"), speed: "fast", expected: { kind: "absent" } })).toEqual({ label: "Main agent", warning: unservable })
     await service.saveEffort({ scope: session, slot: roleSlot("chat"), speed: "standard", expected: { kind: "absent" } })
+    expect(await service.toggleSpeed("chat-new", roleSlot("chat"))).toBe("fast")
+    expect(await service.toggleSpeed("chat-new", roleSlot("chat"))).toBe("standard")
+    expect(rechecks).toBe(7)
     // A waiting agent's model serves now only through a route that the session's capture offers.
     expect(await service.servesNow("chat-new", "gpt-5.4")).toBe(true)
     expect(await service.servesNow("chat-new", "lost-model")).toBe(false)
@@ -416,9 +418,15 @@ test("each model row names the provider that would serve now, read afresh from t
   const keyed = { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" } as const
   const accounts = ["account-a", "account-b"].map((instanceId) => ({ kind: "subscription", providerId: "chatgpt", instanceId, spendMode: "included" } as const))
   // The API key offers one model, and the ChatGPT accounts offer both.
-  const offeringsOf = (ids: readonly string[]) => new Map(ids.map((id) => [id, [{ wireModelId: id, metadata: null, dataUse: "standard", transport: "openai-responses", resolvedMetadata: modelInfo("openai", id, "gpt", 5, 30, "2026-04-01") } as const]]))
-  const catalogOf = (ids: readonly string[]) => ({ catalog: new Set(ids), curatedDefault: new Set(ids), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set(ids) })
   const modelsOf = (account: { readonly providerId: string }) => account.providerId === "openai_api" ? [model] : [model, otherModel]
+  const offeringsOf = (account: { readonly providerId: string }) => new Map(modelsOf(account).map((id) => {
+    const info = (input: number, output: number) => modelInfo("openai", id, "gpt", input, output, "2026-04-01")
+    const resolvedMetadata = account.providerId === "openai_api"
+      ? { ...info(10, 40), reasoning: false, fast: { description: "API Fast", pricing: info(20, 80).pricing } }
+      : info(5, 30)
+    return [id, [{ wireModelId: id, metadata: null, dataUse: "standard", transport: "openai-responses", resolvedMetadata }]] as const
+  }))
+  const catalogOf = (ids: readonly string[]) => ({ catalog: new Set(ids), curatedDefault: new Set(ids), enabled: new Set<string>(), disabled: new Set<string>(), effective: new Set(ids) })
   const preferences = createProviderModelPreferenceService({ ...unusedProviderModelWrites(),
     displayName: (id) => id, allowTrainingRoutes: () => false,
     persist: async () => { throw new Error("unused") },
@@ -428,7 +436,7 @@ test("each model row names the provider that would serve now, read afresh from t
     profileId: "default", inputRevision: { auth: "auth", preferences: "preferences" },
     catalogs: new Map([["openai_api", catalogOf(modelsOf(keyed))], ["chatgpt", catalogOf([model, otherModel])]]),
     accountCatalogs: new Map([keyed, ...accounts].map((account) => [accessProviderAccountKey(account), catalogOf(modelsOf(account))])),
-    inventoryCandidates: new Map([keyed, ...accounts].map((account) => [accessProviderAccountKey(account), { candidate: account, configured: true, currentConnection: true, enabledOfferings: offeringsOf(modelsOf(account)), inventoryOfferings: offeringsOf(modelsOf(account)), catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" } }])),
+    inventoryCandidates: new Map([keyed, ...accounts].map((account) => [accessProviderAccountKey(account), { candidate: account, configured: true, currentConnection: true, enabledOfferings: offeringsOf(account), inventoryOfferings: offeringsOf(account), catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" } }])),
     releaseDates: new Map(),
   })
   const auth = testAuthContext({ apiKeys: { openai_api: "test-key" } })
@@ -475,11 +483,19 @@ test("each model row names the provider that would serve now, read afresh from t
     }),
   })
   /** The provider that serves each model now, and the availability reads that one listing made. */
-  const serving = async () => {
+  const serving = async (apiReady = true) => {
     const rows = await service.listModelOptions({ scope: { kind: "defaults" }, slot: roleSlot("chat") })
+    expect(rows.find((entry) => entry.model === model)).toMatchObject({
+      fast: { description: "API Fast", cost: { input: 20, output: 80 } },
+      fastProviders: [{ name: "OpenAI API Key", shortName: "OpenAI", serving: apiReady }],
+    })
     const served = [model, otherModel].map((id) => {
       const row = rows.find((entry) => entry.model === id)
       expect(row?.providers.map(({ name, shortName }) => [name, shortName])).toEqual([["ChatGPT Subscription", "ChatGPT"], ...(id === model ? [["OpenAI API Key", "OpenAI"]] : [])])
+      if (id === model) {
+        expect(row?.efforts).toContain("high")
+        expect(row?.cost?.input).toBe(row?.providers.find((provider) => provider.serving)?.shortName === "OpenAI" ? 10 : 5)
+      }
       return row?.providers.filter((provider) => provider.serving).map((provider) => provider.name)
     })
     // One snapshot of every account's rows and the own rows of the models that each account can serve, not of every
@@ -496,6 +512,11 @@ test("each model row names the provider that would serve now, read afresh from t
     expect(await serving()).toEqual([["ChatGPT Subscription"], ["ChatGPT Subscription"]])
     // An outage puts a provider last: the model with another route moves to it, and a request for the other model still
     // asks the provider. An agent that waits out the outage does not take that for a model that serves again.
+    other.markUnreachable("openai_api")
+    expect(await service.servesNow("chat", model)).toBe(true)
+    expect(await service.servesNow("chat", model, "fast")).toBe(false)
+    other.markReachable("openai_api")
+    reads.take()
     other.markUnreachable("chatgpt")
     expect(await serving()).toEqual([["OpenAI API Key"], ["ChatGPT Subscription"]])
     expect([await service.servesNow("chat", model), await service.servesNow("chat", otherModel)]).toEqual([true, false])
@@ -509,51 +530,12 @@ test("each model row names the provider that would serve now, read afresh from t
     for (const account of accounts) other.observeChatGptQuotaExhausted(account, resetsAtSeconds)
     expect(await serving()).toEqual([["OpenAI API Key"], []])
     other.markQuotaExhausted(keyed, Date.now() + 3_600_000)
-    expect(await serving()).toEqual([[], []])
+    expect(await serving(false)).toEqual([[], []])
   } finally {
     await picker.dispose()
     for (const authority of authorities) await authority.dispose()
     await preferences.dispose()
     await runtimeConfig.dispose()
-  }
-})
-
-test("a seat runs fast only on a route that offers Fast and serves now, so a spent subscription moves it to the API's own offer", async () => {
-  const model = "gpt-6.1-sol"
-  const account = { kind: "subscription", providerId: "chatgpt", instanceId: "account-a", spendMode: "included" } as const
-  const keyed = { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" } as const
-  const auth = testAuthContext({ apiKeys: { openai_api: "test-key" } })
-  const authority = createAvailabilityAuthority({ dbFile: join(temporaryDirectory("flywheel-runs-fast-"), "availability-authority.sqlite") })
-  const reads = countStateRequests(authority)
-  const owner = createProviderAvailability({ authority: reads.reader })
-  const connection = { ...captureProviderConnection({
-    profileId: "default", authDir: "/scratch/auth", auth,
-    subscriptionCredentials: new Map([["chatgpt", [{ instanceId: account.instanceId, credential: { type: "oauth" as const, access: Redacted.make("test-access"), refresh: Redacted.make("test-refresh"), expires: 1 } }]]]),
-  }), profileId: "default" }
-  /** Which of the seats `saved` run fast when the two routes offer Fast as stated. */
-  const runs = async (offers: { readonly chatgpt: boolean; readonly api: boolean }) => {
-    const attribution = (candidate: typeof account | typeof keyed, fast: boolean) => ({ candidate, wireModelId: model, dataUse: "standard" as const, resolvedModelMetadata: { ...modelInfo("openai", model, "gpt", 5, 30, "2026-04-01"), ...(fast ? { fast: {} } : {}) } })
-    const seats = await withRunsFast([{ model, speed: "fast" }, { model }, { model: "lost-model", speed: "fast" }] as const, {
-      connection,
-      requestAdmission: async () => ({ subscriptionSpendAuthorizationFor: () => undefined }),
-      plan: (requested) => requested === model
-        ? { kind: "admitted", connectionId: connection.id, model, family: "openai", candidates: [account, keyed], candidateAttributions: [attribution(account, offers.chatgpt), attribution(keyed, offers.api)] }
-        : { kind: "unavailable", connectionId: connection.id, model: requested, reason: "no route", missing: "offering" },
-    }, owner)
-    return seats.map((seat) => seat.runsFast === true)
-  }
-  try {
-    expect(await runs({ chatgpt: true, api: true })).toEqual([true, false, false])
-    // Routes that agree need no reading of which one serves.
-    expect(reads.take()).toEqual([])
-    expect(await runs({ chatgpt: true, api: false })).toEqual([true, false, false])
-    expect(await runs({ chatgpt: false, api: true })).toEqual([false, false, false])
-    owner.forCandidates("default", [account], () => [model]).markQuotaExhausted(account, Date.now() + 3_600_000, model)
-    expect(await runs({ chatgpt: true, api: false })).toEqual([false, false, false])
-    expect(await runs({ chatgpt: false, api: true })).toEqual([true, false, false])
-  } finally {
-    await owner.dispose()
-    await authority.dispose()
   }
 })
 

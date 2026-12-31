@@ -44,7 +44,7 @@ async function withPriority(discovery: CatalogDiscovery, signal: AbortSignal): P
       const row = canonicalizeOpenRouterCatalogRow(raw);
       if (!row) return [];
       if (raw !== flash || !row.resolvedMetadata) return [row];
-      const fast = { description: "Prefers priority endpoints. Prices vary by provider.", pricing: { status: "unavailable", reason: "missing-rate-card" } } as const;
+      const fast = { description: "Prefers priority endpoints. Prices vary by provider", pricing: { status: "unavailable", reason: "missing-rate-card" } } as const;
       return [{ ...row, resolvedMetadata: { ...row.resolvedMetadata, fast } }];
     }),
   };

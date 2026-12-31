@@ -169,7 +169,7 @@ function requestRevision<Revision extends { input: AssistantAttemptInput }>(inpu
 export function streamAssistantTurn<T>(input: AssistantTurnRequest<T>): Promise<T>;
 export function streamAssistantTurn(input: RequestInput & AssistantAttemptInput): Promise<AssistantTurnResult>;
 export async function streamAssistantTurn<T>(input: AssistantTurnRequest<T> | (RequestInput & AssistantAttemptInput)): Promise<T | AssistantTurnResult> {
-  const request = input.request ?? await input.client.admitRequest();
+  const request = input.request ?? await input.client.admitRequest({ providerOptions: input.providerOptions, speed: "speed" in input ? input.speed : undefined });
   const onEvent = input.onEvent;
   const revision = requestRevision<PreparedExecution<T>>(input);
   // The leaf that the last preparation assembled its messages from. The walk resamples a prepared request without

@@ -91,6 +91,7 @@ export interface ProviderChainDeps<Kind extends RequestKind = ModelRequestKind> 
   /** Normalized model name, as the adapters receive it. */
   readonly model: string;
   readonly family: ModelFamily;
+  readonly speed?: "fast" | undefined;
   /** Immutable candidate order captured by the request admission owner. */
   readonly candidateAttributions: readonly AccessProviderCandidateAttribution[] | (() => readonly AccessProviderCandidateAttribution[]);
   /** The account key (`accessProviderAccountKey`) that each request tries first among its provider's accounts in one
@@ -518,7 +519,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
         }
         for (const entry of pending) recordSpent(recheckedElsewhere(entry));
         if (mode === "serves") deps.routing.record({ kind: "refused", model: deps.model, passed: passedCandidates(spent, omitsProviderWords()) });
-        throw exhaustedChainError(deps.model, spent, shortName, availability, deps.requestAdmission?.bankedResetFor);
+        throw exhaustedChainError(deps.model, spent, shortName, availability, deps.requestAdmission?.bankedResetFor, deps.speed);
       }
     }
 

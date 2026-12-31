@@ -23,7 +23,7 @@ import type { CredentialSlotClassifier } from "../../../../infra/providers/auth/
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
 import type { ModelRefusal } from "../../../../infra/providers/auth/provider-models/provider-model-catalog-store.js";
 import type { NotificationEpisodeInput } from "../../../../infra/substrate/events/notification-episode.js";
-import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderDefinition, type AccessProviderId, type AccessProviderModelEligibility, type AdmittedFailoverPlan, type FailoverPlan, type LoginWaitAnswer, withKeylessLineages } from "../../../../infra/providers/llm/access/access-provider.js";
+import { accessProviderCandidateKey, candidateProviderId, fastProviderPlan, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderDefinition, type AccessProviderId, type AccessProviderModelEligibility, type AdmittedFailoverPlan, type FailoverPlan, type LoginWaitAnswer, withKeylessLineages } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelFamily } from "../../../../infra/providers/llm/models/model-family.js";
 import type { ProviderIdentity } from "../../../../infra/providers/llm/errors/auth-error.js";
 import type { ModelsClient } from "../../../../infra/providers/llm/models/models.js";
@@ -221,13 +221,15 @@ export interface CreateClientOptions extends AdmittedClientOptions {
 }
 
 /** The routing policy of one request (`ModelRequestCapture`), with its eligibility resolved. */
-interface RequestCapture {
+interface RequestCapture extends Pick<ModelRequestCapture, "speed" | "providerOptions"> {
   readonly eligibility: AccessProviderModelEligibility | undefined;
   readonly allowTrainingRoutes: boolean;
   readonly requestAdmission: AdmittedClientOptions["requestAdmission"];
 }
 
 interface AdmittedRequestProfile {
+  /** Present only while Fast leaves out an eligible route, so a wait never blames Fast when turning it off opens none. */
+  readonly speed?: "fast";
   readonly candidateAttributions: readonly AccessProviderCandidateAttribution[];
 }
 
@@ -278,15 +280,16 @@ function captureProviderRequestProfile(
   model: string,
   connection: EffectiveProviderConnection,
   options: AdmittedClientOptions,
-  { eligibility, allowTrainingRoutes }: RequestCapture,
+  { eligibility, allowTrainingRoutes, speed, providerOptions }: RequestCapture,
 ): AdmittedRequestProfile {
   if (eligibility?.profileId !== undefined && eligibility.profileId !== connection.profileId) {
     throw new ApiError({ message: `Provider request profile "${eligibility.profileId}" does not match connection profile "${connection.profileId}"`, recovery: { kind: "retry" } });
   }
   const planned = options.providers.selection.plan(model, connection, eligibility, allowTrainingRoutes);
   if (planned.kind === "unavailable") throw new ModelUnavailable({ message: planned.reason, missing: planned.missing });
-  const candidateAttributions = keepOneAccountOfFixedProviders(planned.candidateAttributions, options.providers.selection.definitions, connection.authDir, options.providerSessionLifetime.treeRootSessionId);
-  return Object.freeze({ candidateAttributions });
+  const fast = speed === "fast" ? fastProviderPlan(planned, providerOptions) : undefined;
+  const candidateAttributions = keepOneAccountOfFixedProviders((fast ?? planned).candidateAttributions, options.providers.selection.definitions, connection.authDir, options.providerSessionLifetime.treeRootSessionId);
+  return Object.freeze({ candidateAttributions, ...(fast === undefined || fast === planned ? {} : { speed: "fast" as const }) });
 }
 
 /** The one owner of account selection for a provider whose accounts never rotate (PI-MODEL-094): of each such
@@ -438,6 +441,7 @@ function buildChainClient(
       model: plan.model,
       family: plan.family,
       candidateAttributions: admission.candidateAttributions,
+      speed: admission.speed,
       ...(treeLogin === undefined ? {} : { preferredAccount: treeLogin }),
       build,
       affordability: { get: affordabilityOf },
@@ -459,7 +463,7 @@ function buildChainClient(
     const policy = await capture.requestAdmission(profile.candidateAttributions.map((attribution) => attribution.candidate));
     const tokenizerIdentity = modelsClient.getTokenizerIdentity(plan.model);
     return Object.freeze({
-      candidateAttributions: profile.candidateAttributions,
+      ...profile,
       ...(tokenizerIdentity === undefined ? {} : { tokenizerIdentity }),
       subscriptionSpendAuthorizationFor: policy.subscriptionSpendAuthorizationFor,
       ...(policy.subscriptionAllowanceFor === undefined ? {} : { subscriptionAllowanceFor: policy.subscriptionAllowanceFor }),
@@ -469,6 +473,8 @@ function buildChainClient(
   };
   const admittedRequest = async (diagnostic: boolean, requested: ModelRequestCapture | undefined): Promise<AdmittedModelRequest> => {
     const capture: RequestCapture = {
+      speed: requested?.speed,
+      providerOptions: requested?.providerOptions,
       eligibility: requested?.eligibility ?? options.eligibility ?? options.getProviderModelEligibility?.(),
       allowTrainingRoutes: requested?.allowTrainingRoutes ?? options.allowTrainingRoutes,
       requestAdmission: requested?.requestAdmission ?? options.requestAdmission,
@@ -493,7 +499,7 @@ function buildChainClient(
       return admittedRequest(true, capture);
     },
     async plannedAttempt(providerOptions, capture) {
-      return (await admittedRequest(false, capture)).plannedAttempt(providerOptions);
+      return (await admittedRequest(false, { ...capture, providerOptions })).plannedAttempt(providerOptions);
     },
   };
 }

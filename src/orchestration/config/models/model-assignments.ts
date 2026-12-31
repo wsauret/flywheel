@@ -198,6 +198,7 @@ export async function listModelOptionsForSlot(
       ...(current.speed === undefined ? {} : { speed: current.speed }),
       ...(selectedRoute?.fast === undefined ? {} : { fast: fastOffer(selectedRoute.fast) }),
       providers: selectedRoute?.providers ?? [],
+      ...(selectedRoute?.fastProviders === undefined ? {} : { fastProviders: selectedRoute.fastProviders }),
       ...(eligibility?.catalog?.kind === "available" ? { catalogProvenance: eligibility.catalog.provenance } : {}),
     });
   }
@@ -226,7 +227,7 @@ export async function listModelOptionsForSlot(
       ...(inheritedSelection.speed === undefined ? {} : { speed: inheritedSelection.speed }),
       inheritModel: inheritedSelection.model,
       ...(cost === undefined ? {} : { cost }),
-      providers: matching?.providers ?? [],
+      providers: (inheritedSelection.speed === "fast" ? matching?.fastProviders : undefined) ?? matching?.providers ?? [],
     });
   }
   return rows.sort((a, b) =>
@@ -456,6 +457,7 @@ async function modelOptionRanks(
     if (!route?.wireModelId) return undefined;
     return {
       ...route,
+      metadata: route.servingMetadata ?? route.metadata,
       wireModelId: route.wireModelId,
       key: `${route.providerHint}\0${route.wireModelId}`,
     };

@@ -202,9 +202,13 @@ Adaptive is an experimental effort choice for OpenAI models on routes that suppo
 
 Each session and each model role has a Fast switch beside its effort, and it is off until the person turns it on. The Fast command switches it for the conversation in view. The model controls on every client show the switch, with the provider's own words on speed and usage, when a listed model offers Fast or Fast is on. The model label says fast while the model in use serves it. The choice applies from the next request and stays when the model changes.
 
-## PI-MODEL-107: Fast mode never changes where a request goes
+## PI-MODEL-107: Fast mode uses only the routes that offer it
 
-Fast applies on each route that offers it for the model. Every other route answers at standard speed, and so does a request that reaches only the provider's fast limit. Fast never makes Flywheel leave an included subscription for a paid route. Usage and cost count the speed that the provider served.
+With Fast on, a request uses only the routes that offer Fast for its model, in the usual order, and skips every other route even when it has included use left. Fast never authorizes paid use. When none of those routes can serve now, the agent waits, and the notice says that turning Fast off allows the other providers. A model that no eligible route offers Fast for answers at standard speed. A request that reaches only a provider's fast limit is answered by that provider at standard speed. Usage and cost count the speed that the provider served.
+
+## PI-MODEL-119: Provider chains in model controls follow the Fast switch
+
+With Fast on, the providers that a model control names for a model are only those that Fast can use, and the provider that would serve with Fast on stands out. Flipping the switch changes the names, the prices, and the provider that stands out at once, before anything is saved. Flipping it back shows every eligible provider again. A model that no eligible route offers Fast for keeps its full list.
 
 ## PI-MODEL-045: Confirming a model that cannot serve now keeps the choice
 

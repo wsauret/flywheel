@@ -211,8 +211,8 @@ export function applyProviderExtraBody(
  *  when it can. An explicit service tier is a strict direct-API request
  *  parameter: subscription and aggregator paths ignore or reject it, so a
  *  request that names one must route to the metered API even when a
- *  subscription is available. The role's speed is a preference and never a
- *  reason (PI-MODEL-107). `family` is the wire of the chain's first route, so a
+ *  subscription is available. An explicit tier takes precedence over Fast
+ *  when no Fast offering can honor it (PI-MODEL-107). `family` is the wire of the chain's first route, so a
  *  chain that opens on Chat Completions can still hold the OpenAI API route. */
 export function providerOptionsUnservableReason(
   provider: AccessProviderId,

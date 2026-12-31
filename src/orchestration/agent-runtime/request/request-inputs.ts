@@ -528,7 +528,10 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     const interactionProfile = resolveModelInteractionProfile(cachedClient.model, cachedClient.modelFamily);
     // The cached client can outlive the eligibility, the training-route permission, and the spend admission that it was
     // built on, so this request admits on its own capture of each, the one that its role selection read.
-    const admittedRequest = await client.admitRequest(capture === undefined ? undefined : { eligibility: capture.eligibility, allowTrainingRoutes: runtimeConfig.allowTrainingRoutes, requestAdmission: capture.requestAdmission });
+    const admittedRequest = await client.admitRequest({
+      speed, providerOptions,
+      ...(capture === undefined ? {} : { eligibility: capture.eligibility, allowTrainingRoutes: runtimeConfig.allowTrainingRoutes, requestAdmission: capture.requestAdmission }),
+    });
     const plannedAttempt = await admittedRequest.plannedAttempt(providerOptions);
     const mainRoute = modelRequestRoute(client, providerOptions, speed);
     return {

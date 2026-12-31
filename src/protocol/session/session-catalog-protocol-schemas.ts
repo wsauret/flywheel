@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { WorkflowMembershipSchema } from "../../infra/definitions/workflow/session-workflow-membership.js"
+import { ModelSpeedSchema } from "../../infra/providers/llm/models/model-speed.js"
 import { CAPACITY_WAIT_REASONS, SESSION_NOTICE_PRESENTATION_IDS } from "../../infra/substrate/events/error-presentation.js"
 import type { SessionCatalogError, SessionRow } from "../runtime/app-service-types.js"
 
@@ -13,7 +14,7 @@ const SessionNoticeSchema = Schema.Struct({
   startedAt: Schema.Number,
   updatedAt: Schema.Number,
   retry: Schema.optionalKey(Schema.Struct({ count: Schema.Number, maxRetries: Schema.optionalKey(Schema.Number), delayMs: Schema.optionalKey(Schema.Number), nextAttemptAt: Schema.optionalKey(Schema.Number) })),
-  wait: Schema.optionalKey(Schema.Struct({ agentName: Schema.String, continuesAt: Schema.Number, model: Schema.optionalKey(Schema.String), reason: Schema.optionalKey(Schema.Literals(CAPACITY_WAIT_REASONS)), answer: Schema.optionalKey(Schema.String) })),
+  wait: Schema.optionalKey(Schema.Struct({ speed: Schema.optionalKey(ModelSpeedSchema), agentName: Schema.String, continuesAt: Schema.Number, model: Schema.optionalKey(Schema.String), reason: Schema.optionalKey(Schema.Literals(CAPACITY_WAIT_REASONS)), answer: Schema.optionalKey(Schema.String) })),
   action: Schema.optionalKey(Schema.Struct({ label: Schema.String, command: Schema.optionalKey(Schema.String) })),
 })
 

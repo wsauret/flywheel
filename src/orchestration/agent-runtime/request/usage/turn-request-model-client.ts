@@ -23,6 +23,6 @@ export function withTurnRequestScope(client: ModelClient, usageTracker: TurnUsag
     model: client.model,
     modelFamily: client.modelFamily,
     admitRequest,
-    plannedAttempt: async (providerOptions?: ProviderRequestOptions, capture?: ModelRequestCapture) => (await admitRequest(capture)).plannedAttempt(providerOptions),
+    plannedAttempt: async (providerOptions?: ProviderRequestOptions, capture?: ModelRequestCapture) => (await admitRequest({ ...capture, providerOptions })).plannedAttempt(providerOptions),
   };
 }

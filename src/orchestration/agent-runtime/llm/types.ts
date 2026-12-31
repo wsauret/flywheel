@@ -374,8 +374,7 @@ export interface StreamOptions {
   outputTokenLimit?: number;
   stopSequences?: readonly string[];
   providerOptions?: ProviderRequestOptions;
-  /** The speed that the request's captured selection asks for. An adapter sends Fast only when its route offers it for
-   *  the model (`ModelInfo.fast`), and otherwise sends the request at standard speed (PI-MODEL-107). */
+  /** Fast restricts the plan to routes that offer it. If none do, adapters send standard requests (PI-MODEL-107). */
   speed?: ModelSpeed;
   /** Request-scoped debug telemetry for provider-wire activity, watchdog
    *  liveness, and normalized stream milestones. Not model context. */
@@ -602,6 +601,7 @@ export interface PreparedServingRequest {
  * to planning and serving for this request; policy resolvers share its capture
  * boundary so no later read can change the chain they govern. */
 export interface ProviderRequestAdmission extends RequestAdmission {
+  readonly speed?: ModelSpeed;
   readonly candidateAttributions: readonly AccessProviderCandidateAttribution[];
   readonly tokenizerIdentity?: ClaudeTokenizerIdentity;
 }
@@ -759,12 +759,14 @@ export interface AdmittedModelRequest<Kind extends RequestKind = ModelRequestKin
 }
 
 
-/** What one request captured of its profile's routing policy (ARCH-PROVIDERS-023): its exact-account eligibility and
- *  its training-route permission. The request's candidate plan and each candidate's account lineup read only these,
+/** What one request captured of its routing policy (ARCH-PROVIDERS-023): its speed, provider options, exact-account
+ *  eligibility and training-route permission. The candidate plan and each candidate's account lineup read only these,
  *  so a client that outlives a publication of either serves each later request on that request's own capture. */
 export interface ModelRequestCapture {
+  readonly speed?: ModelSpeed | undefined;
+  readonly providerOptions?: ProviderRequestOptions | undefined;
   readonly eligibility?: AccessProviderModelEligibility;
-  readonly allowTrainingRoutes: boolean;
+  readonly allowTrainingRoutes?: boolean;
   /** The request's own spend admission, which its role selection already captured; without it, the client captures
    *  the admission of its candidates itself. */
   readonly requestAdmission?: (candidates: readonly AccessProviderCandidate[]) => Promise<RequestAdmission>;
@@ -799,7 +801,7 @@ export interface ModelClient<Kind extends RequestKind = ModelRequestKind> {
 
 /** One model client together with the request options that make its provider
  *  route eligible. Selecting or falling back switches this value as a unit.
- *  `speed` is a preference: it never decides which candidate serves. */
+ *  Fast limits this request to routes that offer it when any do. */
 export interface ModelRequestRoute {
   readonly client: ModelClient;
   readonly providerOptions?: ProviderRequestOptions;

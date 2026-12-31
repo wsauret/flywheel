@@ -44,6 +44,7 @@ interface SessionNoticeWait {
   continuesAt: number;
   model?: string;
   reason?: CapacityWaitReason;
+  speed?: "fast";
   answer?: string;
 }
 

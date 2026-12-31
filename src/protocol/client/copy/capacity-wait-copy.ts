@@ -7,7 +7,7 @@ import { capacityWaitReasonText, type SessionNotice } from "../../../infra/subst
  *  next check, so the text never says that the agent continues then. `own` is
  *  true for the person's own session; a subagent or a workflow agent shows
  *  its name instead. `timeText` writes the time on the reader's own clock. */
-export function capacityWaitText({ agentName, continuesAt, model, reason, answer }: NonNullable<SessionNotice["wait"]>, own: boolean, timeText: (ms: number) => string): string {
+export function capacityWaitText({ agentName, continuesAt, model, reason, answer, speed }: NonNullable<SessionNotice["wait"]>, own: boolean, timeText: (ms: number) => string): string {
   const cause = model === undefined || reason === undefined ? "No provider can run the model now." : `${model}: ${capacityWaitReasonText(reason)}.`
-  return [cause, ...(answer === undefined ? [] : [answer]), `${own ? "This session" : agentName} tries again at ${timeText(continuesAt)}.`].join(" ")
+  return [cause, ...(answer === undefined ? [] : [answer]), ...(speed === "fast" ? ["Fast limits the providers. Turn Fast off to allow other providers."] : []), `${own ? "This session" : agentName} tries again at ${timeText(continuesAt)}.`].join(" ")
 }

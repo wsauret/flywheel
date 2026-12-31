@@ -71,8 +71,8 @@ test("captures each model that a person saves next, and keeps tool calls on thei
       return { attempt, connect: async () => client }
     },
   })
-  const recordingProviders = { ...providers, factories: new Map([["openai_api", recordingAdapter], ["anthropic_api", recordingAdapter]]) }
-  const auth = testAuthContext({ apiKeys: { openai_api: "test-key", anthropic_api: "test-key" } })
+  const recordingProviders = { ...providers, factories: new Map([["openrouter", recordingAdapter], ["openai_api", recordingAdapter], ["anthropic_api", recordingAdapter]]) }
+  const auth = testAuthContext({ apiKeys: { openai_api: "test-key", openrouter: "test-key", anthropic_api: "test-key" } })
   const connection = captureProviderConnection({ profileId: "default", authDir: "/scratch/auth", auth })
   const access = (model: string, family: "openai" | "anthropic", wire = `${model}-wire`) => {
     const candidate = { kind: "singleton", providerId: `${family}_api`, spendMode: "direct_api" } as const
@@ -86,6 +86,19 @@ test("captures each model that a person saves next, and keeps tool calls on thei
       candidate, configured: true, currentConnection: true, enabledOfferings: offerings,
       catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
     }]])
+    const catalogs = new Map<string, { effective: Set<string>; enabled: Set<string> }>([[candidate.providerId, { effective: models, enabled: models }]])
+    if (family === "openai") {
+      const fast = { kind: "singleton", providerId: "openrouter", spendMode: "aggregator" } as const
+      catalogs.set(fast.providerId, { effective: models, enabled: models })
+      enabledCandidates.set(accessProviderAccountKey(fast), {
+        candidate: fast, configured: true, currentConnection: true,
+        enabledOfferings: new Map([[model, [{
+          wireModelId: `fast-${wire}`, dataUse: "standard", metadata: null, transport: "openai-responses",
+          resolvedMetadata: { ...modelInfo(family, model, "fixture", 2, 10, "2026-10-01"), fast: {} },
+        }]]]),
+        catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
+      })
+    }
     if (family === "anthropic") {
       const removed = { kind: "subscription", providerId: "chatgpt", instanceId: "removed-account", spendMode: "included" } as const
       enabledCandidates.set(accessProviderAccountKey(removed), {
@@ -96,7 +109,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
     }
     return providerModelEligibilityDecision({
       profileId: "default", revision: family === "openai" ? 1 : 2,
-      catalogs: new Map([[candidate.providerId, { effective: models, enabled: models }]]), enabledCandidates,
+      catalogs, enabledCandidates,
     }).worker
   }
   let eligibility = access("gpt-6-luna", "openai")
@@ -162,7 +175,7 @@ test("captures each model that a person saves next, and keeps tool calls on thei
   eligibility = access("gpt-6-luna", "openai", "gpt-6-luna-updated-wire")
   await runAgentLoop(assembled)
   expect(outgoing).toEqual([
-    { model: "gpt-6-luna", wire: "gpt-6-luna-updated-wire", effort: "high", speed: "fast" },
+    { model: "gpt-6-luna", wire: "fast-gpt-6-luna-updated-wire", effort: "high", speed: "fast" },
     { model: "claude-haiku-4.5", wire: "claude-haiku-4.5-wire", effort: "high", speed: undefined },
   ])
   // A new wire of the same selection keeps the client; a new selected model builds one.

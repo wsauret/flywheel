@@ -55,6 +55,7 @@ export const RuntimeResetModelAssignmentsMutationSchema = Schema.Struct({
 /** The speed fields of every view that names a seat's model and effort. */
 export const seatSpeedFields = { speed: Schema.optionalKey(ModelSpeedSchema), runsFast: Schema.optionalKey(Schema.Literal(true)) }
 
+const ModelProvidersSchema = Schema.Array(Schema.Struct({ name: Schema.String, shortName: Schema.String, serving: Schema.Boolean }))
 const ModelOptionCostSchema = Schema.Struct({ input: Schema.Number, output: Schema.Number, cacheRead: Schema.optionalKey(Schema.Number) })
 
 const modelAssignmentRowFields = {
@@ -102,7 +103,8 @@ export const RuntimeModelOptionRowSchema: Schema.Codec<ModelOptionRow> = Schema.
   inheritModel: Schema.optionalKey(Schema.String),
   roleDefault: Schema.optionalKey(Schema.Boolean),
   reason: Schema.optionalKey(Schema.String),
-  providers: Schema.Array(Schema.Struct({ name: Schema.String, shortName: Schema.String, serving: Schema.Boolean })),
+  providers: ModelProvidersSchema,
+  fastProviders: Schema.optionalKey(ModelProvidersSchema),
   cost: Schema.optionalKey(ModelOptionCostSchema),
   catalogProvenance: Schema.optionalKey(Schema.Literals(["first-party", "first-party-cached", "models-dev-live", "models-dev-archive", "models-dev-bundled", "static"])),
 })

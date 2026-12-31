@@ -199,7 +199,7 @@ export function createLearningReviewExecution(deps: Partial<LearningReviewModelS
     const scope = Effect.runSync(Scope.make());
     try {
       const client = await prepared.runtime.createLLMClient(prepared.role.model, deps.moduleSelection, prepared.capture.runtimeConfig, { providerSessionKey: `learning-review-${randomUUID()}`, scope });
-      return await client.plannedAttempt(prepared.role.providerOptions);
+      return await client.plannedAttempt(prepared.role.providerOptions, { speed: prepared.role.speed });
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void));
     }

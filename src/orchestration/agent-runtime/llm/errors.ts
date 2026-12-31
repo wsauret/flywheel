@@ -150,6 +150,7 @@ export const SUBSCRIPTION_PAID_REVIEW_DETAIL = `Subscription paid capacity requi
 
 /** A model that cannot serve now, and why. */
 export interface UnservedModel {
+  readonly speed?: "fast";
   readonly model: string;
   readonly reason: CapacityWaitReason;
   /** How each provider that rate limited this request, or met it with an outage, answered: its HTTP status and its own

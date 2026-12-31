@@ -21,6 +21,10 @@ function servedCost(option: ModelOptionRow, fast: boolean): ModelOptionRow["cost
   return fast && option.fast !== undefined ? option.fast.cost : option.cost
 }
 
+function servedProviders(option: ModelOptionRow, fast: boolean) {
+  return fast && option.fastProviders !== undefined ? option.fastProviders : option.providers
+}
+
 /** The models that a seat can use, grouped by tier, each with its providers,
  *  its price, and why it cannot serve when it cannot. Every picker of the
  *  client lists a seat's models with it. */
@@ -38,8 +42,9 @@ export function ModelOptionList(props: {
   const rows = createMemo(() => TIERS.flatMap(group => props.options
     .filter(option => option.tier === group.tier)
     .map((option, index) => ({ option, heading: index === 0 ? group.title : undefined }))))
+  const fast = (option: ModelOptionRow) => props.fast ?? option.speed === "fast"
   const cost = (option: ModelOptionRow) => {
-    const served = servedCost(option, props.fast ?? option.speed === "fast")
+    const served = servedCost(option, fast(option))
     return served === undefined ? undefined : formatTokenPrice(served.input)
   }
   return (
@@ -52,7 +57,7 @@ export function ModelOptionList(props: {
             <Show when={row().heading}>{heading => <div class="sheet-section">{heading()}</div>}</Show>
             <SheetRow
               label={<>{option().current === true ? "✓ " : ""}{option().label}</>}
-              detail={<ModelOptionDetail providers={option().providers} parts={[
+              detail={<ModelOptionDetail providers={servedProviders(option(), fast(option()))} parts={[
                 option().inheritModel !== undefined ? `inherits ${option().inheritModel}` : undefined,
                 option().roleDefault ? "default" : undefined,
                 option().selectable ? undefined : option().reason ?? "unavailable",
@@ -148,6 +153,9 @@ export function EffortOptionList(props: {
         <Show when={props.option.fast !== undefined}><div class="sheet-section">Speed · saved with the effort you pick</div></Show>
         <FastRow option={props.option} on={fast()} waiting={props.waiting === true} onChange={(on) => setMoved({ target: props.target, on })} />
         <SheetRow label="Price" detail="Per million tokens" value={price()} />
+        <Show when={props.option.providers.length > 0}>
+          <SheetRow label="Providers" detail={<ModelOptionDetail providers={servedProviders(props.option, fast())} parts={[]} />} />
+        </Show>
       </Show>
     </>
   )

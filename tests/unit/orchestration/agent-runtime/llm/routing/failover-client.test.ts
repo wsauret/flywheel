@@ -1,5 +1,12 @@
+import { Redacted } from "effect";
+import { captureProviderConnection } from "../../../../../../src/infra/providers/auth/auth-context.js";
+import { createClient, providerAdapter, type AccessProviderBuild } from "../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
+import { testAuthContext } from "../../../../../helpers/auth-context.js";
+import { projectFolders } from "../../../../../helpers/directories.js";
+import { fakeModelsClient, modelInfo } from "../../../../../helpers/model-tier-fixtures.js";
+import { testEligibility, testProviderRegistry, testProviderSessionLifetime } from "../../../../../helpers/provider-authority.js";
 import { describe, expect, test } from "bun:test";
-import { candidateProviderId, type AccessProviderCandidate, type AccessProviderId, type ServedRequest } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import type { AccessProviderCandidate, AccessProviderId, ServedRequest } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import { AllCandidatesExhaustedError, ContentRefusedError, QuotaExhaustedError, LlmStreamError } from "../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { classifyProviderFailure, isFailoverFailure, normalizeProviderAttemptFailure } from "../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { candidateReadiness } from "../../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
@@ -109,33 +116,73 @@ describe("automatic provider chain resolution", () => {
     await expect(request).rejects.toThrow("OpenAI API only");
   });
 
-  // Speed is a preference: it never decides which route serves (PI-MODEL-107).
-  test.each([
-    { name: "a subscription before the API", model: "gpt-5.4", family: "openai", candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openai_api")] },
-    { name: "a subscription without Fast before the API", model: "claude-opus-4-6", family: "anthropic", candidates: [subscriptionCandidate("github_copilot"), singletonCandidate("anthropic_api")] },
-    { name: "the API before an aggregator", model: "gpt-5.4", family: "openai", candidates: [singletonCandidate("openai_api"), singletonCandidate("openrouter")] },
-  ] as const)("a fast request walks $name in the same order as a standard one", async ({ model, family, candidates }) => {
-    const walk = async (speed: "fast" | undefined) => {
-      const requested: { readonly provider: AccessProviderId; readonly speed: string | undefined }[] = [];
-      const client = chain({
-        model, family, candidates,
-        availability: fakeAvailability({}).availability,
-        subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }),
-        build: async (provider) => {
-          const last = provider === candidateProviderId(candidates[1]);
-          return fakeClient(provider, async function* (options) {
-            requested.push({ provider, speed: options.speed });
-            yield* (last ? textStream(provider) : throwingStream(new QuotaExhaustedError("You exceeded your current quota.")))();
-          });
-        },
+  test.each<{ readonly name: string; readonly offers: readonly string[]; readonly expected: string[] }>([
+    { name: "skips the standard API", offers: ["chatgpt", "openrouter"], expected: ["chatgpt", "openrouter"] },
+    { name: "keeps all routes when each offers it", offers: ["chatgpt", "openai_api", "openrouter"], expected: ["chatgpt", "openai_api", "openrouter"] },
+    { name: "keeps all routes without an offer", offers: [], expected: ["chatgpt", "openai_api", "openrouter"] },
+    { name: "waits on spent Fast routes", offers: ["chatgpt"], expected: ["chatgpt"] },
+  ])("Fast $name and the same client restores standard routing", async ({ offers, expected }) => {
+    const registry = testProviderRegistry();
+    const auth = testAuthContext({ apiKeys: { openai_api: "test-key", openrouter: "test-key" } });
+    const connection = captureProviderConnection({
+      auth, authDir: "/scratch/auth", profileId: "default",
+      subscriptionCredentials: new Map([["chatgpt", [{ instanceId: "a", credential: {
+        type: "oauth", access: Redacted.make("test"), refresh: Redacted.make("test"), expires: 1,
+      } }]]]),
+    });
+    const visits: string[] = [];
+    const admissions: string[][] = [];
+    let allSpent = false;
+    const factories = new Map([...registry.factories.keys()].map((id) => [id, async (build: AccessProviderBuild) => {
+      const adapter = fakeClient(id, async function* () {
+        visits.push(id);
+        yield* (id === "openrouter" && !allSpent ? textStream(id) : throwingStream(new QuotaExhaustedError("Quota spent.")))();
       });
-      expect(await requestEvents(client, { ...streamOptions, ...(speed === undefined ? {} : { speed }) })).toEqual([textDelta(candidateProviderId(candidates[1]))]);
-      return requested;
-    };
-
-    const standard = await walk(undefined);
-    expect(standard.map(({ provider }) => provider)).toEqual(candidates.map(candidateProviderId));
-    expect(await walk("fast")).toEqual(standard.map(({ provider }) => ({ provider, speed: "fast" })));
+      return providerAdapter(build, () => adapter, async () => adapter, (client) => client);
+    }]));
+    const client = await createClient("gpt-5.5", fakeModelsClient, auth, {
+      ...projectFolders("/scratch"), connection, profileId: "default", authDir: connection.authDir,
+      providers: { ...registry, factories }, notify: () => {}, providerSessionLifetime: testProviderSessionLifetime(),
+      availability: { forCandidates: () => fakeAvailability({}).availability },
+      requestAdmission: async (candidates) => {
+        admissions.push([...new Set(candidates.map(({ providerId }) => providerId))]);
+        return { subscriptionSpendAuthorizationFor: () => undefined, subscriptionAllowanceFor: () => ({ freshness: "fresh", allowance: "finite" }) };
+      },
+      allowTrainingRoutes: false,
+      eligibility: testEligibility({ candidateOfferings: (candidate, model) => [{
+        candidate, wireModelId: model, transport: "openai-responses", dataUse: "standard",
+        resolvedModelMetadata: { ...modelInfo("openai", model, "gpt", 1, 2, "2026-01-01"), ...(offers.includes(candidate.providerId) ? { fast: {} } : {}) },
+      }] }),
+    });
+    const all = ["chatgpt", "openai_api", "openrouter"];
+    const waits = !expected.includes("openrouter");
+    for (const fast of [false, true, false]) {
+      visits.length = 0;
+      const result = requestEvents(client, fast ? { ...streamOptions, speed: "fast" } : streamOptions);
+      if (fast && waits) {
+        await expect(result).rejects.toMatchObject({ recovery: { kind: "at" }, unserved: { reason: "spent", speed: "fast" } });
+      } else expect(await result).toEqual([textDelta("openrouter")]);
+      expect(visits).toEqual(fast ? expected : all);
+      expect(admissions.at(-1)).toEqual(fast ? expected : all);
+    }
+    if (waits) {
+      visits.length = 0;
+      const refused = await client.admitRequest({
+        speed: "fast",
+        requestAdmission: async () => ({
+          subscriptionSpendAuthorizationFor: () => undefined,
+          subscriptionAllowanceFor: () => ({ allowance: "refused", detail: "No included use." }),
+        }),
+      });
+      await expect(refused.plannedAttempt()).rejects.toMatchObject({ recovery: { kind: "at", hold: { kind: "recheck" } }, unserved: { speed: "fast" } });
+      expect(visits).toEqual([]);
+    }
+    allSpent = true;
+    // A wait names Fast only when Fast leaves out a route, because only then does turning it off open one.
+    const spent = await requestEvents(client, { ...streamOptions, speed: "fast" }).then(() => undefined, (error: unknown) => error);
+    if (!(spent instanceof AllCandidatesExhaustedError)) throw new TypeError("Expected every route to be spent");
+    expect(spent.unserved?.speed).toBe(expected.length < all.length ? "fast" : undefined);
+    expect((await client.plannedAttempt({ openai: { service_tier: "flex" } }, { speed: "fast", allowTrainingRoutes: false })).accessProvider).toBe("openai_api");
   });
 
   test("a filtered subscription candidate is never quota-checked and never probes", async () => {

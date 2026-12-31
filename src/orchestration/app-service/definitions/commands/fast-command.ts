@@ -9,7 +9,7 @@ import type { RoleProtocolProjection } from "../../auth/models/role-protocol-pro
 /** What a switch of Fast left on the seat that serves one session. */
 export type FastSwitch =
   | { readonly kind: "off" }
-  /** `offer` is absent when the model answers at standard speed on the route that serves it now, and `model` when no
+  /** `offer` is absent when no eligible route offers Fast, and `model` when no
    *  model can serve the seat. */
   | { readonly kind: "on"; readonly model?: string; readonly offer?: Parameters<typeof fastOfferText>[0] }
 
@@ -33,8 +33,8 @@ export function createFastSwitch(deps: {
 
 function fastSwitchText(result: FastSwitch): string {
   if (result.kind === "off") return "Fast is off."
-  if (result.offer !== undefined) return `Fast is on: ${fastOfferText(result.offer)}.`
-  return result.model === undefined ? "Fast is saved, but no model can serve now." : `Fast is saved, but ${result.model} answers at standard speed.`
+  if (result.offer !== undefined) return `Fast is on: ${fastOfferText(result.offer)}. Only providers that offer Fast can reply.`
+  return result.model === undefined ? "Fast is saved, but no model can serve now." : `Fast is saved, but no eligible provider offers it for ${result.model}. Replies use standard speed.`
 }
 
 export const fastCommand = {

@@ -339,7 +339,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     // A sign-in, a key, an account, or a model setting change rechecks the
     // executor's ledger, which ends this wait as its time would once the
     // model can serve or the setting changed.
-    const unregister = deps.capacity?.whileWaiting({ ...(unserved === undefined ? {} : { model: unserved.model }), recheck: () => { endCapacityWait("recheck") } })
+    const unregister = deps.capacity?.whileWaiting({ ...unserved, recheck: () => { endCapacityWait("recheck") } })
     try {
       end = await wait(failure, signal, now(), atMs, {
         notice: (nextAttemptAt) => capacityWaitNotice({

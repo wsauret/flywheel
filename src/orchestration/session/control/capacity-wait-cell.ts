@@ -1,6 +1,7 @@
 import { Result, Schema } from "effect"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { ModelSpeedSchema } from "../../../infra/providers/llm/models/model-speed.js"
 import { CAPACITY_WAIT_REASONS } from "../../../infra/substrate/events/error-presentation.js"
 
 const log = Log.create({ service: "capacity-wait" })
@@ -17,7 +18,9 @@ const CapacityWaitCellSchema = Schema.Struct({
   continuesAt: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The model that the wait waits for and why it cannot serve, which the
    *  notice states after a restart (PI-MODEL-063). */
-  unserved: Schema.optionalKey(Schema.Struct({ model: Schema.NonEmptyString, reason: Schema.Literals(CAPACITY_WAIT_REASONS), answer: Schema.optionalKey(Schema.String) })),
+  // Compatibility: last written by v0.1.7.
+  // A wait without a speed checks the full chain, as it did before Fast restricted routes.
+  unserved: Schema.optionalKey(Schema.Struct({ speed: Schema.optionalKey(ModelSpeedSchema), model: Schema.NonEmptyString, reason: Schema.Literals(CAPACITY_WAIT_REASONS), answer: Schema.optionalKey(Schema.String) })),
 })
 
 export interface CapacityWait extends Omit<typeof CapacityWaitCellSchema.Type, "version"> {

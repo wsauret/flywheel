@@ -208,10 +208,11 @@ test.each([100, 60, 40])("the Fast line explains availability and keeps the layo
     import("../../../../helpers/tui-render.js"), import("solid-js/web"),
     import("../../../../../src/tui/context/theme.js"), import("../../../../../src/tui/modals/model/model-modal.js"),
   ]);
-  const option = { slot: roleSlot("chat"), selectable: true, efforts: ["low", "high"], effort: "high", providers: [], cost: { input: 4, output: 25 } } as const;
+  const providers = ["ChatGPT Subscription", "OpenAI API Key", "OpenRouter", "DeepSeek API"].map((name, index) => ({ name, shortName: name, serving: index === 0 }));
+  const option = { slot: roleSlot("chat"), selectable: true, efforts: ["low", "high"], effort: "high", providers, cost: { input: 4, output: 25 } } as const;
   const options: ModelOptionRow[] = [
     { ...option, model: "plain", label: "plain" },
-    { ...option, model: "described", label: "described", fast: { description: "2x speed, increased usage", cost: { input: 8, cacheRead: 0.8, output: 50 } } },
+    { ...option, model: "described", label: "described", fastProviders: [{ name: "OpenRouter", shortName: "OpenRouter", serving: true }], fast: { description: "2x speed, increased usage", cost: { input: 8, cacheRead: 0.8, output: 50 } } },
     { ...option, model: "priced", label: "priced", fast: { cost: { input: 8, output: 50 } } },
   ];
   const [state, setState] = createSignal<ModelModalState>({
@@ -264,6 +265,8 @@ test.each([100, 60, 40])("the Fast line explains availability and keeps the layo
     expect(off).toContain("$4 / 1M");
     expect(stateColor("› Fast off")).toEqual(text("esc close").fg);
     expect(places(off)).toEqual(places(plain));
+    const providerColor = text("Providers:").content.chunks[1]?.fg;
+    expect(text("Providers:").content.chunks.at(-1)?.fg).not.toEqual(providerColor);
     const line = off.split("\n").findIndex((row) => row.includes("Fast off"));
     await result.mockMouse.click(off.split("\n")[line]!.indexOf("Fast"), line);
     expect(toggles).toBe(1);
@@ -274,6 +277,8 @@ test.each([100, 60, 40])("the Fast line explains availability and keeps the layo
     expect(text("$8 / 1M").plainText).toMatch(/^\$8 \/ 1M +\$0\.80 \/ 1M +\$50 \/ 1M/);
     expect(on).not.toContain("$4 / 1M");
     expect(places(on)).toEqual(places(plain));
+    expect(on).toContain("Providers: OpenRouter");
+    expect(text("Providers:").content.chunks.at(-1)?.fg).toEqual(providerColor);
 
     // Without words from the provider, the line states the price at the other speed.
     const priced = await frame({ cursor: 2 });

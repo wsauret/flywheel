@@ -59,7 +59,7 @@ export interface ModelAssignmentRow {
   effort?: ModelSelectionEffort
   /** The speed that the seat asks for. Absent is standard speed (PI-MODEL-106). */
   speed?: ModelSpeed
-  /** The seat asks for Fast and the route that would serve it now offers it. Every label that says fast reads this. */
+  /** The seat asks for Fast and at least one eligible route offers it. Every label that says fast reads this. */
   runsFast?: true
   modelSource: "explicit" | "default" | "inherited"
   matchesInheritedPair: boolean
@@ -85,7 +85,7 @@ export interface ModelOptionRow {
   effort: ModelSelectionEffort
   /** The speed that the seat keeps when this row is saved without a speed. */
   speed?: ModelSpeed
-  /** Present only when the route that would serve this model offers Fast, so a client shows its Fast switch for these
+  /** Present when any eligible route offers Fast, so a client shows its Fast switch for these
    *  rows alone. An inherit row has no switch: it takes the inherited speed. */
   fast?: ModelFastOffer
   /** Effective model selected by an inherit row. Display labels are presentation only. */
@@ -96,6 +96,8 @@ export interface ModelOptionRow {
   reason?: string
   /** Each provider that can serve the model once, in first-appearance resolution order for this query's profile. */
   providers: readonly ModelOptionProvider[]
+  /** The chain and its serving marker with Fast on. Absent when the full chain applies at both speeds. */
+  fastProviders?: readonly ModelOptionProvider[]
   cost?: ModelOptionCost
   catalogProvenance?: "first-party" | "first-party-cached" | "models-dev-live" | "models-dev-archive" | "models-dev-bundled" | "static"
 }

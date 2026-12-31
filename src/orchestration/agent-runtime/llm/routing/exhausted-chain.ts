@@ -46,7 +46,7 @@ export function passedRoute({ candidate, state: { reason, reset } }: SkippedCand
 
 /** The terminal error of a request that none of the `skipped` candidates served: why each one was passed, when a
  *  later request can try again, and what a person who waits reads. */
-export function exhaustedChainError(model: string, skipped: readonly SkippedCandidate[], shortName: (provider: AccessProviderId) => string, availability: ProviderAvailability, bankedResetFor: SubscriptionBankedResetResolver | undefined): AllCandidatesExhaustedError {
+export function exhaustedChainError(model: string, skipped: readonly SkippedCandidate[], shortName: (provider: AccessProviderId) => string, availability: ProviderAvailability, bankedResetFor: SubscriptionBankedResetResolver | undefined, speed?: "fast"): AllCandidatesExhaustedError {
   // Workflow control parses this legacy message, whose contract is the last
   // reason per candidate. Typed display retains every request-local route.
   const legacy = [...new Map(skipped.map((entry) => [accessProviderCandidateKey(entry.candidate), entry])).values()];
@@ -105,7 +105,10 @@ export function exhaustedChainError(model: string, skipped: readonly SkippedCand
       held: holds.length > 0 || entry.state.reset !== undefined,
     };
   });
-  const recovery = exhaustedProvidersRecovery(candidates);
+  // A change of access or of Fast can open a route even when no admitted account has an allowance now.
+  const recovery = speed === "fast" && candidates.every(({ cause }) => cause === "ineligible")
+    ? { kind: "at", atMs: recheckAtMs, hold: { kind: "recheck" } } as const
+    : exhaustedProvidersRecovery(candidates);
   const requestFault = exhaustedRequestFault(candidates);
   const unservedReason = recovery.kind !== "at" ? "unavailable" : recovery.hold.kind === "usage_limit" ? "spent" : recovery.hold.kind === "rate_limit" ? "rate_limited" : "unavailable";
   // A model that waits for a spent limit names no trouble of another route.
@@ -117,7 +120,7 @@ export function exhaustedChainError(model: string, skipped: readonly SkippedCand
     message,
     copy: exhaustedProvidersCopy(candidates),
     recovery,
-    unserved: { model, reason: unservedReason, ...(answers.length === 0 ? {} : { answer: boundProviderDetail([...new Set(answers)].join(" ")) }) },
+    unserved: { model, reason: unservedReason, ...(speed === undefined ? {} : { speed }), ...(answers.length === 0 ? {} : { answer: boundProviderDetail([...new Set(answers)].join(" ")) }) },
     // A network fault beside held candidates leaves a run whose fresh attempts are spent waiting for capacity
     // (PI-AGENT-118).
     ...(requestFault === undefined ? {} : { requestFault, ...(candidates.some((candidate) => candidate.held) ? { heldRoutes: true as const } : {}) }),

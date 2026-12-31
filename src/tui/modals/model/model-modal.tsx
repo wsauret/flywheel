@@ -21,7 +21,7 @@ import { ReadingView } from "../../components/modal/reading-view.js"
 import { READING_RETRY_HOTKEY } from "../../components/modal/reading-retry.js"
 import { MODAL_FRAME_WIDTHS } from "../../components/modal/modal-copy.js"
 import { costBarText, fastSwitchOn, modelModalContentWidth, priceHeaderText, priceValueText, shownPrice } from "./model-modal-cost.js"
-import { wrapHintRows } from "../../terminal/hint-lines.js"
+import { wrapHintRows, wrapHints } from "../../terminal/hint-lines.js"
 import { useHoverHighlight } from "../../components/controls/use-hover-highlight.js"
 import type { ModelOptionRow, ModelSelectionEffort } from "../../../protocol/auth/model-assignment-protocol-types.js"
 
@@ -81,6 +81,15 @@ export function ModelModal(props: ModelModalProps) {
   const selectedModel = createMemo(() => props.state.view.kind === "models" ? props.state.modelOptions[props.state.cursor] : undefined)
   const selectedPrice = createMemo(() => { const option = selectedModel(); return option && shownPrice(option, props.state.pendingSpeed) })
   const fastOn = createMemo(() => { const option = selectedModel(); return option !== undefined && fastSwitchOn(option, props.state.pendingSpeed) })
+  const providers = createMemo(() => {
+    const option = selectedModel()
+    return (fastOn() ? option?.fastProviders : undefined) ?? option?.providers ?? []
+  })
+  // Reserve the full chain even while Fast shows fewer providers.
+  const providerHeight = createMemo(() => {
+    const names = selectedModel()?.providers.map(({ name }) => name).join(" → ")
+    return wrapHints(`Providers: ${names}`.split(" "), footerWidth() - 2, " ").length
+  })
   const fastHover = useHoverHighlight()
   // One subscription for every row: a change of the highlighted model redraws no mark.
   const pendingSpeed = createMemo(() => props.state.pendingSpeed)
@@ -176,7 +185,7 @@ export function ModelModal(props: ModelModalProps) {
 
       <Show when={showCost()} fallback={<box paddingTop={1} flexShrink={0}><ModalFooter rows={[description()]} align="left" width={footerWidth()} /></box>}>
         <box paddingTop={1} paddingLeft={2} flexShrink={0}>
-          <text ref={(el: TextRenderable) => { createEffect(() => { el.content = providerChainText(selectedModel()?.providers ?? [], theme) }) }} wrapMode="word" />
+          <text minHeight={providerHeight()} ref={(el: TextRenderable) => { createEffect(() => { el.content = providerChainText(providers(), theme) }) }} wrapMode="word" />
         </box>
         <Show when={description()}><box paddingTop={1} flexShrink={0}><ModalFooter rows={[description()]} align="left" width={footerWidth()} /></box></Show>
       </Show>

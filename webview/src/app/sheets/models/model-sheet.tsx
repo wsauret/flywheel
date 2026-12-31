@@ -101,8 +101,16 @@ export function ModelSheet() {
   const retry = () => { void (seatFailure() ? client.actions.rereadShown() : models.refresh()) }
 
   // An inline change moves the profile entry that a later save of this sheet expects.
+  // Inline writes refresh the seat before settling. Until then, show the most recent tap for this seat.
+  const [pendingFast, setPendingFast] = createSignal<{ target: string; on: boolean }>()
   const changeSeat = (action: InlineSettingAction) => {
-    if (currentOf(content())) void client.actions.applySetting(action).then(() => models.refresh())
+    if (!currentOf(content())) return
+    const preview = action.kind === "set-fast" ? { target: wanted(), on: action.on } : undefined
+    if (preview) setPendingFast(preview)
+    void client.actions.applySetting(action).then(() => {
+      if (preview && pendingFast() === preview) setPendingFast(undefined)
+      return models.refresh()
+    })
   }
   const seatKey = (slot: ModelSelectionSlot) => actionKey("model-seat", slot.roleId)
 
@@ -198,7 +206,10 @@ export function ModelSheet() {
   return (
     <Sheet title={heading()} fill onClose={client.closeSheet} onBack={picked() ? leavePicked : undefined}>
       <ReadingView of={content()} what="the models" choice={client.state().sessionId ?? "defaults"} onRetry={retry}>{(shown) => {
-        const fast = () => shown().seat.seatSpeed === "fast"
+        const fast = () => {
+          const preview = pendingFast()
+          return preview?.target === wanted() ? preview.on : shown().seat.seatSpeed === "fast"
+        }
         const waiting = () => standsIn(content())
         const working = () => client.actions.working(seatKey(shown().slot))
         /** The scope that the content answers, which names one seat of one chat under one profile. */

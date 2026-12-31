@@ -28,7 +28,7 @@ import type { EligibilityPreparation } from "./eligibility-preparation.js"
 import { captureAccountConnection } from "../../../agent-runtime/llm/routing/client-factory.js"
 import type { CaptureSubscriptionAdmission, ProviderConnectionCapture } from "../../../agent-runtime/request/model-runtime-capture.js"
 import type { AuthContext } from "../../../../infra/providers/auth/auth-context.js"
-import { candidateProviderId, type AccessProviderCandidate, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
+import { fastProviderPlan, type AdmittedFailoverPlan, type AccessProviderCandidate, type FailoverPlan } from "../../../../infra/providers/llm/access/access-provider.js"
 import type { ProviderAvailabilityOwner, RequestAdmission } from "../../../agent-runtime/llm/routing/provider-availability-types.js"
 import { requestAdmissionFromCaptures } from "../../../agent-runtime/llm/routing/request-admission.js"
 import type { ModelSpeed } from "../../../../infra/providers/llm/models/model-speed.js"
@@ -282,7 +282,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     admissionStorage.run(await admit(scope), operation)
 
   /** Runs `operation` under one read admission. With `serving`, every model's route also states which provider
-   *  would serve it now, read once from live state when the operation starts, and the Fast service of that provider. */
+   *  would serve at each speed, from one readiness snapshot for all the models. */
   const withReadAdmission = async <T>(scope: RuntimeModelAssignmentScope, operation: (admission: ModelAssignmentReadAdmission) => Promise<T>, serving = false): Promise<T> => {
     const admission = await deps.readAdmission(scope)
     const { capture, modelAssignmentEligibility: state } = admission
@@ -302,6 +302,12 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
     const servingNow = serving
       ? await servingCandidates(capture, [...canonicalModels].map(planFor).filter((plan) => plan.kind === "admitted"), deps.providerAvailability)
       : undefined
+    const providersFor = (plan: AdmittedFailoverPlan, servingId: string | undefined) =>
+      [...new Set(plan.candidates.map((candidate) => candidate.providerId))].map((providerId) => ({
+        name: capture.providers.selection.displayName(providerId),
+        shortName: capture.providers.selection.shortName(providerId),
+        serving: servingId === providerId,
+      }))
     const routes = new Map<string, SelectedModelRoute>()
     const selectedModelRoutes = {
       keys: () => canonicalModels.keys(),
@@ -311,22 +317,21 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
         if (existing) return existing
         const plan = planFor(model)
         if (plan.kind === "admitted") {
+          const winner = servingNow?.get(plan.model)
           const selected = plan.candidateAttributions[0]
           if (selected !== undefined) {
-            const now = servingNow?.get(plan.model)?.attribution
-            const { fast } = (now ?? selected).resolvedModelMetadata ?? {}
+            const fastPlan = fastProviderPlan(plan)
+            const fast = (winner?.fastAttribution ?? fastPlan?.candidateAttributions[0])?.resolvedModelMetadata?.fast
             const providerHint = capture.providers.selection.catalogId(selected.candidate.providerId) ?? plan.family
             routes.set(model, Object.freeze({
               wireModelId: selected.wireModelId,
               providerId: selected.candidate.providerId,
               dataUse: selected.dataUse,
               providerHint,
-              providers: [...new Set(plan.candidates.map((candidate) => candidate.providerId))].map((providerId) => ({
-                name: capture.providers.selection.displayName(providerId),
-                shortName: capture.providers.selection.shortName(providerId),
-                serving: now !== undefined && candidateProviderId(now.candidate) === providerId,
-              })),
+              providers: providersFor(plan, winner?.attribution.candidate.providerId),
+              ...(fastPlan === undefined ? {} : { fastProviders: providersFor(fastPlan, winner?.fastAttribution?.candidate.providerId) }),
               ...(selected.resolvedModelMetadata === undefined ? {} : { metadata: selected.resolvedModelMetadata }),
+              ...(winner?.attribution.resolvedModelMetadata === undefined ? {} : { servingMetadata: winner.attribution.resolvedModelMetadata }),
               ...(fast === undefined ? {} : { fast }),
             }))
           }
@@ -350,7 +355,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
   const planIn = (capture: ModelAssignmentReadAdmission["capture"]) => (model: string): FailoverPlan =>
     capture.providers.selection.plan(model, capture.connection, capture.eligibility, capture.allowTrainingRoutes)
   const marked = <Seat extends { readonly model: string; readonly speed?: ModelSpeed }>(seats: readonly Seat[], { capture }: ModelAssignmentReadAdmission) =>
-    withRunsFast(seats, { ...capture, plan: planIn(capture) }, deps.providerAvailability)
+    withRunsFast(seats, planIn(capture))
 
   const writeScope = (scope: RuntimeModelAssignmentWriteScope): RuntimeModelAssignmentScope =>
     scope.kind === "defaults-and-session" ? { kind: "session", sessionId: scope.sessionId } : scope
@@ -360,7 +365,7 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
       const scope = { kind: "session", sessionId: query.sessionId } as const
       return withReadAdmission(scope, async (admission) => {
         const { profile, capture } = admission
-        const assignments = await marked(await service.loadAssignments({ scope, slots: query.slots }), admission)
+        const assignments = marked(await service.loadAssignments({ scope, slots: query.slots }), admission)
         const plans = [...new Set(assignments.map((row) => canonicalModelId(row.model)))].map((model): RuntimeSessionModelPlanResult["plans"][number] => {
           const plan = planIn(capture)(model)
           if (plan.kind === "unavailable") return { kind: "unavailable", model, reason: plan.reason, missing: plan.missing }
@@ -395,17 +400,23 @@ export function createAdmittedModelAssignmentService(deps: ModelAssignmentAdmiss
       const scope = writeScope(command.scope)
       const reset = await withAdmission(scope, () => service.resetDefaults(command))
       deps.capacityWaits.recheck()
-      return { ...reset, rows: await withReadAdmission(scope, (admission) => marked(reset.rows, admission)) }
+      return { ...reset, rows: await withReadAdmission(scope, async (admission) => marked(reset.rows, admission)) }
     },
-    toggleSpeed: (sessionId, slot) => withAdmission({ kind: "session", sessionId }, () => service.toggleSpeed(sessionId, slot)),
-    async servesNow(sessionId, model) {
+    async toggleSpeed(sessionId, slot) {
+      const speed = await withAdmission({ kind: "session", sessionId }, () => service.toggleSpeed(sessionId, slot))
+      deps.capacityWaits.recheck()
+      return speed
+    },
+    async servesNow(sessionId, model, speed) {
       const admission = await deps.readAdmission({ kind: "session", sessionId })
       const plan = planIn(admission.capture)(model)
-      return plan.kind !== "unavailable" && (await servingCandidates(admission.capture, [plan], deps.providerAvailability)).get(model)?.untroubled === true
+      if (plan.kind === "unavailable") return false
+      const requested = speed === "fast" ? fastProviderPlan(plan) ?? plan : plan
+      return (await servingCandidates(admission.capture, [requested], deps.providerAvailability)).get(plan.model)?.untroubled === true
     },
     globalDefaultRoles: () => withReadAdmission({ kind: "defaults" }, async (admission) => {
       const { chat } = await service.globalDefaultRoles()
-      const [marking] = await marked(chat === undefined ? [] : [chat], admission)
+      const [marking] = marked(chat === undefined ? [] : [chat], admission)
       return marking === undefined ? {} : { chat: marking }
     }),
     modelRoles: () => service.modelRoles(),

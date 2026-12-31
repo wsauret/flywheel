@@ -2721,7 +2721,7 @@ zdr = true
 - Default: unset
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-Ask for the provider's fast service (fast). Every route that does not offer it for the model answers at standard speed. Fast never changes which route or account serves a request.
+Use only routes that offer Fast for this model (fast). If none offer it, use all eligible routes at standard speed.
 
 ```toml
 [profiles.work]

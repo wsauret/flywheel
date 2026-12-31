@@ -511,13 +511,16 @@ describe("a seat's speed", () => {
     const { manager, configPath } = setup()
     const model = "gpt-6-astra"
     const route = {
-      wireModelId: model, providerHint: "openai", dataUse: "standard" as const, providers: [], metadata: metadata.modelInfos.get(model)!,
+      wireModelId: model, providerHint: "openai", dataUse: "standard" as const, metadata: metadata.modelInfos.get(model)!,
+      providers: [{ name: "Subscription", shortName: "Sub", serving: true }, { name: "API", shortName: "API", serving: false }],
+      ...(rates === "no offer" ? {} : { fastProviders: [{ name: "API", shortName: "API", serving: true }] }),
       ...(rates === "no offer" ? {} : { fast: rates === undefined ? {} : { pricing: { status: "available" as const, rateCard: rates, provenance: { source: "provider-docs" as const, provider: "openai", model } } } }),
     }
     const api = controller(manager, undefined, configPath, { reviewer: { model, effort: "high", ...(speed === undefined ? {} : { speed }) } }, [model], { selectedModelRoutes: new Map([[model, route]]) })
     const inherit = (await api.listModelOptions(roleSlot("reviewer-design"))).find((row) => row.inherit)
     expect(inherit).toMatchObject({ current: true, inheritModel: model })
     expect(inherit?.cost).toEqual(cost)
+    expect(inherit?.providers.filter(({ serving }) => serving).map(({ name }) => name)).toEqual([speed && rates !== "no offer" ? "API" : "Subscription"])
   })
 
   it("stays through a profile save, follows a child role out of its parent, and leaves with a reset", async () => {
