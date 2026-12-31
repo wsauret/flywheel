@@ -1,0 +1,110 @@
+relay/README.md
+  h_4b47e9e4a8b456 34
+relay/worker/src/client-assets.test.ts
+  h_4b47e9e4a8b456 1-78
+relay/worker/src/client-assets.ts
+  h_4b47e9e4a8b456 18-23,128,134-136,155,163,209-214
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 3,256,617,619,621,633-634
+src/cli/binary-install.ts
+  h_4b47e9e4a8b456 49
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 11,239
+src/cli/commands/font.ts
+  h_4b47e9e4a8b456 2,45
+src/cli/commands/headless-snapshot-auth.ts
+  h_4b47e9e4a8b456 66
+src/cli/commands/kill.ts
+  h_4b47e9e4a8b456 4,337
+src/cli/commands/update.ts
+  h_4b47e9e4a8b456 19,98
+src/cli/commands/web.ts
+  h_4b47e9e4a8b456 2,33
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 5-6,60,106
+src/cli/events/event-search.ts
+  h_4b47e9e4a8b456 4,26
+src/cli/index.ts
+  h_4b47e9e4a8b456 57,62
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 10,188
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 19,52-53,66
+src/infra/diagnostics/usage-error.ts
+  h_4b47e9e4a8b456 1-6
+src/orchestration/app-service/account/projects/session-holds.ts
+  h_4b47e9e4a8b456 15-19
+src/orchestration/module-contract/cli-contribution.ts
+  h_4b47e9e4a8b456 121
+src/orchestration/modules/cloud-agents/cli/verbs.ts
+  h_4b47e9e4a8b456 4,33
+src/orchestration/modules/mcp/cli/mcp.ts
+  h_4b47e9e4a8b456 24,83
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 28
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 11,27,94,113,142,149
+src/orchestration/modules/remote/cli/machine-setup.ts
+  h_4b47e9e4a8b456 4,132
+src/orchestration/modules/remote/cli/machines.ts
+  h_4b47e9e4a8b456 19
+src/orchestration/modules/remote/cli/profile-send.ts
+  h_4b47e9e4a8b456 262
+src/orchestration/modules/remote/project-in-use.ts
+  h_4b47e9e4a8b456 1-6
+src/orchestration/modules/remote/relay-control-channel.ts
+  h_4b47e9e4a8b456 54-60,370-371
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 17,25
+src/orchestration/modules/workflows/cli/reducers.ts
+  h_4b47e9e4a8b456 7
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 721-725,727,743-744
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 6,112-117,135-136,240,305,420-422,427,475-477,485-487
+src/protocol/modules/remote/sealed-socket.ts
+  h_4b47e9e4a8b456 1,154,269-272,330-332
+tests/integration/local/cli-entry-dispatch.test.ts
+  h_4b47e9e4a8b456 151-165
+tests/unit/cli/account-service/serve-operations.test.ts
+  h_4b47e9e4a8b456 21,66,70
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 126,128
+tests/unit/cli/commands/cli-font.test.ts
+  h_4b47e9e4a8b456 30,32
+tests/unit/cli/commands/headless-snapshot-auth.test.ts
+  h_4b47e9e4a8b456 59,65,89
+tests/unit/cli/commands/kill.test.ts
+  h_4b47e9e4a8b456 427
+tests/unit/cli/commands/update.test.ts
+  h_4b47e9e4a8b456 56,59
+tests/unit/cli/events/event-maintain-project-root.test.ts
+  h_4b47e9e4a8b456 95
+tests/unit/cli/events/event-search-command.test.ts
+  h_4b47e9e4a8b456 90,92
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 112,122-123
+tests/unit/orchestration/modules/mcp/cli/args.test.ts
+  h_4b47e9e4a8b456 194,197
+tests/unit/orchestration/modules/remote/account-relay-service.test.ts
+  h_4b47e9e4a8b456 427
+tests/unit/orchestration/modules/remote/relay-control-channel-assets.test.ts
+  h_4b47e9e4a8b456 57-60
+tests/unit/orchestration/modules/remote/remote-access.test.ts
+  h_4b47e9e4a8b456 536
+tests/unit/protocol/modules/remote/relay-client.test.ts
+  h_4b47e9e4a8b456 4,208-209,217,220-247
+tests/unit/workflows/reducers/registry.test.ts
+  h_4b47e9e4a8b456 541
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8ef3efd440996675ada09ef7243559f9a8ef2529",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
