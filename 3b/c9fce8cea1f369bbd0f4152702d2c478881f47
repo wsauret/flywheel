@@ -1,0 +1,247 @@
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 22,514-518,741
+tests/unit/protocol/client/chat/attachments.test.ts
+  h_4b47e9e4a8b456 6
+webview/src/modules/subscription-usage/sheet.test.tsx
+  h_4b47e9e4a8b456 37,39
+tests/unit/protocol/modules/remote/relay-client.test.ts
+  h_4b47e9e4a8b456 192,196-219,350,361
+  h_4b47e9e4a8b456 223-245
+src/orchestration/modules/remote/terminal/terminal-remote.ts
+  h_4b47e9e4a8b456 97,165
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 90-92,95-101
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 60-86
+webview/src/client/format/failure-message.test.ts
+  h_4b47e9e4a8b456 5-9,21,26,32-37
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 3,69,234-238
+webview/src/app/transcript/reading/find-bar.test.ts
+  h_4b47e9e4a8b456 120,135-155
+src/protocol/modules/remote/machine-picker.ts
+  h_4b47e9e4a8b456 24-27,143-145,149,155-160,164,171
+  h_4b47e9e4a8b456 124-128
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 83-87
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 21-28,89,204-214
+  h_4b47e9e4a8b456 215-216,231,246
+webview/src/app/transcript/reading/find-bar.tsx
+  h_4b47e9e4a8b456 48-56,218,223,226
+vscode/README.md
+  h_4b47e9e4a8b456 28
+webview/src/app/transcript/blocks/text/markdown.test.ts
+  h_4b47e9e4a8b456 54,71,81,86-88,99,109,121-124
+webview/src/app/screens/module-strips-fixture.tsx
+  h_4b47e9e4a8b456 1,12,15-17,20,23-24
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 391
+tests/unit/protocol/client/work/session-controls.test.ts
+  h_4b47e9e4a8b456 17,137-142
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 14
+  h_4b47e9e4a8b456 161
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 9,230,239,241,288-296,396-401
+webview/src/app/transcript/blocks/text/markdown.ts
+  h_4b47e9e4a8b456 25-27,62-63,67,98-102
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 39
+webview/src/styles/find.css
+  h_4b47e9e4a8b456 94-100
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 719
+webview/src/client/session/navigation/session-navigation-fixture.ts
+  h_4b47e9e4a8b456 96,99-101
+  h_4b47e9e4a8b456 70,97-98,159-160
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 47-49,313
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 474-475,477
+  h_4b47e9e4a8b456 4,97-99,689
+src/protocol/client/runtime/connection-failures.ts
+  h_4b47e9e4a8b456 39-50,251
+vscode/walkthroughs/ask.md
+  h_4b47e9e4a8b456 6
+webview/src/index.ts
+  h_4b47e9e4a8b456 320,348-352
+  h_4b47e9e4a8b456 20,60-61,89-93,110,159-161,167,178-179,276-281,285,314,316,321,346,353-355
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 24,238-239
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 53,61,476-481,517-532,547-574
+webview/src/app/screens/module-strips.test.tsx
+  h_4b47e9e4a8b456 36-46
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 235,238-239,650,657
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 138-149
+webview/src/app/sessions/session-notices.tsx
+  h_4b47e9e4a8b456 11,24-27
+webview/src/modules/remote/rows/continuity.test.ts
+  h_4b47e9e4a8b456 113-126
+  h_4b47e9e4a8b456 127-153
+webview/src/app/composer/drafts/composer-drafts.ts
+  h_4b47e9e4a8b456 2,87-89
+  h_4b47e9e4a8b456 3,7-21,45,90
+src/orchestration/app-service/module-protocol-host.ts
+  h_4b47e9e4a8b456 8-9,206-228
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 32-36,61-62,160,219-221,224,226
+tests/unit/orchestration/app-service/auth/models/login-settlement.test.ts
+  h_4b47e9e4a8b456 4,44,54
+src/protocol/client/auth-login.ts
+  h_4b47e9e4a8b456 3,26-30
+webview/src/app/composer/composer-claim.ts
+  h_4b47e9e4a8b456 8-12,19-21
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 202-215,221,370
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 398-413
+webview/src/app/composer/attachments/attachments.test.ts
+  h_4b47e9e4a8b456 1-18
+webview/src/app/sessions/counts/module-counts-fixture.ts
+  h_4b47e9e4a8b456 7,10-11,13-14
+webview/src/client/session/residents/session-holds.ts
+  h_4b47e9e4a8b456 55-60,136-144
+  h_4b47e9e4a8b456 61,71,145-151,159-160
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 7,357,451
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 40,331
+  h_4b47e9e4a8b456 7,277-286,288-290,299-307,346,353
+webview/src/app/sheets/models/options/model-option-list.test.ts
+  h_4b47e9e4a8b456 1-72
+webview/src/styles/markdown.css
+  h_4b47e9e4a8b456 15-16
+tests/unit/orchestration/auth/auth-actions.test.ts
+  h_4b47e9e4a8b456 5,194,294,308,313,321
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 16,380-387,389-403
+tests/unit/webview/shortcuts.test.ts
+  h_4b47e9e4a8b456 17-33
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 452-455
+webview/src/app/transcript/leaving-live-end.test.ts
+  h_4b47e9e4a8b456 62-82
+tests/unit/protocol/client/runtime/copy/runtime-fault-copy.test.ts
+  h_4b47e9e4a8b456 191-198
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 12,16,232,323-324,438-439,449-459,461-462,464,468-470
+tests/unit/orchestration/modules/project-notifications/protocol.test.ts
+  h_4b47e9e4a8b456 12,103-125
+webview/src/app/sheets/models/options/model-option-detail.tsx
+  h_4b47e9e4a8b456 2
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 211
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 78,85,159-183
+src/orchestration/auth/auth-actions.ts
+  h_4b47e9e4a8b456 9,699-709
+webview/src/app/screens/module-strips.tsx
+  h_4b47e9e4a8b456 1,3-4,6,11-12,19-25
+webview/src/client/session/navigation/unused-session.test.ts
+  h_4b47e9e4a8b456 135-162
+  h_4b47e9e4a8b456 163-181
+webview/src/app/composer/menus/mention-panel.tsx
+  h_4b47e9e4a8b456 73-79,112-118,121,138,178
+tests/unit/orchestration/app-service/projections/project-files.test.ts
+  h_4b47e9e4a8b456 49-75
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 203,257
+src/orchestration/app-service/auth/auth-status-projection.ts
+  h_4b47e9e4a8b456 1,7,160
+webview/src/app/composer/attachments/attachments.ts
+  h_4b47e9e4a8b456 3,7,149
+webview/src/app/sheets/models/options/model-option-list.tsx
+  h_4b47e9e4a8b456 4-5,7-8,28-33,36-37,45-46,51-57,59-68,71-72,74,87,127,163,179
+  h_4b47e9e4a8b456 86,88,128,164,180
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 15,44,102-104,217
+src/orchestration/app-service/projections/project-files.ts
+  h_4b47e9e4a8b456 78-88,90-93,97,100,107-108,136,143
+  h_4b47e9e4a8b456 109-130
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 27,335-349,355
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 21,24,27,532-535,537,543-544,684
+tests/unit/protocol/modules/remote/relay-client-wake.test.ts
+  h_4b47e9e4a8b456 2-3,333-368
+  h_4b47e9e4a8b456 369-371
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 564
+webview/src/app/controls/mod-key.ts
+  h_4b47e9e4a8b456 1-5,8
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 31-42
+webview/src/app/composer/composer-claim.test.ts
+  h_4b47e9e4a8b456 5,12-22,26-31,34-44
+webview/src/client/format/failure-message.ts
+  h_4b47e9e4a8b456 1-2,16-18
+webview/src/app/sheets/shortcuts/shortcuts.ts
+  h_4b47e9e4a8b456 1-2,13,34-35,38-41,49-60,69-72,86-90
+webview/src/app/composer/attachments/attachment-picker.tsx
+  h_4b47e9e4a8b456 4
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 123-124,197-198,208-211,275-277,411-417,426,455,473-475
+  h_4b47e9e4a8b456 180,199,204-207,212-222,278,367-368,371,418,420,427,430,456,460,476,516
+webview/src/styles/base.css
+  h_4b47e9e4a8b456 259-262
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 116-127
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 17,206-208,210,212,250
+webview/src/app/sessions/session-notices.test.ts
+  h_4b47e9e4a8b456 1-24
+webview/src/app/sessions/counts/module-counts.test.ts
+  h_4b47e9e4a8b456 24-29
+webview/src/app/tests/keyboard.test.ts
+  h_4b47e9e4a8b456 1-104
+  h_4b47e9e4a8b456 105-110
+webview/src/app/composer/menus/option-picker-interaction.test.ts
+  h_4b47e9e4a8b456 7,212,219-246
+webview/src/app/sessions/counts/module-counts.tsx
+  h_4b47e9e4a8b456 5,8,17,19
+src/protocol/modules/remote/project-controls.ts
+  h_4b47e9e4a8b456 3,21,27-28,44
+src/protocol/modules/remote/project-creation.ts
+  h_4b47e9e4a8b456 133-135,272-275
+src/protocol/modules/remote/relay-channel.ts
+  h_4b47e9e4a8b456 276-284,290
+webview/phone/placement-client.test.ts
+  h_4b47e9e4a8b456 6-8,19-21,38,42,56,58,62,67,72,103-105,135,144,183,190,224,226
+webview/phone/placement-client.ts
+  h_4b47e9e4a8b456 3,40,103-108
+webview/phone/project-departure.test.ts
+  h_4b47e9e4a8b456 1-221
+webview/phone/relay-host.test.ts
+  h_4b47e9e4a8b456 86,177,231
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 209
+webview/src/client/input/exit-document-fixture.ts
+  h_4b47e9e4a8b456 1-34
+webview/src/client/input/input-reload-retry.test.ts
+  h_4b47e9e4a8b456 184-203
+webview/src/client/input/input-reload.ts
+  h_4b47e9e4a8b456 9-17,36-37,42-43,50-51,97,100,102,110,113,115-116,118,131-132,135,145-148,151-152,159-160
+webview/src/host.ts
+  h_4b47e9e4a8b456 232-236
+webview/src/modules/remote/menu.test.ts
+  h_4b47e9e4a8b456 56,61
+webview/src/modules/remote/push-registration.test.ts
+  h_4b47e9e4a8b456 255,260
+webview/src/modules/remote/rows/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 5,13,38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3bc9fce8cea1f369bbd0f4152702d2c478881f47",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
