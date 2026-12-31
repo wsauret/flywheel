@@ -14,7 +14,7 @@ An artifact is a self-contained page that the artifact tool publishes on claude.
 
 1. Confirm the request. Publish only what the person asked for. When the person did not ask, offer an artifact once and wait for the answer.
 2. Read `references/page-design.md` with the skill tool's resource action before you write or revise a page, and follow it. Write the page as one file in the session scratch directory: a `.html` page for anything visual or interactive, or a `.md` page for plain prose. Put every style, script, and data value in the file itself, because the page loads nothing from the local machine. Give the page a `<title>`, which becomes the artifact's title.
-3. Check the page as the reference's section 8 states before you publish: every state that the reader can reach, not only the first view, and every number and claim against the work.
+3. Check the page before you publish as the reference's Process section states: take at most one look at the local page and make one pass of edits for what it shows, without a second look, and run its pure calculation once where logic drives the page.
 4. Publish with action `publish` and `path`. Keep the url that the result returns; every later action on this artifact uses it.
 5. Start a comment watch with action `watch`, the url, and `on` true.
 6. End the turn with the link and how to give feedback: comment on the page itself and use "Send to Claude" on a comment to get a reply, or write feedback and attach screenshots in this chat. Do not ask the person a question with a pending prompt at this point, because a pending question holds the watch's wakes back until the person answers.
@@ -38,4 +38,4 @@ Stop the watch with `on` false when the person says the page is done. A watch en
 
 ## Page design
 
-`references/page-design.md` holds the page design method: what to decide before you design, the plan in the page, the rules of the frame that the page runs in on claude.ai, layout and themes, diagrams, charts, and the check of every state. Each revision of the page follows it too.
+`references/page-design.md` holds the page contract and design method: the frame and theme rules on claude.ai, treatment and fundamentals, the design plan and process, editorial pages, diagrams, and data visualization. Each revision of the page follows it too.
