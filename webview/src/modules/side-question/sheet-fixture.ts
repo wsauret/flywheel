@@ -2,6 +2,7 @@ import { createComponent, createRoot, createSignal } from "solid-js"
 import type { SideQuestionView, SideQuestionResult } from "../../../../src/protocol/modules/side-question.js"
 import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
+import { installFrameHost } from "../../test-support/undo-history-fixture.js"
 import { createElement, insert, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { SideQuestionSheet } from "./sheet.js"
 
@@ -15,6 +16,7 @@ interface SimulatedSheetEvent {
 export function mountSideQuestion(view: SideQuestionView | null, response?: Promise<SideQuestionResult>, options: { readonly selection?: "unknown"; readonly clipboard?: false } = {}) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
+    const frames = installFrameHost()
     const domains = (next: SideQuestionView | null) => ({
       "side-question": next ? { revision: next.revision, exchanges: next.exchanges } : null,
       "side-question-request": next ? { current: next.current } : null,
@@ -59,6 +61,7 @@ export function mountSideQuestion(view: SideQuestionView | null, response?: Prom
     }
     return {
       text: () => textContent(root), mutations, copied, opened,
+      undoCleared: frames.cleared,
       closed: () => closed, focused: () => focused,
       publish(next: SideQuestionView | null) { setState((old) => ({ ...old, modules: { ...old.modules, ...domains(next) } })) },
       leave() { setState((old) => ({ ...old, sessionId: "other" })) },
@@ -85,7 +88,7 @@ export function mountSideQuestion(view: SideQuestionView | null, response?: Prom
       /** What Stop stands in. */
       stopPlace: () => find("button", "Stop").parent,
       async ready() { for (let i = 0; i < 8; i += 1) await Promise.resolve() },
-      dispose() { disposeRoot(); Reflect.deleteProperty(globalThis, "__sideQuestionClient") },
+      dispose() { disposeRoot(); frames.restore(); Reflect.deleteProperty(globalThis, "__sideQuestionClient") },
     }
   })
 }

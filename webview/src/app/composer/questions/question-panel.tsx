@@ -4,6 +4,7 @@ import { scrollEdges } from "../../controls/scroll-edges.js"
 
 import { applyNamedText, resolveQuestionAnswer, type FrontendQuestionBlock, type FrontendQuestionEntry, type NamedSelectionState, type QuestionAnswer } from "../../../client/questions/question-answer.js"
 import { actionKey } from "../../../client/action-key.js"
+import { forgetUndoHistory } from "../../../client/input/undo-history.js"
 import { questionSkip } from "../../../../../src/protocol/client/chat/questions/question-settlement.js"
 import { useClient, type ClientContextValue } from "../../client-context.js"
 import type { ClientActions } from "../../../client/actions.js"
@@ -170,10 +171,13 @@ export function QuestionPanel(props: {
       if (answer) answers[entry.question] = answer
     }
     client.actions.answer(props.block().toolUseId, answers)
+    forgetUndoHistory()
   }
 
   const skip = () => {
-    if (!held()) props.interactions.skip(client.actions, props.sessionId(), props.block())
+    if (held()) return
+    props.interactions.skip(client.actions, props.sessionId(), props.block())
+    forgetUndoHistory()
   }
   /** Escape anywhere in the panel skips the question, as it does at the
    *  composer and in the terminal (PI-INTERACTION-009). */

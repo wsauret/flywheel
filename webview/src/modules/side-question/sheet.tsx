@@ -1,6 +1,7 @@
 import { createComputed, createMemo, createSignal, onCleanup, Show } from "solid-js"
 import { readSideQuestionView, type SideQuestionRequest, type SideQuestionResult, SIDE_QUESTION_COMMAND_NAME } from "../../../../src/protocol/modules/side-question.js"
 import { pageDomainReader } from "../../client/domains/module-domain-views.js"
+import { forgetUndoHistory } from "../../client/input/undo-history.js"
 import type { FrontendMutation } from "../../../../src/protocol/runtime/app-service-types.js"
 import { Sheet, SheetEmpty } from "../../app/sheets/sheet.js"
 import { useClient } from "../../app/client-context.js"
@@ -111,6 +112,7 @@ export function SideQuestionSheet() {
     if (!active()) { if (cancelPending) stop(result.requestId); return }
     if (result.requestId) known.add(result.requestId)
     setDraft("")
+    forgetUndoHistory()
     setSelectedId(result.requestId)
   }
   const keep = async () => {

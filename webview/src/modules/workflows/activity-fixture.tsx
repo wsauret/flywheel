@@ -15,6 +15,7 @@ import { createViewProjection } from "../../client/session/view-state.js"
 import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { TranscriptChange } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { frameHost } from "../../test-support/undo-history-fixture.js"
 import { createElement, insert, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { ClientExtensionsProvider } from "../../app/client-extensions.js"
 import { Toolbar } from "../../app/toolbar/toolbar.js"
@@ -33,7 +34,7 @@ interface PageGlobals {
 
 /** What the composer asks of a page. */
 const COMPOSER_GLOBALS = {
-  document: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }),
+  document: { ...frameHost().page, addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }),
   MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} },
 }
 

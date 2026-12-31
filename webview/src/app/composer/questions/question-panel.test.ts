@@ -65,7 +65,9 @@ test("a pick keeps the text typed into Other, which answers again only when Othe
     mounted.pick("Red")
     assert.equal(mounted.checked("Red"), true)
     assert.equal(mounted.checked("Other"), false)
+    assert.equal(mounted.undoCleared(), 0)
     mounted.settleWith("Skip")
+    assert.equal(mounted.undoCleared(), 1, "a skip leaves nothing to undo (PI-INTERACTION-310)")
     assert.deepEqual(mounted.answers, [{ "Which color do you prefer?": { kind: "choice", selections: [{ choiceId: "red" }], text: "Red" } }], "the kept text does not replace the pick")
 
     mounted.pick("Other")
@@ -75,6 +77,7 @@ test("a pick keeps the text typed into Other, which answers again only when Othe
     assert.equal(mounted.checked("Other"), true)
     mounted.pick("Apple")
     mounted.settleWith("Answer")
+    assert.equal(mounted.undoCleared(), 2, "an answer leaves nothing to undo (PI-INTERACTION-310)")
     assert.deepEqual(mounted.answers.at(-1), {
       "Which color do you prefer?": { kind: "freeform", text: "teal" },
       "Which fruit do you prefer?": { kind: "choice", selections: [{ choiceId: "apple" }], text: "Apple" },
