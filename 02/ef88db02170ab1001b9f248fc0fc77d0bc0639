@@ -1,0 +1,96 @@
+src/protocol/client/session/account-feed-reader.ts
+  h_4b47e9e4a8b456 3,38-44,46,61-66,88-89,98-107,171-177,185-190,194-195,200,203,206-209,211,213-217,223-229,231-235,244-252
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 7,75-77,467-471,475,482-486,622-626
+tests/unit/protocol/client/session/account-feed-reader.test.ts
+  h_4b47e9e4a8b456 2,4-6,15-76,112-113,119-150
+tests/unit/protocol/modules/remote/relay-client-fixture.ts
+  h_4b47e9e4a8b456 85-86
+tests/unit/protocol/modules/remote/relay-client.test.ts
+  h_4b47e9e4a8b456 47-73
+webview/local/account.ts
+  h_4b47e9e4a8b456 142-143
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 201-204
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 132,170,393
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 55-58,81-83
+webview/src/app/dialogs/dialogs.tsx
+  h_4b47e9e4a8b456 1,4,77-94,121,138,149,152
+webview/src/app/dialogs/rename-dialog.test.ts
+  h_4b47e9e4a8b456 1-65
+webview/src/app/screens/screen-stack.ts
+  h_4b47e9e4a8b456 275-276
+webview/src/app/sessions/placement/account-arrival.ts
+  h_4b47e9e4a8b456 1,6,15,19-20,54-70
+webview/src/app/sessions/placement/project-choice.test.ts
+  h_4b47e9e4a8b456 1-186
+webview/src/app/sessions/preview/live-preview.test.ts
+  h_4b47e9e4a8b456 1-56
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 5-6,14,20,27,92-93,109
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 383,390,397-401
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 2-4,97,111-112,118,147,202-204,212,217-222,226,238,247-278,282-285,300-301,303,322-353,359,369
+webview/src/app/sessions/rows/account-held-rows.test.ts
+  h_4b47e9e4a8b456 115-197
+webview/src/app/sessions/rows/account-items.test.ts
+  h_4b47e9e4a8b456 9,92-129
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 11,15,127-185,194
+webview/src/app/sessions/rows/add-project.tsx
+  h_4b47e9e4a8b456 6,25,55
+webview/src/app/sessions/rows/row-swipe.test.ts
+  h_4b47e9e4a8b456 70-71,90,132-142
+webview/src/app/sessions/rows/row-swipe.ts
+  h_4b47e9e4a8b456 89-97,128-131,175,187
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 21,33-40,80-85,110,114-117,139,153-157,160-167,170-174,176,178,180,184
+webview/src/app/sessions/session-browser.tsx
+  h_4b47e9e4a8b456 5,31,167,252-257,268,284
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 2,15,124-125,164-180,186,200-218,256,258,272,285,287,291-293,311-312,374-377,391-394,408-409,412-413,415,418,433,451,457,459-461
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 233-234,293-294,345
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 247,249
+webview/src/app/toolbar/toolbar-update.test.tsx
+  h_4b47e9e4a8b456 7,119,121-123,126-147
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 68-70,81-83,302-304,306-309,351,357-360,363-366,385
+webview/src/client/session/account/account-sessions.ts
+  h_4b47e9e4a8b456 2-3,6,16,21,28,31-35,37-38
+webview/src/client/session/account/project-opening.ts
+  h_4b47e9e4a8b456 1-73
+webview/src/host.ts
+  h_4b47e9e4a8b456 135-139
+webview/src/index.ts
+  h_4b47e9e4a8b456 185,188,284,287
+webview/src/modules/mcp/mutation.ts
+  h_4b47e9e4a8b456 7,43-45,49-59,71-85
+webview/src/modules/mcp/sheet.test.ts
+  h_4b47e9e4a8b456 41-46,60,78
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 289
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 33
+webview/src/modules/workflows/navigation.ts
+  h_4b47e9e4a8b456 98-99,131,135,197
+webview/src/styles/dialogs.css
+  h_4b47e9e4a8b456 71
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 207-208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "02ef88db02170ab1001b9f248fc0fc77d0bc0639",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
