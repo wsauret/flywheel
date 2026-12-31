@@ -515,14 +515,17 @@ describe("project data after the person chose the Flywheel folder", () => {
     try {
       let ended = false
       const second = project.settle().finally(() => { ended = true })
-      /** Lets the open try the lock again and again for `ms`. */
-      const pass = async (ms: number) => {
-        for (let passed = 0; passed < ms; passed += 400) {
+      /** Lets the open try the lock once in each `step` of `ms`. */
+      const pass = async (ms: number, step = 400) => {
+        for (let passed = 0; passed < ms; passed += step) {
           for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
-          jest.advanceTimersByTime(400)
+          jest.advanceTimersByTime(step)
         }
       }
-      await pass(9 * 60_000)
+      // The first tries use up the retries that any other lock gets. The clock alone ends the wait after them, and each
+      // try reads real files, which takes about 20 ms on Windows.
+      await pass(10_000)
+      await pass(9 * 60_000 - 10_000, 10_000)
       expect(ended).toBeFalse()
       releaseLockSyncIn(folder, gate)
       await pass(800)
