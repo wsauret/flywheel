@@ -80,14 +80,14 @@ A runtime that the relay refuses hears `protocol_version`, raises one alert that
 
 ## Self-hosting the relay
 
-A user with a Cloudflare account deploys the relay with one command and pairs against it:
+A user with a Cloudflare account deploys the relay from a source checkout with one command and pairs against the hostname that it prints:
 
 ```bash
-bunx wrangler deploy --config relay/worker/wrangler.jsonc --env=""
+bunx wrangler deploy --config relay/worker/wrangler.jsonc --env self-hosted
 flywheel remote pair --relay wss://<your-worker-hostname>
 ```
 
-This calls wrangler directly because `deploy:worker` and `probe:worker` probe the hosted relay at `relay.flywl.sh`, not a self-hosted one. The custom-domain routes in `worker/wrangler.jsonc` belong to the hosted deployments; a self-hoster removes them or points them at a hostname on their own zone, and `--env=""` deploys the top-level Worker, not the `dev` environment. The hosted phone app works against a self-hosted relay unchanged.
+This calls wrangler directly because `deploy:worker` and `probe:worker` probe the hosted relay at `relay.flywl.sh`, not a self-hosted one. The `self-hosted` environment drops the custom domains of the hosted relays and serves at a `workers.dev` hostname; to use a hostname on your own zone, name it in that environment's `routes`. The hosted phone app works against a self-hosted relay unchanged.
 
 ## Zone configuration
 

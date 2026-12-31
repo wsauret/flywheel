@@ -43,6 +43,24 @@
       ],
       "vars": { "RELAY_DAILY_GIB": "8" },
       "observability": { "enabled": true }
+    },
+    // A relay on another account. It serves at its workers.dev hostname, so
+    // it drops the custom domains, which belong to the hosted relays.
+    "self-hosted": {
+      "routes": [],
+      "workers_dev": true,
+      "durable_objects": {
+        "bindings": [
+          { "name": "RELAY_RUNTIME", "class_name": "RelayRuntime" },
+          { "name": "REPORTS", "class_name": "ReportInbox" }
+        ]
+      },
+      "ratelimits": [
+        { "name": "REPORTS_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 5, "period": 60 } },
+        { "name": "RELAY_SOCKET_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 300, "period": 60 } }
+      ],
+      "vars": { "RELAY_DAILY_GIB": "8" },
+      "observability": { "enabled": false }
     }
   }
 }
