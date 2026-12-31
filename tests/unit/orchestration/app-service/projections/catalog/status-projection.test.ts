@@ -347,7 +347,7 @@ describe("status projection", () => {
     const release = Promise.withResolvers<void>()
     try {
       const { statusProjection } = await createFrontendProjections(scope, {
-        sessionStore, manager, keeper, backgroundLane, projectRoot: dbDirectory, refreshDisplay: async () => {},
+        sessionStore, manager, keeper, backgroundLane, directories: { ...projectFolders(dbDirectory), userDataRoot: dbDirectory }, refreshDisplay: async () => {},
         eventReader: reader, projectionReader: reader, onStored: reader.onStored,
         bus: {
           snapshotPosition: sequencer.snapshotPosition,

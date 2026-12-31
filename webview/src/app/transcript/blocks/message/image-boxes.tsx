@@ -1,7 +1,7 @@
 import { createMemo, createSignal, Index, Show } from "solid-js"
 
 import type { ResidentBody } from "../../../../../../src/protocol/client/chat/transcript/transcript-view.js"
-import { ImageViewer } from "./image-viewer.js"
+import { ImageViewer } from "../../../files/image-viewer.js"
 import "../../../../styles/question-image.css"
 
 /** The previews of the images of a message or of an opened tool row, in order.

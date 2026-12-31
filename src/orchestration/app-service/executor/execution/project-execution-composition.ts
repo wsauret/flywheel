@@ -5,7 +5,7 @@ import { assembleProjectRuntime, type RuntimeComposition, type RuntimeCompositio
 import type { RuntimeOwnership } from "../../runtime/runtime-ownership.js"
 import { runningFoldCodeIdentity } from "../../../../infra/update/distribution/running-build.js"
 import { resolveProjectionFoldCacheDbFile } from "../../../../infra/platform/files/paths.js"
-import type { ProjectFolders } from "../../../../infra/platform/files/directory-authorities.js"
+import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { attachProjectionFoldCache, openProjectionFoldCache, writesOnWorker } from "../../../../infra/substrate/projection/projection-fold-cache.js"
 import { usageAuthorityOnWorker } from "../../../../infra/providers/llm/usage/usage-authority-host.js"
 
@@ -27,7 +27,7 @@ export async function createProjectExecutionRuntime(
 
 /** Owns only the executor's reader, write queue, runner pool, and projections. */
 async function createProjectExecutionKernel(
-  project: ProjectFolders,
+  project: Pick<ProjectDirectories, "projectRoot" | "stateDir" | "userDataRoot">,
   state: ProjectStateClient,
   accountPid: number,
   scope: RuntimeOwnership,

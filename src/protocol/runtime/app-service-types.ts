@@ -11,6 +11,7 @@ import type { RuntimeUpdateSnapshotResult } from "./update-protocol-types.js"
 import type { BinaryModule, ModulePreset, RuntimeModuleSnapshotResult, WorkflowsMode } from "./module-protocol-types.js"
 import type { RuntimeStatusSnapshotResult } from "../session/status-protocol-types.js"
 import type { ProtocolModuleMutation, ProtocolModuleMutationResult, ProtocolModuleMutationType, ProtocolModuleQuery, ProtocolModuleQueryResult, ProtocolModuleQueryType } from "../modules.js"
+import type { LinkedFileQuery, LinkedFileResult } from "../transcript/linked-file-protocol-types.js"
 import type { AgentInputAnswer, QuestionImageQuery, QuestionImageResult, RuntimeQuestionSnapshotResult, RuntimeWaitingSessionsSnapshotResult } from "../session/question-protocol-types.js"
 import type { RuntimeUnreadChatsSnapshotResult, UnreadChatsMutation } from "../session/unread-protocol-types.js"
 import type { RuntimeSessionDetailQuery, RuntimeSessionDetailResult, RuntimeSessionDetailSnapshotResult } from "../session/session-detail-protocol-types.js"
@@ -85,6 +86,7 @@ type RuntimeKernelQuery =
   | SessionBackgroundWorkQuery
   | ChatSettlementQuery
   | QuestionImageQuery
+  | LinkedFileQuery
   | MutationFilesQuery
   | MutationPatchWindowQuery
   | { readonly type: "snapshot" }
@@ -137,6 +139,7 @@ export type RuntimeQueryResult<Q extends RuntimeQuery> =
     : Q extends SessionBackgroundWorkQuery ? SessionBackgroundWorkResult
     : Q extends ChatSettlementQuery ? ChatSettlementResult
     : Q extends QuestionImageQuery ? QuestionImageResult
+    : Q extends LinkedFileQuery ? LinkedFileResult
     : Q extends MutationFilesQuery ? MutationFilesResult
     : Q extends MutationPatchWindowQuery ? MutationPatchWindowResult
     : Q extends { readonly type: "snapshot" } ? RuntimeUiSnapshot

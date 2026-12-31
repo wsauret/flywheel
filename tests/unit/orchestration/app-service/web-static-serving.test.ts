@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { runInNewContext } from "node:vm"
 import { serveControlUiStatic } from "../../../../src/orchestration/app-service/account/web-serving/control-ui-static"
 import { temporaryDirectories } from "../../../helpers/directories"
 
@@ -66,6 +67,40 @@ describe("Bun Response static serving", () => {
     expect(csp).not.toContain("https://")
     expect(csp).not.toContain("unsafe-eval")
     expect(await page.text()).toContain('data-lane="dev">Flywheel')
+  })
+
+  test("serves the frame of an agent's page with an opaque origin and a policy that admits no request", async () => {
+    const frame = await serveControlUiStatic(request("/page-frame"), resolved(await makeRoot()))
+    expect(frame.status).toBe(200)
+    expect(frame.headers.get("content-type")).toBe("text/html; charset=utf-8")
+    expect(frame.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+    const policy = frame.headers.get("content-security-policy")?.split(/;\s*/)
+    expect(policy).toEqual(expect.arrayContaining(["sandbox allow-scripts", "default-src 'none'", "frame-ancestors 'self'"]))
+    expect(policy?.some((directive) => directive.startsWith("connect-src") || directive.startsWith("frame-src"))).toBe(false)
+    // The client's own page admits the served frame, whose policy then limits the page inside it.
+    const page = await serveControlUiStatic(request("/"), resolved(await makeRoot()))
+    expect(page.headers.get("content-security-policy")?.split(/;\s*/)).toContain("frame-src 'self'")
+    expect(page.headers.get("x-frame-options")).toBe("DENY")
+  })
+
+  test("the served frame stays and shows the page of its client in a sandboxed frame inside it", async () => {
+    const shell = await (await serveControlUiStatic(request("/page-frame"), resolved(await makeRoot()))).text()
+    const script = /<script>([\s\S]*)<\/script>/.exec(shell)?.[1] ?? ""
+    const client = {}
+    const shown: { attributes: Map<string, string>; srcdoc?: string }[] = []
+    let hear: ((event: { source: object; data: string }) => void) | undefined
+    const page = {
+      createElement: () => {
+        const attributes = new Map<string, string>()
+        return { attributes, setAttribute: (name: string, value: string) => { attributes.set(name, value) } }
+      },
+      body: { append: (frame: typeof shown[number]) => { shown.push(frame) } },
+    }
+    runInNewContext(script, { addEventListener: (_type: string, listener: typeof hear) => { hear = listener }, parent: client, document: page })
+    hear?.({ source: {}, data: "<p>another sender</p>" })
+    expect(shown).toHaveLength(0)
+    hear?.({ source: client, data: "<p>plan</p>" })
+    expect(shown.map(({ attributes, srcdoc }) => ({ attributes: [...attributes], srcdoc }))).toEqual([{ attributes: [["sandbox", "allow-scripts"]], srcdoc: "<p>plan</p>" }])
   })
 
   test("supports HEAD and Last-Modified revalidation", async () => {

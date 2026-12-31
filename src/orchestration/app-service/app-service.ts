@@ -19,7 +19,8 @@ import { runtimeConfigCursor } from "../../protocol/settings/runtime-config-prot
 import { isProtocolBackgroundQuery, isProtocolModuleQuery, moduleMutationRefusal } from "../../protocol/modules.js"
 import type { ModuleProtocolRoutes } from "./module-protocol-host.js"
 import type { SessionDetailProjection } from "./projections/session-detail-projection.js"
-import type { ProjectFilesService } from "./projections/project-files.js"
+import type { ProjectFilesService } from "./projections/files/project-files.js"
+import type { LinkedFilesService } from "./projections/files/linked-files.js"
 import type { BudgetProtocolProjection } from "./projections/catalog/budget-protocol-projection.js"
 import type { RuntimeSummaryProjection } from "./projections/catalog/runtime-summary-projection.js"
 import type { QuestionProtocolProjection } from "./projections/catalog/question-protocol-projection.js"
@@ -149,6 +150,8 @@ export interface FlywheelAppServiceDeps extends AuthMutationDeps, SettingsMutati
   readonly historyProjection: SessionDetailProjection
   /** The project's files for a person to mention. */
   readonly projectFiles: ProjectFilesService
+  /** The files that replies link, for a client on another device. */
+  readonly linkedFiles: LinkedFilesService
   readonly modelAssignments: AdmittedModelAssignmentService
   readonly providerModels: ProviderModelPreferenceService
   /** Read-only optimization for durable queries. This lane returns unpositioned
@@ -262,6 +265,7 @@ export function createFlywheelAppService(deps: FlywheelAppServiceDeps): Flywheel
         return budget ?? null
       })
       case "questionImage": return questionProjection.image(request)
+      case "linkedFile": return deps.linkedFiles.read(request)
       case "questionSnapshot": return sessionViews(request.sessionIds, "question", (sessionId) => questionProjection.snapshot(sessionId))
       case "waitingSessionsSnapshot": throw new Error("The sessions that wait on a question are held through the account service, never through a project executor")
       case "unreadChatsSnapshot": throw new Error(ACCOUNT_UNREAD_ONLY)

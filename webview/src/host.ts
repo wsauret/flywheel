@@ -152,6 +152,9 @@ export interface HostCapabilities {
    *  relative to where the session executes, so the execution directory rides
    *  along for the host to contain the path under (ARCH-DIRECTORIES-007). */
   readonly openFile?: (path: string, executionCwd: string) => Promise<void>
+  /** The address of `PAGE_FRAME_DOCUMENT`, from a host whose page refuses
+   *  inline script. Absent, the client frames an agent's page itself. */
+  readonly pageFrame?: string
   /** Opens a URL outside the client. */
   readonly openExternal?: (url: string) => Promise<void>
   readonly commands?: HostCommands

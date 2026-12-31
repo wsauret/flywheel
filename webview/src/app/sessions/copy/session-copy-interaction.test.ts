@@ -14,7 +14,7 @@ const build = await Bun.build({
     name: "session-copy-memory-host",
     setup(builder) {
       builder.onLoad({ filter: /[\\/]client-context\.ts$/ }, () => ({
-        contents: "export function useClient() { return Reflect.get(globalThis, '__flywheelSessionCopyTestClient') }",
+        contents: "import { createContext } from 'solid-js'; export const ClientContext = createContext(); export function useClient() { return Reflect.get(globalThis, '__flywheelSessionCopyTestClient') }",
         loader: "js",
       }))
       builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))

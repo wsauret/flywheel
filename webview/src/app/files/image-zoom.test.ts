@@ -33,11 +33,7 @@ function viewer() {
     zoom: () => zoom,
     setZoom,
   })
-  // An event leaves for the ancestors after the dialog's last listener.
-  let escaped = true
-  dialog.addEventListener("touchstart", (event) => { escaped = !event.cancelBubble })
   return {
-    escaped: () => escaped,
     zoom: () => zoom,
     setZoom,
     /** The point of the image at a point of the screen, as fractions of its size. */
@@ -121,12 +117,4 @@ test("no finger of a pinch leaves a tap behind, and the next tap is native again
   expect(h.touch("touchend").defaultPrevented).toBe(true)
   h.touch("touchstart", [100, 250])
   expect(h.touch("touchend").defaultPrevented).toBe(false)
-})
-
-test("the gestures around the viewer never see its touches start", () => {
-  const h = viewer()
-  h.touch("touchstart", [100, 250])
-  expect(h.escaped()).toBe(false)
-  h.touch("touchstart", [100, 250], [200, 250])
-  expect(h.escaped()).toBe(false)
 })

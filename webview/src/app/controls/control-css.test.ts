@@ -33,8 +33,9 @@ test("every tappable control kind shows the press token while pressed, and a dis
   assert.match(body, /box-shadow:\s*inset 0 0 0 100vmax var\(--fw-press\)/)
   const [kinds = "", ...pressed] = prelude.split(":active")
   assert.ok(pressed.length > 0, "the rule applies while the control is pressed")
-  for (const kind of ["button", '[role="button"]', '[role="option"]', '[role="menuitem"]', "summary", "a[href]"]) {
+  for (const kind of ["button", '[role="button"]', '[role="option"]', '[role="menuitem"]', "summary", "a[href]", "a[data-file]"]) {
     assert.ok(kinds.includes(kind), `${kind} shows a press state`)
+    assert.ok(pressed[0]?.includes(kind), `a pressed ${kind} is the innermost control`)
   }
   assert.match(prelude, /:not\([^)]*:disabled, \[aria-disabled="true"\], \.static/)
 })
@@ -87,7 +88,7 @@ test("a recognized swipe shows no press, so the control under the finger does no
   assert.ok(released.has("box-shadow: none"), "a control under a swipe back shows no press")
   const rule = css.match(/\.client\.dragging :where\(([^)]*)\):active,\s*\.session-row\.dragging,\s*\.session-row\.dragging :where\(([^)]*)\):active \{ box-shadow: none; \}/)
   assert.ok(rule, "a dragged session row and its tray buttons show no press")
-  for (const kind of ["button", '[role="button"]', '[role="option"]', '[role="menuitem"]', "summary", "a[href]"]) assert.ok(rule[1]?.includes(kind), `${kind} shows no press during a swipe back`)
+  for (const kind of ["button", '[role="button"]', '[role="option"]', '[role="menuitem"]', "summary", "a[href]", "a[data-file]"]) assert.ok(rule[1]?.includes(kind), `${kind} shows no press during a swipe back`)
   // A diff box tints its own ground on a press, so it opts out by itself.
   const blocks = await Bun.file(new URL("../../styles/blocks.css", import.meta.url)).text()
   assert.match(blocks, /\.client:not\(\.dragging\) \.diff-openable:active \.diff \{ background: var\(--fw-press\); \}/)

@@ -30,6 +30,7 @@ export const runtimeCallPolicies = {
   outputGroupChildren: outputRead,
   outputBlockBody: outputRead,
   questionImage: outputRead,
+  linkedFile: outputRead,
   transcriptSearch: outputRead,
   transcriptFind: outputRead,
   chatSearch: outputRead,

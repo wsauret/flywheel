@@ -46,7 +46,7 @@ function cacheHarness(options: { readonly maxEntries?: number; readonly idleTtlM
           await held.get(sessionId)
           return missing ? null : {
           ...indexOutputBlocks([]), consistencyToken: `chat-tree:v1:${conversationId}`, tipEntryId: null,
-          visibleUserFilteredIndices: [], openCallIds: new Set<string>(), groupChildren: async () => { throw new Error("No group") },
+          visibleUserFilteredIndices: [], openCallIds: new Set<string>(), executionCwdOf: () => undefined, groupChildren: async () => { throw new Error("No group") },
           }
         },
         dispose: async () => { record.disposeCalls += 1 },
@@ -202,7 +202,7 @@ describe("transcript projection cache", () => {
       createProjection: ({ conversationId }) => ({
         read: async () => ({
           ...indexOutputBlocks([]), consistencyToken: `chat-tree:v1:${conversationId}`, tipEntryId: null,
-          visibleUserFilteredIndices: [], openCallIds: new Set<string>(), groupChildren: async () => { throw new Error("No group") },
+          visibleUserFilteredIndices: [], openCallIds: new Set<string>(), executionCwdOf: () => undefined, groupChildren: async () => { throw new Error("No group") },
         }),
         dispose: async () => { throw new Error("projection dispose failed") },
       }),

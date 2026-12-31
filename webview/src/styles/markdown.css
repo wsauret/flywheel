@@ -14,6 +14,9 @@
 .block.assistant a { color: var(--fw-link); text-underline-offset: 2px; }
 /* Some editor themes give both link colours one value, so the line thickens too. */
 .block.assistant a:hover { color: var(--fw-link-active); text-decoration-thickness: 2px; }
+/* A file link has no address, so it states what a browser gives only to an
+   address. Without the pointer cursor, iOS sends it no click. */
+a[data-file] { color: var(--fw-link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .block.assistant blockquote {
   margin: 0 0 var(--fw-s2);
   padding-left: var(--fw-s3);

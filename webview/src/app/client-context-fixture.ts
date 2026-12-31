@@ -121,6 +121,7 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     insertText: noop,
     recallLocal: noop,
     openFind: noop,
+    openFileLink: noop,
     openLocalSheet: noop,
     openMentions: noop,
     pickFiles: noop,

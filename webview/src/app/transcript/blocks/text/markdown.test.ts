@@ -10,7 +10,6 @@ describe("markdown links", () => {
     // oxlint-disable-next-line eslint/no-script-url -- boundary: this fixture verifies mixed-case executable links are rejected.
     "JaVaScRiPt:alert(1)",
     "data:text/html,alert(1)",
-    "file:///etc/passwd",
     "custom:action",
     "java\tscript:alert(1)",
     "\u0001javascript:alert(1)",
@@ -20,9 +19,12 @@ describe("markdown links", () => {
     "&#9;JaVaScRiPt&#58;alert(1)",
     "&#106avascript:alert(1)",
     "http://[invalid",
+    "localhost:3000",
+    "?page=2",
+    "",
   ]) {
     test(`renders ${JSON.stringify(destination)} as an inert formatted label`, () => {
-      const step = createMarkdownStream().advance(
+      const step = createMarkdownStream("open").advance(
         `[**Open** *now* \`code\` &amp; <b>](<${destination}> "Title")`,
       )
       assert.equal(step.settledHtml, "")
@@ -35,18 +37,13 @@ describe("markdown links", () => {
     ["mailto:person@example.com", "mailto:person@example.com"],
     ["tel:+15551234567", "tel:+15551234567"],
     ["//example.com/path", "//example.com/path"],
-    ["../docs/a b%20c", "../docs/a b%20c"],
     ["#section", "#section"],
-    ["?page=2", "?page=2"],
-    ["", ""],
     ["https://example.com/?a=1&b=2&amp;c=3", "https://example.com/?a=1&amp;b=2&amp;c=3"],
     ["https&colon;//example.com/&#x61;", "https://example.com/a"],
     ["https://example.com/?q=&quot;&amp;colon;&quot;", "https://example.com/?q=&quot;&amp;colon;&quot;"],
-    ["javascript%3Aalert(1)", "javascript%3Aalert(1)"],
-    ["./javascript:alert(1)", "./javascript:alert(1)"],
   ]) {
     test(`preserves safe destination ${JSON.stringify(destination)} and label/title formatting`, () => {
-      const step = createMarkdownStream().advance(
+      const step = createMarkdownStream("open").advance(
         `[**Open** *now* \`code\` &amp;](<${destination}> 'Title &amp; &quot;quote&quot;')`,
       )
       assert.equal(
@@ -56,14 +53,67 @@ describe("markdown links", () => {
     })
   }
 
+  for (const [destination, path] of [
+    ["../docs/a b%20c", "../docs/a b c"],
+    ["out/100%.csv", "out/100%.csv"],
+    ["/Users/me/out/page.html", "/Users/me/out/page.html"],
+    ["file:///Users/me/a%20b.png", "/Users/me/a b.png"],
+    ["file:///C:/out/a.png", "C:/out/a.png"],
+    ["file://server/share/a.png", "//server/share/a.png"],
+    ["C:\\out\\a.png", "C:\\out\\a.png"],
+    ["C:/out/a.png", "C:/out/a.png"],
+    ["src/app.ts:12", "src/app.ts"],
+    ["src/app.ts:12:3", "src/app.ts"],
+    ["src/app.ts:12-20", "src/app.ts"],
+    ["src/app.ts#L12", "src/app.ts"],
+    ["src/app.ts#L12-L20", "src/app.ts"],
+    ["README.md:5", "README.md"],
+    ["C:/src/app.ts:12", "C:/src/app.ts"],
+    ["page.html?tab=2#top", "page.html"],
+    // oxlint-disable-next-line eslint/no-script-url -- boundary: a file can have this name, and its link must not run it.
+    ["javascript%3Aalert(1)", "javascript:alert(1)"],
+    ["./javascript:alert(1)", "./javascript:alert(1)"],
+    ['a"onclick=x', "a&quot;onclick=x"],
+  ]) {
+    test(`renders the file ${JSON.stringify(destination)} as a link that the browser cannot follow`, () => {
+      assert.equal(
+        createMarkdownStream("open").advance(`[**Open**](<${destination}> "Title")`).tailHtml,
+        `<p><a role="link" tabindex="0" data-file="${path}" title="Title"><strong>Open</strong></a></p>\n`,
+      )
+    })
+  }
+
+  // An editor host answers an address of its own page, so its replies hold what the text names.
+  for (const [source, html] of [
+    ["[a](out/a%20b.ts)", '<a href="out/a%20b.ts" target="_blank" rel="noopener noreferrer">a</a>'],
+    ["[a](/src/app.ts:12)", '<a href="/src/app.ts:12" target="_blank" rel="noopener noreferrer">a</a>'],
+    ["[a](?page=2)", '<a href="?page=2" target="_blank" rel="noopener noreferrer">a</a>'],
+    ["[a](README.md:5)", "a"],
+    ["[a](file:///etc/passwd)", "a"],
+    ["[a](<C:\\out\\a.png>)", "a"],
+    ['![](/icon.png "Icon") ![Chart](out/chart.png)', '<img src="/icon.png" alt="" title="Icon"> <img src="out/chart.png" alt="Chart">'],
+    ["![Mail](mailto:a@example.com) ![x](https://i.example/x.png)", 'Mail <a href="https://i.example/x.png" target="_blank" rel="noopener noreferrer">x</a>'],
+  ] as const) {
+    test(`leaves ${JSON.stringify(source)} to a host that opens files itself`, () => {
+      assert.equal(createMarkdownStream("address").advance(source).tailHtml, `<p>${html}</p>\n`)
+    })
+  }
+
+  test("shows a file as its plain label where nothing states its directory, and keeps web and anchor links", () => {
+    assert.equal(
+      createMarkdownStream("label").advance("[**a**](out/a.ts) [b](file:///b.png) ![Chart](out/chart.png) ![](out/c.png) [c](https://example.com/) [d](#d)").tailHtml,
+      '<p><strong>a</strong> b Chart image <a href="https://example.com/" target="_blank" rel="noopener noreferrer">c</a> <a href="#d" target="_blank" rel="noopener noreferrer">d</a></p>\n',
+    )
+  })
+
   test("validates reference links and autolinks through the same renderer", () => {
     const source = "[**Reference**][target]\n\n[target]: javascript:alert(1)\n\n<javascript:alert(1)>"
-    const step = createMarkdownStream().advance(source)
+    const step = createMarkdownStream("open").advance(source)
     assert.equal(step.settledHtml + step.tailHtml, "<p><strong>Reference</strong></p>\n<p>javascript:alert(1)</p>\n")
   })
 
   test("renders an image as a link to its source, so the client loads nothing from the host it names", () => {
-    const step = createMarkdownStream().advance(
+    const step = createMarkdownStream("open").advance(
       '![A *chart*](https://tracker.example/chart.png "Weekly") ![](https://tracker.example/b.png) ![Unsafe](javascript:alert(1))',
     )
     assert.equal(
@@ -72,13 +122,13 @@ describe("markdown links", () => {
     )
   })
 
-  test("keeps an image the client holds or its own origin serves inline, and never prints a rejected address", () => {
-    const step = createMarkdownStream().advance(
-      "![Dot](data:image/gif;base64,R0lGOD) ![](/icon.png \"Icon\") ![](javascript:alert(1)) ![ ](https://tracker.example/c.png)",
+  test("keeps an image the client holds inline, links an image file, and never prints a rejected address", () => {
+    const step = createMarkdownStream("open").advance(
+      "![Dot](data:image/gif;base64,R0lGOD) ![](/icon.png \"Icon\") ![Chart](out/chart.png) ![](javascript:alert(1)) ![ ](https://tracker.example/c.png)",
     )
     assert.equal(
       step.tailHtml,
-      '<p><img src="data:image/gif;base64,R0lGOD" alt="Dot"> <img src="/icon.png" alt="" title="Icon"> image <a href="https://tracker.example/c.png" target="_blank" rel="noopener noreferrer">https://tracker.example/c.png</a></p>\n',
+      '<p><img src="data:image/gif;base64,R0lGOD" alt="Dot"> <a role="link" tabindex="0" data-file="/icon.png" title="Icon">/icon.png</a> <a role="link" tabindex="0" data-file="out/chart.png">Chart</a> image <a href="https://tracker.example/c.png" target="_blank" rel="noopener noreferrer">https://tracker.example/c.png</a></p>\n',
     )
   })
 
@@ -88,12 +138,12 @@ describe("markdown links", () => {
     ["![**b** ![in](https://i.example/i.png) [x](https://y.example/)](https://o.example/)", '<a href="https://o.example/" target="_blank" rel="noopener noreferrer"><strong>b</strong> in x</a>'],
   ] as const) {
     test(`renders ${JSON.stringify(source)} as one link with visible text`, () => {
-      assert.equal(createMarkdownStream().advance(source).tailHtml, `<p>${html}</p>\n`)
+      assert.equal(createMarkdownStream("open").advance(source).tailHtml, `<p>${html}</p>\n`)
     })
   }
 
   test("preserves complete and incomplete title entity display without double decoding", () => {
-    const step = createMarkdownStream().advance('[Label](https://example.com/ "A &copy; &copy &amp;colon; &unknown;")')
+    const step = createMarkdownStream("open").advance('[Label](https://example.com/ "A &copy; &copy &amp;colon; &unknown;")')
     assert.equal(
       step.tailHtml,
       '<p><a href="https://example.com/" target="_blank" rel="noopener noreferrer" title="A \u00a9 &amp;copy &amp;colon; &amp;unknown;">Label</a></p>\n',
@@ -101,7 +151,7 @@ describe("markdown links", () => {
   })
 
   test("applies the same policy when a live block becomes settled", () => {
-    const stream = createMarkdownStream()
+    const stream = createMarkdownStream("open")
     const source = "[**Unsafe**](javascript:alert(1))"
     assert.equal(stream.advance(source).tailHtml, "<p><strong>Unsafe</strong></p>\n")
     const next = stream.advance(`${source}\n\n[Safe](https://example.com/)`)
@@ -110,16 +160,16 @@ describe("markdown links", () => {
   })
 
   test("keeps raw HTML inert and preserves code rendering", () => {
-    const rawHtml = createMarkdownStream().advance('<script>alert("x")</script>')
+    const rawHtml = createMarkdownStream("open").advance('<script>alert("x")</script>')
     assert.equal(rawHtml.tailHtml, "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;")
-    const code = createMarkdownStream().advance('```unknown\n<a href="javascript:alert(1)">\n```')
+    const code = createMarkdownStream("open").advance('```unknown\n<a href="javascript:alert(1)">\n```')
     assert.equal(code.tailHtml, '<pre class="code"><span class="code-tools"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></span><code>&lt;a href=&quot;javascript:alert(1)&quot;&gt;</code></pre>')
     assert.equal(renderCode('<a href="javascript:alert(1)">'), "&lt;a href=&quot;javascript:alert(1)&quot;&gt;")
   })
 })
 
 test("lines that a reply writes one per line stay one per line, and Find still reads their newlines", () => {
-  assert.equal(createMarkdownStream().advance("1\n2\n3").tailHtml, "<p>1<br>\n2<br>\n3</p>\n")
+  assert.equal(createMarkdownStream("open").advance("1\n2\n3").tailHtml, "<p>1<br>\n2<br>\n3</p>\n")
 })
 
 describe("streaming markdown", () => {
@@ -130,7 +180,7 @@ describe("streaming markdown", () => {
   })
 
   test("emits each settled block once until a changed prefix resets the stream", () => {
-    const stream = createMarkdownStream()
+    const stream = createMarkdownStream("open")
     const first = stream.advance("# Plan\n\nFirst paragraph")
     assert.equal(first.reset, false)
     assert.equal(first.settledHtml, "<h1>Plan</h1>\n")
@@ -151,8 +201,8 @@ describe("streaming markdown", () => {
   })
 
   test("settled and tail markup together equal the whole document rendered at once", () => {
-    const whole = createMarkdownStream().advance(plan)
-    const stream = createMarkdownStream()
+    const whole = createMarkdownStream("open").advance(plan)
+    const stream = createMarkdownStream("open")
     let settled = ""
     for (let end = 1; end <= plan.length; end += 7) {
       const step = stream.advance(plan.slice(0, end))
@@ -164,7 +214,7 @@ describe("streaming markdown", () => {
   })
 
   test("keeps an unterminated fence in the tail", () => {
-    const stream = createMarkdownStream()
+    const stream = createMarkdownStream("open")
     const step = stream.advance("Intro.\n\n```ts\nconst a = 1\nconst b = 2\n")
     assert.equal(step.settledHtml, "<p>Intro.</p>\n")
     assert.match(step.tailHtml, /<pre class="code">/)

@@ -320,7 +320,8 @@ function mentions(rendered: readonly Rendered[], off: readonly string[], include
 
 /** Texts whose words match a need that they do not state, each with the reason. */
 const NOT_A_NEED: readonly { readonly surface: string; readonly needs: readonly string[]; readonly reason: string }[] = [
-  { surface: "skill resource claude-artifact/references/page-design.md", needs: ["publishing", "starting agents"], reason: "a page's CSS and script: a flex child, Array.push, and a design that commits to one theme" },
+  { surface: "skill resource page-design/references/method.md", needs: ["publishing", "starting agents"], reason: "a page's CSS and script: a flex child, Array.push, and a design that commits to one theme" },
+  { surface: "skill resource claude-artifact/references/claude-frame.md", needs: ["publishing"], reason: "an artifact's published changes on claude.ai" },
   { surface: "skill resource prompt-optimization/optimize.py", needs: ["starting agents"], reason: "program code, where a child is a candidate prompt" },
   { surface: "skill load agent-browser", needs: ["workflows"], reason: "the workflow content that the agent-browser CLI prints" },
 ];

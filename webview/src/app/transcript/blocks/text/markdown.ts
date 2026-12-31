@@ -2,33 +2,31 @@ import { decodeHTMLAttribute, decodeHTMLStrict } from "entities/decode"
 import hljs from "highlight.js/lib/common"
 import { Marked, type Token } from "marked"
 
+import { linkDestination, type FileLinkMode, type LinkDestination } from "./link-destination.js"
+
 /** Renders model output.
  *
  *  Everything passing through here is untrusted: it is model text, tool output,
  *  and file contents. The webview's CSP already refuses inline script, but a
  *  renderer that emits raw HTML would still allow markup that lies about the
  *  interface, so HTML in the source is escaped rather than passed through.
- *  Links allow HTTP(S), mail, telephone, and relative destinations. Other
- *  schemes and invalid URLs render only their formatted labels. An image on
- *  another host renders as a link to it: an inline image would make the
+ *  Links allow HTTP(S), mail, telephone, and anchor destinations. A file on
+ *  the session's machine renders as a link with no address, which the view
+ *  opens over the chat (PI-REMOTE-059): the browser has nothing to follow.
+ *  `FileLinkMode` states where a text does not open its files.
+ *  Other schemes and invalid URLs render only their formatted labels. An image
+ *  on another host renders as a link to it: an inline image would make the
  *  client fetch from any host the text names, which tells that host the
- *  reader's address and when they read. An image the client holds (`data:`,
- *  `blob:`) or a relative path to its own origin stays inline.
+ *  reader's address and when they read. An image file is a link too, so
+ *  rendering transfers nothing. An image the client holds (`data:`, `blob:`)
+ *  stays inline.
  *
  *  Streaming makes the second problem: half a fence, an unterminated bold, an
  *  incomplete link. The live block is reparsed on every token so a partially
  *  arrived document renders as the finished one will, rather than flickering
  *  through broken intermediate states; the blocks before it are settled and
  *  rendered once (see `createMarkdownStream`). */
-const marked = new Marked({
-  gfm: true,
-  // A model writes a list of numbers or names one per line without the two
-  // trailing spaces that CommonMark asks for, so each newline breaks the line.
-  breaks: true,
-  // Escaped, not sanitized after the fact: nothing downstream has to be trusted
-  // to strip the right things.
-  async: false,
-})
+const renderers = { open: createRenderer("open"), label: createRenderer("label"), address: createRenderer("address") }
 
 function escapeHtml(value: string): string {
   return value
@@ -38,33 +36,21 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;")
 }
 
-// The base classifies relative destinations only; it never enters the output.
-const RELATIVE_BASE = new URL("https://flywheel.invalid/")
-
-/** A destination as Marked's token holds it, decoded once and parsed. Marked
- *  keeps character references in href tokens, so the decoded value is what
- *  both the URL parser and the escaped attribute use. */
-function destinationOf(href: string) {
-  const decoded = decodeHTMLAttribute(href)
-  try {
-    return { decoded, url: new URL(decoded, RELATIVE_BASE) }
-  } catch {
-    return { decoded, url: undefined }
-  }
-}
-
 function titleAttribute(title: string | null | undefined): string {
   // Marked preserves complete title entities, but escapes incomplete ones.
   return title ? ` title="${escapeHtml(decodeHTMLStrict(title))}"` : ""
 }
 
-/** A link to `href` around `label`, which is already markup, or `label`
- *  alone when the destination is not one the policy above allows. It opens
- *  beside the client, so the page that shows the session stays. */
-function linkHtml(href: string, title: string | null | undefined, label: string): string {
-  const { decoded, url } = destinationOf(href)
-  if (url === undefined || !["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) return label
-  return `<a href="${escapeHtml(decoded)}" target="_blank" rel="noopener noreferrer"${titleAttribute(title)}>${label}</a>`
+/** A link to `destination` around `label`, which is already markup, or `label`
+ *  alone when the destination is not one the policy above allows. An address
+ *  opens beside the client, so the page that shows the session stays. */
+function linkHtml(destination: LinkDestination, title: string | null | undefined, label: string): string {
+  switch (destination.kind) {
+    case "web":
+    case "page": return `<a href="${escapeHtml(destination.href)}" target="_blank" rel="noopener noreferrer"${titleAttribute(title)}>${label}</a>`
+    case "file": return `<a role="link" tabindex="0" data-file="${escapeHtml(destination.path)}"${titleAttribute(title)}>${label}</a>`
+    case "none": return label
+  }
 }
 
 /** The tokens of a link label or an image description, with every image
@@ -77,47 +63,58 @@ function labelTokens(tokens: readonly Token[]): Token[] {
   })
 }
 
-marked.use({
-  renderer: {
-    link({ href, title, tokens }) {
-      const label = labelTokens(tokens)
-      // A label with no visible text shows the address, so the link can be seen.
-      const visible = this.parser.parseInline(label, this.parser.textRenderer).trim().length > 0
-      return linkHtml(href, title, visible ? this.parser.parseInline(label) : escapeHtml(decodeHTMLAttribute(href)))
+function createRenderer(files: FileLinkMode): Marked {
+  return new Marked({
+    gfm: true,
+    // A model writes a list of numbers or names one per line without the two
+    // trailing spaces that CommonMark asks for, so each newline breaks the line.
+    breaks: true,
+    // Escaped, not sanitized after the fact: nothing downstream has to be trusted
+    // to strip the right things.
+    async: false,
+    renderer: {
+      link({ href, title, tokens }) {
+        const label = labelTokens(tokens)
+        // A label with no visible text shows the address, so the link can be seen.
+        const visible = this.parser.parseInline(label, this.parser.textRenderer).trim().length > 0
+        return linkHtml(linkDestination(href, files), title, visible ? this.parser.parseInline(label) : escapeHtml(decodeHTMLAttribute(href)))
+      },
+      image({ href, title, tokens }) {
+        const description = labelTokens(tokens)
+        const text = this.parser.parseInline(description, this.parser.textRenderer).trim()
+        const decoded = decodeHTMLAttribute(href)
+        const image = (source: string) => `<img src="${escapeHtml(source)}" alt="${escapeHtml(text)}"${titleAttribute(title)}>`
+        if (/^\s*(?:data|blob):/i.test(decoded)) return image(decoded)
+        const destination = linkDestination(href, files)
+        if (files === "address" && destination.kind === "page") return image(destination.href)
+        const linked = destination.kind === "file" || (destination.kind === "web" && /^(?:https?:|[\\/]{2})/i.test(destination.href))
+        const label = text.length > 0 ? this.parser.parseInline(description) : linked ? escapeHtml(decoded) : "image"
+        return linked ? linkHtml(destination, title, label) : label
+      },
+      br() {
+        // The newline shows as nothing after the break, and keeps the text that
+        // Find compares with the source of the reply.
+        return "<br>\n"
+      },
+      html(token) {
+        // Raw HTML in model output renders as the text it is.
+        return escapeHtml(typeof token === "string" ? token : token.raw)
+      },
+      code(token) {
+        const language = typeof token === "string" ? undefined : token.lang
+        const text = typeof token === "string" ? token : token.text
+        const known = language && hljs.getLanguage(language) ? language : undefined
+        const body = known
+          ? hljs.highlight(text, { language: known, ignoreIllegals: true }).value
+          : escapeHtml(text)
+        const label = known ? `<span class="code-lang">${escapeHtml(known)}</span>` : ""
+        // The copy button is plain markup here and acts through the view's one
+        // delegated click, since this HTML is inserted, not rendered.
+        return `<pre class="code"><span class="code-tools">${label}<button type="button" class="code-copy" aria-label="Copy code">Copy</button></span><code>${body}</code></pre>`
+      },
     },
-    image({ href, title, tokens }) {
-      const description = labelTokens(tokens)
-      const text = this.parser.parseInline(description, this.parser.textRenderer).trim()
-      const { decoded, url } = destinationOf(href)
-      const inline = url !== undefined && (url.protocol === "data:" || url.protocol === "blob:" || url.origin === RELATIVE_BASE.origin)
-      if (inline) return `<img src="${escapeHtml(decoded)}" alt="${escapeHtml(text)}"${titleAttribute(title)}>`
-      const remote = url !== undefined && (url.protocol === "http:" || url.protocol === "https:")
-      const label = text.length > 0 ? this.parser.parseInline(description) : remote ? escapeHtml(decoded) : "image"
-      return remote ? linkHtml(href, title, label) : label
-    },
-    br() {
-      // The newline shows as nothing after the break, and keeps the text that
-      // Find compares with the source of the reply.
-      return "<br>\n"
-    },
-    html(token) {
-      // Raw HTML in model output renders as the text it is.
-      return escapeHtml(typeof token === "string" ? token : token.raw)
-    },
-    code(token) {
-      const language = typeof token === "string" ? undefined : token.lang
-      const text = typeof token === "string" ? token : token.text
-      const known = language && hljs.getLanguage(language) ? language : undefined
-      const body = known
-        ? hljs.highlight(text, { language: known, ignoreIllegals: true }).value
-        : escapeHtml(text)
-      const label = known ? `<span class="code-lang">${escapeHtml(known)}</span>` : ""
-      // The copy button is plain markup here and acts through the view's one
-      // delegated click, since this HTML is inserted, not rendered.
-      return `<pre class="code"><span class="code-tools">${label}<button type="button" class="code-copy" aria-label="Copy code">Copy</button></span><code>${body}</code></pre>`
-    },
-  },
-})
+  })
+}
 
 /** One advance of a document that is still arriving. */
 interface MarkdownStep {
@@ -145,7 +142,8 @@ export interface MarkdownStream {
  *  boundary except an unterminated fence, which is itself the last block. So
  *  each advance lexes only the text after the settled prefix, emits the markup
  *  of the blocks that just settled once, and renders the last block alone. */
-export function createMarkdownStream(): MarkdownStream {
+export function createMarkdownStream(files: FileLinkMode): MarkdownStream {
+  const marked = renderers[files]
   let settled = ""
   return {
     advance(source) {

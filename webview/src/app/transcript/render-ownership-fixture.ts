@@ -6,6 +6,7 @@ import { createBlockDisclosure, type BlockDisclosure } from "./blocks/block-disc
 import { Block } from "./blocks/blocks.js"
 import { ClientExtensionsProvider } from "../client-extensions.js"
 import type { WebModuleClient } from "../../web-module-client.js"
+import type { FileLink } from "../files/linked-file.js"
 import { Markdown } from "./blocks/text/markdown-view.js"
 import type { FileChangeBody } from "../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { FileDiff } from "./blocks/text/file-diff.js"
@@ -476,18 +477,41 @@ export function mountActivityStatus(initial: ActivityFrame = DEFAULT_ACTIVITY_FR
   })
 }
 
-/** Mounts streaming Markdown using the host's opaque parsed-markup nodes. */
-export function mountMarkdown(initial: string) {
+/** Mounts streaming Markdown using the host's opaque parsed-markup nodes. It is the text of one row, unless `within` states another place. */
+export function mountMarkdown(initial: string, options: { readonly canOpenFiles?: boolean; readonly within?: Omit<FileLink, "path"> | undefined } = {}) {
   return createRoot((dispose) => {
     const [source, publish] = createSignal({ text: initial })
     const root = createElement("root")
-    insert(root, createComponent(Markdown, { class: "markdown", get source() { return source().text } }))
+    const opened: FileLink[] = []
+    const queries: string[] = []
+    const within = "within" in options ? options.within : { sessionId: "render-ownership", blockId: "text:1" }
+    const client = fakeClient({ actions: fakeClientActions({ canOpenFiles: options.canOpenFiles ?? false }), openFileLink: (link) => { opened.push(link) }, connection: fakeRuntimeConnection({ onQuery: ({ type }) => { queries.push(type) } }) })
+    insert(root, createComponent(ClientContext.Provider, {
+      value: client,
+      get children() { return createComponent(Markdown, { class: "markdown", within, get source() { return source().text } }) },
+    }))
     const body = () => nodes(root).find(node => node.properties.class === "markdown")
     return {
       dispose,
       publish: (text: string) => publish({ text }),
       children: () => [...body()?.childNodes ?? []],
       text: () => textContent(root),
+      opened,
+      queries,
+      /** Sends `type` to the document's one listener from inside the file link `path`, as an element that the browser parsed. */
+      activate(type: "onClick" | "onKeyDown", path: string, key?: string) {
+        const handler = body()?.properties[type]
+        if (typeof handler !== "function") throw new TypeError(`The document has no ${type} listener`)
+        const original = Object.getOwnPropertyDescriptor(globalThis, "Element")
+        class Link { closest(selector: string) { return selector === "[data-file]" ? { dataset: { file: path } } : null } }
+        Object.defineProperty(globalThis, "Element", { configurable: true, writable: true, value: Link })
+        try {
+          handler({ target: new Link(), key, preventDefault() {} })
+        } finally {
+          if (original) Object.defineProperty(globalThis, "Element", original)
+          else Reflect.deleteProperty(globalThis, "Element")
+        }
+      },
     }
   })
 }

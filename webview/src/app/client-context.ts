@@ -2,6 +2,7 @@ import { createContext, useContext, type Accessor, type Component } from "solid-
 
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ClientActions } from "../client/actions.js"
+import type { FileLink } from "./files/linked-file.js"
 import type { ReadingPlaces } from "../client/reading/reading-place.js"
 import type { RuntimeSession } from "../client/session/session.js"
 import type { ClientViewState } from "../client/session/view-state.js"
@@ -95,7 +96,8 @@ export interface ClientContextValue {
   /** Moves the message `entryId` names, or the newest one that did not go
    *  through, from the transcript into the composer for editing. */
   readonly recallLocal: (entryId?: string) => void
-  /** Opens the find bar over the transcript. */
+  /** Opens a file that a row of a session links over the chat. */
+  readonly openFileLink: (link: FileLink) => void
   /** Opens Find in transcripts, searching for `query` when one is given. */
   readonly openFind: (query?: string) => void
   /** Open a client-owned sheet, retaining the Settings origin when present. */

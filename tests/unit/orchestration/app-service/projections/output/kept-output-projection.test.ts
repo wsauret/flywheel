@@ -32,7 +32,7 @@ function settled(toolUseId = FINAL.id): Extract<KeptOutputChange, { kind: "settl
 
 describe("the output of commands a keeper holds for a session no host holds", () => {
   test("a snapshot of the session's output carries the keeper's live tail", async () => {
-    const history = { ...indexOutputBlocks([]), consistencyToken: "durable", tipEntryId: null, visibleUserFilteredIndices: [], openCallIds: new Set<string>(), groupChildren: () => { throw new Error("no groups") } }
+    const history = { ...indexOutputBlocks([]), consistencyToken: "durable", tipEntryId: null, visibleUserFilteredIndices: [], openCallIds: new Set<string>(), executionCwdOf: () => undefined, groupChildren: () => { throw new Error("no groups") } }
     const snapshot = await readOutputSequence("paused", { kind: "chat", command: "chat", conversationId: "conversation", label: "Chat", lastUpdated: "2026-01-01T00:00:00.000Z", lifecycleState: "inactive", executionCwd: FIXTURE_EXECUTION_CWD, name: "Chat", createdAt: "2026-01-01T00:00:00.000Z" }, {
       sessionStore: { get: () => undefined },
       keptOutput: { liveOutput: (sessionId): ReturnType<CommandKeeper["liveOutput"]> => sessionId === "paused" ? { toolu_kept: TAIL } : {} },

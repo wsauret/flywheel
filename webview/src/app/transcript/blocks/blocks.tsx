@@ -139,7 +139,7 @@ function OrdinaryBlock(props: BlockProps) {
       </Match>
 
       <Match when={props.block.kind === "text" ? props.block : undefined}>
-        {(block) => <div class="message"><Markdown class="block assistant" source={block().content} /></div>}
+        {(block) => <div class="message"><Markdown class="block assistant" source={block().content} within={{ sessionId: props.sessionId, blockId: blockIdentity(block()) }} /></div>}
       </Match>
 
       {/* A thought reaches here only while Show thinking is on; the transcript
@@ -302,7 +302,7 @@ function Thought(props: { content: string; streaming: boolean; disclosure: Block
         </Show>
       </button>
       <Show when={open()}>
-        <Markdown class="thinking-body" source={props.content} />
+        <Markdown class="thinking-body" source={props.content} within={{ sessionId: props.sessionId, blockId: props.id }} />
       </Show>
     </div>
   )
@@ -328,7 +328,7 @@ function InjectedMessage(props: { content: string; disclosure: BlockDisclosure; 
         </Show>
       </button>
       <Show when={open()}>
-        <Markdown class="thinking-body" source={props.content} />
+        <Markdown class="thinking-body" source={props.content} within={{ sessionId: props.sessionId, blockId: props.id }} />
       </Show>
     </div>
   )
@@ -687,7 +687,7 @@ function QuestionRecord(props: { block: FrontendQuestionBlock; sessionId: string
                   <span class="chevron"><span class="marker-dot" /></span>
                   <div class="question-record-text">
                     <Show when={/[\r\n]/.test(row().title)} fallback={<span class="tool-title">{row().title}</span>}>
-                      <Markdown class="tool-title" source={row().title} />
+                      <Markdown class="tool-title" source={row().title} within={{ sessionId: props.sessionId, blockId: blockIdentity(props.block) }} />
                     </Show>
                     <span class="tool-detail" classList={{ muted: !row().answered }}>{row().detail}</span>
                   </div>

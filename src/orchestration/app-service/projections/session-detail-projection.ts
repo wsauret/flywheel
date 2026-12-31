@@ -4,7 +4,7 @@ import type { Session } from "../../session/metadata/schemas.js"
 import type { SessionStore } from "../../session-store/types.js"
 import { type SessionView, toSessionView } from "./session-view.js"
 import { projectSessionView } from "./frontend-projection.js"
-import { readCurrentExecutionCwd } from "../../session/metadata/session-execution-directory.js"
+import { readCurrentExecutionCwd, readRecordedExecutionCwd } from "../../session/metadata/session-execution-directory.js"
 import type { RuntimeSessionDetailView, RuntimeSessionDetailResult } from "../../../protocol/session/session-detail-protocol-types.js"
 import type { StatusView } from "../../../protocol/session/status-protocol-types.js"
 import type { ProcessorClaims } from "../../agent-runtime/tools/bash/execution/processor-claims.js"
@@ -51,6 +51,9 @@ export interface SessionDetailProjection {
   outputGroupChildren(sessionId: string, request: OutputGroupChildrenRequest): Promise<HydratedOutputGroupChildrenBatch>
   outputBlockBody(sessionId: string, request: OutputBlockBodyRequest): Promise<HydratedOutputBlockBody>
   transcriptFind(sessionId: string, request: TranscriptFindRequest): Promise<TranscriptFindResult>
+  /** The directory that a relative path means in the row `blockId` (ARCH-DIRECTORIES-007). For a row that history
+   *  does not hold, such as one that still streams, it is the session's current directory. */
+  directoryOf(sessionId: string, blockId: string): Promise<string>
 }
 
 /** The executor's detail source: the sessions it holds, the runtime
@@ -198,6 +201,14 @@ export function createSessionDetailProjection(deps: SessionDetailProjectionDeps)
     return sequence ? findInTranscript(sequence, request) : { matches: [], more: false, openFromBlockIndex: 0, blockCount: 0 }
   }
 
+  async function directoryOf(sessionId: string, blockId: string): Promise<string> {
+    const session = await deps.manager.read(sessionId)
+    if (!session) throw new Error(`Session ${sessionId} is no longer available`)
+    // Each piece of a linked file asks, so this reads history alone and never the live display tail.
+    const history = await transcriptCache.read(sessionId, session.conversationId, await readRecordedExecutionCwd(session, deps.projectRoot, deps.projectionReader))
+    return history?.executionCwdOf(blockId) ?? await readCurrentExecutionCwd(session, deps.projectRoot, deps.reader)
+  }
+
   function sessionHistoryUnavailable(sessionId: string): TranscriptUnavailable {
     return {
       title: "Session history unavailable",
@@ -211,6 +222,7 @@ export function createSessionDetailProjection(deps: SessionDetailProjectionDeps)
   return {
     sessionDetail: recovering(sessionDetail), outputWindow: recovering(outputWindow), outputRange: recovering(outputRange),
     outputGroupChildren: recovering(outputGroupChildren), outputBlockBody: recovering(outputBlockBody), transcriptFind: recovering(transcriptFind),
+    directoryOf: recovering(directoryOf),
   }
 }
 

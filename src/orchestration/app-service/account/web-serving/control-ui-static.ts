@@ -3,7 +3,8 @@ import { realpath, stat } from "node:fs/promises"
 import { extname, isAbsolute, posix, relative, resolve, win32 } from "node:path"
 import { CLIENT_IDENTITY_PATTERN } from "../../../../protocol/runtime/client-identity.js"
 import type { ControlUiAssetState } from "./control-ui-assets"
-import { applyControlUiSecurityHeaders } from "./control-ui-csp"
+import { PAGE_FRAME_DOCUMENT, PAGE_FRAME_PATH } from "../../../../protocol/client/host/page-frame.js"
+import { applyControlUiSecurityHeaders, pageFrameHeaders } from "./control-ui-csp"
 import { acceptsControlUiHtmlResponse, isReadHttpMethod, respondNotFound, respondPlainText } from "./control-ui-http-utils"
 import { escapeHtml, projectStartingPage, projectStartRequest, renderFlywheelPage } from "./flywheel-page"
 
@@ -182,6 +183,12 @@ export async function serveControlUiStatic(request: Request, state: ControlUiAss
     accept: request.headers.get("Accept"),
   })
   if (route.kind === "not-control-ui") return respondNotFound(secureHeaders())
+  if (url.pathname === PAGE_FRAME_PATH) {
+    const headers = pageFrameHeaders()
+    headers.set("Content-Type", HTML_CONTENT_TYPE)
+    headers.set("Cache-Control", "no-cache")
+    return new Response(PAGE_FRAME_DOCUMENT, { status: 200, headers })
+  }
   if (state.kind !== "resolved") return unservedResponse(state, route.kind === "serve" && route.spaFallback, lane)
 
   if (route.kind === "client") {

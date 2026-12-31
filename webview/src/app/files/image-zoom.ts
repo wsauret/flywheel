@@ -16,11 +16,7 @@ function fingersOf({ touches: [first, second] }: TouchEvent) {
 /** Makes two fingers anywhere on the viewer's dialog zoom its image. The
  *  point of the image between the fingers stays between them, so moving both
  *  fingers pans. One finger keeps the native scroll. `setZoom` must resize
- *  the image before it returns. The listeners live as long as the dialog.
- *
- *  The client around the dialog follows the first finger of a touch, so it
- *  would read a pinch as a swipe back out of the chat. The dialog therefore
- *  keeps every touchstart from its ancestors. */
+ *  the image before it returns. The listeners live as long as the dialog. */
 export function bindImagePinch(dialog: Pick<HTMLElement, "addEventListener">, { viewport, image, zoom, setZoom }: {
   readonly viewport: Pick<HTMLElement, "scrollBy">
   readonly image: Pick<HTMLElement, "getBoundingClientRect">
@@ -40,7 +36,6 @@ export function bindImagePinch(dialog: Pick<HTMLElement, "addEventListener">, { 
     pinch = { zoomPerPixel: zoom() / fingers.spread, x: (fingers.x - rect.left) / rect.width, y: (fingers.y - rect.top) / rect.height }
   }
   const start = (event: TouchEvent) => {
-    event.stopPropagation()
     if (event.touches.length === 1) pinched = false
     hold(event)
   }

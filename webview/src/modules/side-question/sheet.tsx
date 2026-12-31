@@ -170,7 +170,7 @@ export function SideQuestionSheet() {
       <Show when={selected()} fallback={<SheetEmpty>Ask a side question. It uses this session’s context without tools or interruptions. Answers stay temporary unless you keep them.</SheetEmpty>}>
         <h3 class="side-question-source">{selected()?.question}</h3>
         <div aria-label="Answer" class="side-question-answer">
-          <Markdown class="block assistant" source={selected()?.answer ?? ""} />
+          <Markdown class="block assistant" source={selected()?.answer ?? ""} within={undefined} />
         </div>
       </Show>
     </div>

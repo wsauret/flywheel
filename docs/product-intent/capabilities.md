@@ -141,3 +141,7 @@ Git AI attribution is a setting, not a module. With it on, Git AI attributes eac
 ## PI-CAP-013: A project opens in either a source run or the installed Flywheel, not both
 
 A project that a source run serves cannot open in the installed Flywheel at the same time, and the reverse. The refusal names the other Flywheel and its process, so the person can close the project there or open it from there.
+
+## PI-CAP-038: An agent builds pages without a Claude sign-in
+
+Without a Claude sign-in that can publish, a person can still ask for an interactive page. The agent builds it, links it in the reply, and revises it from feedback in the session.

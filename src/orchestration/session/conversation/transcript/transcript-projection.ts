@@ -68,8 +68,9 @@ export interface SessionTranscriptProjectionOptions {
  *  session are indexed. 7: a result with images is collapsed and states
  *  what names each. 8: settled completion notices render as system rows.
  *  9: a user message renders without a recovery notice row. 10: the error
- *  line of a failed script states its error, not its first output. */
-const DISPLAY_PAGES_VERSION = 10
+ *  line of a failed script states its error, not its first output. 11: the
+ *  changes of the directory in effect are kept. */
+const DISPLAY_PAGES_VERSION = 11
 
 /** The inputs a display index has folded. A later read continues the index
  *  only from inputs that extend these. */
@@ -429,6 +430,10 @@ export class SessionTranscriptProjection {
         const images = projection.resultImages(call)
         if (offset === 0) return images
         return settled(this.imageCalls(meta, call).then((calls) => nestedCallImages(inlineCallId(call, id.slice("tool:".length)), calls, images)))
+      }),
+      executionCwdOf: guard((id: string) => {
+        const slot = view.ids.get(id)
+        return slot === undefined ? undefined : view.executionCwdAt(slot)
       }),
       groupChildren: (id) => this.groupChildren(projection, scope, meta, toolSummaries, runningMetas, id).catch(fail),
     }

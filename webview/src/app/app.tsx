@@ -27,6 +27,8 @@ import { observeLoginQuestions } from "./dialogs/login-question.js"
 import type { ComposerHandle } from "./composer/composer.js"
 import { ConversationBody } from "./composer/conversation-body.js"
 import { BackgroundNotice, RuntimeFaultNotice } from "./toolbar/composer-status.js"
+import { FileViewer } from "./files/file-viewer.js"
+import type { FileLink } from "./files/linked-file.js"
 import { FindBar } from "./transcript/reading/find-bar.js"
 import { FindProvider } from "./transcript/reading/find-target.js"
 import { createShownTheme } from "../client/reading/shown-theme.js"
@@ -194,6 +196,7 @@ export function App(props: AppProps) {
   // with a query starts a new search; one without keeps the bar as it is.
   const [finding, setFinding] = createSignal<{ readonly query: string } | undefined>()
   const openFind = (query?: string): void => { setFinding((current) => (query === undefined ? current ?? { query: "" } : { query })) }
+  const [fileLink, setFileLink] = createSignal<FileLink | undefined>()
   // A second tap on the same hit must land again after scrolling or folding.
   const [markedBlock, setMarkedBlock] = createSignal<string | undefined>(undefined, { equals: false })
   const closeFind = (): void => { setFinding(undefined); composer?.focus() }
@@ -412,6 +415,7 @@ export function App(props: AppProps) {
     insertText: (text) => composer?.insertText(text),
     recallLocal: (entryId) => composer?.recallLocal(entryId),
     openFind,
+    openFileLink: setFileLink,
     openMentions: () => composer?.openMentions(),
     pickFiles: () => composer?.pickFiles(),
     openSurface,
@@ -678,6 +682,7 @@ export function App(props: AppProps) {
             <surface.sheet argument={surface.argument} />
           </SheetOrigin.Provider>
         }</Show>
+        <Show when={fileLink()} keyed>{(link) => <FileViewer link={link} onClose={() => setFileLink(undefined)} />}</Show>
         <Show when={confirmRequest()} keyed>{(request) => <ConfirmDialog request={request.request} onSettle={request.settle} />}</Show>
         <Show when={promptRequest()}>{(request) => <PromptDialog request={request().request} onSettle={request().settle} />}</Show>
       </div>

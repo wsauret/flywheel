@@ -37,6 +37,9 @@ export interface IndexedTranscript extends IndexedBlockReader {
   readonly pendingWatchIds?: readonly string[]
   readonly consistencyToken: string
   readonly tipEntryId: string | null
+  /** The directory in effect when the conversation reached the row `blockId`
+   *  (ARCH-DIRECTORIES-007), or undefined for a row that it does not hold. */
+  executionCwdOf(blockId: string): string | undefined
   /** The operations of a card. A settled card's are its run's operations,
    *  counted by the run's measured figures, so they resolve when read. */
   groupChildren(blockId: string): Promise<IndexedGroupChildren>

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { Context, Effect, Layer, ManagedRuntime, Schema, type Scope, Stream } from "effect"
 import { Rpc, RpcClient, type RpcClientError, RpcGroup, RpcServer } from "effect/rpc"
 import { layerMsgPack } from "../../../../../src/protocol/rpc/rpc-msgpack.js"
@@ -11,6 +13,11 @@ import { sealedSocket, type SealedIdentity } from "../../../../../src/protocol/m
 import { asKeyPair, ownedBytes } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import type { RemoteAccess } from "../../../../../src/orchestration/modules/remote/remote-access.js"
 import type { RuntimeRemoteView } from "../../../../../src/protocol/modules/remote.js"
+import { createLinkedFiles, type LinkedFilesService } from "../../../../../src/orchestration/app-service/projections/files/linked-files.js"
+import { LINKED_FILE_PIECE_BYTES, LinkedFileQuerySchema, LinkedFileResultSchema } from "../../../../../src/protocol/transcript/linked-file-protocol-types.js"
+import { linkedFileTransfer } from "../../../../../webview/src/app/files/linked-file.js"
+import { canonicalTestDirectory, projectFolders, temporaryDirectories } from "../../../../helpers/directories.js"
+import { runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { stringRequestId } from "../../../../../src/protocol/rpc/rpc-request-id.js"
 
 /** The handler that receives the accepted device channels of a remote access. */
@@ -21,16 +28,23 @@ type RemoteChannelAccept = Parameters<RemoteAccess["acceptChannels"]>[0]
  *  sockets in place of sealed relay channels and check the three shapes the
  *  protocol is made of, plus the count the idle reaper reads. */
 
+const temporaryDirectory = temporaryDirectories()
+
 class ProbeError extends Schema.TaggedError<ProbeError>()("ProbeError", { message: Schema.String }) {}
 
 const ProbeRpc = RpcGroup.make(
   Rpc.make("Echo", { payload: Schema.Struct({ text: Schema.String }), success: Schema.String, error: ProbeError }),
+  Rpc.make("Piece", { payload: LinkedFileQuerySchema, success: LinkedFileResultSchema, error: ProbeError }),
   Rpc.make("Boom", { success: Schema.Void, error: ProbeError }),
   Rpc.make("Ticks", { payload: Schema.Struct({ count: Schema.Number }), success: Schema.Number, error: ProbeError, stream: true }),
   Rpc.make("Pages", { payload: Schema.Struct({ count: Schema.Number }), success: Schema.String, error: ProbeError, stream: true }),
 )
 
+/** The linked files of the one session that a test puts files in. */
+let linkedFiles: LinkedFilesService | undefined
+
 const probeHandlers = ProbeRpc.toLayer(Effect.succeed(ProbeRpc.of({
+  Piece: (query) => Effect.promise(async () => await linkedFiles?.read(query) ?? { kind: "refused" as const, reason: "missing" as const }),
   Echo: ({ text }) => Effect.succeed(`echo:${text}`),
   Boom: () => Effect.fail(new ProbeError({ message: "boom" })),
   Ticks: ({ count }) => Stream.range(1, count),
@@ -157,6 +171,32 @@ describe("runtime protocol over a relay channel", () => {
     expect(outcome.echo).toBe("echo:hello")
     expect(outcome.boom).toMatchObject({ _tag: "ProbeError", message: "boom" })
     expect(outcome.ticks).toEqual([1, 2, 3, 4, 5])
+  })
+
+  test("carries a linked file through a sealed channel in pieces, with other calls answered between them", async () => {
+    const root = canonicalTestDirectory(temporaryDirectory("sealed-file-"))
+    const content = Buffer.alloc(LINKED_FILE_PIECE_BYTES * 3 + 7, "a period that fits no piece")
+    await writeFile(join(root, "report.bin"), content)
+    linkedFiles = createLinkedFiles({ directories: { ...projectFolders(root), userDataRoot: join(root, "account") }, directoryOf: async () => root })
+    try {
+      const order: string[] = []
+      const outcome = await withSealedServer((rpc) => Effect.promise(() => {
+        const answered = (text: string) => Effect.runPromise(rpc.Echo({ text })).then((answer) => { order.push(answer) })
+        const echoes: Promise<void>[] = []
+        const transfer = linkedFileTransfer({ query: runtimeQuery({ linkedFile: (query) => Effect.runPromise(rpc.Piece(query)) }) }, { sessionId: "chat", blockId: "text:1", path: "report.bin" })
+        return transfer.read(new AbortController().signal, ({ received }) => {
+          order.push(`received:${received}`)
+          echoes.push(answered(String(received)))
+        }).then(async (result) => { await Promise.all(echoes); return result })
+      }))
+      expect(outcome?.kind === "ready" && content.equals(outcome.file.bytes)).toBe(true)
+      const pieces = [1, 2, 3].map((count) => LINKED_FILE_PIECE_BYTES * count)
+      expect(order.filter((entry) => entry.startsWith("received:"))).toEqual([...pieces, content.byteLength].map((size) => `received:${size}`))
+      // Each message sent as a piece arrived is answered before the piece after the next one.
+      for (const [index, size] of pieces.slice(0, 2).entries()) expect(order.indexOf(`echo:${size}`)).toBeLessThan(order.indexOf(`received:${[...pieces, content.byteLength][index + 2]}`))
+    } finally {
+      linkedFiles = undefined
+    }
   })
 
   test("counts a channel until its handler ends and unregisters on server shutdown", async () => {

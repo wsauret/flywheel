@@ -8,7 +8,7 @@
  *  same on every machine that builds one revision.
  *
  *  A skill or persona is left out when it drives Flywheel's own runtime, when its text names a Flywheel tool that
- *  the host lacks, or when it composes a skill or names a persona that is left out. Each exclusion is reported
+ *  the host lacks, when it has resource files, or when it composes a skill or names a persona that is left out. Each exclusion is reported
  *  with its reason.
  *
  *  Usage:
@@ -165,7 +165,7 @@ export function buildClaudePlugin(version: string, author: string): ClaudePlugin
   const draft = (unit: Unit): string => translateForHost(rendered(unit.source), new Set());
   const units: readonly Unit[] = [
     ...skills.map((skill): Unit => ({
-      kind: "skill", id: skill.id, runtime: undefined, source: skillSource.get(skill.id) ?? "", composes: skill.dependencies, dispatches: skill.agents,
+      kind: "skill", id: skill.id, runtime: skill.resources.length > 0 ? "its body sends the agent to resource files, which the plugin does not carry" : undefined, source: skillSource.get(skill.id) ?? "", composes: skill.dependencies, dispatches: skill.agents,
     })),
     ...personas.map((persona): Unit => ({
       kind: "agent", id: persona.name, runtime: RUNTIME_PERSONAS.get(persona.name), source: `${persona.description}\n\n${persona.systemPrompt}`, composes: persona.requiredSkills ?? [], dispatches: [],

@@ -233,3 +233,7 @@ A fresh start installs Flywheel, signs the machine in to GitHub, and asks for a 
 ## PI-REMOTE-053: Remote setup can create or reuse a host in AWS
 
 A person can create or reuse a machine in their AWS account through remote setup. They see the cost and transfer scope first. They can stop and restart it without losing projects. Removing its data requires separate confirmation.
+
+## PI-REMOTE-059: A linked file opens over the chat
+
+On the web client, a link in a reply to a file in the session's folder or a session scratch folder opens over the chat. Images zoom, pages run isolated, and every file can be saved. Nothing transfers before the tap. A file that cannot open says why.

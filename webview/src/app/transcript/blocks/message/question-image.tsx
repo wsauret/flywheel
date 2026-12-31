@@ -4,7 +4,7 @@ import type { FrontendQuestionEntry } from "../../../../client/questions/questio
 import { questionImageReads, type QuestionImageAddress } from "../../../../../../src/protocol/client/chat/questions/question-images.js"
 import type { QuestionImageResult } from "../../../../../../src/protocol/session/question-protocol-types.js"
 import { useClient } from "../../../client-context.js"
-import { ImageViewer } from "./image-viewer.js"
+import { ImageViewer } from "../../../files/image-viewer.js"
 import "../../../../styles/question-image.css"
 
 type QuestionImageSize = NonNullable<FrontendQuestionEntry["image"]>

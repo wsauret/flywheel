@@ -436,3 +436,7 @@ When the session list appears, the shared client asks the search owner to bring 
 
 One shared selector files each chat under Needs you, Working or Recent and orders the projects and their chats. The terminal and the web client show Working across projects. Both supply local pins to order Recent within each project. A client that lists one project draws the result without the project level. The terminal and the web client hold no grouping or ordering rule of their own.
 Not: A grouping rule in each client that tests keep in step.
+
+## ARCH-PROTOCOL-087: The runtime decides which linked file a client reads
+
+The runtime alone decides whether a linked file may be read, from its real location, and sends it in bounded pieces.

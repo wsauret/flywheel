@@ -170,7 +170,7 @@ function SessionDiff(props: { session: SessionSummary }) {
 }
 
 /** The viewport scrolls whole paragraphs so the newest words stay reachable. */
-function PreviewStep(props: { block: FrontendOutputBlock; ref: (element: HTMLElement) => void }) {
+function PreviewStep(props: { sessionId: string; block: FrontendOutputBlock; ref: (element: HTMLElement) => void }) {
   const prose = () => props.block.kind === "text" || props.block.kind === "thinking"
   const tool = () => props.block.kind === "tool" ? props.block : undefined
   return (
@@ -182,7 +182,7 @@ function PreviewStep(props: { block: FrontendOutputBlock; ref: (element: HTMLEle
     }}>
       <Show when={tool()} fallback={
         <Show when={prose()} fallback={<span class="peek-text">{previewText(props.block)}</span>}>
-          <Markdown class="block assistant" source={previewText(props.block)} />
+          <Markdown class="block assistant" source={previewText(props.block)} within={{ sessionId: props.sessionId, blockId: blockIdentity(props.block) }} />
         </Show>
       }>
         {(entry) => <>
@@ -309,7 +309,7 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
           <Key each={showThinking() ? blocks() : blocks().filter((block) => block.kind !== "thinking")} by={blockIdentity}>{block => {
             const step = untrack(() => blockIdentity(block()))
             onCleanup(() => steps.delete(step))
-            return <PreviewStep block={block()} ref={element => { steps.set(step, element) }} />
+            return <PreviewStep sessionId={id} block={block()} ref={element => { steps.set(step, element) }} />
           }}</Key>
           <Show when={blocks().length === 0}><div role="status" class="peek-notice">No messages to preview</div></Show>
         </>}</ReadingView>

@@ -18,6 +18,7 @@ import { ToolStreamingTextSchema } from "../../infra/substrate/events/output-blo
 import { ProjectShellSchema } from "../../infra/substrate/person-shell.js"
 import { EffortSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { AgentInputAnswerSchema, QuestionImageQuerySchema, QuestionImageResultSchema } from "../session/question-protocol-types.js"
+import { LinkedFileQuerySchema, LinkedFileResultSchema } from "../transcript/linked-file-protocol-types.js"
 import { ModuleIdSchema } from "../runtime/module-ids.js"
 import type { FrontendMutation, RuntimeChatDefault, RuntimeEventFrame, RuntimeExecutorState, RuntimeFaultReportOutcome, RuntimeQuery, RuntimeRestartReadiness, RuntimeServiceState } from "../runtime/app-service-types.js"
 import type { BudgetPatchPayload, RuntimeBudgetSnapshotResult } from "../session/budget-protocol-types.js"
@@ -413,6 +414,7 @@ export const RuntimeQuerySchema: Schema.Codec<RuntimeQuery> = Schema.Union([
   SessionBackgroundWorkQuerySchema,
   ChatSettlementQuerySchema,
   QuestionImageQuerySchema,
+  LinkedFileQuerySchema,
   MutationFilesQuerySchema, MutationPatchWindowQuerySchema,
   Schema.Struct({ type: Schema.Literal("snapshot") }),
   Schema.Struct({ type: Schema.Literal("outputWindow"), sessionId: Schema.String, request: OutputWindowRequestSchema }),
@@ -555,7 +557,7 @@ export function classifyRuntimeProtocolErrorKind(err: unknown): RuntimeProtocolE
 const RUNTIME_QUERY_RESULT_SCHEMAS = {
   sessionBackgroundWork: SessionBackgroundWorkResultSchema,
   chatSettlement: ChatSettlementResultSchema,
-  questionImage: QuestionImageResultSchema,
+  questionImage: QuestionImageResultSchema, linkedFile: LinkedFileResultSchema,
   mutationFiles: MutationFilesResultSchema, mutationPatchWindow: MutationPatchWindowResultSchema,
   snapshot: RuntimeUiSnapshotSchema, outputWindow: OutputWindowSnapshotSchema, outputRange: HydratedOutputRangeSchema,
   outputGroupChildren: HydratedOutputGroupChildrenBatchSchema, outputBlockBody: HydratedOutputBlockBodySchema,
@@ -598,7 +600,7 @@ export const RUNTIME_READ_DOMAINS = {
   outputRange: [], outputGroupChildren: [], outputBlockBody: [], transcriptSearch: [], transcriptFind: [], chatSearch: [], projectFiles: [],
   mutationFiles: [], mutationPatchWindow: [],
   authProfileDeletionPreview: [], serverSuggestion: [], sessionDetail: [], recallQueuedMessage: [], modelAssignments: [], modelOptions: [], effortOptions: [], modelRoles: [], "provider_models.query": [],
-  sessionModelPlan: [], chatSettlement: [], promptSections: [], restartReadiness: [], fontStatus: [], questionImage: [],
+  sessionModelPlan: [], chatSettlement: [], promptSections: [], restartReadiness: [], fontStatus: [], questionImage: [], linkedFile: [],
   ...protocolQueryTable(PROTOCOL_MODULE_READS, (read) => PROTOCOL_MODULE_DOMAINS.filter((domain) => domain.snapshot.query === read.query).map((domain) => domain.domain)),
 } satisfies { readonly [Type in RuntimeQuery["type"]]: readonly RuntimeUiDomain[] }
 

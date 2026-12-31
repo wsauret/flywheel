@@ -34,6 +34,35 @@ transcriptStores((nextStore, directory) => {
 })
 
 describe("SessionTranscriptProjection restore", () => {
+  it("states the directory in effect at each row, also from a saved fold", async () => {
+    const ids = await createChat()
+    const tree = await openExistingTree({ ...ids, store })
+    const say = async (content: string) => `text:${await tree.appendMessage({ kind: "assistant", content })}`
+    const worktree = join(baseDir, "worktree")
+    const before = await say("Before")
+    await tree.appendMessage({ kind: "user", origin: "human", content: "Move" })
+    await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "move", name: "change_directory", input: { path: worktree } }] })
+    await tree.appendMessage({ kind: "toolResult", toolUseId: "move", content: [{ type: "text", text: "moved" }], executionDirectory: worktree })
+    const after = await say("After")
+    const directories = async (build: string) => {
+      const reader = asAsyncEventReadSurface(store)
+      const saved = Promise.withResolvers<void>()
+      const cache = openProjectionFoldCache(join(baseDir, "display.sqlite"), build, { quietMs: 0, afterFacts: 1, onPageSave: (key) => { if (key.startsWith("transcript-sources:")) saved.resolve() } })
+      attachProjectionFoldCache([reader], cache, "executor")
+      const projection = new SessionTranscriptProjection({ ...ids, store: reader, executionCwd: baseDir })
+      try {
+        const history = await projection.read()
+        if (build === "initial") await saved.promise
+        return [before, after, "text:unknown"].map((id) => history?.executionCwdOf(id))
+      } finally {
+        await projection.dispose()
+        await cache.close()
+      }
+    }
+    expect(await directories("initial")).toEqual([baseDir, worktree, undefined])
+    expect(await directories("restored")).toEqual([baseDir, worktree, undefined])
+  })
+
   it("opens mixed history and advances its tip without visiting earlier entries", async () => {
     const ids = await createChat()
     const tree = await openExistingTree({ ...ids, store })

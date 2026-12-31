@@ -2,6 +2,7 @@ import { Layer } from "effect"
 import { Socket } from "effect/socket"
 
 import { mountClient } from "../src/index.js"
+import { PAGE_FRAME_PATH } from "../../src/protocol/client/host/page-frame.js"
 import { projectLeft, type RuntimeHealth } from "../../src/protocol/runtime/app-service-types.js"
 import { localAccount } from "./account.js"
 import { mountHubPicker, showGate } from "./gate.js"
@@ -101,6 +102,7 @@ async function mountLocalClient(host: HTMLElement, token: string, ticket?: strin
     capabilities: {
       account: admitted?.account,
       releaseOnPageHide: true,
+      pageFrame: PAGE_FRAME_PATH,
       writeClipboardText: (text) => navigator.clipboard.writeText(text),
       openExternal: async (url) => {
         window.open(url, "_blank", "noopener")

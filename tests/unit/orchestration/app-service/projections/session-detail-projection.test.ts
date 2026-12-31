@@ -1,5 +1,6 @@
 import { describe, expect, mock, test } from "bun:test"
 import { Schema } from "effect"
+import { join } from "node:path"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { FIXTURE_EXECUTION_CWD, temporaryDirectories, projectFolders } from "../../../../helpers/directories.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter, type LocalSqliteEventStore, type EventStoreReadSurface, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
@@ -30,6 +31,8 @@ import { createSessionManager } from "../../../../../src/orchestration/session/m
 import { publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
 import { testSessionDetailProjection } from "../../../../helpers/session-detail-projection.js"
 import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
+
+const temporaryDirectory = temporaryDirectories()
 
 function createSessionDetailProjection(deps: Omit<Parameters<typeof testSessionDetailProjection>[0], "reader" | "projectionReader"> & {
   reader: EventStoreReadSurface
@@ -235,6 +238,38 @@ describe("history query status projection", () => {
     expect(await counted(() => history.outputGroupChildren("s1", { groupBlockIds: [], maxBytes: 10_000 }))).toBe(1)
     expect(await counted(() => history.outputBlockBody("s1", { blockId: "missing" }))).toBe(1)
     await history.dispose()
+  })
+
+  test("a row's directory is the one in effect when it was written, read without the live display tail", async () => {
+    const projectRoot = temporaryDirectory("fw-row-directory-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
+    const session = { ...metadata("active"), executionCwd: projectRoot }
+    const worktree = join(projectRoot, "worktree")
+    const tree = await createConversationTree({ conversationId: session.conversationId, sessionId: "s1", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
+    let tailReads = 0
+    const history = createSessionDetailProjection({
+      projectRoot, reader: store,
+      sessionStore: { get: () => ({ ...entry([]), outputBlocks: () => { tailReads += 1; return [] } }) },
+      manager: { read: async () => session },
+    })
+    try {
+      const say = async (content: string) => `text:${await tree.appendMessage({ kind: "assistant", content })}`
+      await tree.appendMessage({ kind: "user", origin: "human", content: "Start" })
+      const before = await say("Before")
+      await tree.appendMessage({ kind: "user", origin: "human", content: "Move" })
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "move", name: "change_directory", input: { path: worktree } }] })
+      await tree.appendMessage({ kind: "toolResult", toolUseId: "move", content: [{ type: "text", text: "moved" }], executionDirectory: worktree })
+      const after = await say("After")
+      expect(await history.directoryOf("s1", before)).toBe(projectRoot)
+      expect(await history.directoryOf("s1", after)).toBe(worktree)
+      // A row that still streams is in no history yet, and it is written in the current directory.
+      expect(await history.directoryOf("s1", "text:streaming")).toBe(worktree)
+      expect(tailReads).toBe(0)
+    } finally {
+      await history.dispose()
+      tree.dispose()
+      store.close()
+    }
   })
 
   test("a chat without a short title exposes foreground Bash IDs only while active and live", async () => {

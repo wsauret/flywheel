@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { createProjectFiles } from "../../../../../src/orchestration/app-service/projections/project-files"
+import { createProjectFiles } from "../../../../../../src/orchestration/app-service/projections/files/project-files"
 
 const walk = (entries: string[]) => {
   const calls: number[] = []

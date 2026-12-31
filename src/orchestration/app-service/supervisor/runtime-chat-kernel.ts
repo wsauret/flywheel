@@ -1,6 +1,6 @@
 import { ManagedRuntime } from "effect"
 import { EventReaderService, EventStoreLive, EventStoreService, EventStoreWriterLaneService, EventStoreWriterService, type EventStoreRuntime, type RuntimeEventState } from "../../../infra/substrate/store/event-store-effect.js"
-import type { ProjectDirectories, ProjectFolders } from "../../../infra/platform/files/directory-authorities.js"
+import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -94,7 +94,7 @@ export async function createRuntimeChatKernel(
 
 /** Builds the runner pool and client projections over an explicitly owned state authority. */
 export async function assembleRuntimeChatKernel(
-  { projectRoot, stateDir }: ProjectFolders,
+  { projectRoot, stateDir, userDataRoot }: Pick<ProjectDirectories, "projectRoot" | "stateDir" | "userDataRoot">,
   scope: RuntimeOwnership,
   backgroundLane: RuntimeBackgroundLane,
   state: Pick<RuntimeChatKernel, "runtime" | "eventReader" | "projectionReader" | "eventStore" | "eventWriter" | "manager" | "sessionOwnerPid" | "stateReleaseResources"> & {
@@ -121,7 +121,7 @@ export async function assembleRuntimeChatKernel(
   const projections = await createFrontendProjections(scope, {
     sessionStore,
     manager,
-    projectRoot,
+    directories: { projectRoot, stateDir, userDataRoot },
     eventReader,
     projectionReader,
     onStored: eventStore.onStored,

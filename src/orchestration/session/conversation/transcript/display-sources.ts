@@ -71,6 +71,8 @@ export interface DisplaySourceFrontier {
   readonly slots: number
   readonly visibleMessages: number
   readonly executionCwd: string
+  /** How often the directory in effect changed. */
+  readonly moves: number
   readonly awaitingResume: boolean
   readonly subagents: number
   readonly cards: number
@@ -99,6 +101,14 @@ export interface DisplaySourceView {
   readonly subagentCalls: SubagentCardCalls
   /** The slots of calls that can render as cards, by ordinal. */
   readonly cards: ReadonlyMap<string, number>
+  /** The directory in effect when the fold reached the row of `slot` (ARCH-DIRECTORIES-007). */
+  executionCwdAt(slot: number): string
+}
+
+/** A change of the directory in effect, which holds from `slot` on. */
+interface DirectoryMove {
+  readonly slot: number
+  readonly executionCwd: string
 }
 
 type Table<T> = ReturnType<typeof toolSourceTable<T>>
@@ -137,6 +147,7 @@ export class DisplaySources {
   /** The block ids of the subagent calls that name each session link, in fold order. */
   private readonly subagentTargets: Table<readonly string[]>
   private readonly cards: Table<number>
+  private readonly moves: Table<DirectoryMove>
   private readonly watchProgress: Table<WatchCommand>
   private readonly watchCounts: Table<number>
   private readonly state: Frontier
@@ -157,10 +168,11 @@ export class DisplaySources {
     this.entries = open("entries")
     this.subagentTargets = open("subagent-targets")
     this.cards = open("cards")
+    this.moves = open("moves")
     this.watchProgress = open("watch-progress")
     this.watchCounts = open("watch-counts")
     this.state = {
-      slots: 0, visibleMessages: 0, executionCwd: startExecutionCwd, awaitingResume: false, subagents: 0, cards: 0, tipEntryId: null, tipSlots: 0,
+      slots: 0, visibleMessages: 0, executionCwd: startExecutionCwd, moves: 0, awaitingResume: false, subagents: 0, cards: 0, tipEntryId: null, tipSlots: 0,
       ...frontier,
     }
   }
@@ -201,7 +213,7 @@ export class DisplaySources {
 
   /** A launch puts the calls after it in the start directory again. */
   launch(): void {
-    this.state.executionCwd = this.startExecutionCwd
+    this.moveTo(this.startExecutionCwd)
   }
 
   /** Ends the fold of an entry: the entry becomes the tip, and the next entry resumes a turn when `awaitingResume`. */
@@ -286,7 +298,7 @@ export class DisplaySources {
       ...unsettled, resultEntryId: entryId, ...(collapsedResult ? { collapsedResult } : {}),
       ...(source.subagent ? { subagent: { ...source.subagent, accepted: message.isError !== true } } : {}),
     })
-    if (message.executionDirectory !== undefined) this.state.executionCwd = message.executionDirectory
+    if (message.executionDirectory !== undefined) this.moveTo(message.executionDirectory)
     return source
   }
 
@@ -312,6 +324,7 @@ export class DisplaySources {
     const tool = (blockId: string) => toolIn(chunks, toolSlots, hiddenTools, blockId)
     const occurrences = this.occurrences.publish()
     const subagentTargets = this.subagentTargets.publish()
+    const moves = this.moves.publish()
     const cards = (blockIds: readonly string[]) => blockIds.flatMap((blockId) => tool(blockId)?.subagent ?? [])
     return {
       frontier,
@@ -332,7 +345,21 @@ export class DisplaySources {
         targeting: (linkUri) => cards(subagentTargets.get(linkUri) ?? []),
       },
       cards: this.cards.publish(),
+      executionCwdAt: (slot) => {
+        for (let index = frontier.moves - 1; index >= 0; index -= 1) {
+          const move = required(moves.get(String(index)), `move ${index}`)
+          if (move.slot <= slot) return move.executionCwd
+        }
+        return this.startExecutionCwd
+      },
     }
+  }
+
+  private moveTo(executionCwd: string): void {
+    if (executionCwd === this.state.executionCwd) return
+    this.moves.set(String(this.state.moves), { slot: this.state.slots, executionCwd })
+    this.state.moves += 1
+    this.state.executionCwd = executionCwd
   }
 
   private replaceTool(source: ToolSource): void {

@@ -45,6 +45,7 @@ const EXPECTED_IDS = [
   "implementation-planning",
   "interface-design",
   "mechanism-verification",
+  "page-design",
   "performance-review-principles",
   "plan-review",
   "prompt-optimization",

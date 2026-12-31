@@ -31,9 +31,8 @@ interface Ledger {
     readonly binarySha256: string
     readonly checkout: string
   }
-  readonly target: string
   readonly fixture: string
-  readonly layout: readonly LayoutItem[]
+  readonly targets: readonly { readonly path: string; readonly layout: readonly LayoutItem[] }[]
   readonly copies: readonly LedgerCopy[]
   readonly notes: readonly string[]
 }
@@ -158,6 +157,12 @@ const assemble = (layout: readonly LayoutItem[], adapted: ReadonlyMap<string, st
   return out
 }
 
+const expectTargets = async (ledger: Ledger, adapted: ReadonlyMap<string, string>): Promise<void> => {
+  for (const { path, layout } of ledger.targets) {
+    expect(await Bun.file(resolve(repositoryRoot, path)).text(), `${path} equals the ledger-assembled upstream adaptation`).toBe(assemble(layout, adapted))
+  }
+}
+
 const approvedOmissions = [
   "read_db and write_db",
   "live rooms and room_send",
@@ -169,11 +174,11 @@ const approvedOmissions = [
   "references/components.md",
 ]
 
-/** page-design.md is a verbatim copy of pinned upstream slices with only the ledger's
+/** Each target is a verbatim copy of pinned upstream slices with only the ledger's
  *  substitutions, never a clean-room rewrite. Fixture slices keep hash and adaptation
  *  checks green on CI where inspiration/ is gitignored; when the local checkout is
  *  present, the second test re-derives JS slices from pretty/ bytes themselves. */
-describe("claude-artifact page-design upstream ledger", () => {
+describe("page design upstream ledger", () => {
   test("pins the reviewed upstream build and names every approved non-port", async () => {
     const ledger = await readLedger()
     const fixture = await readFixture(ledger)
@@ -188,7 +193,7 @@ describe("claude-artifact page-design upstream ledger", () => {
     }
   })
 
-  test("every pinned slice hashes to its sha256 and page-design.md is exactly their ledgered adaptation", async () => {
+  test("every pinned slice hashes to its sha256 and each target is exactly their ledgered adaptation", async () => {
     const ledger = await readLedger()
     const fixture = await readFixture(ledger)
     const adapted = new Map<string, string>()
@@ -209,11 +214,9 @@ describe("claude-artifact page-design upstream ledger", () => {
       expect(adapted.has(copy.id), `${row}: unique copy id`).toBe(false)
       adapted.set(copy.id, result)
     }
-    for (const item of ledger.layout) {
-      if ("copy" in item) expect(adapted.has(item.copy), `layout copy ${item.copy} exists`).toBe(true)
-    }
-    const actual = await Bun.file(resolve(repositoryRoot, ledger.target)).text()
-    expect(actual, "page-design.md equals the ledger-assembled upstream adaptation").toBe(assemble(ledger.layout, adapted))
+    // Each copy goes to one target, so the page method lives once.
+    expect(ledger.targets.flatMap(({ layout }) => layout.flatMap((item) => "copy" in item ? [item.copy] : [])).toSorted()).toEqual([...adapted.keys()].toSorted())
+    await expectTargets(ledger, adapted)
   })
 
   test.skipIf(!existsSync(upstreamCheckout))("re-derives slices from the local inspiration 2.1.322 checkout and proves sha256 and ledger edits", async () => {
@@ -254,19 +257,15 @@ describe("claude-artifact page-design upstream ledger", () => {
       expect(result.includes("—"), `${row}: adapted text has no em-dash`).toBe(false)
       adapted.set(copy.id, result)
     }
-    const actual = await Bun.file(resolve(repositoryRoot, ledger.target)).text()
-    expect(actual, "page-design.md equals adaptation re-derived against local checkout").toBe(assemble(ledger.layout, adapted))
+    await expectTargets(ledger, adapted)
   })
 
-  test("the reference follows Flywheel's artifact surface and prompt rules", async () => {
-    const page = await Bun.file(resolve(
-      repositoryRoot,
-      "src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/references/page-design.md",
-    )).text()
-    const skill = await Bun.file(resolve(
-      repositoryRoot,
-      "src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/SKILL.md",
-    )).text()
+  test("the method and the claude.ai frame follow Flywheel's artifact surface and prompt rules", async () => {
+    const claudeArtifact = "src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact"
+    const text = (path: string): Promise<string> => Bun.file(resolve(repositoryRoot, path)).text()
+    const method = await text("src/agent-skills/page-design/references/method.md")
+    const frame = await text(`${claudeArtifact}/references/claude-frame.md`)
+    const skill = await text(`${claudeArtifact}/SKILL.md`)
 
     for (const heading of [
       "## Page contract",
@@ -277,21 +276,27 @@ describe("claude-artifact page-design upstream ledger", () => {
       "## Diagrams",
       "## Data Visualization",
     ]) {
-      expect(page, `keeps upstream section ${heading}`).toContain(heading)
+      expect(method, `keeps upstream section ${heading}`).toContain(heading)
     }
-    for (const forbidden of [
-      "ArtifactCheck", "ArtifactData", "read_db", "write_db", "type_url", "quickstart", "room_send",
-      "claude-code", "Claude Code", "CLAUDE.md",
-    ]) {
-      expect(page.includes(forbidden), `page omits ${forbidden}`).toBe(false)
+    // The method also serves a page that no claude.ai frame shows, where these are false.
+    for (const claudeOnly of ["claude.ai", "window.claude", "claude:viewport", "cdnjs", "Google Fonts", "gallery", "the skeleton", "localStorage", "data-theme"]) {
+      expect(method.includes(claudeOnly), `method omits ${claudeOnly}`).toBe(false)
     }
-    expect(page).not.toMatch(/action:\s*"(?:verify|preview)"/u)
-    expect(page).not.toMatch(/\bartifact tools?\b/iu)
-    expect(page).not.toContain("`artifact`")
-    expect(page).not.toMatch(/references\/[A-Za-z0-9._-]+\.md/u)
-    expect(page).not.toContain("—")
-    expect(skill).toContain("references/page-design.md")
-    expect(skill).not.toContain("section 8")
+    for (const page of [method, frame]) {
+      for (const forbidden of [
+        "ArtifactCheck", "ArtifactData", "read_db", "write_db", "type_url", "quickstart", "room_send",
+        "claude-code", "Claude Code", "CLAUDE.md",
+      ]) {
+        expect(page.includes(forbidden), `page omits ${forbidden}`).toBe(false)
+      }
+      expect(page).not.toMatch(/action:\s*"(?:verify|preview)"/u)
+      expect(page).not.toMatch(/\bartifact tools?\b/iu)
+      expect(page).not.toContain("`artifact`")
+      expect(page).not.toMatch(/references\/[A-Za-z0-9._-]+\.md/u)
+      expect(page).not.toContain("—")
+    }
+    expect(skill).toContain("references/claude-frame.md")
+    expect(skill).toContain("`method.md` in the `references/` folder of the `page-design` skill")
     expect(skill).not.toContain("—")
   })
 })

@@ -14,7 +14,8 @@ class Control extends EventTarget {
       if (value.startsWith("input:not(")) return this.tagName === "input" && !['button', 'submit', 'reset', 'checkbox', 'radio', 'file'].some(type => this.attributes.has(`[type="${type}"]`))
       const input = /^input(\[type="[^"]+"\])$/.exec(value)
       if (input) return this.tagName === "input" && this.attributes.has(input[1]!)
-      if (value === "a[href]") return this.tagName === "a" && this.attributes.has("[href]")
+      const link = /^a(\[(?:href|data-file)\])$/.exec(value)
+      if (link) return this.tagName === "a" && this.attributes.has(link[1]!)
       if (value === "[hidden]") return this.hidden || this.attributes.has(value)
       return value === this.tagName || this.attributes.has(value)
     })
@@ -113,7 +114,7 @@ test("a preexisting selection still permits exactly one click from a stationary 
 
 test("semantic controls, options, disclosures, links, and labels share activation", () => {
   for (const [tag, attributes] of [
-    ["button", []], ["a", ["[href]"]], ["summary", []], ["label", []],
+    ["button", []], ["a", ["[href]"]], ["a", ["[data-file]"]], ["summary", []], ["label", []],
     ["input", ['[type="checkbox"]']], ["input", ['[type="radio"]']],
     ["input", ['[type="file"]']], ["div", ['[role="button"]']],
     ["div", ['[role="option"]']], ["div", ['[role="menuitem"]']],

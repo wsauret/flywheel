@@ -2,7 +2,9 @@ import { outputCursor } from "../../../protocol/transcript/output-protocol-types
 import { createBudgetProtocolProjection } from "./catalog/budget-protocol-projection.js"
 import { createFrontendProjection } from "./frontend-projection.js"
 import { createSessionDetailProjection } from "./session-detail-projection.js"
-import { createProjectFiles } from "./project-files.js"
+import { createProjectFiles } from "./files/project-files.js"
+import { createLinkedFiles } from "./files/linked-files.js"
+import type { ProjectDirectories } from "../../../infra/platform/files/directory-authorities.js"
 import { listFiles } from "../../agent-runtime/tools/files/ripgrep.js"
 import { createOutputProjection } from "./output/output-projection.js"
 import { createKeptOutputProjection } from "./output/kept-output-projection.js"
@@ -33,7 +35,7 @@ import { sharedProcessorClaims } from "../../agent-runtime/tools/bash/execution/
 interface FrontendProjectionDeps {
   readonly sessionStore: ReturnType<typeof createSessionStore>
   readonly manager: SessionManager
-  readonly projectRoot: string
+  readonly directories: Pick<ProjectDirectories, "projectRoot" | "stateDir" | "userDataRoot">
   readonly eventReader: AsyncEventStateReadSurface
   readonly projectionReader: AsyncEventStateReadSurface
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
@@ -50,7 +52,8 @@ interface FrontendProjectionDeps {
  *  order. Module domains are served by the module protocol runtimes the
  *  composition root constructs beside these. */
 export async function createFrontendProjections(scope: RuntimeOwnership, deps: FrontendProjectionDeps) {
-  const { sessionStore, manager, projectRoot, eventReader, projectionReader, bus, transcriptCache } = deps
+  const { sessionStore, manager, directories, eventReader, projectionReader, bus, transcriptCache } = deps
+  const { projectRoot } = directories
   const eventStore = { onStored: deps.onStored }
   const summaries = scope.own("runtime-summary-projection", createRuntimeSummaryProjection({
     workflowPlacements: workflowPlacements(projectionReader),
@@ -107,5 +110,6 @@ export async function createFrontendProjections(scope: RuntimeOwnership, deps: F
     shipped: shippedOutput,
   }), (owned) => { owned.dispose() })
   const projectFiles = createProjectFiles({ projectRoot, listFiles })
-  return { summaries, projection, outputProjection, statusProjection, budgetProjection, questionProjection, historyProjection, projectFiles }
+  const linkedFiles = createLinkedFiles({ directories, directoryOf: historyProjection.directoryOf })
+  return { summaries, projection, outputProjection, statusProjection, budgetProjection, questionProjection, historyProjection, projectFiles, linkedFiles }
 }

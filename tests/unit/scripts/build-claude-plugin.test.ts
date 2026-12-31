@@ -81,7 +81,7 @@ describe("Claude plugin export", () => {
     // The methods of a module bundle never reach the plugin.
     for (const id of ["workflow-authoring", "experiment-charter", "experiment-finalize", "worktree-lifecycle", "ship"]) expect(plugin.files.has(`skills/${id}/SKILL.md`)).toBe(false);
     expect(plugin.files.has("agents/ship.md")).toBe(false);
-    expect(plugin.exclusions.map(({ kind, id }) => `${kind}:${id}`).toSorted()).toEqual(["agent:ship"]);
+    expect(plugin.exclusions.map(({ kind, id }) => `${kind}:${id}`).toSorted()).toEqual(["agent:ship", "skill:page-design"]);
   });
 
   test("exported text renders its capability markers for the host, which dispatches agents and runs no workflow file", () => {

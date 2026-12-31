@@ -479,8 +479,10 @@
  *  Version 141: a tool row carries `endedAs` when a person or the agent ended
  *  the background command that the call launched. An older peer rejects the
  *  field.
+ *  Version 142: `linkedFile` reads one piece of a file that a reply links. An
+ *  older runtime rejects the query.
  */
-export const RUNTIME_PROTOCOL_VERSION = 141
+export const RUNTIME_PROTOCOL_VERSION = 142
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

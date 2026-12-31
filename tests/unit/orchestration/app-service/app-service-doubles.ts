@@ -101,6 +101,7 @@ export function fakeProjections() {
     doctorReport: async () => [],
     commandInvoke: { invoke: async () => ({ kind: "unavailable" as const, message: "Commands are not used in this fixture" }) },
     historyProjection: {
+      directoryOf: async () => "/scratch/project",
       sessionDetail: async () => ({ view: null }),
       outputWindow: async (_sessionId: string, request: OutputRangeRequest) => ({
         totalBlocks: 0,
@@ -140,6 +141,7 @@ export function fakeProjections() {
     outputProjection: { async flush() {}, watch() {}, dispose() {} },
     config: { view: () => configView, refresh: async () => configView, mutate: async () => await new Promise<never>(() => {}), dispose: async () => {} },
     projectFiles: { search: async () => ({ entries: [], total: 0 }) },
+    linkedFiles: { read: async () => ({ kind: "refused" as const, reason: "missing" as const }) },
     modelAssignments: {
       loadAssignments: unused("Model assignments"),
       loadSessionModelPlan: unused("Model assignments"),

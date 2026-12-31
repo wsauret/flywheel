@@ -6,149 +6,161 @@
     "binarySha256": "a9d237949db816a0b7afd88a9a8e1df36b3a597a30f5a41d1c0539eb180a3450",
     "checkout": "inspiration/claude-code/claude-code-v2.1.322"
   },
-  "target": "src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/references/page-design.md",
   "fixture": "tests/fixtures/upstream/claude-artifact/upstream-slices.json",
-  "layout": [
+  "targets": [
     {
-      "text": "# Designing an artifact page\n\nHow to design and build one page that is published as a claude.ai artifact: the host frame rules, the design fundamentals and process, diagrams, and data visualization.\n\n## Page contract\n\nThese are the host's rules for the file you publish; the design guidance below builds on them.\n\n"
+      "path": "src/agent-skills/page-design/references/method.md",
+      "layout": [
+        {
+          "text": "# Designing a page\n\nHow to design and build one self-contained page: layout and themes, the design fundamentals and process, diagrams, and data visualization. An artifact here is the page that you make. The rules of the frame that shows it are stated by the skill that sent you here.\n\n## Page contract\n\n"
+        },
+        {
+          "copy": "page-responsive"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "design-fundamentals"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "dataviz-callout"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "design-process"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "design-editorial"
+        },
+        {
+          "text": "\n\n## Diagrams\n\n"
+        },
+        {
+          "copy": "diagramming-summary"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "diagramming"
+        },
+        {
+          "text": "\n\n## Data Visualization\n\n"
+        },
+        {
+          "copy": "dataviz-method"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "chart-form"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "chart-color"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "chart-marks"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "chart-interaction"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "chart-anti-patterns"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "chart-palette"
+        },
+        {
+          "text": "\n"
+        }
+      ]
     },
     {
-      "copy": "page-format"
-    },
-    {
-      "text": "\n\n**Skeleton**: "
-    },
-    {
-      "copy": "page-skeleton"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "page-title"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "cdn-allowlist"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "libraries-frame-storage"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "page-size"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "page-responsive"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "page-theme"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "design-fundamentals"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "dataviz-callout"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "design-process"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "verify-after-publish"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "open-viewers"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "design-editorial"
-    },
-    {
-      "text": "\n\n## Diagrams\n\n"
-    },
-    {
-      "copy": "diagramming-summary"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "diagramming"
-    },
-    {
-      "text": "\n\n## Data Visualization\n\n"
-    },
-    {
-      "copy": "dataviz-method"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "chart-form"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "chart-color"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "chart-marks"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "chart-interaction"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "chart-anti-patterns"
-    },
-    {
-      "text": "\n\n"
-    },
-    {
-      "copy": "chart-palette"
-    },
-    {
-      "text": "\n"
+      "path": "src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/references/claude-frame.md",
+      "layout": [
+        {
+          "text": "# The claude.ai frame\n\nThe host's rules for a file that you publish as a claude.ai artifact. The design method builds on them. Where a rule here asks for more than the method, as Theme-aware does, follow the rule here.\n\n"
+        },
+        {
+          "copy": "page-format"
+        },
+        {
+          "text": "\n\n**Skeleton**: "
+        },
+        {
+          "copy": "page-skeleton"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "page-theme"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "page-title"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "cdn-allowlist"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "libraries-frame-storage"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "page-size"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "verify-after-publish"
+        },
+        {
+          "text": "\n\n"
+        },
+        {
+          "copy": "open-viewers"
+        },
+        {
+          "text": "\n"
+        }
+      ]
     }
   ],
   "copies": [
@@ -164,7 +176,12 @@
         {
           "from": "when a loaded skill explicitly instructs it",
           "to": "when loaded instructions explicitly ask for it",
-          "reason": "SKILL.md of this package explicitly allows .md for plain prose, and prompt wording avoids naming a separate skill module."
+          "reason": "The claude-artifact SKILL.md explicitly allows .md for plain prose, and prompt wording avoids naming a separate skill module."
+        },
+        {
+          "from": "rather than transcribing the markdown one-to-one.",
+          "to": "rather than transcribing the markdown one-to-one. A Markdown publish keeps its filename as its title, uses almost none of the design method, and is never a way to save time.",
+          "reason": "Takes the sentence on Markdown publishes from artifact-design's Read the request first."
         },
         {
           "from": " — ",
@@ -192,6 +209,16 @@
           "from": "${f}",
           "to": "content: \"\"; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10",
           "reason": "Resolves the module_920 template literal binding f verbatim."
+        },
+        {
+          "from": "given under Responsive",
+          "to": "that the method gives under Responsive",
+          "reason": "Responsive is in the page-design package's method."
+        },
+        {
+          "from": "in the page's where it starts lower.",
+          "to": "in the page's where it starts lower. A page that includes its own viewport meta gets the `:root` padding only when that meta declares `viewport-fit=cover`.",
+          "reason": "Takes the sentence on the page's own viewport meta from artifact-design's Use layout for spacing."
         },
         {
           "from": " — ",
@@ -227,6 +254,11 @@
       "sha256": "f7db42795ee84b2e9827cd15261f57d7365f8e83871e75a4fff75fa0e9dab701",
       "substitutions": [
         {
+          "from": "(give every face a real fallback stack)",
+          "to": "(link one directly, `<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=...&display=swap\">`, and give every face a real fallback stack)",
+          "reason": "Takes the font link from artifact-design's Pair typefaces."
+        },
+        {
           "from": " — ",
           "to": " - ",
           "reason": "Flywheel bans em-dashes in public documents; use a spaced hyphen.",
@@ -257,6 +289,11 @@
           "from": " — state like that belongs in a runtime capability when this user has one: load the `${IA}` skill before writing the page.",
           "to": ".",
           "reason": "Flywheel's artifact tool exposes no runtime capabilities and there is no artifact-capabilities skill; local storage stays per-viewer."
+        },
+        {
+          "from": "placed BEFORE any inline `<script>` that uses it.",
+          "to": "placed BEFORE any inline `<script>` that uses it. Don't inline the library's source or hand-write a substitute.",
+          "reason": "Takes the rule against inlined libraries from artifact-design's Load libraries instead of inlining them."
         },
         {
           "from": " — ",
@@ -305,7 +342,13 @@
       "startMarker": "**Theme-aware**: The page renders in",
       "endMarker": "on `:root` if that look is dark.",
       "sha256": "4631d7d6b0326e8b4fa588f6831817bde464caf21cd5fc9f0eb06e45b92469d6",
-      "substitutions": []
+      "substitutions": [
+        {
+          "from": "on `:root` if that look is dark.",
+          "to": "on `:root` if that look is dark. Colors that are scoped to a part of the page, such as the method's `.viz-root` chart palette, take the same two dark blocks: `:root:where(:not([data-theme=\"light\"])) .viz-root` inside the media query and `:root[data-theme=\"dark\"] .viz-root` after it. `:where()` keeps the media block below the toggle scope.",
+          "reason": "Takes the toggle scopes from the dataviz palette's How to use these values, which the method states without them."
+        }
+      ]
     },
     {
       "id": "design-fundamentals",
@@ -318,19 +361,9 @@
       "sha256": "993b5ba55ba5bda69fb899b02126bd45002f6a9b14a4e12c2802d3953840d03a",
       "substitutions": [
         {
-          "from": "publish Markdown only when a loaded skill explicitly instructs it",
-          "to": "publish Markdown only when loaded instructions explicitly ask for it",
-          "reason": "SKILL.md of this package explicitly allows .md for plain prose; avoids naming an external skill dependency."
-        },
-        {
           "from": "CLAUDE.md",
           "to": "AGENTS.md",
           "reason": "Flywheel reads AGENTS.md as project instructions; avoids naming another harness's file."
-        },
-        {
-          "from": "the Artifact tool's description lists the few other script hosts the CSP admits",
-          "to": "the page contract above lists the few other script hosts the CSP admits",
-          "reason": "Upstream module_927 S_i respelling K to z applied verbatim because the page contract sits above in this file."
         },
         {
           "from": " When those records live in the `db` capability, keep them out of the page source. Its first frame renders before the store answers, so make that frame a designed empty state that names what will appear and how to add the first entry, then fill it from the store. Seed the store through the `ArtifactData` tool (what type instructions call `write_db`) after the first publish: the user's real data, or marked examples for a tool only the user will use. For a store other people will fill with their own entries, seed only what the user gave you or asked for, never invented people or records.",
@@ -341,6 +374,76 @@
           "from": "Put the explanation in the one-sentence publish `description`; the gallery shows it directly under the title.",
           "to": "Put the explanation in a short subtitle on the page directly under the title, not in the `<title>`.",
           "reason": "Flywheel's artifact publish has no description input field."
+        },
+        {
+          "from": "author HTML, and publish Markdown only when a loaded skill explicitly instructs it. A Markdown publish keeps its filename as its title, uses almost none of the craft below, and is never a way to save time.",
+          "to": "author HTML.",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Format."
+        },
+        {
+          "from": "Google Fonts is the only font host the Artifact CSP allows; link it directly (`<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=...&display=swap\">`). A face from anywhere else must be inlined as a @font-face data URI, or the browser silently uses a fallback.",
+          "to": "Link a face only from a font host that the page's frame allows. A face from anywhere else must be inlined as a @font-face data URI, or the browser silently uses a fallback.",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: External resources."
+        },
+        {
+          "from": "**Load libraries instead of inlining them.** When the page really needs a library (React, a charting or highlighting package), load its UMD build from cdnjs with one `<script src=\"https://cdnjs.cloudflare.com/ajax/libs/...\">`, pinned to an exact version at least two weeks old and placed before the inline script that uses its global; don't inline the library's source or hand-write a substitute. Only the script loads this way; a library's stylesheet still has to be inlined, and the Artifact tool's description lists the few other script hosts the CSP admits. The page's own CSS and JS, its images, and its data ship with the page. Most pages don't need any library; use one only when it does substantial work for the page.",
+          "to": "**Use a library only when it does substantial work for the page.** Most pages don't need any library. The rules of the page's frame say how to load one. The page's own CSS and JS, its images, and its data ship with the page.",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: How to load a library. A frame without a network loads none."
+        },
+        {
+          "from": " (the skeleton pins `light` on `:root`)",
+          "to": "",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Skeleton."
+        },
+        {
+          "from": "and the viewer has three states: an explicit choice sets `data-theme=\"dark\"` or `data-theme=\"light\"` on the root element, and the default \"system\" setting sets *nothing*. Most viewers see the document with no `data-theme` attribute, where only `prefers-color-scheme` distinguishes light from dark. Structure the CSS at the token level for all three.",
+          "to": "and `prefers-color-scheme` distinguishes light from dark. Structure the CSS at the token level for both.",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
+          "from": "redefines only the tokens, guarded as `:root:not([data-theme=\"light\"])` so an explicit light choice overrides a dark OS setting; `:root[data-theme=\"dark\"]` redefines them again so the toggle also overrides in the other direction; wherever the dark palette applies - both dark blocks, or bare",
+          "to": "redefines only the tokens; wherever the dark palette applies - that block, or bare",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
+          "from": "never directly inside a media or `[data-theme]` block: a color defined only inside `[data-theme]` never applies when no `data-theme` attribute is set, and the page then shows",
+          "to": "never directly inside the media block: a color defined only there never applies in the other theme, and the page then shows",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
+          "from": "before any media or `[data-theme]` block redefines it; a color that exists only inside one of those blocks is",
+          "to": "before the media block redefines it; a color that exists only inside that block is",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
+          "from": "omit the media query and `[data-theme]` blocks entirely",
+          "to": "omit the media query entirely",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
+          "from": "The publish skeleton pads `:root` top and bottom by the phone's safe-area insets (zero everywhere except a phone app) so the page runs edge to edge while its content stays clear of the system bars; keep that padding. Put `<meta name=\"claude:viewport-fit-sides\" content=\"cover\">` at the top of the file beside your `<title>`: it promises that the side gutter uses those two `max()` paddings, so the tag goes in only together with both paddings, never alone. An edit of an older page that has neither leaves both out, unless the ask redoes the page's layout. With it the page also runs under a system bar at the phone's side. ",
+          "to": "",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Skeleton."
+        },
+        {
+          "from": " A page that includes its own viewport meta gets the `:root` padding only when that meta declares `viewport-fit=cover`.",
+          "to": "",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Skeleton."
+        },
+        {
+          "from": " (the platform preserves form values, focus, and scroll position across a republish)",
+          "to": "",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Open viewers."
+        },
+        {
+          "from": "the artifact's name in the gallery and the browser tab",
+          "to": "the page's name wherever a person finds it",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Title."
+        },
+        {
+          "from": "in the gallery it appears beside dozens of other artifacts",
+          "to": "it can appear beside dozens of others",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Title."
         }
       ]
     },
@@ -378,8 +481,8 @@
       "substitutions": [
         {
           "from": "If the page should take input, keep what people change for whoever opens it next, show live data, or ask Claude something, load the `artifact-capabilities` skill now and design around what it makes available to this user.",
-          "to": "If the page should take input or remember what a viewer changes in their own browser, design around in-page state and browser storage; shared state across viewers, live rooms, and model calls from the page are not available to pages published here.",
-          "reason": "Flywheel's artifact tool accepts no capabilities declaration, so window.claude.* runtime capabilities, artifact-capabilities skill, shared db state, and live rooms are unavailable."
+          "to": "If the page should take input, design around in-page state, and keep something in the viewer's browser only where the page's frame allows storage. Shared state across viewers, live rooms, and model calls from the page are not available.",
+          "reason": "Flywheel's artifact tool accepts no capabilities declaration, so window.claude.* runtime capabilities, artifact-capabilities skill, shared db state, and live rooms are unavailable. The method serves every host, and storage depends on the frame."
         },
         {
           "from": "one `ArtifactCheck` preview (or the Artifact tool's own `action: \"preview\"` where there is no separate `ArtifactCheck` tool), or else one screenshot of the local file",
@@ -448,7 +551,13 @@
       "startMarker": "**Open viewers.**",
       "endMarker": "hence the `?.`.",
       "sha256": "17bac955772289220bf9bb69f8a6298e3be13b61c1fceb019749b8992a2cd712",
-      "substitutions": []
+      "substitutions": [
+        {
+          "from": "with state preserved where possible.",
+          "to": "with state preserved where possible: form values, focus, and scroll position survive when every form control has a stable `id`.",
+          "reason": "Takes the reason for stable ids from artifact-design's Build cleanly."
+        }
+      ]
     },
     {
       "id": "design-editorial",
@@ -494,12 +603,12 @@
         {
           "from": "## What to draw",
           "to": "### What to draw",
-          "reason": "Nest under the Diagrams heading in page-design.md."
+          "reason": "Nest under the Diagrams heading in method.md."
         },
         {
           "from": "## Inline SVG mechanics",
           "to": "### Inline SVG mechanics",
-          "reason": "Nest under the Diagrams heading in page-design.md."
+          "reason": "Nest under the Diagrams heading in method.md."
         }
       ]
     },
@@ -516,7 +625,7 @@
         {
           "from": "This skill turns",
           "to": "This guide turns",
-          "reason": "The method is inlined in page-design.md rather than a separate skill."
+          "reason": "The method is inlined in method.md rather than a separate skill."
         },
         {
           "from": "`references/palette.md`",
@@ -807,9 +916,24 @@
       "sha256": "38ae664af02b666fc0b3d889ed9669b32ccac9db5350a0d122b821c3d7c70b1f",
       "substitutions": [
         {
+          "from": "  :root:where(:not([data-theme=\"light\"])) .viz-root {",
+          "to": "  .viz-root {",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
+          "from": ":root[data-theme=\"dark\"] .viz-root {\n  color-scheme: dark;\n  --surface-1:      #1a1a19;\n  --text-primary:   #f0efec;\n  --text-secondary: #c3c2b7;\n  --series-1:       #3987e5;\n}\n",
+          "to": "",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
+          "from": "Declare the dark values under both scopes as above - the media query covers\nthe OS setting; the `data-theme` scope covers the viewer's theme toggle,\nwhich must win both ways (the `:not(...)` guard lets a light stamp beat\nOS-dark; `:where()` keeps the media block below the toggle scope).",
+          "to": "Declare the dark values under the media query as above, after the light ones.",
+          "reason": "The method serves every host, so this claude.ai rule is stated in claude-frame.md: Theme-aware."
+        },
+        {
           "from": "The rest of the skill\nis system-agnostic",
           "to": "The rest of the method is system-agnostic",
-          "reason": "Inlined in page-design.md rather than a separate skill."
+          "reason": "Inlined in method.md rather than a separate skill."
         },
         {
           "from": "`interaction.md`",
@@ -875,8 +999,9 @@
     "Not ported: window.claude.* runtime capabilities and the artifact-capabilities skill pointer (module_1594 VJr and capabilities skill references): pages published through Flywheel use in-page state, browser storage, and the viewer's own hot update hook only.",
     "Not ported: ArtifactCheck preview, Artifact action preview, and action verify diagnostics (module_920 peo, pAn, mAn, hAn, gAn, yAn, and the preview clauses of RAn): Flywheel's artifact tool exposes no preview or verify action; pre-publish checking uses artifact-design Write, check once, publish with a local screenshot and pure-function run, and post-publish observation uses comments and watch.",
     "Not ported: Artifact types, quickstart, type_url, Slides/Design type routing, icon parameter, description parameter, title parameter, pin/share/open/delete/list actions, upload_asset/list_assets asset stores, multi-file files map and thumbnail link (module_1594 YJr, module_927 xar/JJr thumbnail, v Icon block, module_920 pin/share/open/delete strings): Flywheel's artifact publish takes one self-contained path file plus optional url only.",
-    "Not ported: dataviz ## Reference files table and references/components.md: the method and the choosing-a-form, color-formula, marks-and-anatomy, interaction, anti-patterns, and palette reference texts are inlined directly in page-design.md instead.",
+    "Not ported: dataviz ## Reference files table and references/components.md: the method and the choosing-a-form, color-formula, marks-and-anatomy, interaction, anti-patterns, and palette reference texts are inlined directly in method.md instead.",
     "Not ported: dataviz scripts/validate_palette.js and scripts/validate_palette.py executables (and their Color.js embedded code): the package ships guidance only, so validator commands and flags are adapted in the ledger to computing the stated checks directly and to the pre-validated default palette.",
-    "Not ported: module_1594 qJr publish-safety refusal block: Flywheel's artifact page-design reference carries page contract and design craft only, not upstream tool refusal policy."
+    "Not ported: module_1594 qJr publish-safety refusal block: Flywheel's method.md and claude-frame.md carry design craft and page contract only, not upstream tool refusal policy.",
+    "Two targets: method.md of the page-design package serves every page, with or without a Claude sign-in, and claude-frame.md of the claude-artifact package holds what is true only in the claude.ai frame. Each copy goes to one target."
   ]
 }

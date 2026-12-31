@@ -1,6 +1,8 @@
-import { createMemo, createRenderEffect } from "solid-js"
+import { createMemo, createRenderEffect, untrack, useContext } from "solid-js"
 
 import { copyFrom } from "../../../../client/input/copy.js"
+import type { FileLink } from "../../../files/linked-file.js"
+import { ClientContext } from "../../../client-context.js"
 import { createMarkdownStream } from "./markdown.js"
 import { patchMarkdownChildren } from "../../../controls/markdown-dom.js"
 
@@ -11,15 +13,30 @@ import { patchMarkdownChildren } from "../../../controls/markdown-dom.js"
  *  hold. Only the nodes after the settled prefix are patched when the source
  *  grows, so a token appended to a long reply costs its last block, not the
  *  whole document. Existing paragraphs, code blocks, and text update in place. */
-export function Markdown(props: { class: string; source: string }) {
-  const stream = createMarkdownStream()
+export function Markdown(props: {
+  class: string
+  source: string
+  /** The session that the text belongs to, and the row that gives its relative
+   *  file links their directory. A text of no row opens no file, because the
+   *  session can move to another directory after the text was written. */
+  within: Omit<FileLink, "path"> | undefined
+}) {
+  const client = useContext(ClientContext)
+  // The host and the place of a text never change while it is mounted.
+  const stream = createMarkdownStream(untrack(() => client?.actions.canOpenFiles ? "address" : client && props.within ? "open" : "label"))
   const source = createMemo(() => props.source)
   // The live tail can become settled without changing its DOM identity.
   let settledNodes = 0
-  // One listener for every code block's copy button, present or future: the
-  // buttons arrive as inserted HTML and would lose a handler set on them.
+  const openFile = (target: Element): boolean => {
+    const path = target.closest<HTMLElement>("[data-file]")?.dataset.file
+    if (path !== undefined && props.within !== undefined) client?.openFileLink({ ...props.within, path })
+    return path !== undefined
+  }
+  // One listener for every code block's copy button and every file link,
+  // present or future: they arrive as inserted HTML and would lose a handler
+  // set on them.
   const onClick = (event: MouseEvent): void => {
-    if (!(event.target instanceof Element)) return
+    if (!(event.target instanceof Element) || openFile(event.target)) return
     const button = event.target.closest<HTMLElement>(".code-copy")
     const code = button?.closest("pre")?.querySelector("code")
     if (button && code) void copyFrom(button, code.textContent ?? "")
@@ -28,6 +45,8 @@ export function Markdown(props: { class: string; source: string }) {
     <div
       class={props.class}
       onClick={onClick}
+      // A link without an address gets no click from Enter.
+      onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof Element && openFile(event.target)) event.preventDefault() }}
       ref={(element) => {
         const settled = element.ownerDocument.createElement("template")
         const tail = element.ownerDocument.createElement("template")
