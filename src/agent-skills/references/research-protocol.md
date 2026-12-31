@@ -13,7 +13,7 @@ Web access is unavailable. For Discover, report the gap and stop. Do not substit
 {{end}}
 {{if:web&workflow}}
 
-First load `workflow-authoring` and launch the Discover workflow before any web search of your own. Parallel queries in chat are not independent searches. Use its Discover shape: one parallel search per angle, then a separate `synthesize` brief. Omit `join` to retain every claim. Neither phase edits files or runs experiments.
+First load `workflow-authoring` and launch the Discover workflow before any search or read of your own, on the web or in local files. Put the examples that the person named into the angles. Look at local copies of outside sources only after the launch. Parallel queries in chat are not independent searches. Use its Discover shape: one parallel search per angle, then a separate `synthesize` brief. Omit `join` to retain every claim. Neither phase edits files or runs experiments.
 
 **Launch is not completion.** Wait for the workflow to finish and read the full synthesis. Even when encouraged to work in parallel, do not choose, prepare or run experiments while Discover runs. Experiment selection depends on the synthesis.
 {{end}}
