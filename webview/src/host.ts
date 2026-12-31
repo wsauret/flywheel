@@ -132,6 +132,11 @@ export interface AccountHostCapability {
   /** Prepares the selected project or rejects without leaving this one.
    *  The client saves input before it commits the prepared navigation. */
   open(projectId: string, target: AccountTarget, leave?: (commit: () => void) => Promise<void>): Promise<void>
+  /** Opens another project of the machine and answers a transport to it, while this page stays on its own. Rejects with
+   *  the reason. Absent where a page may reach only its own project. A live preview then visits that project. */
+  preview?(projectId: string): Promise<Layer.Layer<Socket.Socket>>
+  /** Leaves a project that the page visited for a live preview, for the page before it. Present with no `preview`. */
+  goBack?(): void
   /** Unlists an idle project without deleting it. Rejects on transport failure. */
   forget(projectId: string): Promise<ForgetProjectOutcome>
   /** The account's folders, available only to a machine-wide list. */

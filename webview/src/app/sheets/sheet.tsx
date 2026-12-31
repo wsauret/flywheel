@@ -230,8 +230,8 @@ export function SheetEmpty(props: { readonly children: JSX.Element }) {
 }
 
 /** The words of a first read. */
-function SheetLoading(props: { readonly class?: string | undefined }) {
-  return <div class={props.class ?? "sheet-empty"} aria-busy="true">{firstReadWords()}</div>
+function SheetLoading(props: { readonly class?: string | undefined; readonly doing?: string | undefined }) {
+  return <div class={props.class ?? "sheet-empty"} aria-busy="true">{firstReadWords(props.doing)}</div>
 }
 
 /** What one reading of a sheet says beside its content. */
@@ -290,6 +290,8 @@ export function ReadingView<Value>(props: {
   readonly of: Held<Value>
   /** What is read, which completes "Could not read". */
   readonly what: string
+  /** What the words of a first read say that it does, where the place of the words does not name the content. */
+  readonly doing?: string | undefined
   /** What the person chose, for a reading whose scope also names what its own Retry finds out, such as the profile of a
    *  chat. The reason of a failure then stays until the whole Retry ends. Without it the scope of `of` is the choice. */
   readonly choice?: string
@@ -340,7 +342,7 @@ export function ReadingView<Value>(props: {
     <Show when={failure()}>{(reason) => (
       <div class={props.remark ?? "sheet-empty"} role="alert">Could not read {props.what}: {reason()} <button class="ghost-text" aria-busy={isUnanswered(props.of) || undefined} onClick={() => { retry = "pressed"; props.onRetry() }}>Retry</button></div>
     )}</Show>
-    <Show when={isUnanswered(props.of) && failure() === undefined}><SheetLoading class={props.remark} /></Show>
+    <Show when={isUnanswered(props.of) && failure() === undefined}><SheetLoading class={props.remark} doing={props.doing} /></Show>
     <Show when={props.of.kind === "idle"}>{props.idle}</Show>
     <Show when={ready()}>{(held) => <ReadingTakesAway.Provider value={() => takesAway || outer?.() === true}>{untrack(() => props.children(() => held().value))}</ReadingTakesAway.Provider>}</Show>
     <Show when={addMark === undefined}><SheetNotUpdated marks={[mark]} /></Show>

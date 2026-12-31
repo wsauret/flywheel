@@ -139,6 +139,8 @@ export async function localAccount(
       if (selection.kind === "session" && !selection.action) url.pathname = pathForSession(selection.sessionId)
       await leave(() => page.location.assign(url.href))
     },
+    // The page's policy lets it reach its own origin only, and each project has another. Its opener is the entry below.
+    goBack: () => page.history.back(),
     async forget(id) {
       return decodeOutcome(await (await post("forget", grant, { projectId: id })).json())
     },

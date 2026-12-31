@@ -272,7 +272,8 @@ export function createScreenStack(
           setCanForward(false)
           setScreen(next)
           const sessionId = sessionOf(event.state)
-          if (next === "chat" && sessionId !== undefined && sessionId !== selection?.selectedSessionId()) selection?.selectSession(sessionId)
+          // Also for the session that stays selected: the return to it is a choice, which its owner hears.
+          if (next === "chat" && sessionId !== undefined) selection?.selectSession(sessionId)
           return
         }
         // History holds one chat entry on the list, so a pop from the chat

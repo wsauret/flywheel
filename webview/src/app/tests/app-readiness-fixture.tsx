@@ -244,9 +244,9 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
       /** A key that bubbles to the page's document. */
       key: (event: FixtureEvent) => { root.ownerDocument.dispatch("keydown", event) },
       /** Lays the page out with a pane of `paneWidth`; a workspace panel needs 600. */
-      layout(paneWidth = 1000) {
+      layout(paneWidth = 1000, clientWidth = options.phone && !options.wide ? 390 : 1600) {
         const client = nodes(root).find(node => node.properties.class === "client")
-        if (client) client.clientWidth = options.phone && !options.wide ? 390 : 1600
+        if (client) client.clientWidth = clientWidth
         for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : node.properties.class === "workspace-panel" ? 0 : paneWidth }) })
         for (const resize of resizes) resize()
       },

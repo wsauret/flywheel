@@ -95,6 +95,8 @@ export function createWorkflowNavigation(options: {
   readonly reading: Accessor<WorkflowReading>
   readonly selected: Accessor<string | undefined>
   readonly select: (id: string, link?: SessionLink) => void
+  /** Selects a session that the shown place moved to by itself, which is no choice of the person. */
+  readonly follow?: (id: string, link?: SessionLink) => void
 }, port: HistoryPort = browserHistory()) {
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a browser history entry, which another page of the same tab can have written
   const atEntry = (state: unknown): Here | undefined => { const place = placeOf(state); return place && { place, named: sessionOf(state) } }
@@ -126,11 +128,11 @@ export function createWorkflowNavigation(options: {
   /** Moves to `next` in the one order every transition keeps: the entry,
    *  then the place, then the selection, so a host that follows the
    *  selection finds the entry that already names the new session. */
-  function commit(next: WorkflowPlace | undefined, named: string | undefined, write?: "push" | "replace") {
+  function commit(next: WorkflowPlace | undefined, named: string | undefined, write?: "push" | "replace", select = options.select) {
     if (write === "push") port.pushState(pushedOver(port.state, entry(next, named)))
     else if (write === "replace") port.replaceState(entry(next, named))
     setHere(next && { place: next, named })
-    if (next && named !== undefined && named !== options.selected()) options.select(named, next.kind === "agent" ? { parentSessionId: next.chatSessionId } : undefined)
+    if (next && named !== undefined && named !== options.selected()) select(named, next.kind === "agent" ? { parentSessionId: next.chatSessionId } : undefined)
   }
   function open(requested: WorkflowPlace, write: "push" | "replace") {
     const next = followed(requested, modelAt(requested))
@@ -192,7 +194,7 @@ export function createWorkflowNavigation(options: {
         if (!at) return
         const next = followed(at.place, model())
         const shown = next === at.place ? sessionId() : shownSession(next, modelOf)
-        if (next !== at.place || (shown !== undefined && shown !== at.named)) commit(next, shown ?? at.named, "replace")
+        if (next !== at.place || (shown !== undefined && shown !== at.named)) commit(next, shown ?? at.named, "replace", options.follow)
         return
       }
     }

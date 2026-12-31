@@ -204,6 +204,8 @@ button.add-offer {
   line-height: var(--fw-leading-tight);
 }
 .session-row.revealed { overflow: hidden; }
+/* What left while the controls of a row show keeps its room, so no control moves. */
+.session-list .gone { visibility: hidden; }
 /* Selection is the strongest row state. The row under the pointer or the
    keyboard is a lighter tint below it, so a hover never outshines the session
    that is open. Neither changes a title's weight, which would move its text. */

@@ -86,6 +86,15 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
     if (next) page().addEventListener("touchstart", touchOutside, { capture: true, passive: true })
     else page().removeEventListener("touchstart", touchOutside, true)
   }
+  /** The tray that a touch elsewhere in the list closed. It ends with that touch, because the list files its rows again
+   *  then, and a row that moved during the touch would take the tap of another. */
+  let closing: Tray | undefined
+  const releaseClosed = () => {
+    const closed = closing
+    closing = undefined
+    // The page acts on the tap later in this same event.
+    if (closed) setTimeout(() => { if (tray() === closed) settle(undefined) }, 0)
+  }
   // On capture, because a control outside the list can stop its own touch.
   const touchOutside = (event: TouchEvent) => {
     if (event.target instanceof Element && !root.contains(event.target)) settle(undefined)
@@ -116,7 +125,10 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
     const open = tray()
     // A touch anywhere but the open row closes it. A tap that follows on
     // another row still selects that row.
-    if (open !== undefined && open.id !== id) settle(undefined)
+    if (open !== undefined && open.id !== id) {
+      closing = { id: open.id, reveal: 0, dragging: false }
+      setTray(closing)
+    }
     if (row === null || id === undefined) return
     gesture = { id, row, startX: touch.clientX, startY: touch.clientY, rest: open?.id === id ? open.reveal : 0, trayWidth: 0, owned: false, lastX: touch.clientX, lastTime: event.timeStamp, velocity: 0 }
     if (event.target instanceof Element && event.target.closest(".session-row-body") && !row.closest(".session-row-unreadable")) {
@@ -160,6 +172,7 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
   }
   const touchEnd = (event: TouchEvent) => {
     cancelHold()
+    releaseClosed()
     // The finger that opened the sheet now rests over its scrim.
     if (held) { held = false; event.preventDefault(); return }
     if (gesture === undefined) return
@@ -171,6 +184,7 @@ export function bindRowSwipe(root: HTMLElement, tray: () => Tray | undefined, se
   }
   const touchCancel = () => {
     cancelHold()
+    releaseClosed()
     held = false
     if (gesture === undefined) return
     const done = gesture

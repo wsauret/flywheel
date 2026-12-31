@@ -129,6 +129,7 @@ export interface AppProps {
   readonly host: ClientHost
   readonly session: SessionView
   readonly connection: RuntimeConnection
+  readonly connectPreview?: ClientContextValue["connectPreview"]
   readonly actions: ClientActions
   readonly readingPlaces: ReadingPlaces
   /** Hears the chat on screen where the client has screens, or undefined for
@@ -166,6 +167,7 @@ export function App(props: AppProps) {
   const state = createPaintedFrame(props.session, () => { publishSummary() })
   const accountHost = props.host.capabilities.account
   const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
+  if (account) onCleanup(props.actions.onPlaceChosen(account.stay))
   const themeStyle = createThemeStyle(createShownTheme(() => state().settings), !!account)
   // The host paints a status bar or a title from this. Published from the same
   // frame the components render, never diffed and never from a separate
@@ -388,6 +390,7 @@ export function App(props: AppProps) {
     host: props.host,
     account,
     connection: props.connection,
+    connectPreview: props.connectPreview,
     actions: props.actions,
     state,
     // Once the project is loaded, its outbox accepts messages even when

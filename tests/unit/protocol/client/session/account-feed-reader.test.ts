@@ -1,6 +1,9 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { createAccountFeedReader, type FeedChatChange } from "../../../../../src/protocol/client/session/account-feed-reader.js"
+import { createAccountFeedReader, waitFor, type AccountFeedReader, type FeedChatChange } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import { nextNeedingChat, type NeedingPlace } from "../../../../../src/protocol/client/session/needing-chats.js"
+import { RuntimeLaneLost } from "../../../../../src/protocol/client/runtime/connection-failures.js"
+import { hold, IDLE, type Held } from "../../../../../src/protocol/runtime/reading.js"
+import { brokenReadingRule, shownOfHeld, type DrivenReading, type ReadingRuntime, type Scope } from "../../../../helpers/reading-orders.js"
 import { encodeAccountFeedLine, type AccountFeedChat, type AccountFeedLine, type AccountFeedProject, type FeedChats } from "../../../../../src/protocol/rpc/account-feed.js"
 
 const chat = (id: string, fields: Partial<AccountFeedChat> = {}): AccountFeedChat => ({ id, title: id, lastActiveAt: 1, active: false, working: false, unread: false, ...fields })
@@ -8,6 +11,68 @@ const project = (id: string, chats: FeedChats["kind"] = "reading", state: Accoun
   ({ kind: "project", project: { id, root: `/work/${id}`, label: id, lastUsedAt: 1, state, attended: false, chats: chats === "unreadable" ? { kind: chats, reason: "locked" } : { kind: chats } } })
 const listed = (projectId: string, ...chats: readonly AccountFeedChat[]): readonly AccountFeedLine[] => [...chats.map((row): AccountFeedLine => ({ kind: "chat", project: projectId, chat: row })), project(projectId, "listed")]
 const ready: AccountFeedLine = { kind: "ready" }
+
+/** The read of the machine's list. A choice is another machine, whose reader takes the place of the last. A lost lane is a
+ *  connection that waits for the network. The one quiet retry after a refusal gets the same refusal, so a refusal here is
+ *  one that the reader has to say. */
+function projectList({ client, read }: ReadingRuntime): DrivenReading {
+  let lane = 0
+  const waiting = new Set<() => void>()
+  const stop = client.onLane((opened) => { lane = opened; for (const go of waiting) go() })
+  const online = () => new Promise<void>((resolve) => {
+    if (lane !== 0) { resolve(); return }
+    const go = () => { waiting.delete(go); resolve() }
+    waiting.add(go)
+  })
+  let held: Held<AccountFeedReader> = IDLE
+  let reader: AccountFeedReader | undefined
+  let scope: Scope = "A"
+  const open = () => {
+    const from = scope
+    let refused: { readonly cause: unknown } | undefined
+    const opened: AccountFeedReader = createAccountFeedReader({
+      wait: (ms, signal) => refused ? Promise.resolve() : waitFor(ms, signal),
+      async connect(onData, signal) {
+        if (refused) {
+          const { cause } = refused
+          refused = undefined
+          throw cause
+        }
+        const ended = new Promise<undefined>((resolve) => { signal.addEventListener("abort", () => { resolve(undefined) }, { once: true }) })
+        for (;;) {
+          try {
+            const text = await Promise.race([read(from, (answer) => answer.text), ended])
+            if (text === undefined) return
+            onData(new TextEncoder().encode([project(text), ...listed(text), ready].map(encodeAccountFeedLine).join("")))
+            return await ended
+          } catch (cause) {
+            if (!(cause instanceof RuntimeLaneLost)) {
+              refused = { cause }
+              throw cause
+            }
+            lane = 0
+            await online()
+            if (signal.aborted) return
+          }
+        }
+      },
+    })
+    return opened
+  }
+  const shown = () => {
+    if (!reader) return IDLE
+    const now = reader
+    const reading = now.reading()
+    held = hold(held, scope, reading.kind === "ready" ? { kind: "ready", value: now } : reading)
+    return held
+  }
+  return {
+    choose(next) { reader?.close(); scope = next; reader = open(); shown() },
+    retry: () => reader?.retry(),
+    shown: () => shownOfHeld(shown(), (value) => value.projects()[0]?.id ?? ""),
+    dispose() { reader?.close(); stop() },
+  }
+}
 
 /** A reader over connections that the test opens, feeds, and breaks. */
 function feed() {
@@ -44,11 +109,45 @@ function feed() {
     view: () => Object.fromEntries(reader.projects().map((entry) => [entry.id, [entry.chats.kind, ...entry.listed.map((row) => row.title)]])),
     notices: () => notices,
     reopened: () => opened.promise,
+    /** The next connection, which the reader opens without an end of the last. */
+    next() { opened = Promise.withResolvers(); return opened.promise },
     pass(ms: number) { time += ms },
   }
 }
 
 describe("account feed reader", () => {
+  test("keeps the rules of a reading in every short order of events", async () => {
+    expect(await brokenReadingRule(projectList)).toBeUndefined()
+  })
+
+  test("says why the first list does not come once the reads keep failing, and recovers by itself or on Retry", async () => {
+    const f = feed()
+    expect(f.reader.reading()).toEqual({ kind: "reading" })
+    await f.connection.end(new Error("one"))
+    expect(f.reader.reading()).toEqual({ kind: "reading" })
+    const refused = new Error("two")
+    await f.connection.end(refused)
+    expect(f.reader.reading()).toEqual({ kind: "failed", cause: refused })
+    // Every connection names the projects and stops before it lists the chats of one.
+    f.connection.send(project("a"), ready)
+    expect(f.reader.reading()).toEqual({ kind: "ready", value: f.reader.projects(), newer: { kind: "failed", cause: refused } })
+    const last = new Error("three")
+    await f.connection.end(last)
+    expect(f.reader.reading()).toEqual({ kind: "ready", value: f.reader.projects(), newer: { kind: "failed", cause: last } })
+    const before = f.connections.length
+    const reopened = f.next()
+    f.reader.retry()
+    expect(f.reader.reading()).toEqual({ kind: "ready", value: f.reader.projects(), newer: { kind: "reading" } })
+    await reopened
+    expect(f.connections.length).toBe(before + 1)
+    expect(f.connections[before - 1]!.signal.aborted).toBe(true)
+    f.connection.send(project("a"), ready, ...listed("a", chat("a1")))
+    for (const cause of ["five", "six", "seven"]) await f.connection.end(new Error(cause))
+    expect(f.reader.reading()).toEqual({ kind: "ready", value: f.reader.projects() })
+    expect(f.view()).toEqual({ a: ["listed", "a1"] })
+    f.reader.close()
+  })
+
   test("shows a project's chats once it is listed whole, then each change, with one notice for each read", () => {
     const f = feed()
     f.connection.send(project("a"), project("b"), ready, { kind: "chat", project: "a", chat: chat("a1") })

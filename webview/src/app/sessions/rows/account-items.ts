@@ -8,11 +8,11 @@ import { QUESTION_WITHOUT_TEXT, type ClientViewState, type SessionSummary } from
 import type { AccountSessions } from "../../../client/session/account/account-sessions.js"
 import { layoutSessionRows, type SessionRow } from "./session-rows.js"
 
-type ListItem =
+export type ListItem = { /** What the item showed left the list, and its empty place stays until the list files its rows again. */ gone?: true } & (
   /** `more` says that the project holds sessions that its preview leaves out. */
   | { key: string; kind: "project"; project: FeedProjectChats; more: boolean; row?: never; named?: never; resumable?: never }
   /** Only a row that the account feed named has a project. */
-  | { key: string; kind: "chat"; project: FeedProjectChats | undefined; row: SessionRow; named: boolean; resumable: boolean; more?: never }
+  | { key: string; kind: "chat"; project: FeedProjectChats | undefined; row: SessionRow; named: boolean; resumable: boolean; more?: never })
 
 const chatKey = (listed: string) => `chat:${listed}`
 
@@ -124,6 +124,65 @@ export function hasTitleMatch(browser: ItemSource, filter: string): boolean {
     (!scope || project.id === scope) && matches([row.title, row.shortTitle, row.id])))
 }
 
+type AccountGroups = NonNullable<ReturnType<ReturnType<typeof createAccountGroups>>>
+
+function chatItem(groups: AccountGroups, entry: AccountListedChat, heading: string | undefined, named: boolean) {
+  const { project, row: chat, stopped, group, lastActiveAt } = entry
+  const previous = groups.chats.get(entry)
+  if (previous && previous.row.heading === heading && previous.named === named) return previous
+  const held = groups.rows.get(chat)
+  const row: SessionRow = held && held.heading === heading ? held : {
+    session: feedSummary(chat), group, heading, stopped, lastActiveAt, unread: chat.unread,
+    error: chat.error,
+  }
+  const item = { key: chatKey(entry.key), kind: "chat" as const, project, row, named, resumable: chat.resumable === true }
+  groups.rows.set(chat, row)
+  groups.chats.set(entry, item)
+  return item
+}
+
+/** The chat of `key` as the feed lists it now, also when the preview of its project leaves it out. */
+export function listedItem(groups: AccountGroups | undefined, key: string): ListItem | undefined {
+  const entry = groups && [groups.needsYou, groups.working, ...groups.projects.map(({ recent }) => recent)].flatMap(entries => entries.find(listed => chatKey(listed.key) === key) ?? [])[0]
+  return entry && chatItem(groups, entry, undefined, false)
+}
+
+/** What an item stands under: the heading of its project, or of its group. */
+const blockOf = (item: ListItem) => item.kind === "project" ? item.key : item.row.group === "Recent" && item.project ? `project:${item.project.id}` : item.row.group
+
+/** `next` in the places of `shown`, while the controls of the row `open` show (PI-INTERACTION-062). Each row on screen
+ *  shows what it is now, where it stood: its heading, group and project tag stay, because they set its height. A row
+ *  above `open` that left keeps its empty place. New rows come under their own heading where that ends below `open`, and
+ *  the rest wait until the list files its rows again. `find` answers a chat that is still listed but not in `next`. */
+export function keepPlaces(shown: readonly ListItem[], next: readonly ListItem[], open: string, find: (key: string) => ListItem | undefined): ListItem[] {
+  const at = shown.findIndex(({ key }) => key === open)
+  const now = new Map(next.map(item => [item.key, item]))
+  const items = shown.flatMap((was, index): ListItem[] => {
+    const above = at === -1 || index < at
+    const is = now.get(was.key) ?? find(was.key)
+    if (!is) return above ? [was.gone ? was : { ...was, gone: true }] : []
+    if (is.kind === "project" || was.kind === "project") return [above && !was.gone ? was : is]
+    const { heading, group } = was.row
+    if (is.named === was.named && is.row.heading === heading && is.row.group === group) return [is]
+    // An unchanged chat keeps its item, so that a publication draws only the rows that changed.
+    const { session, stopped, unread, lastActiveAt } = was.row
+    if (!was.gone && was.project === is.project && was.resumable === is.resumable && session === is.row.session && stopped === is.row.stopped && unread === is.row.unread && lastActiveAt === is.row.lastActiveAt) return [was]
+    return [{ ...is, named: was.named, row: { ...is.row, heading, group } }]
+  })
+  // A row outside the sequence stands below all of it, so nothing new may come above that row.
+  if (at === -1) return items
+  const openAt = items.findIndex(({ key }) => key === open)
+  const placed = new Set(shown.map(({ key }) => key))
+  for (const item of next) {
+    if (placed.has(item.key)) continue
+    const block = blockOf(item)
+    const last = items.findLastIndex(entry => blockOf(entry) === block)
+    if (last === -1) items.push(item.row && item.row.heading === undefined && item.row.group !== "Recent" ? { ...item, row: { ...item.row, heading: item.row.group } } : item)
+    else if (item.kind === "chat" && last >= openAt) items.splice(last + 1, 0, item.row.heading === undefined ? item : { ...item, row: { ...item.row, heading: undefined } })
+  }
+  return items
+}
+
 /** A single keyed sequence lets a chat move between sections without remounting. */
 export function accountItems(browser: ItemSource, selected: string | undefined, filter: string): ListItem[] {
   const groups = browser.groups()
@@ -132,24 +191,7 @@ export function accountItems(browser: ItemSource, selected: string | undefined, 
   const query = filter.trim()
   const matches = sessionTitleMatcher(query)
   const items: ListItem[] = []
-  const add = (entry: AccountListedChat, heading?: string) => {
-    const { project, row: chat, stopped, group, lastActiveAt } = entry
-    const named = !scope && (!!query || group !== "Recent")
-    const previous = groups.chats.get(entry)
-    if (previous && previous.row.heading === heading && previous.named === named) {
-      items.push(previous)
-      return
-    }
-    const held = groups.rows.get(chat)
-    const row: SessionRow = held && held.heading === heading ? held : {
-      session: feedSummary(chat), group, heading, stopped, lastActiveAt, unread: chat.unread,
-      error: chat.error,
-    }
-    const item = { key: chatKey(entry.key), kind: "chat" as const, project, row, named, resumable: chat.resumable === true }
-    groups.rows.set(chat, row)
-    groups.chats.set(entry, item)
-    items.push(item)
-  }
+  const add = (entry: AccountListedChat, heading?: string) => { items.push(chatItem(groups, entry, heading, !scope && (!!query || entry.group !== "Recent"))) }
   const section = (entries: readonly AccountListedChat[]) => {
     let first = true
     for (const entry of entries) {

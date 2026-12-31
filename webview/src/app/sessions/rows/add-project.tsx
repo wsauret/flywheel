@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "sol
 
 import { formatTimeAgo } from "../../../../../src/protocol/client/format.js"
 import { ADD_PROJECT_COPY, addProjectSections, offersInSearch, type AddProjectRow, type ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
+import { useClient } from "../../client-context.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
 import { currentOf } from "../../../../../src/protocol/runtime/reading.js"
 import { createReading } from "../../../client/reading/create-reading.js"
@@ -21,6 +22,7 @@ interface ProjectPicker {
  *  the last read, which open nothing until it answers, because the machine may have spent their offers. Only a choice that
  *  still belongs to this view can take the person to a new session. */
 export function ProjectChoices(props: ProjectPicker & { readonly query: string; readonly inSearch?: boolean; readonly shown?: boolean }) {
+  const client = useClient()
   const [visits, setVisits] = createSignal(0)
   // The machine answers these reads, not the project's lane.
   const catalog = createReading({ query: props.offers.read, onLane: () => () => {} }, () => ({ key: "offers", revision: visits(), read: props.offers.read }))
@@ -50,6 +52,7 @@ export function ProjectChoices(props: ProjectPicker & { readonly query: string; 
   }))
   const choose = async (row: AddProjectRow) => {
     if (opening() || offered() === undefined) return
+    client.account?.stay()
     const request = new AbortController()
     current = request
     setProblem(undefined)

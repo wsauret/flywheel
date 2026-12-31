@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { configView } from "../../../../tests/helpers/runtime-views.js"
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 import { promptSessionRename } from "../sessions/session-actions.js"
+import type { PromptRequest } from "../client-context.js"
 import { fakeClient, fakeClientActions, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
 
 const fixture: typeof import("./toolbar-fixture.js") = await buildMemoryHostFixture(new URL("toolbar-fixture.tsx", import.meta.url))
@@ -115,30 +116,35 @@ test("the shared rename prompt initializes both fields and sends only each chang
   const idle = fakeViewState()
   const context = fakeClient({
     state: () => ({ ...idle, sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: missingTab ? "Original title details" : "Long description", ...(missingTab ? {} : { shortTitle: "Tab" }) })] }),
-    actions: fakeClientActions({ renameSession: (id, patch) => { edits.push({ id, patch }) } }),
+    actions: fakeClientActions({ renameSession: async (id, patch) => { edits.push({ id, patch }) } }),
     prompt: async (request) => {
-      assert.equal(request.label, "Title")
-      assert.equal(request.validate?.("  "), "A title cannot be empty.")
-      assert.equal(request.secondaryField?.label, "Terminal tab title (up to 14 characters)")
-      assert.equal(request.initialValue, missingTab ? "Original title details" : "Long description")
-      assert.equal(request.secondaryField?.initialValue, missingTab ? "Original title" : "Tab")
-      if (editTab) {
-        request.secondaryField?.onChange("")
-        assert.equal(request.secondaryField?.validate?.(), "A tab title cannot be empty.")
-        assert.equal(request.validate?.("Long description"), undefined)
-        const draft = "Faster Checkout Page"
-        let input = ""
-        for (const chunk of editTab === "type" ? [...draft] : [draft]) {
-          input += chunk
-          input = request.secondaryField?.onChange(input) ?? input
-        }
-        assert.equal(input, draft)
-        assert.equal(request.secondaryField?.validate?.(), undefined)
-        return "Long description"
-      }
-      return "A description longer than the generated forty-six character limit"
+      const answer = await edit(request)
+      await request.submit?.(answer)
+      return answer
     },
   })
+  async function edit(request: PromptRequest): Promise<string> {
+    assert.equal(request.label, "Title")
+    assert.equal(request.validate?.("  "), "A title cannot be empty.")
+    assert.equal(request.secondaryField?.label, "Terminal tab title (up to 14 characters)")
+    assert.equal(request.initialValue, missingTab ? "Original title details" : "Long description")
+    assert.equal(request.secondaryField?.initialValue, missingTab ? "Original title" : "Tab")
+    if (editTab) {
+      request.secondaryField?.onChange("")
+      assert.equal(request.secondaryField?.validate?.(), "A tab title cannot be empty.")
+      assert.equal(request.validate?.("Long description"), undefined)
+      const draft = "Faster Checkout Page"
+      let input = ""
+      for (const chunk of editTab === "type" ? [...draft] : [draft]) {
+        input += chunk
+        input = request.secondaryField?.onChange(input) ?? input
+      }
+      assert.equal(input, draft)
+      assert.equal(request.secondaryField?.validate?.(), undefined)
+      return "Long description"
+    }
+    return "A description longer than the generated forty-six character limit"
+  }
   await promptSessionRename(context, "chat")
   editTab = "paste"
   await promptSessionRename(context, "chat")

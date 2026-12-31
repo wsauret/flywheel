@@ -16,7 +16,7 @@ export function SessionsSheet() {
   const browser = useSessionBrowser(() => { client.closeSheet(); client.actions.newSession() })
   const [preview, setPreview] = createSignal<{ id: string; projectId: string | undefined }>()
   const dismiss = () => setPreview(undefined)
-  const actions = { ...useSessionActions(), onPreview: (id: string, projectId?: string) => setPreview({ id, projectId }) }
+  const actions = useSessionActions((id, projectId) => setPreview({ id, projectId }))
   // Focus opens on the search field under a fine pointer, where the sheet is
   // a keyboard switcher: Mod+K, type, Enter. Under a coarse pointer a focused
   // field raises the phone keyboard over the very list the sheet exists to

@@ -82,8 +82,8 @@ export function endedChannel(): channel.DeviceChannel {
   return { ws, streams }
 }
 
-/** Runs the client's socket once, the way the client's connection does. */
-export function runSocket(relay: RelayClient) {
+/** Runs the client's socket, or the one given, once, the way the client's connection does. */
+export function runSocket(relay: Pick<RelayClient, "socket">) {
   return Effect.runPromiseExit(Effect.gen(function*() {
     const socket = yield* Socket.Socket
     yield* Stream.runDrain(Socket.toStream(socket))

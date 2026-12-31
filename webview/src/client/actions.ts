@@ -65,6 +65,9 @@ export interface ClientActions {
   resume(targets?: readonly string[]): void
   /** Cancels a session that answers a parent's tool call, which ends the call. */
   stop(sessionId: string): void
+  /** Hears of each place in this project that the person chooses: a session, a new session, or a found message. Also
+   *  the one that already shows, because a tap on it says that the person stays. */
+  onPlaceChosen(listener: () => void): () => void
   /** Moves to a new session at once. A tap while one is being created joins it
    *  in the session, which also moves the pane back to it. On an unused
    *  session the pane stays, and the prompt takes the focus. */
@@ -75,7 +78,9 @@ export interface ClientActions {
   selectSession(sessionId: string, link?: SessionLink): void
   removeSession(sessionId: string): void
   closeSession(sessionId: string): void
-  renameSession(sessionId: string, patch: SessionTitlePatch): void
+  /** Renames the session after every rename of it that still runs, so the last names stand. Rejects with the reason,
+   *  which the dialog that holds the typed names says. */
+  renameSession(sessionId: string, patch: SessionTitlePatch): Promise<void>
   /** The person's marks from the list (PI-INTERACTION-187): a chat marked
    *  unread is read again the next time the person is at it. */
   markRead(sessionId: string): void
@@ -294,7 +299,14 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     })
   }
 
+  const placeListeners = new Set<() => void>()
+  const chosen = () => { for (const listener of placeListeners) listener() }
+
   return {
+    onPlaceChosen(listener) {
+      placeListeners.add(listener)
+      return () => { placeListeners.delete(listener) }
+    },
     run: perform,
     runInOrder: (queue, key, work, onFailure) => join(key, () => attempt(work, onFailure), queue),
     working: ledger.working,
@@ -336,15 +348,22 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     // Every tap reaches the session, because each tap moves the pane; the
     // session joins the one creation, so this only shows that it works.
     newSession: () => {
+      chosen()
       const before = session.sessionId
       const opening = session.openNew()
       if (before !== undefined && session.sessionId === before) deps.focusPrompt?.()
       void perform(actionKey("new-chat"), () => opening)
     },
-    selectSession: (sessionId, link) => attempt(() => session.select(sessionId, link)),
+    selectSession: (sessionId, link) => {
+      chosen()
+      void attempt(() => session.select(sessionId, link))
+    },
     removeSession: (sessionId) => perform(actionKey("delete", sessionId), () => session.workspace.remove(sessionId)),
     closeSession: (sessionId) => perform(actionKey("close", sessionId), () => session.workspace.close(sessionId)),
-    renameSession: (sessionId, patch) => perform(actionKey("rename", sessionId), () => session.workspace.rename(sessionId, patch)),
+    renameSession: (sessionId, patch) => {
+      const queue = actionKey("rename", sessionId)
+      return join(actionKey("rename", sessionId, patch.title, patch.shortTitle), () => session.workspace.rename(sessionId, patch), queue)
+    },
     markRead: (sessionId) => perform(actionKey("mark-read", sessionId), () => mark({ type: "chat.mark_read", sessionId })),
     // The account service refuses a mark unread of a chat with nothing to
     // read, and the person hears why the row stayed as it was.
@@ -363,6 +382,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     searchTranscripts: (request) => session.workspace.searchTranscripts(request),
     projectFiles: async (query, limit) => (await session.workspace.projectFiles({ query, limit })).entries,
     openAround: async (sessionId, id, mode) => {
+      chosen()
       try {
         return await session.openAround(sessionId, id, mode)
       } catch (cause) {

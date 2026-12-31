@@ -4,7 +4,7 @@ import { Socket } from "effect/socket"
 import type { ProjectOffers } from "../../client/projects/add-project.js"
 import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
 import { reconnectBackoffMs } from "../../runtime-liveness.js"
-import { attachDeviceChannel, RelayRefusal, watchPresence, type PresenceWatch } from "./relay-channel.js"
+import { attachDeviceChannel, RelayRefusal, watchPresence, type DeviceChannel, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, RemoteCreation, RemotePairing, RemoteStart } from "./machine-picker.js"
 import { parseRepository } from "../../git/repository-reference.js"
 import { addOfferedProject, readProjectOffers, connectAccountFeed, controlProject, forgetProject, setProjectColor, type ProjectAction, requestProjectCreation, resolveLegacyPlacement } from "./project-creation.js"
@@ -72,6 +72,9 @@ export interface RelayClient extends MachinePicker {
   openInOtherLane(selection: RemoteSelection): Promise<RemoteSelection>
   /** Attaches to the selected placement on every acquisition. */
   readonly socket: Layer.Layer<Socket.Socket>
+  /** Opens a project and answers a transport to it beside the selected one, which stays as it is. Rejects with the
+   *  machine's reason. An acquisition after the first never opens the project again. */
+  previewSocket(selection: RemoteSelection): Promise<Layer.Layer<Socket.Socket>>
   /** Called when the person chooses again, so the host can bring its client
    *  to the choice. `placementChanged` is false when they chose the placement
    *  they already had, which asks the client to make sure it is connected to
@@ -461,23 +464,26 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     }
   }
 
-  /** Every acquisition attaches to the current selection and seals the channel
-   *  to that machine's recorded key. Attaching happens inside the socket's own
-   *  run, so a refusal is a socket failure the client's connection retries. */
-  const socket = Layer.effect(Socket.Socket)(Effect.gen(function*() {
-    const current = yield* Effect.promise(selectionSettled)
-    const state = runtimes.get(current.runtimeId)
+  /** Seals the channel that `dial` attaches to the machine's recorded key.
+   *  Attaching happens inside the socket's own run, so a refusal is a socket
+   *  failure the client's connection retries. */
+  const sealedChannel = (runtimeId: string, dial: (state: RuntimeState, attempt: AbortSignal) => Promise<DeviceChannel>) => Effect.gen(function*() {
+    const state = runtimes.get(runtimeId)
     const openFailure = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })
     if (!state) return yield* Socket.fromTransformStream(Effect.fail(openFailure(new Error("the selected machine is no longer paired"))))
     const inner = yield* Socket.fromTransformStream(Effect.tryPromise({
-      try: (attempt) => attach(state, current, attempt).catch((cause: unknown) => {
+      try: (attempt) => dial(state, attempt).catch((cause: unknown) => {
         if (cause instanceof RelayRefusal && cause.reason === "device_not_paired") endPairing(state, cause)
         throw cause
       }),
       catch: openFailure,
     }).pipe(Effect.map((channel) => channel.streams)))
     return sealedSocket(inner, { role: "device", publicKey: store.device.publicKey, sign: identity.sign }, { kind: "paired", publicKey: fromBase64Url(state.paired.publicKey) }).socket
-  }))
+  })
+  /** Every acquisition attaches to the current selection. */
+  const socket = Layer.effect(Socket.Socket)(Effect.promise(selectionSettled).pipe(
+    Effect.flatMap((current) => sealedChannel(current.runtimeId, (state, attempt) => attach(state, current, attempt))),
+  ))
 
   return {
     deviceId: store.device.deviceId,
@@ -613,6 +619,11 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       return project
     },
     socket,
+    async previewSocket(selection) {
+      await projects.actions.openProject(selection)
+      return Layer.effect(Socket.Socket)(sealedChannel(selection.runtimeId, ({ paired }, attempt) =>
+        attachDeviceChannel(paired.relay, selection.runtimeId, selection.placementId, identity, (wake) => whenLive(selection, AbortSignal.any([attempt, wake])), attempt)))
+    },
     close() {
       closed = true
       stopAsking()

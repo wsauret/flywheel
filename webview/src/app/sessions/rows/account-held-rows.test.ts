@@ -112,3 +112,86 @@ test("a refused connection keeps the open chat's row and the found messages, and
     assert.ok(found() === message)
   } finally { mounted.dispose() }
 })
+
+/** The mounted phone list over connections that the test can break. */
+function mountBreakingFeed() {
+  const host = accountHost()
+  const ends: ((cause: Error) => void)[] = []
+  const mounted = fixture.mountAppReadiness({ phone: true, account: { ...host.account, connect: (onData, signal) => Promise.race([
+    host.account.connect(onData, signal), new Promise<void>((_, reject) => { ends.push(reject) }),
+  ]) } })
+  const until = async (done: () => boolean) => { for (let turn = 0; !done(); turn++) { assert.ok(turn < 200); await Bun.sleep(10) } }
+  return {
+    mounted, publish: host.publish,
+    list: () => mounted.textOf(find(mounted, "session-list")!),
+    retry: () => mounted.elements().find(node => node.tag === "button" && mounted.textOf(node) === "Retry"),
+    /** Breaks the connection that runs. */
+    drop(reason: string) { ends.at(-1)!(new Error(reason)); return Bun.sleep(1) },
+    connected: (count: number) => until(() => ends.length === count),
+  }
+}
+
+test("a fresh list says that it reads the other projects, then why it cannot with a Retry, and stays once loaded", async () => {
+  const { mounted, publish, list, retry, drop, connected } = mountBreakingFeed()
+  try {
+    assert.match(list(), /Chat.*Reading the other projects…/)
+    await drop("The relay is away.")
+    await connected(2)
+    assert.match(list(), /Reading the other projects…/, "one failure is not said")
+    await drop("The relay is away.")
+    assert.match(list(), /Chat.*Could not read the other projects: The relay is away\. Retry/)
+    retry()!.click()
+    await connected(3)
+    publish({ kind: "project", project: feedProject("project", []) }, { kind: "project", project: feedProject("other", []) }, { kind: "ready" })
+    assert.doesNotMatch(list(), /Reading|Could not/)
+    assert.match(list(), /other/)
+    for (const count of [4, 5, 6]) { await drop("again"); await connected(count) }
+    assert.doesNotMatch(list(), /Reading|Could not/)
+    assert.match(list(), /other/)
+  } finally { mounted.dispose() }
+})
+
+test("a list whose connections name the projects and drop before the sessions of one come says why beside its rows", async () => {
+  const { mounted, publish, list, retry, drop, connected } = mountBreakingFeed()
+  const unread = { chats: { kind: "reading" as const } }
+  // One project comes whole and the other does not, on each connection.
+  const name = () => publish(
+    { kind: "project", project: feedProject("project", [], unread) }, { kind: "project", project: feedProject("other", [], unread) }, { kind: "ready" },
+    { kind: "chat", project: "project", chat: feedChat("chat") }, { kind: "project", project: feedProject("project", []) },
+  )
+  const row = () => mounted.elements().find(node => node.properties["data-row-key"] === "chat:project/chat")
+  try {
+    name()
+    const held = row()
+    assert.ok(held)
+    assert.doesNotMatch(list(), /the other projects/)
+    await drop("The relay is away.")
+    await connected(2)
+    name()
+    assert.doesNotMatch(list(), /Could not/, "one failure is not said")
+    await drop("The relay is away.")
+    assert.match(list(), /other.*Could not read the other projects: The relay is away\. Retry/)
+    // The next connection names them again, which is not yet the list.
+    await connected(3)
+    name()
+    const button = retry()
+    assert.ok(button)
+    assert.match(list(), /The relay is away\./)
+    button.click()
+    await connected(4)
+    name()
+    assert.ok(retry() === button, "the pressed Retry stays while it reads")
+    assert.equal(button.properties["aria-busy"], true)
+    await drop("The relay is slow.")
+    await connected(5)
+    name()
+    await drop("The relay is slow.")
+    assert.match(list(), /Could not read the other projects: The relay is slow\. Retry/)
+    await connected(6)
+    name()
+    publish({ kind: "chat", project: "other", chat: feedChat("late") }, { kind: "project", project: feedProject("other", []) })
+    assert.doesNotMatch(list(), /Reading|Could not/)
+    assert.match(list(), /late/)
+    assert.ok(row() === held, "the rows already shown stay")
+  } finally { mounted.dispose() }
+})

@@ -68,6 +68,7 @@
   color: var(--fw-error);
   font-size: var(--fw-text-xs);
 }
+.dialog-failure { margin-top: var(--fw-s3); overflow-wrap: anywhere; }
 
 .dialog-actions {
   display: flex;

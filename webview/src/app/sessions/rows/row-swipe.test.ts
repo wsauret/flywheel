@@ -67,6 +67,8 @@ function mountSwipe() {
   const list = new TouchNode(page)
   const row = new TouchNode(list)
   row.dataset.session = "open"
+  const other = new TouchNode(list)
+  other.dataset.session = "other"
   const search = new TouchNode(page)
   let tray: Tray | undefined
   let writes = 0
@@ -85,7 +87,7 @@ function mountSwipe() {
     }
   }
   return {
-    row, search, touch, unbind, document: page.ownerDocument,
+    row, other, search, touch, unbind, document: page.ownerDocument,
     tray: () => tray, writes: () => writes, dismiss: () => { tray = undefined },
     swipeOpen() {
       touch("touchstart", row, 300, 0)
@@ -125,6 +127,17 @@ describe("a touch outside the list", () => {
     swipe.swipeOpen()
     swipe.dismiss()
     swipe.touch("touchstart", swipe.search, 100, 2000)
+    assert.equal(swipe.document.starts.size, 0)
+  })
+  test("on another row closes the tray in sight at once and ends it after the tap", async () => {
+    using swipe = mountSwipe()
+    swipe.swipeOpen()
+    swipe.touch("touchstart", swipe.other, 100, 1000)
+    assert.deepEqual(swipe.tray(), { id: "open", reveal: 0, dragging: false }, "the rows keep their places under the finger")
+    swipe.touch("touchend", swipe.other, 100, 1050)
+    assert.notEqual(swipe.tray(), undefined, "the page acts on the tap later in the same event")
+    await Bun.sleep(1)
+    assert.equal(swipe.tray(), undefined)
     assert.equal(swipe.document.starts.size, 0)
   })
   test("reaches nothing after the list goes away", () => {

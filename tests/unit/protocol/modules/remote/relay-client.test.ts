@@ -44,6 +44,33 @@ describe("relay client selection", () => {
   })
 })
 
+describe("relay client preview", () => {
+  test("a preview opens another project once and attaches beside the selected one, which stays as it is", async () => {
+    const { client, stored } = await openClient(selected)
+    const open = spyOn(creating, "controlProject").mockResolvedValue("open")
+    const attach = spyOn(channel, "attachDeviceChannel").mockImplementation(async () => endedChannel())
+    restores.push(() => open.mockRestore(), () => attach.mockRestore())
+    // The first protocol whose machine opens a project on request.
+    const report = (state: Placement["state"]) => ["machine", "project", "other"].map((id): Placement => ({ ...live, id, protocolVersion: 133, state: id === "other" ? state : "live" }))
+    watches[0]![3](report("dormant"))
+    const changes = mock((_placementChanged: boolean) => {})
+    restores.push(client.onSelectionChange(changes))
+    const socket = await client.previewSocket({ runtimeId: "machine", placementId: "other" })
+    watches[0]![3](report("live"))
+    await runSocket({ socket })
+    await runSocket({ socket })
+    await runSocket(client)
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(attach.mock.calls.map((call) => call[2])).toEqual(["other", "other", "project"])
+    expect(client.snapshot().selected).toEqual(selected)
+    expect(stored.selection).toEqual(selected)
+    expect(changes).not.toHaveBeenCalled()
+    watches[0]![3](report("dormant"))
+    open.mockRejectedValueOnce(new Error("The folder is gone."))
+    await expect(client.previewSocket({ runtimeId: "machine", placementId: "other" })).rejects.toThrow("The folder is gone.")
+  })
+})
+
 describe("relay client earlier placement ids", () => {
   test("a selection saved under an earlier release's id asks the machine once and selects the same project's current id without leaving it", async () => {
     const { client, stored, resolveLegacy } = await openClient(selected)

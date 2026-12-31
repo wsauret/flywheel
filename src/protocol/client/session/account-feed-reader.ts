@@ -1,5 +1,6 @@
 import { createAccountFeedLineReader, type AccountFeedChat, type AccountFeedLine, type AccountFeedProject } from "../../rpc/account-feed.js"
 import { MAX_RECONNECT_ATTEMPT, reconnectBackoffMs, RUNTIME_LIVENESS_POLICY } from "../../runtime-liveness.js"
+import { READING, type Reading, type Unanswered } from "../../runtime/reading.js"
 import { compareNeedingChats, firstPosition, needGroups, needKind, needsPerson, replaceNeedingChat, type NeedingChat, type NeedingChats } from "./needing-chats.js"
 
 /** A known project and its listed chats, in no stated order. */
@@ -34,8 +35,15 @@ export interface AccountFeedReader {
   projects(): readonly FeedProjectChats[]
   /** Whether a connection has named every project, including an empty list. */
   ready(): boolean
+  /** What the reads of the list came to. It is ready once a connection has named every project. Once connections keep
+   *  ending before the chats of each project were listed too, it says that the read failed, with the reason of the last,
+   *  while the reader goes on trying: as `newer` behind the projects that it holds, else as the reading itself. One
+   *  failure that heals says nothing. A list that was loaded whole stays ready, whatever its later connections come to. */
+  reading(): Reading<readonly FeedProjectChats[]>
+  /** Connects again now, in place of the connection or the wait that runs. */
+  retry(): void
   /** Calls the listener once for each read of the socket that changed
-   *  something, with the chats that changed or came since the read before.
+   *  something, and for each change of `reading`, with the chats that changed or came since the read before.
    *  The first list of a project names none of its chats, and a new
    *  connection names only the chats that differ from what the reader held. */
   subscribe(listener: (changes: readonly FeedChatChange[]) => void): () => void
@@ -49,6 +57,12 @@ export interface AccountFeedReaderOptions {
   /** Waits before the next connection, and settles early when `signal` aborts. */
   readonly wait?: (ms: number, signal: AbortSignal) => Promise<void>
 }
+
+/** How many connections in a row fail before the reader says so. */
+const FAILURES_SAID = 2
+
+/** How a connection that ended before the list was loaded reads. */
+type FailedRead = Extract<Unanswered, { readonly kind: "failed" }>
 
 /** What the reader holds of one project. */
 interface HeldProject {
@@ -71,7 +85,8 @@ interface HeldProject {
  *  holds until a new connection states it: the chats of a project until that
  *  connection listed them all, and a project until that connection named
  *  every project. So neither a restart of the service nor the read of a large
- *  project empties a list for a moment. It reports no break. */
+ *  project empties a list for a moment. Only the reads before the first whole
+ *  list report that they fail, because nothing else says that it is missing. */
 export function createAccountFeedReader(options: AccountFeedReaderOptions): AccountFeedReader {
   const now = options.now ?? performance.now.bind(performance)
   const wait = options.wait ?? waitFor
@@ -80,6 +95,16 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
   const closing = new AbortController()
   let projects: readonly FeedProjectChats[] = []
   let ready = false
+  /** Whether a connection has named every project and listed the chats of each. */
+  let loaded = false
+  /** How many connections in a row ended before the list was loaded, since the start or the last retry. */
+  let failures = 0
+  /** What a list that is not loaded says beside its projects: nothing until the reads keep failing, then the last
+   *  failure, and that it reads again after a retry. */
+  let unloaded: Unanswered | undefined
+  let reading: Reading<readonly FeedProjectChats[]> = READING
+  /** Ends the connection or the wait that runs, for a retry. */
+  let turn = new AbortController()
   // The changes of the read that is being applied, by project and chat.
   let changes = new Map<string, FeedChatChange>()
 
@@ -143,7 +168,13 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
     }
   }
 
-  function publish(wasReady: boolean): void {
+  function readingNow(): Reading<readonly FeedProjectChats[]> {
+    const newer = loaded ? undefined : unloaded
+    if (!ready) return newer ?? READING
+    return reading.kind === "ready" && reading.value === projects && reading.newer === newer ? reading : { kind: "ready", value: projects, ...(newer === undefined ? {} : { newer }) }
+  }
+
+  function publish(): void {
     const next = [...held.values()].map((entry) => {
       entry.needingView ??= needingView(entry)
       entry.view ??= projectView(entry.project, entry.chats, entry.needingView)
@@ -151,40 +182,57 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
     })
     const changed = [...changes.values()]
     changes = new Map()
-    if (next.length !== projects.length || next.some((project, index) => project !== projects[index])) projects = next
-    else if (wasReady === ready) return
+    const moved = next.length !== projects.length || next.some((project, index) => project !== projects[index])
+    if (moved) projects = next
+    loaded ||= ready && projects.every((project) => project.chats.kind !== "reading")
+    const before = reading
+    reading = readingNow()
+    if (!moved && reading === before) return
     for (const listener of listeners) listener(changed)
   }
 
-  async function readOnce(): Promise<void> {
+  /** Reads one connection until it ends, and answers why it ended. */
+  async function readOnce(turned: AbortSignal): Promise<FailedRead> {
     const connection = new AbortController()
     const lines = createAccountFeedLineReader()
     // The projects that this connection named.
     const named = new Set<string>()
+    let ended: FailedRead = { kind: "failed", cause: new Error("The machine ended the list before it was complete.") }
     try {
       await options.connect((chunk) => {
-        if (connection.signal.aborted || closing.signal.aborted) return
+        if (connection.signal.aborted || closing.signal.aborted || turned.aborted) return
         const read = lines.push(chunk)
-        const wasReady = ready
         for (const line of read.lines) apply(line, named)
-        publish(wasReady)
-        if (read.kind === "failed") connection.abort()
-      }, AbortSignal.any([connection.signal, closing.signal]))
-    } catch {
+        publish()
+        if (read.kind === "failed") connection.abort(new Error("Flywheel could not read the list that the machine sent."))
+      }, AbortSignal.any([connection.signal, closing.signal, turned]))
+    } catch (cause) {
       // The reader connects again. The terminal already shows the state of its runtime connection.
-    } finally {
-      connection.abort()
-      // What a broken connection staged is not whole, and the next one starts again.
-      for (const project of held.values()) project.staged = undefined
+      ended = { kind: "failed", cause }
     }
+    if (connection.signal.aborted) ended = { kind: "failed", cause: connection.signal.reason }
+    connection.abort()
+    // What a broken connection staged is not whole, and the next one starts again.
+    for (const project of held.values()) project.staged = undefined
+    return ended
   }
 
   async function run(): Promise<void> {
     for (let attempt = 0; !closing.signal.aborted;) {
       const startedAt = now()
-      await readOnce()
+      const { signal } = turn
+      const ended = await readOnce(signal)
+      if (!loaded && !signal.aborted && !closing.signal.aborted) {
+        failures += 1
+        if (failures >= FAILURES_SAID) unloaded = ended
+        publish()
+      }
       if (now() - startedAt >= RUNTIME_LIVENESS_POLICY.heartbeatIntervalMs) attempt = 0
-      await wait(reconnectBackoffMs(attempt, options.random), closing.signal)
+      if (!signal.aborted) await wait(reconnectBackoffMs(attempt, options.random), AbortSignal.any([closing.signal, signal]))
+      if (signal.aborted) {
+        attempt = 0
+        continue
+      }
       attempt = Math.min(attempt + 1, MAX_RECONNECT_ATTEMPT)
     }
   }
@@ -193,6 +241,15 @@ export function createAccountFeedReader(options: AccountFeedReaderOptions): Acco
   return {
     projects: () => projects,
     ready: () => ready,
+    reading: () => reading,
+    retry() {
+      const ended = turn
+      turn = new AbortController()
+      failures = 0
+      if (unloaded) unloaded = READING
+      publish()
+      ended.abort()
+    },
     subscribe(listener) {
       listeners.add(listener)
       return () => { listeners.delete(listener) }

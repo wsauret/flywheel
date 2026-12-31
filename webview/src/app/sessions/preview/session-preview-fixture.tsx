@@ -2,6 +2,8 @@ import { createComponent, createRoot, createSignal, Show, type Component } from 
 import { Schema } from "effect"
 import { AccountTargetSchema } from "../../../../../src/protocol/client/projects/account-target.js"
 import { fakeLanes } from "../../../../../tests/helpers/fake-lanes.js"
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
+import { hold, IDLE, READING } from "../../../../../src/protocol/runtime/reading.js"
 import { statusView, tailWindow } from "../../../../../tests/helpers/runtime-views.js"
 import type { FrontendEvent, FrontendMutation, FrontendOutputBlock, RuntimeQuery, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
@@ -9,19 +11,20 @@ import { outputCursor } from "../../../../../src/protocol/transcript/output-prot
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { createElement, insert, MemoryElement, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
-import { ClientContext } from "../../client-context.js"
+import { ClientContext, type ClientContextValue } from "../../client-context.js"
 import { keepRowFocus } from "../../controls/row-focus.js"
 import { fakeClient, fakeClientActions, fakeSessionView, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
 import type { AccountTarget } from "../../../host.js"
 import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import { createAccountPins } from "../../../client/session/account/account-pins.js"
+import { createProjectOpening } from "../../../client/session/account/project-opening.js"
 import { SessionRail } from "../session-rail.js"
 import { SessionsScreen } from "../sessions-screen.js"
 import { SessionList } from "../session-list.js"
 import { SessionsSheet } from "../sessions-sheet.js"
 import { useSessionActions } from "../session-actions.js"
 
-export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail" | "screen" | "sheet", attached = true, steps?: FrontendOutputBlock[]) {
+export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail" | "screen" | "sheet", attached = true, steps?: FrontendOutputBlock[], connectPreview?: ClientContextValue["connectPreview"]) {
   return createRoot((dispose) => {
     const lanes = fakeLanes()
     let position = 0
@@ -82,13 +85,12 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
     const colors: [string, number][] = []
     const reports: string[] = []
     const [search, setSearch] = createSignal<string>()
-    const [opening, setOpening] = createSignal<string>()
     let failOpen = false
     const [projects, setProjects] = createSignal<readonly FeedProjectChats[]>([])
     const client = fakeClient({
       ...(surface === undefined ? {} : { account: {
-        needsYou: () => 0, search, setSearch, opening, setOpening,
-        projects, ready: () => true,
+        needsYou: () => 0, search, setSearch, ...createProjectOpening(),
+        projects, ready: () => true, reading: () => projects().length === 0 ? hold(IDLE, "machine", READING) : currentHeld(projects()), retry() {},
         ...createAccountPins("machine"),
         host: {
           machineName: "Studio", machineId: "machine", projectId: "local",
@@ -104,6 +106,7 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
           async setProjectColor(project: string, slot: number) { colors.push([project, slot]) },
         },
       } }),
+      connectPreview,
       report: (_, message) => { reports.push(message) },
       connection, state: () => ({ ...view, sessions: sessions() }),
       openLocalSheet: component => { setOrigin(false); setSheet(() => component) },

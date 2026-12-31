@@ -2,7 +2,7 @@ import { Key } from "@solid-primitives/keyed"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
 import { PROJECT_COLORS } from "../../../../src/protocol/settings/project-colors.js"
-import { arriving } from "../../../../src/protocol/runtime/reading.js"
+import { arriving, hold, IDLE, newestAttempt } from "../../../../src/protocol/runtime/reading.js"
 import { refusalStands } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createAccountGroups } from "./rows/account-items.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
@@ -28,7 +28,7 @@ interface ListedRows {
 
 const colorKey = (id: string) => actionKey("setting", "project-color", id)
 
-/** Nothing here can fail, because the account feed connects again by itself and the list states a failed message search. */
+/** Nothing here can fail, because the list states a failed read of the projects or of the messages. */
 const NO_RETRY = () => {}
 
 function stateOf(project: FeedProjectChats) {
@@ -164,7 +164,7 @@ export function useSessionBrowser(newLocal: () => void) {
       }
       return <Sheet title={kind === "new" ? "New session" : "Search messages"} onClose={dismiss}>
         <div class="session-group-label">{kind === "new" ? "Start in" : "Search in"}</div>
-        <ReadingView of={arriving(loading() ? undefined : projects())} what="the projects" remark="session-list-empty" onRetry={NO_RETRY}>{listed => <Key each={listed().filter(p => kind === "new" || p.id !== attachedId())} by="id">{project =>
+        <ReadingView of={loading() && account ? account.reading() : arriving(projects())} what="the projects" remark="session-list-empty" onRetry={() => account?.retry()}>{() => <Key each={projects().filter(p => kind === "new" || p.id !== attachedId())} by="id">{project =>
           <SheetRow label={<ProjectChip label={project().label} slot={project().colorSlot} />} value={stateOf(project())} disabled={project().state.kind === "held"} onClick={() => {
             const id = project().id
             dismiss()
@@ -249,6 +249,12 @@ export function useSessionBrowser(newLocal: () => void) {
     /** Whether actions and searches may use this page's connection. */
     attached,
     projectId: account?.host.projectId,
+    /** The read of the machine's projects while it has not answered, or while it keeps failing before each project's
+     *  sessions came, and its Retry. A list of one project does not wait for the others. */
+    get awaited() { const read = account && !scope() ? newestAttempt(account.reading()) : undefined; return read && hold(IDLE, "projects", read) },
+    /** What that read is of, beside the rows of this project that already show. */
+    get awaitedProjects() { return local() !== undefined && account?.projects().length !== 1 ? "the other projects" : "the projects" },
+    retryProjects: () => account?.retry(),
     localVisible, unnamed, loading, groups, scope, title, subtitle, filter, viewAll: enter, back, searchAll, messages, forget, more,
     chooseColor: account?.host.setProjectColor && ((project: string) => setPicker({ project })),
     changingColor: (id: string) => client.actions.working(colorKey(id)),
@@ -259,7 +265,7 @@ export function useSessionBrowser(newLocal: () => void) {
   }
 }
 
-export function ProjectHeading(props: { browser: SessionBrowser; project: FeedProjectChats; more?: boolean }) {
+export function ProjectHeading(props: { browser: SessionBrowser; project: FeedProjectChats; more?: boolean; gone?: true | undefined }) {
   const project = () => props.project
   const [busy, setBusy] = createSignal(false)
   const removable = () => !project().attended && (project().state.kind === "asleep" || project().state.kind === "failed")
@@ -275,7 +281,7 @@ export function ProjectHeading(props: { browser: SessionBrowser; project: FeedPr
   const spoken = () => asleep() ? `${project().label}, asleep` : project().label
   const Name = () => <ProjectChip label={project().label} slot={project().colorSlot} />
   return <>
-    <div class="session-project" data-state={project().state.kind}>
+    <div class="session-project" classList={{ gone: props.gone }} inert={props.gone} data-state={project().state.kind}>
       <Show when={props.browser.chooseColor} fallback={<span class="session-project-name" title={spoken()}><Name /><Show when={asleep()}><span class="visually-hidden">, asleep</span></Show></span>}>
         {choose => <button class="session-project-name"
           aria-label={`Change color for ${spoken()}`} title={`Change color for ${spoken()}`} aria-haspopup="dialog"

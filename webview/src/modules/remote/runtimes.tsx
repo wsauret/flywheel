@@ -286,6 +286,7 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
   onCleanup(dropChoice)
   const open = async (runtime: RemoteRuntimeSummary, placement: Placement, transfer?: RelayClient["openInOtherLane"]) => {
     dropChoice()
+    client.account?.stay()
     choice = new AbortController()
     const { signal } = choice
     let selection = { runtimeId: runtime.runtimeId, placementId: placement.id }

@@ -1,6 +1,7 @@
-import { createSignal, For, Show } from "solid-js"
+import { createSignal, For, onCleanup, Show } from "solid-js"
 
 import { trapFocus } from "./focus-trap.js"
+import { describeFailure } from "../../client/format/failure-message.js"
 import type { ConfirmRequest, PromptRequest } from "../client-context.js"
 import "../../styles/dialogs.css"
 
@@ -73,9 +74,24 @@ export function PromptDialog(props: { readonly request: PromptRequest; readonly 
   const shownProblem = () => edited() ? problem() : undefined
   const secondaryProblem = () => props.request.secondaryField?.validate?.()
   const invalid = () => problem() !== undefined || secondaryProblem() !== undefined
-  const submit = () => {
-    if (invalid()) return
-    props.onSettle(value())
+  const [working, setWorking] = createSignal(false)
+  const [failure, setFailure] = createSignal<string>()
+  let closed = false
+  onCleanup(() => { closed = true })
+  const submit = async () => {
+    if (invalid() || working()) return
+    const text = value()
+    const save = props.request.submit
+    if (!save) return props.onSettle(text)
+    setWorking(true)
+    try {
+      await save(text)
+      if (!closed) props.onSettle(text)
+    } catch (cause) {
+      setFailure(describeFailure(cause))
+    } finally {
+      setWorking(false)
+    }
   }
   trapFocus(() => root)
   return (
@@ -102,6 +118,7 @@ export function PromptDialog(props: { readonly request: PromptRequest; readonly 
             aria-label={props.request.label === undefined ? props.request.title : undefined}
             aria-invalid={shownProblem() !== undefined}
             aria-describedby={shownProblem() !== undefined ? "dialog-problem" : undefined}
+            readOnly={working()}
             onInput={(event) => { setValue(event.currentTarget.value); setEdited(true) }}
             onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); submit() } }}
           />
@@ -118,6 +135,7 @@ export function PromptDialog(props: { readonly request: PromptRequest; readonly 
               maxLength={field().maxLength}
               aria-invalid={secondaryProblem() !== undefined}
               aria-describedby={secondaryProblem() !== undefined ? "dialog-secondary-problem" : undefined}
+              readOnly={working()}
               onInput={(event) => {
                 const input = event.currentTarget
                 const accepted = field().onChange(input.value)
@@ -128,9 +146,10 @@ export function PromptDialog(props: { readonly request: PromptRequest; readonly 
             <Show when={secondaryProblem()}><p id="dialog-secondary-problem" class="dialog-problem" role="alert">{secondaryProblem()}</p></Show>
           </div>
         )}</Show>
+        <Show when={failure()}>{(reason) => <p class="dialog-problem dialog-failure" role="alert">{reason()}</p>}</Show>
         <div class="dialog-actions">
           <button class="ghost-text" onClick={() => props.onSettle(undefined)}>Cancel</button>
-          <button class="primary" disabled={invalid()} onClick={submit}>{props.request.confirmLabel}</button>
+          <button class="primary" disabled={invalid()} aria-busy={working() || undefined} onClick={submit}>{props.request.confirmLabel}</button>
         </div>
       </div>
     </div>

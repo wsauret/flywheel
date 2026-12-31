@@ -1,5 +1,5 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, Index, mapArray, on, onCleanup, Show, untrack, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, Index, mapArray, on, onCleanup, Show, untrack, type JSX } from "solid-js"
 
 import type { SessionCatalogError } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
@@ -12,7 +12,7 @@ import { sessionMark, type MarkSource, type SessionSummary } from "../../client/
 import { useClient } from "../client-context.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 import { ProjectChoices } from "./rows/add-project.js"
-import { accountItems, attachedItem, hasTitleMatch } from "./rows/account-items.js"
+import { accountItems, attachedItem, hasTitleMatch, keepPlaces, listedItem, type ListItem } from "./rows/account-items.js"
 import { ProjectChip } from "./project-chip.js"
 import { arriving, firstReadWords, hold, IDLE, READING, shownOf, standsIn, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { ProjectHeading, type SessionBrowser } from "./session-browser.js"
@@ -121,8 +121,8 @@ export function SessionList(props: {
   })
   const selected = createMemo(() => props.selected)
   const attachedItems = mapArray(rows, row => attachedItem(row, browser?.projectId))
-  const items = createMemo(() => [...attachedItems(), ...browser?.account ? accountItems(browser, selected(), shownFilter()) : []])
-  const localMatches = createMemo(() => items().flatMap(item => item.kind === "chat" && (!item.project || item.project.id === browser?.local) ? [item.row.session.id] : []))
+  const filed = createMemo<ListItem[]>(() => [...attachedItems(), ...browser?.account ? accountItems(browser, selected(), shownFilter()) : []])
+  const localMatches = createMemo(() => filed().flatMap(item => item.kind === "chat" && (!item.project || item.project.id === browser?.local) ? [item.row.session.id] : []))
 
   // Title matches show at once; chats found by what was said in them come
   // after a pause in typing and go below every title match, so an answer
@@ -161,12 +161,29 @@ export function SessionList(props: {
     })
   })
 
+  const [tray, setTray] = createSignal<Tray | undefined>(undefined)
+  /** The row under the pointer, whose controls show as an open tray's do. */
+  const [pointed, setPointed] = createSignal<string>()
+  const listed = (key: string) => filed().some(item => item.key === key) || listedItem(browser?.groups(), key) !== undefined
+  /** The row whose controls show, while it is in the list. */
+  const open = createMemo(() => {
+    const key = tray()?.id ?? pointed()
+    return key !== undefined && (listed(key) || found().some(({ session }) => session.id === key) || props.errors.some(({ sessionId }) => sessionId === key)) ? key : undefined
+  })
+  // A row whose controls show stays where it is, with the rows above it. The person's own change of the search or of the
+  // scope files the rows at once.
+  const places = createMemo(on([shownFilter, () => browser?.scope()], () => createMemo<ListItem[]>(shown => {
+    const key = open()
+    return key === undefined || shown.length === 0 ? filed() : keepPlaces(shown, filed(), key, missing => listedItem(browser?.groups(), missing))
+  }, [])))
+  const items = () => places()()
+
   const updating = () => awaitsMessages() && (found().length > 0 || items().length > 0)
   const status = () => {
     const name = opening()
     return name !== undefined ? `Opening ${name}...` : updating() ? firstReadWords("Searching messages", "...") : undefined
   }
-  const emptyWords = () => arriving(browser?.loading() || awaitsMessages() ? undefined : props.filter?.trim() ? "No sessions match." : "No sessions yet.")
+  const emptyWords = () => arriving(awaitsMessages() ? undefined : props.filter?.trim() ? "No sessions match." : "No sessions yet.")
 
   /** The project to switch to when a found message opens while its own connection is refused. */
   const refusedProject = () => browser?.account && !attached() ? browser.projectId : undefined
@@ -180,8 +197,25 @@ export function SessionList(props: {
   const clock = setInterval(() => setNow(Date.now()), 10_000)
   onCleanup(() => clearInterval(clock))
 
-  const [tray, setTray] = createSignal<Tray | undefined>(undefined)
-  const dismissTray = () => setTray(undefined)
+  const dismissTray = () => batch(() => { setTray(undefined); setPointed(undefined) })
+  /** The last place of the pointer. A row that slides under a pointer at rest is not the person's aim. */
+  let aim = ""
+  const onPointerMove = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return
+    const place = `${event.clientX},${event.clientY}`
+    if (place === aim) return
+    aim = place
+    const row = event.target instanceof Element ? event.target.closest<HTMLElement>(".session-row") : null
+    setPointed(row?.dataset.rowKey ?? row?.dataset.session)
+  }
+  // A question that is answered loses lines, so its row keeps its height while the controls of a row show.
+  const controlled = createMemo(() => open() !== undefined)
+  createEffect(on(controlled, held => {
+    if (!held) return
+    const asks = optionRows().filter(row => row.dataset.tier === "ask").map(row => [row, row.offsetHeight] as const)
+    for (const [row, height] of asks) row.style.height = `${height}px`
+    onCleanup(() => { for (const [row] of asks) row.style.height = "" })
+  }))
   const preview = (id: string, projectId?: string) => {
     dismissTray()
     props.actions.onPreview?.(id, projectId)
@@ -219,9 +253,9 @@ export function SessionList(props: {
 
   const stops = createMemo(() => new Map(props.needsYou.rows.flatMap(row => row.kind === "stopped" ? [[row.sessionId, row.stopped] as const] : [])))
   return (
-    <div class="session-list" hidden={browser?.adding()} aria-busy={updating()} data-behind={props.shown === false || undefined} onKeyDown={onKeyDown} ref={(root) => { list = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
+    <div class="session-list" hidden={browser?.adding()} aria-busy={updating()} data-behind={props.shown === false || undefined} onKeyDown={onKeyDown} onPointerMove={onPointerMove} onPointerLeave={() => setPointed(undefined)} ref={(root) => { list = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
       <Show when={status()}>{words => <div class="session-opening" classList={{ "session-updating": opening() === undefined }} role="status"><div>{words()}</div></div>}</Show>
-      <Show when={items().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope()) && !failedSearch() && !unsearched()}>
+      <Show when={!browser?.awaited && items().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope()) && !failedSearch() && !unsearched()}>
         <ReadingView of={emptyWords()} what="the sessions" remark="session-list-empty" onRetry={retrySearch}>{words => <>
           <div class="session-list-empty">{words()}</div>
           <Show when={browser?.scope() && props.filter?.trim()}>
@@ -235,7 +269,7 @@ export function SessionList(props: {
           project's rows and the account feed's share this list and its keys. */}
       <Key each={items()} by="key">{item => {
         const first = item()
-        if (first.kind === "project") return <ProjectHeading browser={browser!} project={item().project!} more={item().more} />
+        if (first.kind === "project") return <ProjectHeading browser={browser!} project={item().project!} more={item().more} gone={item().gone} />
         // The key includes the item kind, so this accessor always holds a chat.
         const row = () => item().row!
         const id = first.project?.id ?? browser?.projectId
@@ -248,12 +282,15 @@ export function SessionList(props: {
           <RowFrame now={now} lastActiveAt={row().lastActiveAt} row={row()} group={item().project || props.grouped ? row().group : undefined}
             selected={local() && row().session.id === selected()} shown={props.shown !== false} revealSelected={revealSelected}
             reveal={revealOf(key)} dragging={draggingOf(key)} actions={actions()} dismissTray={dismissTray}
-            unread={row().unread} onOpen={() => actions().onSelect(row().session.id)}
+            unread={row().unread} placed={controlled()} gone={item().gone} onOpen={() => { dismissTray(); actions().onSelect(row().session.id) }}
             foreign={id !== undefined && !own()} resumable={item().resumable} projectId={id} rowKey={id === undefined ? undefined : key}>
-            <SessionBody row={row()} project={item().named ? item().project : undefined} />
+            <SessionBody row={row()} project={item().named ? item().project : undefined} placed={controlled()} />
           </RowFrame>
         </>
       }}</Key>
+      <Show when={browser?.awaited}>{read =>
+        <ReadingView of={read()} what={browser!.awaitedProjects} doing={browser?.local ? "Reading the other projects" : undefined} remark="session-list-empty" onRetry={() => browser?.retryProjects()}>{() => null}</ReadingView>
+      }</Show>
       <Show when={failedSearch()}>{failure =>
         <div class="session-list-empty" role="alert">Could not search messages: {describeFailure(failure().cause)} <button class="ghost-text" aria-busy={retrying() || undefined} onClick={retrySearch}>Retry</button></div>
       }</Show>
@@ -271,7 +308,8 @@ export function SessionList(props: {
             shown={props.shown !== false} found
             reveal={revealOf(entry().session.id)} dragging={draggingOf(entry().session.id)}
             actions={foundActions()} foreign={refusedProject() !== undefined} projectId={refusedProject()} dismissTray={dismissTray} unread={props.needsYou.unread.has(entry().session.id)}
-            onOpen={() => { if (refusedProject() === undefined) props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId); else foundActions().onSelect(entry().chat.sessionId) }}
+            placed={controlled()}
+            onOpen={() => { dismissTray(); if (refusedProject() === undefined) props.actions.onOpenAt?.(entry().chat.sessionId, entry().chat.entryId); else foundActions().onSelect(entry().chat.sessionId) }}
           >
             <FoundBody chat={entry().chat} />
           </RowFrame>
@@ -333,6 +371,10 @@ function RowFrame(props: {
   readonly dragging: boolean
   readonly actions: SessionListActions
   readonly dismissTray: () => void
+  /** The controls of a row show, so no row changes its height or its set of controls. */
+  readonly placed: boolean
+  /** The session left the list. The row keeps its empty place until the list files its rows again. */
+  readonly gone?: true | undefined
   readonly unread: boolean
   readonly found?: boolean
   readonly onOpen: () => void
@@ -346,7 +388,10 @@ function RowFrame(props: {
   })
   // A question is a card of its own, and every other row of Needs you and
   // Working shares the lifted card of its run. The rest of the list is flat.
-  const tier = () => props.group === undefined || props.group === "Recent" ? undefined : mark() === "question" ? "ask" : "card"
+  const tier = createMemo<{ readonly name: "ask" | "card" | undefined }>(last => {
+    const name = props.group === undefined || props.group === "Recent" ? undefined : mark() === "question" ? "ask" : "card"
+    return last !== undefined && (props.placed || last.name === name) ? last : { name }
+  })
   const dot = () => showsUnread(props.unread, mark())
   const [hovered, setHovered] = createSignal(false)
   const [focused, setFocused] = createSignal(false)
@@ -360,16 +405,17 @@ function RowFrame(props: {
     <div
       class="session-row"
       ref={(el) => { element = el }}
-      role="option"
+      role={props.gone ? "presentation" : "option"}
+      inert={props.gone}
       aria-selected={props.selected}
       aria-busy={props.actions.working(session().id) || undefined}
-      data-session={session().id}
-      data-row-key={props.rowKey}
+      data-session={props.gone ? undefined : session().id}
+      data-row-key={props.gone ? undefined : props.rowKey}
       data-project-id={props.projectId}
-      data-tier={tier()}
+      data-tier={tier().name}
       data-found={props.found ? session().id : undefined}
       tabIndex={0}
-      classList={{ dragging: props.dragging, revealed: props.reveal > 0 }}
+      classList={{ dragging: props.dragging, revealed: props.reveal > 0, gone: props.gone }}
       style={{ "--session-reveal": `${props.reveal}px` }}
       onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(true) }}
       onPointerLeave={() => setHovered(false)}
@@ -384,7 +430,7 @@ function RowFrame(props: {
         <span class="session-unread" role="img" aria-label="Unread" aria-hidden={!dot() || undefined} title={dot() ? "New messages you have not read" : undefined} />
         <span class="session-when">{formatTimeAgo(when(), props.now())}</span>
         {props.children}
-        <Show when={tier() === "ask"}>
+        <Show when={tier().name === "ask"}>
           <button class="session-answer" aria-label={`Answer ${session().title}`} onClick={event => { event.stopPropagation(); open() }}>Answer</button>
         </Show>
       </div>
@@ -402,15 +448,17 @@ function RowFrame(props: {
             <span class="row-action-label">Preview</span>
           </button>
         </Show>
-        <SessionButtons session={session()} unread={props.unread || !!props.row.stopped} actions={props.actions} dismiss={props.dismissTray} />
+        <SessionButtons session={session()} unread={props.unread || !!props.row.stopped} actions={props.actions} dismiss={props.dismissTray} placed={props.placed} />
       </span>
     </div>
   )
 }
 
-function SessionBody(props: { row: Row; project?: FeedProjectChats | undefined }) {
+function SessionBody(props: { row: Row; project?: FeedProjectChats | undefined; /** The row keeps its height. */ placed: boolean }) {
   const line = () => {
-    const { session, stopped } = props.row
+    const { session, stopped, group } = props.row
+    // A row that starts to work under its project keeps its one line until the list files it under Working.
+    if (props.placed && group === "Recent") return undefined
     return stopped ? stopWords(stopped) : session.awaitingAnswer || session.working ? session.step : undefined
   }
   return (

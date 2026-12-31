@@ -38,6 +38,12 @@ const row: McpStatusRow = { name: "server", status: "needs_auth", toolCount: 0, 
 
 const noPrompt = async () => { throw new Error("this test asks for no text") }
 
+/** What the dialog does with the person's answer. */
+async function submitted(request: PromptRequest, answer: string | undefined): Promise<string | undefined> {
+  if (answer !== undefined) await request.submit?.(answer)
+  return answer
+}
+
 test("a description shows on its row, and the row's prompt saves a changed text and removes an empty one", async () => {
   const mounted = mountMcpSheet([{ ...row, description: "Tickets" }])
   try {
@@ -51,7 +57,7 @@ test("a description shows on its row, and the row's prompt saves a changed text 
   const dispatched: unknown[] = []
   const operation = createMcpMutation({
     actions: actionOwner(), project: () => "repo", report: () => {}, confirm: async () => true,
-    prompt: async (request) => { requests.push(request); return answers[requests.length - 1] },
+    prompt: async (request) => { requests.push(request); return submitted(request, answers[requests.length - 1]) },
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
   }, () => true, new AbortController().signal)
   for (const _ of answers) await operation.describe({ ...row, description: "Tickets" })
@@ -69,7 +75,7 @@ test("the description prompt holds its server's actions, opens once, and does no
   const dispatched: unknown[] = []
   const operation = createMcpMutation({
     actions: actionOwner(), project: () => "repo", report: () => {}, confirm: async () => true,
-    prompt: () => { prompts += 1; return answer.promise },
+    prompt: async (request) => { prompts += 1; return submitted(request, await answer.promise) },
     dispatch: async (mutation) => { dispatched.push(mutation); return { ok: true } },
   }, () => active, new AbortController().signal)
   const describing = operation.describe(row)

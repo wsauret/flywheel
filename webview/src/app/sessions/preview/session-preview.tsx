@@ -1,6 +1,7 @@
 import { Key } from "@solid-primitives/keyed"
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js"
-import { hold, IDLE, READING, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
+import { hold, IDLE, newestAttempt, READING, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
+import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { formatCostSplit, formatDuration, formatTokens } from "../../../../../src/protocol/client/format.js"
@@ -93,7 +94,7 @@ export function RunButton(props: {
   )}</Show>
 }
 
-export function SessionButtons(props: { session: SessionSummary; unread: boolean; actions: SessionRowActions; dismiss: () => void }) {
+export function SessionButtons(props: { session: SessionSummary; unread: boolean; actions: SessionRowActions; dismiss: () => void; placed?: boolean }) {
   const session = () => props.session
   const invoke = (event: MouseEvent, action: ((id: string) => void) | undefined) => {
     event.stopPropagation()
@@ -107,12 +108,14 @@ export function SessionButtons(props: { session: SessionSummary; unread: boolean
     if (props.unread) return props.actions.onMarkRead ? "read" : undefined
     return session().kind === "chat" && !session().awaitingAnswer && props.actions.onMarkUnread ? "unread" : undefined
   }
+  // The controls that a person can reach now stay under the finger, also when the session changes what it admits.
+  const offered = createMemo<{ readonly mark: boolean; readonly close: boolean }>(last => last !== undefined && props.placed ? last : { mark: mark() !== undefined, close: session().active && !!props.actions.onClose })
   const markLabel = () => mark() === "read" ? "Mark read" : "Mark unread"
   const pinLabel = () => props.actions.pinned?.(session().id) ? "Unpin" : "Pin"
   return <>
     {/* One button for both marks: a read patch changes its words and
         keeps the node, so a focused button keeps its focus. */}
-    <Show when={mark() !== undefined}>
+    <Show when={offered().mark}>
       <button
         class="row-action"
         title={markLabel()}
@@ -141,7 +144,7 @@ export function SessionButtons(props: { session: SessionSummary; unread: boolean
         <span class="row-action-label">Rename</span>
       </button>
     </Show>
-    <Show when={session().active && props.actions.onClose}>
+    <Show when={offered().close}>
       <button class="row-action" title="Close session" aria-label={`Close session ${session().title}`} onClick={event => invoke(event, props.actions.onClose)}>
         <Icon path={ICONS.close} size={13} />
         <span class="row-action-label">Close</span>
@@ -196,8 +199,9 @@ function PreviewStep(props: { sessionId: string; block: FrontendOutputBlock; ref
   )
 }
 
-/** A foreign preview requests output or a run action only by switching projects. */
-export function PreviewSheet(props: { id: string; projectId?: string | undefined; actions: SessionListActions; dismiss?: () => void }) {
+/** The preview of one session. `dismiss` closes the sheet, as before a control acts. `onClose` is the person's close,
+ *  which can also have to leave a project that the page only visits. */
+export function PreviewSheet(props: { id: string; projectId?: string | undefined; actions: SessionListActions; dismiss?: () => void; onClose?: () => void }) {
   const client = useClient()
   const account = client.account
   const projectId = props.projectId ?? account?.host.projectId
@@ -205,15 +209,21 @@ export function PreviewSheet(props: { id: string; projectId?: string | undefined
   const actions = props.actions
   const project = createMemo(() => account?.projects().find(entry => entry.id === projectId))
   if (!account || !projectId || !actions.onLivePreview) {
-    return <LocalPreview id={props.id} actions={actions} dismiss={dismiss} project={project()} />
+    return <LocalPreview id={props.id} actions={actions} dismiss={dismiss} onClose={props.onClose ?? dismiss} project={project()} />
   }
   const id = props.id
   const chat = createMemo(() => project()?.listed.find(row => row.id === id))
   createEffect(() => { if (!chat()) dismiss() })
+  const [live, setLive] = createSignal(false)
+  // This project's own connection was refused, and only the project switch asks for it again.
+  const beside = client.connectPreview !== undefined && projectId !== account.host.projectId
+  const goLive = () => { if (beside) setLive(true); else actions.onLivePreview?.(id) }
+  // A visit that still opens ends with the sheet that asked for it. A departure that a control of the sheet chose stands.
+  onCleanup(() => account.withdraw(projectId, { kind: "session", sessionId: id, action: "preview" }))
   return <Show when={chat()}>{row => {
     const session = createMemo(() => feedSummary(row()))
     const footer = <>
-      <button class="secondary" onClick={() => actions.onLivePreview?.(id)}>Live preview</button>
+      <button class="secondary" aria-disabled={live() || undefined} onClick={() => { if (!live()) goLive() }}>Live preview</button>
       <button class="primary peek-open" aria-label={`Open session ${row().title}`} onClick={() => actions.onSelect(id)}>Open session</button>
     </>
     return <Sheet title={row().title} onClose={dismiss} footer={footer}>
@@ -225,6 +235,7 @@ export function PreviewSheet(props: { id: string; projectId?: string | undefined
         </div>
         <span class="peek-text">{session().step ?? row().stopped?.firstLine}</span>
       </div>
+      <Show when={live()}><BesideSteps id={id} projectId={projectId} label={project()?.label} /></Show>
       <div class="peek-actions">
         <Show when={actions.onRun}>{run => <RunButton session={session()} run={run()} foreign resumable={row().resumable} />}</Show>
         <SessionButtons session={session()} unread={row().unread || !!row().stopped} actions={actions} dismiss={dismiss} />
@@ -233,25 +244,45 @@ export function PreviewSheet(props: { id: string; projectId?: string | undefined
   }}</Show>
 }
 
-/** Follow the catalog by id even when the originating row leaves its list. */
-function LocalPreview(props: { id: string; actions: SessionListActions; dismiss: () => void; project: FeedProjectChats | undefined }) {
+/** The output of a session of another project, over a connection of its own that lasts as long as the sheet. The page
+ *  behind it keeps its project, session, draft and reading place. */
+function BesideSteps(props: { id: string; projectId: string; label: string | undefined }) {
+  const { connectPreview } = useClient()
+  const [connection, setConnection] = createSignal<RuntimeConnection>()
+  const [problem, setProblem] = createSignal<{ readonly cause: unknown }>()
+  let closed = false
+  let release = () => {}
+  const connect = async () => {
+    release()
+    setConnection(undefined)
+    setProblem(undefined)
+    let opened: RuntimeConnection
+    try {
+      opened = await connectPreview!(props.projectId)
+    } catch (cause) {
+      if (!closed) setProblem({ cause })
+      return
+    }
+    const forget = opened.onHealthChange(health => setProblem(health.kind === "faulted" ? { cause: health.cause } : undefined))
+    release = () => { forget(); void opened.close(); release = () => {} }
+    if (closed) release()
+    else setConnection(opened)
+  }
+  void connect()
+  onCleanup(() => { closed = true; release() })
+  return <LatestSteps id={props.id} connection={connection()} doing={connection() ? undefined : `Opening ${props.label ?? "the project"}`} problem={problem()} reconnect={() => { void connect() }} />
+}
+
+/** The newest output of a session as it streams. It watches output only and never selects the chat or activates a runner.
+ *  A connection that finds no runtime has a `problem`, because no read over it answers then. */
+function LatestSteps(props: { id: string; connection: RuntimeConnection | undefined; doing?: string | undefined; problem?: { readonly cause: unknown } | undefined; reconnect?: () => void }) {
   const client = useClient()
-  const dismiss = props.dismiss
   const id = props.id
-  const sessions = createMemo(() => client.state().sessions)
-  const session = createMemo(() => sessions().find(row => row.id === id))
-  const needs = createMemo(() => client.state().needsYou)
-  const unread = createMemo(() => needs().unread.has(id) || needs().rows.some(row => row.sessionId === id && row.kind === "stopped"))
-  const control = createRunControl(id)
-  const totals = createMemo<Held<ReadTotals>>((held) => {
-    const row = control.detail()
-    return hold(held, id, row === undefined || row.totalsLoading ? READING : { kind: "ready", value: row })
-  }, IDLE)
-  const updating = () => control.detail()?.totalsUpdating === true
-  // Once shown, the mark keeps its room until the sheet closes, so exact
-  // totals never move the steps that the person reads below it.
-  const marked = createMemo<boolean>((was) => was || updating(), false)
   const [output, setOutput] = createSignal<Held<readonly FrontendOutputBlock[]>>(hold(IDLE, id, READING))
+  const shown = createMemo(() => {
+    const held = output()
+    return props.problem === undefined || newestAttempt(held)?.kind === "failed" ? held : hold(held, id, { kind: "failed", cause: props.problem.cause })
+  })
   const showThinking = createMemo(() => client.state().settings?.showThinking === true)
   let pane: HTMLDivElement | undefined
   const steps = new Map<string, HTMLElement>()
@@ -266,10 +297,10 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
       return bottom > view.top && top < view.bottom ? [step] : []
     })
   }
-  onMount(() => {
-    // The preview watches output only. It never selects the chat or activates a runner.
+  createEffect(on(() => props.connection, connection => {
+    if (!connection) return
     const transcript = createTranscriptStore({
-      connection: client.connection, sessionId: id, pageBlocks: 32, maxResidentBlocks: 32, pageBytes: 256 * 1024,
+      connection, sessionId: id, pageBlocks: 32, maxResidentBlocks: 32, pageBytes: 256 * 1024,
       reader: () => atEnd() ? { following: true, blockIds: [] } : { following: false, blockIds: stepsInView() },
     })
     onCleanup(transcript.dispose)
@@ -288,14 +319,44 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
       setOutput((held) => hold(held, id, read()))
       if (following && pane) pane.scrollTop = pane.scrollHeight
     }))
-  })
-  createEffect(() => { if (!session()) dismiss() })
+  }))
+  return <div class="peek-steps" tabIndex={0} ref={element => { pane = element }} onScroll={() => scrolled()} aria-label="Latest steps">
+    <ReadingView of={shown()} what="this session" doing={props.doing} remark="peek-notice" onRetry={() => { if (props.problem === undefined) reread(); else props.reconnect?.() }}>{blocks => <>
+      <Key each={showThinking() ? blocks() : blocks().filter((block) => block.kind !== "thinking")} by={blockIdentity}>{block => {
+        const step = untrack(() => blockIdentity(block()))
+        onCleanup(() => steps.delete(step))
+        return <PreviewStep sessionId={id} block={block()} ref={element => { steps.set(step, element) }} />
+      }}</Key>
+      <Show when={blocks().length === 0}><div role="status" class="peek-notice">No messages to preview</div></Show>
+    </>}</ReadingView>
+  </div>
+}
+
+/** Follow the catalog by id even when the originating row leaves its list. */
+function LocalPreview(props: { id: string; actions: SessionListActions; dismiss: () => void; onClose: () => void; project: FeedProjectChats | undefined }) {
+  const client = useClient()
+  const dismiss = props.dismiss
+  const id = props.id
+  const sessions = createMemo(() => client.state().sessions)
+  const session = createMemo(() => sessions().find(row => row.id === id))
+  const needs = createMemo(() => client.state().needsYou)
+  const unread = createMemo(() => needs().unread.has(id) || needs().rows.some(row => row.sessionId === id && row.kind === "stopped"))
+  const control = createRunControl(id)
+  const totals = createMemo<Held<ReadTotals>>((held) => {
+    const row = control.detail()
+    return hold(held, id, row === undefined || row.totalsLoading ? READING : { kind: "ready", value: row })
+  }, IDLE)
+  const updating = () => control.detail()?.totalsUpdating === true
+  // Once shown, the mark keeps its room until the sheet closes, so exact
+  // totals never move the steps that the person reads below it.
+  const marked = createMemo<boolean>((was) => was || updating(), false)
+  createEffect(() => { if (!session()) props.onClose() })
   return <Show when={session()}>{row => {
     const footer = <>
       <Show when={props.actions.onRun}>{run => <RunButton session={row()} run={run()} control={control} />}</Show>
       <button class="primary peek-open" aria-label={`Open session ${row().title}`} onClick={() => props.actions.onSelect(id)}>Open session</button>
     </>
-    return <Sheet title={row().title} onClose={dismiss} footer={footer}>
+    return <Sheet title={row().title} onClose={() => props.onClose()} footer={footer}>
       <div class="peek-head">
         <Show when={props.project}>{project => <ProjectChip label={project().label} slot={project().colorSlot} />}</Show>
         <div class="peek-stats">
@@ -305,16 +366,7 @@ function LocalPreview(props: { id: string; actions: SessionListActions; dismiss:
           <SessionDiff session={row()} />
         </div>
       </div>
-      <div class="peek-steps" tabIndex={0} ref={element => { pane = element }} onScroll={() => scrolled()} aria-label="Latest steps">
-        <ReadingView of={output()} what="this session" remark="peek-notice" onRetry={() => reread()}>{blocks => <>
-          <Key each={showThinking() ? blocks() : blocks().filter((block) => block.kind !== "thinking")} by={blockIdentity}>{block => {
-            const step = untrack(() => blockIdentity(block()))
-            onCleanup(() => steps.delete(step))
-            return <PreviewStep sessionId={id} block={block()} ref={element => { steps.set(step, element) }} />
-          }}</Key>
-          <Show when={blocks().length === 0}><div role="status" class="peek-notice">No messages to preview</div></Show>
-        </>}</ReadingView>
-      </div>
+      <LatestSteps id={id} connection={client.connection} />
       <div class="peek-actions">
         <SessionButtons session={row()} unread={unread()} actions={props.actions} dismiss={dismiss} />
       </div>

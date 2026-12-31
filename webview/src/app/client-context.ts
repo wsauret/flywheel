@@ -52,8 +52,11 @@ export interface PromptRequest {
   /** Returns a message when the value is not acceptable, so the dialog can say
    *  what is wrong instead of refusing silently. */
   readonly validate?: (value: string) => string | undefined
+  /** Does what the text is for. The dialog stays open and shows that it works, closes once this resolves, and says why
+   *  when it rejects, with the text as typed. Cancel closes the dialog meanwhile and does not take the request back.
+   *  Without it the dialog closes with the text. */
+  readonly submit?: (value: string) => Promise<void>
 }
-
 
 /** In-page destinations add scoped choices without changing the host contract. */
 export type WebSheetFocus = SheetFocus
@@ -75,6 +78,9 @@ export interface ClientContextValue {
   readonly host: ClientHost
   readonly account?: AccountSessions
   readonly connection: RuntimeConnection
+  /** Opens another project of the machine and connects to it beside this one, for a live preview, whose sheet closes the
+   *  connection. Rejects with the reason. Absent where the page has to visit the project instead. */
+  readonly connectPreview?: ((projectId: string) => Promise<RuntimeConnection>) | undefined
   readonly actions: ClientActions
   readonly state: Accessor<ClientViewState>
   /** Holds submission while the runtime or provider cannot accept the draft. */

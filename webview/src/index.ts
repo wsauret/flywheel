@@ -182,10 +182,10 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       replacementFailure = undefined
     },
   })
+  const build = { onDiagnostic: diagnostic, ...(host.clientIdentity === undefined ? {} : { clientIdentity: host.clientIdentity }) }
   const connection = createRuntimeConnection({
     socket: host.socket,
-    onDiagnostic: diagnostic,
-    ...(host.clientIdentity === undefined ? {} : { clientIdentity: host.clientIdentity }),
+    ...build,
     ...(host.capabilities.ensureRuntime === undefined ? {} : { ensureRuntime: host.capabilities.ensureRuntime }),
     onClientMismatch: () => { void reload.replace() },
   })
@@ -281,8 +281,10 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     if (workspace.newChatInput.length > 0) void connection.close()
     commit()
   }, cancelled)
+  const { account } = host.capabilities
   const unmount = render(() => App({
     host,
+    connectPreview: account?.preview && (async (projectId) => createRuntimeConnection({ socket: await account.preview!(projectId), ...build })),
     exit: () => { void reload.replace(exit) },
     leaveProject,
     modules: WEB_MODULES,

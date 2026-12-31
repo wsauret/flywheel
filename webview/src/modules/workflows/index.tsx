@@ -30,7 +30,7 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   onCleanup(host.session.workspace.onTranscriptChange((_sessionId, change) => preparation.observe(change)))
   onCleanup(() => { preparation.dispose(); inspections.dispose() })
   const [reading, setReading] = createSignal<WorkflowReading>(NO_READING)
-  const navigation = createWorkflowNavigation({ reading, selected: () => host.state().sessionId, select: host.selectSession })
+  const navigation = createWorkflowNavigation({ reading, selected: () => host.state().sessionId, select: host.selectSession, follow: (id, link) => { void host.session.select(id, link) } })
   const selectedRow = createMemo(() => summaryOf(host.state(), host.state().sessionId))
   const workflowId = createMemo(() => navigation.place()?.workflowId ?? selectedRow()?.workflowMembership?.workflowId)
   createEffect(on(workflowId, id => {

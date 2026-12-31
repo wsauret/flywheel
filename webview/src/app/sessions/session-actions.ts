@@ -18,7 +18,7 @@ export async function promptSessionRename(client: ClientContextValue, sessionId:
   const originalTitle = row.title
   const originalShortTitle = effectiveSessionShortTitle(originalTitle, row.shortTitle)
   const [tabDraft, setTabDraft] = createSignal(originalShortTitle)
-  const title = await client.prompt({
+  await client.prompt({
     title: HOST_ACTION_NAMES["flywheel.renameSession"],
     label: "Title",
     initialValue: originalTitle,
@@ -30,14 +30,15 @@ export async function promptSessionRename(client: ClientContextValue, sessionId:
     },
     confirmLabel: "Rename",
     validate: sessionTitleProblem,
+    async submit(title) {
+      const shortTitle = tabDraft() === originalShortTitle ? originalShortTitle : fitSessionTabTitle(tabDraft().trim())
+      const patch: SessionTitlePatch = {
+        ...(title !== originalTitle ? { title: title.trim() } : {}),
+        ...(shortTitle !== originalShortTitle ? { shortTitle } : {}),
+      }
+      if (patch.title !== undefined || patch.shortTitle !== undefined) await client.actions.renameSession(sessionId, patch)
+    },
   })
-  if (title === undefined) return
-  const shortTitle = tabDraft() === originalShortTitle ? originalShortTitle : fitSessionTabTitle(tabDraft().trim())
-  const patch: SessionTitlePatch = {
-    ...(title !== originalTitle ? { title: title.trim() } : {}),
-    ...(shortTitle !== originalShortTitle ? { shortTitle } : {}),
-  }
-  if (patch.title !== undefined || patch.shortTitle !== undefined) client.actions.renameSession(sessionId, patch)
 }
 
 /** The question every web control that deletes the session or agent `title`
@@ -70,15 +71,20 @@ export function runSessionControl(client: ClientContextValue, id: string, action
 }
 
 /** The session list's actions, with the confirmations and prompts they need.
- *  Shared by the rail and the sessions sheet. */
-export function useSessionActions(): SessionListActions {
+ *  Shared by the rail and the sessions sheet, which passes `showPreview` to
+ *  keep itself open under the preview. */
+export function useSessionActions(showPreview?: SessionListActions["onPreview"]): SessionListActions {
   const client = useClient()
   const writeClipboardText = client.host.capabilities.writeClipboardText
   const titleOf = (sessionId: string) => summaryOf(client.state(), sessionId)?.title ?? sessionId
   const actions: SessionListActions = {
-    onPreview: (id, projectId) => client.openLocalSheet(() => createComponent(PreviewSheet, {
-      id, projectId, actions: client.account ? projectActions(client, actions, projectId) : actions,
-    })),
+    onPreview: (id, projectId) => {
+      client.account?.stay()
+      if (showPreview) showPreview(id, projectId)
+      else client.openLocalSheet(() => createComponent(PreviewSheet, {
+        id, projectId, actions: client.account ? projectActions(client, actions, projectId) : actions,
+      }))
+    },
     onRun: (id, action) => { void runSessionControl(client, id, action, actions.onSelect) },
     onSelect: (sessionId) => {
       const account = client.account
@@ -103,10 +109,14 @@ export function useSessionActions(): SessionListActions {
     working: (sessionId) => client.actions.sessionWorking(sessionId),
     onClose: (sessionId) => client.actions.closeSession(sessionId),
     onDelete: async (sessionId) => {
+      client.account?.stay()
       const confirmed = await client.confirm(sessionDeleteRequest(titleOf(sessionId)))
       if (confirmed) client.actions.removeSession(sessionId)
     },
-    onRename: (sessionId) => promptSessionRename(client, sessionId),
+    onRename: (sessionId) => {
+      client.account?.stay()
+      return promptSessionRename(client, sessionId)
+    },
     onMarkRead: (sessionId) => client.actions.markRead(sessionId),
     onMarkUnread: (sessionId) => client.actions.markUnread(sessionId),
   }
@@ -128,7 +138,7 @@ export function projectActions(client: ClientContextValue, actions: SessionListA
   }
   return {
     ...pin,
-    working: () => account.opening() === projectId,
+    working: id => account.opening() === projectId && account.openingSession() === id,
     onRun: (id, action) => switchTo(action)(id),
     onPreview: id => actions.onPreview?.(id, projectId),
     onSelect: switchTo(),
@@ -142,26 +152,38 @@ export function projectActions(client: ClientContextValue, actions: SessionListA
   }
 }
 
-/** Only one project switch owns departure. An Add project picker supplies its
- *  cancellation signal and displays any refusal in the selected row. Resolves
- *  with whether the page leaves, because a switch can end without a failure. */
+/** The newest choice of the person decides (PI-INTERACTION-049), so a later one
+ *  takes the place of an open that waits, up to the save of this page's input.
+ *  An Add project picker supplies its cancellation signal and displays any
+ *  refusal in the selected row. Resolves with whether the page leaves, because
+ *  a switch can end without a failure. */
 export async function openProject(client: ClientContextValue, projectId: string, target: AccountTarget, cancelled?: AbortSignal): Promise<boolean> {
   const account = client.account!
-  if (account.opening() !== undefined) return false
-  account.setOpening(projectId)
+  const choice = account.choose(projectId, target)
+  if (choice === "joined") return false
+  if (choice === "leaving") {
+    const label = account.projects().find(project => project.id === account.opening())?.label ?? "the other project"
+    client.report("info", `Flywheel already opens ${label}. Choose again once it is open.`)
+    return false
+  }
+  const signal = cancelled ? AbortSignal.any([cancelled, choice.signal]) : choice.signal
   let left = false
   try {
-    await account.host.open(projectId, target, cancelled ? async leave => {
-      if (cancelled.aborted) return
+    if (choice.after) await choice.after
+    if (signal.aborted) return false
+    await account.host.open(projectId, target, async leave => {
+      if (signal.aborted) return
+      choice.saves()
       const commit = () => { leave(); left = true }
-      if (client.leaveProject) await client.leaveProject(commit, cancelled)
+      if (client.leaveProject) await client.leaveProject(commit, signal)
       else commit()
-    } : client.leaveProject)
+    })
   } catch (cause) {
+    if (signal.aborted) return false
     if (cancelled) throw cause
     if (!client.signal.aborted) client.report("warning", "Could not open this project. Try again.")
   } finally {
-    account.setOpening(undefined)
+    choice.end()
   }
   return left
 }
