@@ -27,6 +27,8 @@ export interface ExperimentChatObserverContext {
   readonly replay: () => Promise<ExperimentSnapshot | undefined>
   /** The measured result that log_experiment has not settled yet. */
   readonly pendingResult: () => Promise<PendingExperimentResult | undefined>
+  /** What the person reads while an interrupted operation blocks the loop. */
+  readonly interruption: () => Promise<string | undefined>
   readonly record: (fact: ExperimentFact) => Promise<void>
   readonly enqueueSilentSystem: (message: string) => void
   readonly showSystemMessage: (message: string) => void
@@ -64,6 +66,14 @@ export function createExperimentChatObserver(
         // run_experiment the stopped loop refused.
         const lastRun = snapshot.runs.at(-1)
         if (stopReason !== null && lastRun !== undefined && lastRun.timestamp > startedAt) context.showSystemMessage(stopReason)
+        return
+      }
+      // Every operation is refused until the person discards the interrupted
+      // one (PI-AGENT-122). The loop waits for that and is not ended, because
+      // an interruption is no end of a loop (PI-AGENT-013).
+      const interruption = await context.interruption()
+      if (interruption !== undefined) {
+        context.showSystemMessage(interruption)
         return
       }
       // A loop is active past its stop rule when the person started it again

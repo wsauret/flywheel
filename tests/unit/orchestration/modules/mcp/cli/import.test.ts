@@ -64,7 +64,7 @@ describe("MCP import", () => {
     await writeConfig(settings, "auth_profile = = 1\n")
     await runMcp(["add", "work", "--local", "--", "serve"], directories)
     expect(process.exitCode).toBe(1)
-    expect(errorLines.join("\n")).toContain(settings)
+    expect(errorLines.join("\n")).toContain(`Failed to parse config file ${settings} at line 1`)
     process.exitCode = 0
     await runMcp(["add", "work", "--", "serve"], directories)
     expect(process.exitCode).toBe(0)
@@ -72,6 +72,15 @@ describe("MCP import", () => {
     await runMcp(["add", "work", "--local", "--", "own"], directories)
     expect(Bun.TOML.parse(await readFile(settings, "utf8"))).toMatchObject({ mcp: { servers: { work: { command: "own" } } } })
     expect(parsedMcp(await readFile(join(userDataRoot, "flywheel.toml"), "utf8"))).toMatchObject({ servers: { work: { command: "serve" } }, projects: {} })
+  })
+
+  test("a faulty server table stops the command with the table and its problem", async () => {
+    const dir = temporaryDirectory("flywheel-mcp-faulty-")
+    const config = join(dir, "flywheel.toml")
+    await writeConfig(config, '[mcp.servers.echo]\ncommand = "echo"\nurl = "https://mcp.example"\n')
+    await runMcp(["status"], testDirectories(dir), { configPath: config })
+    expect(process.exitCode).toBe(1)
+    expect(errorLines.join("\n")).toContain("mcp.servers.echo: found table; expected exactly one MCP transport (command or url)")
   })
 
   test("removal compares the reviewed state after confirmation and global impact is disclosed", async () => {

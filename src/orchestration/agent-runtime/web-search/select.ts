@@ -36,12 +36,21 @@ export function createWebSearch(options: CreateWebSearchOptions): WebSearchPort 
     return ordered.find((provider) => provider.available());
   }
 
+  /** The reason of each provider that states one, then the way to connect the others. */
+  function unavailableReason(): string {
+    const stated = providers.flatMap((provider) => provider.unavailableReason?.() ?? []);
+    const unstated = providers.filter((provider) => provider.unavailableReason?.() === undefined).map((provider) => provider.id);
+    const remedy = stated.length > 0 && unstated.length === 0 ? [] : [webSearchRemedy(unstated)];
+    return [...stated, ...remedy].join(", or ");
+  }
+
   return {
     available: () => select() !== undefined,
+    unavailableReason,
     run(command, runOptions) {
       const provider = select();
       if (!provider) {
-        return Promise.reject(new WebSearchError(`no web search provider is available: ${webSearchRemedy(providers.map((candidate) => candidate.id))}`));
+        return Promise.reject(new WebSearchError(`no web search provider is available: ${unavailableReason()}`));
       }
       return provider.run(command, runOptions);
     },

@@ -41,7 +41,7 @@ export async function buildPapercutDrain(reader: AsyncEventReadSurface, sessionI
     "Immediately dispose records after vetting: fixed when current evidence shows the pain is gone; dismissed when the record is stale, duplicate, invalid, irrelevant, outside scope, or not worth fixing, with the reason. Keep one representative of a duplicate group live until its shared pain is verified as fixed.",
     "Investigate every remaining record enough to identify its root cause and delivery size. Group the remaining records by root cause, including every source record id in its unit.",
     "Present one ordered campaign map. In the same response, present the complete design for the highest-priority unit and ask for approval through the normal design method. Do not implement before approval.",
-    "After each approved unit, implement through the route its design selects, review and verify the result, then dispose every satisfied source record as fixed. Continue through one approved unit at a time until this captured backlog is resolved or the user explicitly defers the remaining work.",
+    "When the approval covers the campaign, later units inside its scope need no further approval. Implement each unit that an approval covers through the route its design selects, review and verify the result, then dispose every satisfied source record as fixed. Continue one unit at a time until this captured backlog is resolved or the user explicitly defers the remaining work.",
     "Do not create plan Markdown files for the backlog. Leave deferred records live.",
     ...records,
   ].join("\n")

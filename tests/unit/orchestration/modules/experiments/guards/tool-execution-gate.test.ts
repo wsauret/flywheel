@@ -7,8 +7,11 @@ import { composeModuleRuntimes } from "../../../../../../src/infra/definitions/m
 import { experimentToolExecutionGate } from "../../../../../../src/orchestration/modules/experiments/guards/tool-execution-gate.js"
 import { executePreparedTool, prepareToolCall, type ToolExecutionGate, type ToolExecutionGateInput } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch.js"
 import type { ExperimentGuardSnapshot, RuntimeTool, RuntimeToolInput } from "../../../../../../src/orchestration/agent-runtime/tools/types.js"
+import { applyPatchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/apply-patch.js"
 import { editDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/edit.js"
+import { writeDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/edit/write.js"
 import { readDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/read/read.js"
+import { searchDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/search/search.js"
 import { createGenerateImageTool } from "../../../../../../src/orchestration/modules/image-generation/tool.js"
 import { createBashDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash.js"
 import { loadBashParser } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-parser.js"
@@ -38,12 +41,15 @@ describe("experiment tool execution gate", () => {
     expect(await gate(input("write", {}, ["/repo/tests/a.ts"]))).toEqual({ kind: "veto", reason: "experiment guard: tests/a.ts is protected by the charter" })
     expect(await gate(input("apply_patch", {}, ["/repo/tests/a.ts"], snapshot, "edit"))).toEqual({ kind: "veto", reason: "experiment guard: tests/a.ts is protected by the charter" })
     expect(await gate(input("read", { path: "secret/key" }))).toEqual({ kind: "veto", reason: "experiment guard: secret/key is protected by the charter" })
-    expect(await gate(input("search", { pattern: "x", path: "." }))).toEqual({ kind: "veto", reason: "experiment guard: secret/** is protected by the charter" })
-    expect(await gate(input("search", { pattern: "x", path: "src" }))).toEqual({ kind: "allow" })
+    expect(await gate(input("search", { pattern: "x", path: "." }, ["/repo"]))).toEqual({ kind: "veto", reason: "experiment guard: secret/** is protected by the charter" })
+    expect(await gate(input("search", { pattern: "x", path: "src" }, ["/repo/src"]))).toEqual({ kind: "allow" })
+  })
+  it("vetoes delegation in a sentence of its own", async () => {
+    expect(await gate(input("subagent", {}))).toEqual({ kind: "veto", reason: "experiment guard: active experiment policy cannot be delegated" })
   })
   it("vetoes mutation and delegation before initialization except init and charter inspection", async () => {
     const guard = { ...snapshot, initialized: false }
-    const uninitialized = { kind: "veto", reason: "experiment guard: experiment is not initialized is protected by the charter" } as const
+    const uninitialized = { kind: "veto", reason: "experiment guard: the experiment is not initialized. Read .experiment/charter.md, then call init_experiment" } as const
     expect(await gate(input("write", {}, ["/repo/src/a"], guard))).toEqual(uninitialized)
     expect(await gate(input("subagent", {}, [], guard))).toEqual(uninitialized)
     expect(await gate(input("read", { path: ".experiment/charter.md" }, [], guard))).toEqual({ kind: "allow" })
@@ -112,6 +118,35 @@ describe("experiment gate through tool dispatch", () => {
       expect(recovered.content).toContain("protected by the charter")
       expect(recovered.content).not.toContain("1|hidden")
     }
+  })
+
+  it("vetoes a search whose root reaches a sealed path in any spelling, and runs one beside it", async () => {
+    tools.set("search", searchDefinition)
+    fs.mkdirSync(path.join(workDir, "open"))
+    fs.writeFileSync(path.join(workDir, "open", "note"), "hidden\n")
+    fs.symlinkSync(path.join(workDir, "secret"), path.join(workDir, "door"), "junction")
+    const refused = { content: "experiment guard: secret/** is protected by the charter", outcome: "error" as const }
+    for (const root of [undefined, ".", "secret", "secret/key", "door", "door/key", path.join(workDir, "door")]) {
+      expect(await dispatch("search", { pattern: "hidden", ...(root === undefined ? {} : { path: root }) }, () => guard), String(root)).toEqual(refused)
+    }
+    // A charter that seals the link seals the directory that it leads to.
+    expect(await dispatch("search", { pattern: "hidden", path: "secret" }, () => ({ ...guard, sealedPaths: ["door/**"] }))).toEqual(refused)
+    expect((await dispatch("search", { pattern: "hidden", path: "open" }, () => guard)).content).toContain("note")
+  })
+
+  it("vetoes every file mutation of a sealed path before it can show or change the content", async () => {
+    tools.set("write", writeDefinition)
+    tools.set("apply_patch", applyPatchDefinition)
+    for (const [name, args] of [
+      ["edit", { path: "secret/key", edits: [{ old_string: "hiden", new_string: "shown" }] }],
+      ["apply_patch", { input: "*** Begin Patch\n*** Update File: secret/key\n@@\n-hidden\n+shown\n*** End Patch" }],
+      ["write", { path: "secret/new", content: "shown\n" }],
+    ] as const) {
+      const target = name === "write" ? "secret/new" : "secret/key"
+      expect(await dispatch(name, args, () => guard), name).toEqual({ content: `experiment guard: ${target} is protected by the charter`, outcome: "error" })
+    }
+    expect(fs.readFileSync(path.join(workDir, "secret", "key"), "utf8")).toBe("hidden\n")
+    expect(fs.existsSync(path.join(workDir, "secret", "new"))).toBe(false)
   })
 
   it("vetoes every shell write that reaches a protected path", async () => {

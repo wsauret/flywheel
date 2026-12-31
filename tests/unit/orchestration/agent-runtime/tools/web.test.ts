@@ -19,6 +19,7 @@ import type { ModuleId } from "../../../../../src/orchestration/module-contract/
 import type { RuntimeToolInput, DispatchedToolContext } from "../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { UNKNOWN_REFERENCE, WebSearchError, type WebSearchPort, type WebSearchProvider, type WebSearchResponse } from "../../../../../src/orchestration/agent-runtime/web-search/types.js";
 import { createChatGptWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/chatgpt.js";
+import { createExaWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/exa.js";
 import { createWebSearch } from "../../../../../src/orchestration/agent-runtime/web-search/select.js";
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js";
 import { makeContext } from "./_fixtures.js";
@@ -347,7 +348,7 @@ describe("chatgpt web search boundary", () => {
     expect(fetched).toBe(false);
   });
 
-  it("refuses an ambiguous multi-account ChatGPT connection", async () => {
+  it("refuses several ChatGPT accounts and says so wherever web search is unavailable", async () => {
     const credential = (accountId: string) => ({ type: "oauth" as const, access: Redacted.make(`${accountId}-access`), expires: Date.now() + 3_600_000, accountId });
     const connection = captureProviderConnection({
       authDir: "/profile-must-not-be-read",
@@ -358,10 +359,21 @@ describe("chatgpt web search boundary", () => {
       ]]]),
       oauthPersistence: "memory-only",
     });
-    const search = createChatGptWebSearch(connection.authDir, classifySlot, undefined, connection);
-
-    expect(search.available()).toBe(false);
-    await expect(search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "ambiguous" })).rejects.toThrow("requires exactly one saved ChatGPT account");
+    // The accounts of an injected connection, and of the profile's own store.
+    const authDir = await authDirWithLogin();
+    await appendCredentialInstanceWithReceipt("chatgpt", { id: "chatgpt-second", identity: "acct-2", credential: { type: "oauth", access: "second-access", refresh: "second-refresh", expires: Date.now() + 3_600_000, accountId: "acct-2" } }, authDir, classifySlot);
+    const exa = createExaWebSearch(() => undefined);
+    const ambiguous = "ChatGPT web search requires exactly one saved ChatGPT account; disconnect the others in /auth";
+    for (const chatgpt of [
+      createChatGptWebSearch(connection.authDir, classifySlot, undefined, connection),
+      createChatGptWebSearch(authDir, classifySlot),
+    ]) {
+      expect(chatgpt.available()).toBe(false);
+      const search = createWebSearch({ providers: [chatgpt, exa] });
+      expect((await plan(search)).omitted).toContainEqual({ name: "web", reason: `no web search provider available (${ambiguous}, or connect Exa in /auth)` });
+      await expect(search.run({ search_query: [{ q: "x" }] }, { retrievalSessionId: "ambiguous" })).rejects.toThrow(`no web search provider is available: ${ambiguous}, or connect Exa in /auth`);
+      expect((await plan(createWebSearch({ providers: [chatgpt] }))).omitted).toContainEqual({ name: "web", reason: `no web search provider available (${ambiguous})` });
+    }
   });
 
   it("authenticates a stored account, sends the session ID and keeps only readable hits", async () => {

@@ -12,7 +12,7 @@ export const initExperimentSchema = {
     work_dir: string("Dedicated Git worktree root for this experiment session."),
     max_iterations: { type: ["integer", "null"], minimum: 1, description: "Maximum experiment iterations, or null for the runtime limit." },
     protected_paths: { type: "array", items: { type: "string" }, description: "Path globs the experiment cannot write." },
-    sealed_paths: { type: "array", items: { type: "string" }, description: "Path globs the experiment cannot read." },
+    sealed_paths: { type: "array", items: { type: "string" }, description: "Path globs the experiment cannot read or write." },
     baseline_runs: { type: "integer", minimum: 1, maximum: 3, description: "How many times Flywheel measures the unchanged code to set the baseline and the noise floor. Default and maximum: 3. Use fewer only for a slow measurement; with 1 the noise floor is not measured." },
   },
   required: ["name", "metric_name", "measure_command", "work_dir"],
@@ -36,7 +36,6 @@ export const EXPERIMENT_THEME_MAX_LENGTH = 60
 export const logExperimentSchema = {
   type: "object",
   properties: {
-    commit: string("Git commit hash (short, 7 chars)"),
     metric: { type: "number", description: "The primary optimization metric value (e.g. seconds, val_bpb). 0 for crashes." },
     status: { type: "string", enum: ["keep", "discard", "crash", "checks_failed"] },
     theme: string(`Short tag of the idea family this run belongs to, at most ${EXPERIMENT_THEME_MAX_LENGTH} characters, e.g. "row cache". Use the exact same tag for every run of the same idea: the run record that opens your context after a reset groups the runs by theme.`),
@@ -46,6 +45,6 @@ export const logExperimentSchema = {
     asi: { type: "object", additionalProperties: true, description: "Actionable Side Information - structured diagnostics for this run. Free-form key/value pairs. Parsed ASI from run_experiment output is merged automatically; use this to add or override fields." },
     simplification: { type: "boolean", description: "Set to true when the change is a genuine simplification. Only a simplification may keep a result within the noise floor." },
   },
-  required: ["commit", "metric", "status", "theme", "description"],
+  required: ["metric", "status", "theme", "description"],
   additionalProperties: false,
 } as const

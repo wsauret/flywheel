@@ -50,15 +50,21 @@ function snapshot(overrides: Partial<ExperimentSnapshot> = {}): ExperimentSnapsh
 
 const runToolUse: ToolCallEventData["tool_use"] = { id: "run-1", name: "run_experiment", input: {} }
 
-/** `replay` answers the current value of `state.snapshot`, which a test replaces as a settlement would. */
+interface HarnessState {
+  snapshot: ExperimentSnapshot
+  interruption?: string
+}
+
+/** `replay` and `interruption` answer the current values of `state`, which a test replaces as a settlement would. */
 function harness(initial = snapshot()) {
-  const state = { snapshot: initial }
+  const state: HarnessState = { snapshot: initial }
   const facts: ExperimentFact[] = []
   const silent: string[] = []
   const visible: string[] = []
   const observer = createExperimentChatObserver({
     replay: async () => state.snapshot,
     pendingResult: async () => undefined,
+    interruption: async () => state.interruption,
     record: async (fact) => { facts.push(fact) },
     enqueueSilentSystem: (message) => { silent.push(message) },
     showSystemMessage: (message) => { visible.push(message) },
@@ -135,6 +141,22 @@ describe("experiment chat observer", () => {
     inactive.observer.onToolInput(runToolUse)
     await inactive.observer.onTurnComplete("turn_end")
     expect(inactive.facts).toEqual([])
+  })
+
+  // PI-AGENT-122: only the person discards interrupted work, so another turn could only be refused.
+  it("says that an operation was interrupted instead of resuming, and resumes once it is discarded", async () => {
+    const h = harness()
+    h.state.interruption = "Experiment work was interrupted."
+    h.observer.onToolInput(runToolUse)
+    await h.observer.onTurnComplete("turn_end")
+    expect([h.facts, h.silent, h.visible]).toEqual([[], [], ["Experiment work was interrupted."]])
+
+    h.state.interruption = undefined
+    h.observer.onToolInput(runToolUse)
+    await h.observer.onTurnComplete("turn_end")
+    expect(h.facts.map((fact) => fact.type)).toEqual(["experiment.resumed"])
+    expect(h.silent).toHaveLength(1)
+    expect(h.visible).toHaveLength(1)
   })
 
   it("shows once why log_experiment stopped the loop in this turn, and starts no work", async () => {

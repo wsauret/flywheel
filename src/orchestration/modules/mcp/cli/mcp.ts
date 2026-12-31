@@ -6,7 +6,7 @@ import { projectNameOf } from "../../../../protocol/client/format.js"
 import type { AccountDirectories, StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { openExternalUrl, type ExternalUrlOpener } from "../../../../infra/substrate/output/notify/open-external-url.js"
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
-import { accountAuthDir, globalConfigFile, projectSettingsFile } from "../../../../infra/platform/files/paths.js"
+import { accountAuthDir, globalConfigFile } from "../../../../infra/platform/files/paths.js"
 import { canonicalPathWithMissingTail } from "../../../../infra/platform/files/canonical-path.js"
 import { foldersAt } from "../../../../infra/projects/project-place.js"
 import { createRuntimeConfigOwner, type RuntimeConfigOwner, type RuntimeConfigSnapshot } from "../../../config/runtime-config-owner.js"
@@ -86,7 +86,7 @@ export async function runMcp(
   const projectRoot = directories.projectRoot
   const local = action.local ? " --local" : ""
   try {
-    requireReadableConfig(runtimeConfig.snapshot(), action.local === true ? directories.settingsDir : undefined)
+    requireReadableConfig(runtimeConfig.snapshot(), action.local === true)
     const config = configSection(runtimeConfig.snapshot().config, mcpConfigSection)
     if (action.kind === "import") {
       await importServers(runtimeConfig, action.path, action.local === true, directories, { ...options, configPath }, accountAuthDir(directories.userDataRoot))
@@ -201,11 +201,11 @@ export async function runMcp(
   }
 }
 
-/** Throws for a faulty configuration. A fault of the project's own settings file, which `settingsDir` holds, stops here
- *  only a command that uses the project's servers. A global removal, which edits every such file, refuses it itself. */
-function requireReadableConfig({ status, projectStatus }: RuntimeConfigSnapshot, settingsDir: StartupDirectories["settingsDir"]): void {
-  if (status.kind === "malformed") throw new Error("Invalid Flywheel configuration. Check the configuration and try again.")
-  if (projectStatus?.kind === "malformed" && settingsDir !== undefined) throw new Error(`Invalid settings of this project. Check ${projectSettingsFile(settingsDir)} and try again.`)
+/** Throws what is wrong with a faulty configuration. A fault of the project's own settings file stops here only a
+ *  command that `usesProjectServers`. A global removal, which edits every such file, refuses it itself. */
+function requireReadableConfig({ status, projectStatus }: RuntimeConfigSnapshot, usesProjectServers: boolean): void {
+  if (status.kind === "malformed") throw new Error(status.message)
+  if (projectStatus?.kind === "malformed" && usesProjectServers) throw new Error(projectStatus.message)
 }
 
 /** The command's servers, with the connectors of the Claude logins that `claudeLogins` reads when it is given. The
@@ -400,7 +400,7 @@ async function importServers(owner: RuntimeConfigOwner, path: string, local: boo
       await createRuntimeConfigOwner({ configPath: options.configPath, userDataRoot, project: own, watch: false }),
       (other) => other.dispose(),
     )
-    requireReadableConfig(destination.snapshot(), own?.settingsDir)
+    requireReadableConfig(destination.snapshot(), own !== undefined)
     destinations.push({ owner: destination, groups: members.map(({ group }) => group) })
   }
   const added: Awaited<ReturnType<typeof addGroups>> = []

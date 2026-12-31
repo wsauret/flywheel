@@ -302,7 +302,6 @@ test("a post-Git publication failure retains the durable run marker", async () =
   await producePendingRun(target)
 
   const response = await target.runtime.tools.logExperiment.execute({
-    commit: "ignored",
     metric: 8,
     status: "discard",
     theme: "cache",
@@ -335,8 +334,7 @@ for (const [label, maxIterations, earlierDiscards] of [
     await producePendingRun(target)
 
     expect((await target.runtime.tools.logExperiment.execute({
-      commit: "ignored",
-      metric: 8,
+        metric: 8,
       status: "discard",
       theme: "cache",
       description: "discard",

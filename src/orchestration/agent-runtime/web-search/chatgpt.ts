@@ -16,7 +16,7 @@
 import { Redacted } from "effect";
 import { replaceCredentialInstance } from "../../../infra/providers/auth/store/auth-store-mutations.js";
 import { loadAuthStoreWithDiagnostics } from "../../../infra/providers/auth/store/auth-store.js";
-import { isCredentialCollection, type CredentialSlotClassifier } from "../../../infra/providers/auth/store/auth-store-types.js";
+import { isCredentialCollection, type CredentialCollection, type CredentialSlotClassifier } from "../../../infra/providers/auth/store/auth-store-types.js";
 import { canonicalSubscriptionAccount, type ProviderConnection } from "../../../infra/providers/auth/auth-context.js";
 import { isRecord } from "../../../infra/guards/record.js";
 import { readJsonValue } from "../../../infra/providers/llm/json-parse.js";
@@ -42,32 +42,39 @@ export interface ChatGptWebSearchOverrides {
   retryDelayMs?: number;
 }
 
-function standaloneAccessor(authDir: string, classifySlot: CredentialSlotClassifier) {
+const ONE_ACCOUNT = "ChatGPT web search requires exactly one saved ChatGPT account; disconnect the others in /auth";
+
+function storedAccounts(authDir: string, classifySlot: CredentialSlotClassifier): CredentialCollection {
   try {
     const value = loadAuthStoreWithDiagnostics(authDir, undefined, classifySlot).store.chatgpt;
-    if (!isCredentialCollection(value) || value.length !== 1) return undefined;
-    const [selected] = value;
-    if (!selected || selected.credential.type !== "oauth") return undefined;
-    return createChatGPTTokenAccessor({
-      seed: credentialToStoredTokens(selected.credential),
-      persistence: "profile",
-      compareAndSet: (expected, next) => replaceCredentialInstance(
-        "chatgpt",
-        selected.id,
-        storedTokensToCredential(expected),
-        storedTokensToCredential(next),
-        authDir,
-        classifySlot,
-      ),
-    });
+    return isCredentialCollection(value) ? value : [];
   } catch {
-    return undefined;
+    return [];
   }
+}
+
+function standaloneAccessor(accounts: CredentialCollection, authDir: string, classifySlot: CredentialSlotClassifier) {
+  const [selected] = accounts;
+  if (accounts.length !== 1 || selected?.credential.type !== "oauth") return undefined;
+  return createChatGPTTokenAccessor({
+    seed: credentialToStoredTokens(selected.credential),
+    persistence: "profile",
+    compareAndSet: (expected, next) => replaceCredentialInstance(
+      "chatgpt",
+      selected.id,
+      storedTokensToCredential(expected),
+      storedTokensToCredential(next),
+      authDir,
+      classifySlot,
+    ),
+  });
 }
 
 export function createChatGptWebSearch(authDir: string, classifySlot: CredentialSlotClassifier, overrides?: ChatGptWebSearchOverrides, connection?: ProviderConnection): WebSearchProvider {
   const account = connection === undefined ? undefined : canonicalSubscriptionAccount(connection, "chatgpt");
   const credential = account?.credential.type === "oauth" ? account.credential : undefined;
+  const stored = connection === undefined ? storedAccounts(authDir, classifySlot) : [];
+  const accountCount = connection === undefined ? stored.length : connection.subscriptionCredentials.get("chatgpt")?.length ?? 0;
   const tokenAccessor = connection
     ? credential && account ? getConnectionChatGPTTokenAccessor(connection, account.instanceId, (expected, next) => replaceCredentialInstance(
       "chatgpt",
@@ -77,7 +84,7 @@ export function createChatGptWebSearch(authDir: string, classifySlot: Credential
       connection.authDir,
       classifySlot,
     )) : undefined
-    : standaloneAccessor(authDir, classifySlot);
+    : standaloneAccessor(stored, authDir, classifySlot);
   return {
     id: "chatgpt",
 
@@ -86,13 +93,15 @@ export function createChatGptWebSearch(authDir: string, classifySlot: Credential
       return tokenAccessor !== undefined;
     },
 
+    unavailableReason: () => accountCount > 1 ? ONE_ACCOUNT : undefined,
+
     async run(command, options) {
       const tokens = await (tokenAccessor?.fresh({ caller: "web search" }) ?? Promise.resolve(null)).catch((error) => {
         const detail = error instanceof Error ? error.message : String(error);
         throw new WebSearchError(`ChatGPT authentication failed: ${detail}`);
       });
       if (tokens === null) {
-        throw new WebSearchError("ChatGPT web search requires exactly one saved ChatGPT account; select or disconnect accounts in /auth");
+        throw new WebSearchError(ONE_ACCOUNT);
       }
       const response = await postJson(SEARCH_ENDPOINT, {
         headers: {

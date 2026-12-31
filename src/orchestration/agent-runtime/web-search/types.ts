@@ -91,6 +91,9 @@ interface WebSearchRunOptions {
  *  effect on the next request without a restart. */
 export interface WebSearchPort {
   available(): boolean;
+  /** Why web search is not available and what the person does about it. A provider that only needs to be connected
+   *  states nothing. */
+  unavailableReason?(): string | undefined;
   /** Runs every operation. A failed operation is an outcome of the response, so it never discards the others. Rejects
    *  only when no operation could be tried or the signal aborts. */
   run(command: WebSearchCommand, options: WebSearchRunOptions): Promise<WebSearchResponse>;

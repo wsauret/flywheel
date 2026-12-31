@@ -118,6 +118,16 @@ describe("exa web search provider", () => {
     expect(clickFetch?.body.urls).toEqual(["https://linked-1/"]);
   });
 
+  it("follows a relative link against the URL of its page and keeps a link that is no URL as it is", async () => {
+    const seen: SeenRequest[] = [];
+    const links = ["/package-manager", "../blog?p=1", "https://other/x", "http://["];
+    const exa = exaWith({ contents: { results: [{ url: "https://a/docs/start", text: "docs", extras: { links } }] } }, seen);
+    const opened = await exa.run({ open: [{ ref_id: "https://a/docs/start" }] }, { retrievalSessionId: "s7" });
+    expect(opened.output).toEndWith("[0] https://a/package-manager\n[1] https://a/blog?p=1\n[2] https://other/x\n[3] http://[");
+    await exa.run({ click: [{ ref_id: "view1", id: 0 }] }, { retrievalSessionId: "s7" });
+    expect(seen.at(-1)?.body.urls).toEqual(["https://a/package-manager"]);
+  });
+
   it("reports an unknown ref, a rejected key, and a search body without results as the failure of the operation", async () => {
     const failure = async (responses: Parameters<typeof exaWith>[0], command: Parameters<WebSearchProvider["run"]>[0]) =>
       (await exaWith(responses).run(command, { retrievalSessionId: "s6" })).outcomes.map((outcome) => outcome.failure);

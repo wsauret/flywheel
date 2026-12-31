@@ -73,7 +73,7 @@ test("settles a pending result only once and only in the experiment worktree", a
   })
   expect(state.snapshot().status).toBe("pending")
   expect((await tool.execute({ metric: 8, status: "discard", theme: "cache", description: "here" }, context)).outcome).toBe("ok")
-  expect(await tool.execute({ commit: "ignored", metric: 8, status: "discard", theme: "cache", description: "none" }, context))
+  expect(await tool.execute({ metric: 8, status: "discard", theme: "cache", description: "none" }, context))
     .toEqual({ outcome: "error", content: "No experiment result is pending." })
   expect(captured).toEqual(["/worktree"])
 })
@@ -102,12 +102,12 @@ test.each([
   const settled: string[] = []
   const tool = createLogExperimentTool({ replay: async () => measuredSnapshot, operation: state, captureTree: async () => "measured-tree", settle: async (_cwd, fact) => { settled.push(fact.payload.status) } })
   for (const status of ["keep", "discard", "crash", "checks_failed"].filter((other) => other !== use)) {
-    expect(await tool.execute({ commit: "ignored", metric: 8, status, theme: "cache", description: "unsafe" }, context)).toEqual({
+    expect(await tool.execute({ metric: 8, status, theme: "cache", description: "unsafe" }, context)).toEqual({
       outcome: "error", content: `Cannot log status ${status} for an experiment whose ${failed} failed. Log it with status ${use}.`,
     })
     expect(state.snapshot().status).toBe("pending")
   }
-  const logged = await tool.execute({ commit: "ignored", metric: 8, status: use, theme: "cache", description: "unsafe" }, context)
+  const logged = await tool.execute({ metric: 8, status: use, theme: "cache", description: "unsafe" }, context)
   expect(logged.outcome).toBe("ok")
   expect(JSON.parse(String(logged.content))).not.toHaveProperty("label")
   expect(settled).toEqual([use])
@@ -155,7 +155,6 @@ test("preserves measured metrics and ASI, derives analysis, and deactivates at t
   })
 
   const response = await tool.execute({
-    commit: "ignored",
     metric: 8,
     metrics: { allocations: 3 },
     status: "keep",
