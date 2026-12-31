@@ -1,0 +1,66 @@
+tests/unit/orchestration/chat/chat-session-agent-runtime-reconnect.test.ts
+  h_4b47e9e4a8b456 23-24,474,534-535,539-540,547-594
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 64-65
+tests/unit/orchestration/agent-runtime/loop/agent-loop-input-consumer.test.ts
+  h_4b47e9e4a8b456 349-369
+src/orchestration/session/conversation/transcript/entry-rows.ts
+  h_4b47e9e4a8b456 11-12,148,160-166,168-172
+tests/unit/orchestration/chat/chat-compact.test.ts
+  h_4b47e9e4a8b456 12,54-56,67,102,130
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 250,254
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 233-240
+src/infra/substrate/output/user-message-visibility.ts
+  h_4b47e9e4a8b456 1-40
+src/infra/substrate/store/search/conversation-recall-search.ts
+  h_4b47e9e4a8b456 2,83-84,86-89,112-114,119-120,122-123,126,144,147,152,161-166,169-171,183-185,187,244,337-339,356-357,367,379
+tests/unit/orchestration/chat/chat-session-agent-runtime-resume.test.ts
+  h_4b47e9e4a8b456 471-473,482,500-505,510,513-517,521-522
+src/orchestration/chat/lifecycle/chat-turn-failures.ts
+  h_4b47e9e4a8b456 1-35
+src/orchestration/session-store/nested-fact-projection.ts
+  h_4b47e9e4a8b456 1-4
+tests/unit/orchestration/app-service/session-recovery-interrupt.test.ts
+  h_4b47e9e4a8b456 29-54,139,154,162-201
+tests/unit/orchestration/workflow-host/worker-opening-turn.test.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/chat/controls.ts
+  h_4b47e9e4a8b456 266-268,318,320
+tests/unit/infra/substrate/store/tool-content-hydration.test.ts
+  h_4b47e9e4a8b456 3
+tests/unit/orchestration/session/transcript-projection-nested-rows.test.ts
+  h_4b47e9e4a8b456 3
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 28,141-144,291-292,424,458,460,467,645,751,755
+src/orchestration/session-store/event-adapter.ts
+  h_4b47e9e4a8b456 8
+src/protocol/transcript/transcript-protocol-types.ts
+  h_4b47e9e4a8b456 135-136
+src/orchestration/session/conversation-records/transcript-search.ts
+  h_4b47e9e4a8b456 12-13,86-87,115
+src/infra/substrate/store/conversation-fts.ts
+  h_4b47e9e4a8b456 13-14,16-18,25-28,34,40-41,47,59-61,63-74,101-102,104-105,129-130,140,145,157,212,307,315,321,333,335,341-342,346,351-404
+tests/unit/orchestration/session-store/nested-fact-projection.test.ts
+  h_4b47e9e4a8b456 2-4
+src/orchestration/session/conversation/turn-end-record.ts
+  h_4b47e9e4a8b456 340-353
+src/orchestration/session/conversation-records/project-recall.ts
+  h_4b47e9e4a8b456 152
+tests/unit/orchestration/session/conversation-records/transcript-search.test.ts
+  h_4b47e9e4a8b456 11,14-19,119-174,240-245
+tests/unit/orchestration/session/workflow-session-publication.test.ts
+  h_4b47e9e4a8b456 9,96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e2813be9012d09f6d24cc2e3f33126c8063bde00",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
