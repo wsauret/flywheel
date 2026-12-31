@@ -232,9 +232,11 @@ export function App(props: AppProps) {
   // composer included, because none of them types a character.
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      const shortcut = chordFor(event)
+      const shortcut = chordFor(event, navigator.platform)
       if (shortcut === undefined || (shortcut.wide && !wide())) return
       event.preventDefault()
+      // VS Code forwards each key that reaches the window of its webview to its own keybindings, also a prevented one.
+      event.stopPropagation()
       if (shortcut.chord === "b") toggleRail()
       else if (shortcut.chord === "k") openSheet("sessions")
       else if (shortcut.chord === "/") openSheet("shortcuts")
@@ -645,15 +647,14 @@ export function App(props: AppProps) {
                       Above the transcript because it is about the session as a whole. */}
                   <SessionNotices
                     notices={state().notices}
-                    hasHostCommand={props.actions.hasHostCommand}
-                    runHostCommand={props.actions.runHostCommand}
+                    invokeCommand={props.actions.invokeCommand}
                     dismiss={props.actions.dismissNotice}
                     dismissing={(scope) => props.actions.working(actionKey("dismiss-notice", state().sessionId, scope))}
                   />
 
                   {/* Module strips belong to the open session and remount with it. */}
                   <Show when={state().sessionId} keyed>
-                    {(sessionId) => <ModuleStrips modules={props.modules} sessionId={sessionId} report={(module, error) => report("warning", `The ${module.id} module could not draw its strip: ${describeFailure(error)}`)} />}
+                    {(sessionId) => <ModuleStrips modules={props.modules} enabled={state().settings?.moduleIds} sessionId={sessionId} report={(module, error) => report("warning", `The ${module.id} module could not draw its strip: ${describeFailure(error)}`)} />}
                   </Show>
 
                   <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.onTranscriptChange} />}</Show>

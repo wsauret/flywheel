@@ -33,6 +33,17 @@ describe("module strips", () => {
     assert.deepEqual(mounted.reports, ["development: strip exploded"])
     mounted.dispose()
   })
+
+  test("a strip leaves when its module turns off and returns when the module is on again", () => {
+    const mounted = mountModuleStrips([syntheticStrips("experiments").working])
+    try {
+      assert.equal(mounted.text(), "strip for chat-1composer", "a strip shows before the runtime publishes a selection")
+      mounted.setEnabled(["workflows"])
+      assert.equal(mounted.text(), "composer")
+      mounted.setEnabled(["workflows", "experiments"])
+      assert.equal(mounted.text(), "strip for chat-1composer")
+    } finally { mounted.dispose() }
+  })
 })
 
 describe("web module registry", () => {

@@ -22,12 +22,10 @@ Select code and add it to your message, or attach files, symbols, and problems w
 
 | Do this | macOS | Windows and Linux |
 | --- | --- | --- |
-| Go to the Flywheel message box | `Cmd+Shift+F` | `Ctrl+Shift+F` |
 | Add the selected code | `Cmd+Shift+L` | `Ctrl+Shift+L` |
-| Attach files | `Cmd+Shift+U` | `Ctrl+Shift+U` |
 | Open actions, skills, and settings | Type `/` | Type `/` |
 
-Every action is also in the command palette under **Flywheel:**.
+Every action is also in the command palette under **Flywheel:**, such as **Flywheel: Open panel** and **Flywheel: Mention a project file**. To give one a key of your own, use VS Code's Keyboard Shortcuts.
 
 ### Close the window while the work continues
 

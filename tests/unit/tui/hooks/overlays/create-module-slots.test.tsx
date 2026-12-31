@@ -75,14 +75,14 @@ function syntheticModule(strip: TuiModule["strip"]): TuiModule {
   return { id: "development", strip, surfaces: [SURFACE, THROWING_SURFACE] }
 }
 
-function harness(modules: readonly TuiModule[]) {
+function harness(modules: readonly TuiModule[], enabled: () => readonly TuiModule["id"][] | undefined = () => undefined) {
   const modal = createModalStack()
   const toasts: string[] = []
   const [foregroundId, setForegroundId] = createSignal<string | undefined>("chat-1")
   const built = createRoot((dispose) => {
     const service = fakeAppService()
     const intakes = createModuleDomainIntakes({ appService: service, hydration: service })
-    const slots = createModuleSlots({ ...HOST, enabled: () => undefined, answering: () => true, modules, intakes, foregroundId, modal, client: CLIENT, clipboard: CLIPBOARD, navigate: NAVIGATE, showToast: (input) => {
+    const slots = createModuleSlots({ ...HOST, enabled, answering: () => true, modules, intakes, foregroundId, modal, client: CLIENT, clipboard: CLIPBOARD, navigate: NAVIGATE, showToast: (input) => {
       const options = typeof input === "function" ? input() : input
       if (options !== null) toasts.push(options.message)
     } })
@@ -153,6 +153,31 @@ describe("createModuleSlots", () => {
     } finally {
       contained.renderer.destroy()
       broken.dispose()
+    }
+  })
+
+  it("removes the strip of a module that turns off and shows it again when the module is on", async () => {
+    const [enabled, setEnabled] = createSignal<readonly TuiModule["id"][]>(["development"])
+    const h = harness([syntheticModule((props) => <text>{`strip for ${props.sessionId}`}</text>)], enabled)
+    const Strips = h.slots.Strips
+    const rendered = await testRender(() => (
+      <ThemeProvider mode="dark">
+        <box flexDirection="column">
+          <Strips sessionId="chat-1" width={() => 40} />
+          <text>composer</text>
+        </box>
+      </ThemeProvider>
+    ), { width: 40, height: 6 })
+    const frame = async () => { await rendered.renderOnce(); return rendered.captureCharFrame() }
+    try {
+      expect(await frame()).toContain("strip for chat-1")
+      setEnabled([])
+      expect((await frame()).trim()).toBe("composer")
+      setEnabled(["development"])
+      expect(await frame()).toMatch(/strip for chat-1\s+composer/)
+    } finally {
+      rendered.renderer.destroy()
+      h.dispose()
     }
   })
 

@@ -199,12 +199,26 @@ export function SessionList(props: {
     revealedSelected = true
     row.scrollIntoView({ block: "nearest", behavior: "instant" })
   }
+  const optionRows = () => [...list.querySelectorAll<HTMLElement>('[role="option"]')]
+  browser?.listRows({ rows: optionRows, answered: () => items().length > 0 ? !holding() : contentAnswer()?.query === messageFilter().trim() })
+  /** Moves between the rows with the arrow keys, and from the first one back to the search. */
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+    const options = optionRows()
+    // A key of a button inside a row belongs to the button.
+    const at = event.target instanceof HTMLElement ? options.indexOf(event.target) : -1
+    if (at === -1) return
+    event.preventDefault()
+    if (event.key === "ArrowDown") options[at + 1]?.focus()
+    else if (at > 0) options[at - 1]?.focus()
+    else browser?.focusSearch()
+  }
   const revealOf = (id: string): number => (tray()?.id === id ? tray()?.reveal ?? 0 : 0)
   const draggingOf = (id: string): boolean => tray()?.id === id && tray()?.dragging === true
 
   const stops = createMemo(() => new Map(props.needsYou.rows.flatMap(row => row.kind === "stopped" ? [[row.sessionId, row.stopped] as const] : [])))
   return (
-    <div class="session-list" hidden={browser?.adding()} aria-busy={updating()} data-behind={props.shown === false || undefined} ref={(root) => { list = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
+    <div class="session-list" hidden={browser?.adding()} aria-busy={updating()} data-behind={props.shown === false || undefined} onKeyDown={onKeyDown} ref={(root) => { list = root; onCleanup(bindRowSwipe(root, tray, setTray, preview)) }}>
       <Show when={status()}>{words => <div class="session-opening" classList={{ "session-updating": opening() === undefined }} role="status"><div>{words()}</div></div>}</Show>
       <Show when={items().length === 0 && found().length === 0 && (props.errors.length === 0 || browser?.scope()) && !failedSearch() && !unsearched()}>
         <ReadingView of={emptyWords()} what="the sessions" remark="session-list-empty" onRetry={retrySearch}>{words => <>
@@ -353,7 +367,7 @@ function RowFrame(props: {
       data-project-id={props.projectId}
       data-tier={tier()}
       data-found={props.found ? session().id : undefined}
-      tabIndex={props.found || props.rowKey ? 0 : undefined}
+      tabIndex={0}
       classList={{ dragging: props.dragging, revealed: props.reveal > 0 }}
       style={{ "--session-reveal": `${props.reveal}px` }}
       onPointerEnter={event => { if (event.pointerType !== "touch") setHovered(true) }}

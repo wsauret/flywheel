@@ -448,11 +448,13 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       if (failures.length) throw new AggregateError(failures, "Account notification durability failed")
     })
     services.reconcile()
-    const unsubscribe = config.subscribe("moduleSelection", () => services.reconcile())
-    scope.own("selection", unsubscribe, (stop) => stop())
     const routes = scope.own("routes", composeAccountModuleProtocolRuntimes(installedModules(), {
       modules: services.services, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
     }, enabled), (owner) => owner.dispose())
+    scope.own("selection", config.subscribe("moduleSelection", () => {
+      services.reconcile()
+      routes.selectionChanged()
+    }), (stop) => stop())
     startupTrace("project modules composed")
     endStage()
     // A stopping executor runs no call it has not admitted, and it refuses

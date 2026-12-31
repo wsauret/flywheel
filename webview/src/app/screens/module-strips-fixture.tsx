@@ -1,4 +1,4 @@
-import { createComponent, createRoot } from "solid-js"
+import { createComponent, createRoot, createSignal } from "solid-js"
 
 import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
 import type { WebModule } from "../../web-module.js"
@@ -9,17 +9,19 @@ import { createElement, createTextNode, insert, insertNode, textContent } from "
  *  a strip's failure can be seen to leave its neighbours standing. */
 export function mountModuleStrips(modules: readonly WebModule[]) {
   return createRoot((dispose) => {
+    const [enabled, setEnabled] = createSignal<readonly ModuleId[]>()
     const root = createElement("root")
     const reports: string[] = []
-    insert(root, createComponent(ModuleStrips, {
-      modules,
-      sessionId: "chat-1",
-      report: (module, error) => { reports.push(`${module.id}: ${error instanceof Error ? error.message : String(error)}`) },
-    }))
     const composer = createElement("composer")
     insertNode(composer, createTextNode("composer"))
     insertNode(root, composer)
-    return { dispose, text: () => textContent(root), reports }
+    insert(root, createComponent(ModuleStrips, {
+      modules,
+      get enabled() { return enabled() },
+      sessionId: "chat-1",
+      report: (module, error) => { reports.push(`${module.id}: ${error instanceof Error ? error.message : String(error)}`) },
+    }), composer)
+    return { dispose, setEnabled, text: () => textContent(root), reports }
   })
 }
 

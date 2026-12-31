@@ -21,7 +21,7 @@ import { App, type AppProps } from "../app.js"
 import { WEB_MODULES } from "../../modules.js"
 import type { PanelSettings } from "../../client/session-settings.js"
 import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
-import { createElement, insert, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, MemoryElement, nodes, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
 
 /** A held project and a host that can publish real placement and auth changes. */
 /** What the held project publishes; `health` and `publish` change it. */
@@ -235,6 +235,8 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
       elements: () => nodes(root),
       textOf: textContent,
       text: () => textContent(root),
+      /** A key that bubbles to the page's document. */
+      key: (event: FixtureEvent) => { root.ownerDocument.dispatch("keydown", event) },
       /** Lays the page out with a pane of `paneWidth`; a workspace panel needs 600. */
       layout(paneWidth = 1000) {
         const client = nodes(root).find(node => node.properties.class === "client")

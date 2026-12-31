@@ -9,6 +9,7 @@ import { createRuntimeUiBus } from "../../../../../src/orchestration/app-service
 import { projectNotificationsModule } from "../../../../../src/orchestration/modules/project-notifications/module.js"
 import type { ProjectNotificationsService } from "../../../../../src/orchestration/modules/project-notifications/service.js"
 import { projectNotificationsCursor, projectNotificationsDomain, type ProjectNotificationEpisode } from "../../../../../src/protocol/modules/project-notifications.js"
+import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { fakeManager, fakeProjections, fakeSessionStore, runtimeSupervisor } from "../../app-service/app-service-doubles.js"
@@ -96,6 +97,29 @@ test("the snapshot reads before anchoring and dismiss reaches the service only w
     expect(calls).toEqual(["anchor"])
   } finally {
     await bus.clear()
+  }
+})
+
+test("a client reads the list again when the module turns on or off, and not when another module does", () => {
+  let enabled: readonly string[] = []
+  const published: RuntimeUiPatchInput[] = []
+  const routes = composeAccountModuleProtocolRuntimes([projectNotificationsModule], {
+    modules: composeModuleServices([[projectNotificationsModule.id, notificationsService([])]]),
+    publish: (patch) => { published.push(patch); return undefined }, snapshotPosition: () => 37,
+  }, () => enabled)
+  try {
+    const rebase: RuntimeUiPatchInput = { cursor: projectNotificationsCursor(), payload: { kind: "runtime.invalidate", reason: "rebase" } }
+    enabled = ["experiments"]
+    routes.selectionChanged()
+    expect(published).toEqual([])
+    enabled = [projectNotificationsModule.id]
+    routes.selectionChanged()
+    expect(published).toEqual([rebase])
+    enabled = []
+    routes.selectionChanged()
+    expect(published).toEqual([rebase, rebase])
+  } finally {
+    routes.dispose()
   }
 })
 

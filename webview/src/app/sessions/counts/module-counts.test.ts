@@ -21,6 +21,12 @@ const javascript = build.outputs.find((output) => output.kind === "entry-point")
 if (javascript === undefined) throw new Error("SSR build produced no JavaScript entry point")
 const { renderModuleCounts, syntheticCounts }: typeof import("./module-counts-fixture.js") = await importBuiltModule(javascript)
 
+test("a module that is off shows no count", () => {
+  const { working } = syntheticCounts("development")
+  assert.doesNotMatch(renderModuleCounts([working], []).html, /Benches/)
+  assert.match(renderModuleCounts([working], ["development"]).html, /Benches/)
+})
+
 test("a failed count reports its module once without hiding the next count", () => {
   const { broken, working } = syntheticCounts("development")
   const { html, reports } = renderModuleCounts([broken, working])

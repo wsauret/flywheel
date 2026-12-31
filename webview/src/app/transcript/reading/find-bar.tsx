@@ -45,6 +45,15 @@ function rankHits(hits: readonly TranscriptSearchHit[]): readonly RankedHit[] {
   })
 }
 
+/** The find option that this key switches: Alt+C matches case, and Alt+R searches with a regular expression. On a Mac,
+ *  Option types another character, such as ç with C, so a key that types no plain letter counts by its place on the keyboard.
+ *  Ctrl+Alt is AltGr, which types text. */
+function optionOf(event: KeyboardEvent): "case" | "regex" | undefined {
+  if (!event.altKey || event.ctrlKey || event.metaKey) return undefined
+  const key = /^[a-z]$/i.test(event.key) ? `Key${event.key.toUpperCase()}` : event.code
+  return key === "KeyC" ? "case" : key === "KeyR" ? "regex" : undefined
+}
+
 /** Finding words in transcripts: a bar over the transcript with the query,
  *  the scope, and the count, and under it the ranked hits. Picking one lands
  *  the transcript on the block that holds it, in whichever session, and the
@@ -206,14 +215,15 @@ export function FindBar(props: { readonly query: string; readonly onClose: () =>
     if (mine === move) client.markBlock(blockId)
   }
   const onKeyDown = (event: KeyboardEvent): void => {
+    const option = optionOf(event)
     if (event.key === "Escape") {
       event.preventDefault()
       props.onClose()
     } else if (event.target !== input || event.isComposing) return
-    else if (event.altKey && ["c", "r"].includes(event.key.toLowerCase())) {
+    else if (option !== undefined) {
       event.preventDefault()
       setScope("each")
-      if (event.key.toLowerCase() === "c") setMatchCase(value => !value)
+      if (option === "case") setMatchCase(value => !value)
       else setRegex(value => !value)
     } else if (each() && ["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) {
       event.preventDefault()

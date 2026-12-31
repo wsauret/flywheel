@@ -5,6 +5,8 @@ import type { Schema } from "effect"
 import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, EventStoreReadSurface, StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import type { ModuleServices } from "../../infra/definitions/modules/module-service.js"
+import { PROTOCOL_MODULE_WORKSPACE_DOMAINS } from "../../protocol/modules.js"
+import { workspaceDomainCursor } from "../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { ProtocolBackgroundDomain, ProtocolBackgroundQuery, ProtocolBackgroundQueryResult, ProtocolBackgroundSnapshot, ProtocolModuleMutation, ProtocolModuleMutationResult, ProtocolModuleMutationType, ProtocolModuleQuery, ProtocolModuleQueryResult, ProtocolModuleQueryType, ProtocolRegistryModule } from "../../protocol/modules.js"
 import type { BackgroundSnapshotOf, ProtocolBackgroundQueryOf, ProtocolDomainQuery, ProtocolDomainSnapshot, ProtocolModule, ProtocolMutationOf, ProtocolMutationRequest, ProtocolMutationResult, ProtocolQueryOf, ProtocolQueryRequest, ProtocolQueryResult } from "../../protocol/protocol-module.js"
 import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../protocol/runtime/runtime-ui-protocol-types.js"
@@ -201,11 +203,29 @@ export function composeModuleProtocolRuntimes(modules: readonly FirstPartyModule
   return protocolRoutes(runtimes)
 }
 
-/** Account queries and mutations share the same account-side service instance. */
-export function composeAccountModuleProtocolRuntimes(modules: readonly FirstPartyModule[], services: Omit<AccountModuleProtocolServices, "enabled">, enabledModuleIds: () => readonly string[]): AccountModuleProtocolRoutes {
-  return protocolRoutes(modules.flatMap((module) => (module.host === "account" || module.host === "control") && module.protocol
-    ? [module.protocol.create({ ...services, enabled: () => enabledModuleIds().includes(module.id) })]
-    : []))
+/** Account queries and mutations share the same account-side service instance.
+ *  A module that is off answers empty views, so `selectionChanged`, called
+ *  after each change of the live selection, has clients read the workspace
+ *  views of every module that it turned on or off again (PI-CAP-001). The
+ *  executor's own announcement of the change can reach a client before the
+ *  account reads the new selection. */
+export function composeAccountModuleProtocolRuntimes(modules: readonly FirstPartyModule[], services: Omit<AccountModuleProtocolServices, "enabled">, enabledModuleIds: () => readonly string[]): AccountModuleProtocolRoutes & { selectionChanged(): void } {
+  const served = modules.flatMap(({ id, host, protocol }) => (host === "account" || host === "control") && protocol ? [{ id, protocol }] : [])
+  let selection = new Set(enabledModuleIds())
+  return {
+    ...protocolRoutes(served.map(({ id, protocol }) => protocol.create({ ...services, enabled: () => enabledModuleIds().includes(id) }))),
+    selectionChanged() {
+      const previous = selection
+      selection = new Set(enabledModuleIds())
+      for (const { id, protocol } of served) {
+        if (previous.has(id) === selection.has(id)) continue
+        const names = new Set(protocol.contract.domains.map(({ domain }) => domain))
+        for (const domain of PROTOCOL_MODULE_WORKSPACE_DOMAINS) {
+          if (names.has(domain)) services.publish({ cursor: workspaceDomainCursor(domain), payload: { kind: "runtime.invalidate", reason: "rebase" } })
+        }
+      }
+    },
+  }
 }
 
 function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution["create"]>[]): AccountModuleProtocolRoutes {

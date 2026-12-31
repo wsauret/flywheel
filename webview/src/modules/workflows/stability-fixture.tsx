@@ -561,8 +561,7 @@ export function mountNoticeIdentity() {
     const [notices, setNotices] = createSignal([notice])
     insert(root, createComponent(SessionNotices, {
       get notices() { return notices() },
-      hasHostCommand: () => false,
-      runHostCommand() {},
+      invokeCommand() {},
       dismiss() {},
       dismissing: () => false,
     }))

@@ -388,6 +388,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     querySelectorAll(selector) {
       if (selector.startsWith("a[href], button:not([disabled])")) return nodes(created).filter(node =>
         !node.properties.disabled && (node.tag === "button" || node.tag === "input" || node.tag === "textarea" || node.properties.tabIndex === 0))
+      if (selector === '[role="option"]') return nodes(created).filter(node => node.properties.role === "option")
       if (selector === '[role="menuitem"]') return nodes(created).filter(node => node.properties.role === "menuitem")
       if (selector === "[data-watch-tool]") return nodes(created).filter(node => typeof node.properties["data-watch-tool"] === "string")
       if (selector === ".timed-block > .tool, .tool-group > .tool-head, .tool-group > .group-body > *") return nodes(created).filter(node => {

@@ -250,20 +250,10 @@
     },
     "keybindings": [
       {
-        "command": "flywheel.focusChat",
-        "key": "ctrl+shift+f",
-        "mac": "cmd+shift+f"
-      },
-      {
         "command": "flywheel.addSelectionToChat",
         "key": "ctrl+shift+l",
         "mac": "cmd+shift+l",
         "when": "editorHasSelection"
-      },
-      {
-        "command": "flywheel.addFiles",
-        "key": "ctrl+shift+u",
-        "mac": "cmd+shift+u"
       }
     ],
     "configuration": {

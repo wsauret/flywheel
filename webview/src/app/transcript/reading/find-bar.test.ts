@@ -117,7 +117,7 @@ function controls(mounted: FindBarMount) {
     named,
     tap: (label: string) => run(named(label)?.properties.onClick),
     type: (value: string) => run(input.properties.onInput, { currentTarget: { value } }),
-    press: (key: string) => run(mounted.elements().find(node => node.properties.role === "search")!.properties.onKeyDown, { key, target: input, preventDefault() {} }),
+    press: (key: string, held: { readonly [name: string]: unknown } = {}) => run(mounted.elements().find(node => node.properties.role === "search")!.properties.onKeyDown, { key, target: input, preventDefault() {}, ...held }),
     count: () => mounted.elements().find(node => node.properties.class === "find-count")!.textContent,
     list: () => mounted.elements().find(node => node.properties.role === "listbox"),
     rows: () => mounted.elements().filter(node => node.properties.role === "option"),
@@ -131,6 +131,27 @@ function controls(mounted: FindBarMount) {
 /** Compares nodes by identity, so a failure prints no tree. */
 const same = (nodes: readonly FindBarNode[], expected: readonly FindBarNode[]) => nodes.length === expected.length && nodes.every((node, index) => node === expected[index])
 type FindBarNode = ReturnType<FindBarMount["elements"]>[number]
+
+test("Alt+C and Alt+R switch their options where Option types another character, and follow the letters of the layout", () => {
+  const mounted = mountToolGroup([], undefined, true, false, undefined, { queries: {} })
+  const bar = controls(mounted)
+  const on = () => ["Match case", "Regular expression"].map(label => bar.named(label)?.properties["aria-pressed"])
+  try {
+    bar.press("ç", { code: "KeyC", altKey: true })
+    expect(on()).toEqual([true, false])
+    bar.press("\u00ae", { code: "KeyR", altKey: true })
+    expect(on()).toEqual([true, true])
+    // Dvorak types j with the C key and c with the I key.
+    bar.press("j", { code: "KeyC", altKey: true })
+    expect(on()).toEqual([true, true])
+    bar.press("c", { code: "KeyI", altKey: true })
+    expect(on()).toEqual([false, true])
+    // Windows can report AltGr as Ctrl+Alt, and it types letters such as ć.
+    bar.press("ć", { code: "KeyC", altKey: true, ctrlKey: true })
+    bar.press("ç", { code: "KeyC", altKey: true, metaKey: true })
+    expect(on()).toEqual([false, true])
+  } finally { mounted.dispose() }
+})
 
 test("each match keeps its count and mark until a changed search answers, and steps nowhere meanwhile", async () => {
   jest.useFakeTimers()

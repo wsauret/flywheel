@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 
-import { createComponent, createEffect, createMemo, createSignal, ErrorBoundary, on, onCleanup, type Accessor, type JSX } from "solid-js"
+import { createComponent, createEffect, createMemo, createSignal, ErrorBoundary, on, onCleanup, Show, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { AttachedRuntimeClient } from "../../../protocol/runtime/app-service-types.js"
@@ -66,7 +66,7 @@ export interface ModuleSlots {
   /** Follows the status of every enabled module for the foreground session and its profile while `open` holds. It reads
    *  nothing while Status is closed. The caller's owner disposes it. */
   readonly followStatus: (open: Accessor<boolean>) => ModuleStatus
-  /** Every module strip for one session, in registry order. */
+  /** The strip of every module that is on, for one session, in registry order. */
   readonly Strips: (props: { readonly sessionId: string; readonly width: Accessor<number> }) => JSX.Element
   /** One opener per surface id. Controllers recheck optional presentation
    *  intent after loading and receive the opening command's argument. Each
@@ -231,9 +231,11 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
       if (!strip) return []
       const read = createDomainReader(deps.intakes, () => props.sessionId, deps.answering)
       return [(
-        <ErrorBoundary fallback={(error: unknown) => { contain(module, "strip", error); return null }}>
-          {createComponent(strip, { sessionId: props.sessionId, read, width: props.width, openSurface })}
-        </ErrorBoundary>
+        <Show when={enabled(module)}>
+          <ErrorBoundary fallback={(error: unknown) => { contain(module, "strip", error); return null }}>
+            {createComponent(strip, { sessionId: props.sessionId, read, width: props.width, openSurface })}
+          </ErrorBoundary>
+        </Show>
       )]
     })
   }

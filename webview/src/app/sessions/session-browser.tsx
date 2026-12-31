@@ -18,6 +18,14 @@ import { ProjectChip } from "./project-chip.js"
 
 export type SessionBrowser = ReturnType<typeof useSessionBrowser>
 
+/** What the search's keys reach in the mounted list. */
+interface ListedRows {
+  /** The rows of sessions, in the order that they show. */
+  readonly rows: () => readonly HTMLElement[]
+  /** Whether the first row answers the words in the search now, not those before them. */
+  readonly answered: () => boolean
+}
+
 const colorKey = (id: string) => actionKey("setting", "project-color", id)
 
 /** Nothing here can fail, because the account feed connects again by itself and the list states a failed message search. */
@@ -78,6 +86,7 @@ export function useSessionBrowser(newLocal: () => void) {
   const unnamed = createMemo(() => !account || (localVisible() && !account.projects().some(({ id }) => id === local())))
   let scrollTop = 0
   let list!: HTMLElement
+  let found: ListedRows | undefined
   let scroller: HTMLElement | null = null
   let search!: HTMLInputElement
   let backButton: HTMLButtonElement | undefined
@@ -192,6 +201,19 @@ export function useSessionBrowser(newLocal: () => void) {
       aria-busy={busy() || undefined}
       onClick={() => start(id())}><Icon path={ICONS.plus} /></button></Show>
   }
+  const onSearchKey = (event: KeyboardEvent) => {
+    if (event.isComposing || adding()) return
+    const searching = filter().trim().length > 0
+    // The rows of an earlier search stay until this one answers.
+    const first = searching && !found?.answered() ? undefined : found?.rows()[0]
+    if (event.key === "ArrowDown" && first) {
+      event.preventDefault()
+      first.focus()
+    } else if (event.key === "Enter" && searching) {
+      event.preventDefault()
+      first?.click()
+    }
+  }
   function Search(props: { sheet?: boolean; autofocus?: boolean }) {
     if (account) createEffect(on(() => attachedId() && (props.sheet || client.stack?.screen() === "sessions"), visible => {
       if (!visible) return
@@ -206,7 +228,7 @@ export function useSessionBrowser(newLocal: () => void) {
         const active = page()
         if (active) setPage({ ...active, query: event.currentTarget.value })
         else setFilter(event.currentTarget.value)
-      }} data-autofocus={props.autofocus || undefined} />
+      }} onKeyDown={onSearchKey} data-autofocus={props.autofocus || undefined} />
   }
   function AddBar() {
     return <Show when={offers() && !scope() && !adding()}>
@@ -221,6 +243,7 @@ export function useSessionBrowser(newLocal: () => void) {
     get offers() { return offers() },
     adding, addQuery: () => page()?.query, added, AddBar,
     listRef: (node: HTMLElement) => { list = node },
+    listRows: (rows: ListedRows) => { found = rows },
     get account() { return loading() && local() ? undefined : account },
     get local() { return local() },
     /** Whether actions and searches may use this page's connection. */

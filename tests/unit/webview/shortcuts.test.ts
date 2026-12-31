@@ -14,14 +14,23 @@ describe("keyboard shortcuts", () => {
   })
 
   test("answers the command key plus one key and nothing near it", () => {
-    expect(chordFor(event({ metaKey: true }))?.label).toBe("Switch session")
-    expect(chordFor(event({ ctrlKey: true, key: "B" }))?.label).toBe("Show or hide the session list")
-    expect(chordFor(event({ metaKey: true, key: "/" }))?.label).toBe("Show keyboard shortcuts")
-    expect(chordFor(event({}))).toBeUndefined()
-    expect(chordFor(event({ metaKey: true, shiftKey: true }))).toBeUndefined()
-    expect(chordFor(event({ metaKey: true, altKey: true }))).toBeUndefined()
-    expect(chordFor(event({ metaKey: true, ctrlKey: true }))).toBeUndefined()
-    expect(chordFor(event({ metaKey: true, key: "z" }))).toBeUndefined()
+    for (const [platform, mod] of [["MacIntel", { metaKey: true }], ["Win32", { ctrlKey: true }], ["Linux x86_64", { ctrlKey: true }]] as const) {
+      expect(chordFor(event(mod), platform)?.label).toBe("Switch session")
+      expect(chordFor(event({ ...mod, key: "B" }), platform)?.label).toBe("Show or hide the session list")
+      expect(chordFor(event({ ...mod, key: "/" }), platform)?.label).toBe("Show keyboard shortcuts")
+      expect(chordFor(event({}), platform)).toBeUndefined()
+      expect(chordFor(event({ ...mod, shiftKey: true }), platform)).toBeUndefined()
+      expect(chordFor(event({ ...mod, altKey: true }), platform)).toBeUndefined()
+      expect(chordFor(event({ metaKey: true, ctrlKey: true }), platform)).toBeUndefined()
+      expect(chordFor(event({ ...mod, key: "z" }), platform)).toBeUndefined()
+    }
+  })
+
+  test("leaves Control to text editing on an Apple keyboard, and the Windows key to the system elsewhere", () => {
+    for (const key of ["k", "b", "f", "/"]) {
+      expect(chordFor(event({ key, ctrlKey: true }), "MacIntel")).toBeUndefined()
+      expect(chordFor(event({ key, metaKey: true }), "Win32")).toBeUndefined()
+    }
   })
 
   test("names the command key for the keyboard in use", () => {

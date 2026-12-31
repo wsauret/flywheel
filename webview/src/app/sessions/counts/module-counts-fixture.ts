@@ -4,13 +4,14 @@ import { renderToString } from "solid-js/web"
 import type { ModuleId } from "../../../../../src/protocol/runtime/module-ids.js"
 import type { WebModule } from "../../../web-module.js"
 import { ClientContext } from "../../client-context.js"
-import { fakeClient } from "../../client-context-fixture.js"
+import { fakeClient, fakePanelSettings, fakeViewState } from "../../client-context-fixture.js"
 import { ModuleCounts } from "./module-counts.js"
 
-/** The counts of `modules` over the idle frame. */
-export function renderModuleCounts(modules: readonly WebModule[]) {
+/** The counts of `modules` over the idle frame, with the published selection `enabled` once there is one. */
+export function renderModuleCounts(modules: readonly WebModule[], enabled?: readonly ModuleId[]) {
   const reports: string[] = []
-  const client = fakeClient({ modules, report: (_severity, message) => { reports.push(message) } })
+  const view = fakeViewState(enabled && { settings: fakePanelSettings({ moduleIds: enabled }) })
+  const client = fakeClient({ modules, state: () => view, report: (_severity, message) => { reports.push(message) } })
   const html = renderToString(() => createComponent(ClientContext.Provider, { value: client, get children() { return createComponent(ModuleCounts, {}) } }))
   return { html, reports }
 }

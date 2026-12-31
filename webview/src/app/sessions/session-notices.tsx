@@ -8,8 +8,7 @@ import { Icon, ICONS } from "../controls/icons.js"
  *  projections update rows in place instead of rebuilding their DOM. */
 export function SessionNotices(props: {
   readonly notices: readonly SessionNoticeSummary[]
-  readonly hasHostCommand: (command: string) => boolean
-  readonly runHostCommand: (command: string) => void
+  readonly invokeCommand: (name: string) => void
   readonly dismiss: (scope: string) => void
   /** Whether a dismiss of the notice under `scope` waits on the runtime. */
   readonly dismissing: (scope: string) => boolean
@@ -22,9 +21,10 @@ export function SessionNotices(props: {
             <span class="notice-title">{notice().title}</span>
             <span class="notice-message">{notice().message}</span>
           </div>
-          <Show when={notice().actionLabel && notice().actionCommand && props.hasHostCommand(notice().actionCommand ?? "")}>
-            <button class="notice-action" onClick={() => props.runHostCommand(notice().actionCommand ?? "")}>{notice().actionLabel}</button>
-          </Show>
+          {/* The runtime names the action's command as a person types it, such as "/auth". */}
+          <Show when={notice().actionLabel && notice().actionCommand}>{command =>
+            <button class="notice-action" onClick={() => props.invokeCommand(command().replace(/^\//, ""))}>{notice().actionLabel}</button>
+          }</Show>
           <button class="row-action" title="Dismiss" aria-label={`Dismiss ${notice().title}`} aria-busy={props.dismissing(notice().scope) || undefined} onClick={() => props.dismiss(notice().scope)}>
             <Icon path={ICONS.close} size={13} />
           </button>

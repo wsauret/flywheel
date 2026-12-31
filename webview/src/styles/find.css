@@ -91,6 +91,13 @@
 .find-hit-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .find-hit-text mark { background: transparent; color: var(--fw-fg); font-weight: 600; }
 .find-hit-session { color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: nowrap; }
+/* Beside the speaker and a session's title, a narrow pane leaves no room for
+   the words that matched. The snippet takes its own row there and shows whole. */
+@container pane (width < 40rem) {
+  .find-hits li { grid-template-columns: auto 1fr; row-gap: 0; }
+  .find-hit-text { grid-area: 2 / 1 / auto / -1; white-space: normal; overflow-wrap: anywhere; }
+  .find-hit-session { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
 .find-more { justify-content: center; grid-template-columns: 1fr; text-align: center; }
 
 /* The block a hit landed on: lit for a moment on the same gutter as its
