@@ -1,0 +1,46 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 189-192
+src/infra/providers/llm/access/model-listing-rows.ts
+  h_4b47e9e4a8b456 7-8,23-24,83-98,110,180-182,191-212
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 193
+src/infra/providers/llm/catalog/model-catalog-resolution.ts
+  h_4b47e9e4a8b456 114,151-154
+src/infra/providers/llm/models/models.ts
+  h_4b47e9e4a8b456 111-115
+src/orchestration/modules/provider-anthropic-api/module.ts
+  h_4b47e9e4a8b456 9,37-38,60-62,71-74
+src/orchestration/modules/provider-claude-agent-sdk/catalog.ts
+  h_4b47e9e4a8b456 5-6,35-36,39,44
+src/orchestration/modules/provider-deepseek/module.ts
+  h_4b47e9e4a8b456 3-5,7,20-33,50
+src/orchestration/modules/provider-github-copilot/model-support.ts
+  h_4b47e9e4a8b456 3,108
+src/orchestration/modules/provider-opencode-go/catalog.ts
+  h_4b47e9e4a8b456 1,4,61-62,73-86
+src/orchestration/modules/provider-opencode-go/module.ts
+  h_4b47e9e4a8b456 38-39
+src/orchestration/modules/provider-openrouter/model-support.ts
+  h_4b47e9e4a8b456 3,59,123
+tests/unit/infra/providers/llm/copilot-model-support.test.ts
+  h_4b47e9e4a8b456 2,20-44
+tests/unit/orchestration/modules/provider-anthropic-api/module.test.ts
+  h_4b47e9e4a8b456 3-6,8-9,14,16-20,23-24,78-181
+tests/unit/orchestration/modules/provider-claude-agent-sdk/catalog.test.ts
+  h_4b47e9e4a8b456 18,40,43,62,83,97,188-234
+tests/unit/orchestration/modules/provider-deepseek/catalog.test.ts
+  h_4b47e9e4a8b456 3,5-10,16,18,25,29-34,49-53,56,73-79,84-103,108-127
+tests/unit/orchestration/modules/provider-opencode-go/catalog.test.ts
+  h_4b47e9e4a8b456 4,6-8,10-12,14-15,17-20,22-23,25,144-350
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "acaf6b3a4cedca045ddaa283116a3a158ea0df13",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
