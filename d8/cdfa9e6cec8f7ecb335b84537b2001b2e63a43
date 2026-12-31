@@ -1,0 +1,33 @@
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 22,514-518,741
+webview/src/app/transcript/blocks/text/markdown.ts
+  h_4b47e9e4a8b456 25-27,62-63,67,98-101
+  h_4b47e9e4a8b456 102
+webview/src/app/transcript/blocks/text/markdown.test.ts
+  h_4b47e9e4a8b456 54,71,81,86-88,99,109,121-122
+  h_4b47e9e4a8b456 123-124
+webview/src/styles/markdown.css
+  h_4b47e9e4a8b456 15-16
+webview/src/app/transcript/leaving-live-end.test.ts
+  h_4b47e9e4a8b456 62-82
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 90-92,95-101
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 31-42
+webview/src/styles/base.css
+  h_4b47e9e4a8b456 259-262
+tests/unit/protocol/client/work/session-controls.test.ts
+  h_4b47e9e4a8b456 17,137-140
+  h_4b47e9e4a8b456 141-142
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d8cdfa9e6cec8f7ecb335b84537b2001b2e63a43",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
