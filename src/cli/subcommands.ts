@@ -16,7 +16,7 @@
 // composition root owns.
 
 import { importComposing } from "./composition/module-registries.js"
-import type { StartupDirectories } from "../infra/platform/files/directory-authorities.js"
+import type { AccountDirectories, StartupDirectories } from "../infra/platform/files/directory-authorities.js"
 import type { LauncherContext } from "../infra/process-supervisor.js"
 import type { ProjectStateStandby } from "../orchestration/app-service/project-state/project-state-standby.js"
 import type { FirstPartyModule, FirstPartyModuleComposition, InstalledCliNoun } from "../orchestration/module-contract/module-catalog.js"
@@ -231,7 +231,7 @@ export const SUBCOMMANDS: KernelNouns = {
     },
   },
   kill: {
-    verbs: [{ syntax: "[--dry-run]", description: "Stop every Flywheel process on this machine. The hard reset, for a runtime nothing else will end." }],
+    verbs: [{ syntax: "[all] [installed|dev] [--dry-run]", description: "Stop every Flywheel process of this account home, or with 'all' every one on this machine. The hard reset, for a runtime nothing else will end." }],
     dispatch: async (args, directories) => {
       if (await printedHelp(args, async () => (await import("./commands/kill.js")).KILL_USAGE)) return
       const { Log } = await import("../infra/diagnostics/log.js")
@@ -317,33 +317,41 @@ available sessions, reports the errors on stderr and exits with status 1.`, {
   },
 }
 
-/** The account's module selection, composed over `modules` into the catalog
- *  snapshot the verb receives. Dispatch only reads the config, so a verb that
- *  changes nothing, such as help, leaves the file to the release that serves
- *  it; a verb that admits work starts its own module policy. For a selection
- *  that cannot be used, the default modules apply, and the reason is the line
- *  before what the command prints. */
-async function projectModuleSelection(directories: StartupDirectories, modules: readonly FirstPartyModule[] | undefined): Promise<FirstPartyModuleComposition> {
+interface AccountModules {
+  /** The catalog snapshot that a verb receives. */
+  readonly composition: FirstPartyModuleComposition
+  /** The modules that the person left on, also one that is off because a module it builds on is off (PI-CAP-018). */
+  readonly selected: readonly string[]
+}
+
+/** The account's module selection, composed over `modules`. Dispatch and the
+ *  root help only read the config, so a command that changes nothing leaves
+ *  the file to the release that serves it; a verb that admits work starts its
+ *  own module policy. For a selection that cannot be used, the default modules
+ *  apply, and the reason is the line before what the command prints. */
+export async function accountModules({ userDataRoot }: Pick<AccountDirectories, "userDataRoot">, modules?: readonly FirstPartyModule[]): Promise<AccountModules> {
   const { readModuleState } = await importComposing(() => import("../orchestration/config/policy/module-policy.js"))
   const { composeRealmModuleSnapshot } = await importComposing(() => import("../orchestration/module-contract/module-composition.js"))
-  const state = readModuleState({ userDataRoot: directories.userDataRoot })
+  const state = readModuleState({ userDataRoot })
   if (state.error) console.error(state.error)
-  return composeRealmModuleSnapshot(state, modules)
+  return { composition: composeRealmModuleSnapshot(state, modules), selected: state.moduleIds }
 }
 
 /** `flywheel <noun>` for a module noun of the catalog `catalog`: help and
- *  usage errors answer first, then the project's selection decides once per
+ *  usage errors answer first, then the account's selection decides once per
  *  invocation whether the owner is on, then the verb runs with the command
- *  context. A verb that the project's selection would refuse never answers
+ *  context. A verb that the account's selection would refuse never answers
  *  help itself, so help answers also while the module is off. */
 function moduleNounDispatch(name: string, noun: InstalledCliNoun, catalog: readonly FirstPartyModule[] | undefined): SubcommandDispatch {
   return async (args, directories, launcher, resources) => {
-    const modules = await projectModuleSelection(directories, catalog)
+    const { composition: modules, selected: selectedModules } = await accountModules(directories, catalog)
     const runs = (verb: CliVerb, words: readonly string[]) => modules.enabledModuleIds.includes(noun.module) || verb.runsWhileOff === true || verb.runsWhileOff?.(words) === true
     const selected = selectVerb(name, args, noun.verbs, noun.usage, (verb) => verb.answersHelp === true && runs(verb, args.slice(1)), noun.leadingOptions)
     if (!selected) return
     if (!runs(selected.verb, selected.args)) {
-      console.error(`The ${noun.module} module is off for this project.`)
+      const { moduleDisabledReason } = await import("../protocol/runtime/module-ids.js")
+      const off = [noun.module, ...noun.dependencies].filter((id) => !selectedModules.includes(id))
+      console.error(`flywheel ${name} is unavailable: ${moduleDisabledReason(off)}.`)
       process.exitCode = 2
       return
     }

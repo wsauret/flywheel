@@ -171,7 +171,7 @@ describe("a synthetic module noun", () => {
   it("refuses with one line and exit code 2 when the project turns the module off", async () => {
     await (await probeDispatch())(["ping"], projectDisabling(PROBE_ID), launcher, resources)
 
-    expect(errors).toEqual([`The ${PROBE_ID} module is off for this project.`])
+    expect(errors).toEqual([`flywheel probe is unavailable: ${PROBE_ID} is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml.`])
     expect(process.exitCode).toBe(2)
     expect(invocations).toEqual([])
   })
@@ -187,17 +187,19 @@ describe("a synthetic module noun", () => {
 
 describe("a shipped module noun", () => {
   it.each([
-    { module: "learning", noun: "skills", verb: "list" },
-    { module: "remote", noun: "remote", verb: "status" },
-  ])("refuses $noun when the account config disables its $module owner", async ({ module, noun, verb }) => {
-    const directories = projectDisabling(module)
+    { off: "learning", noun: "skills", verb: "list" },
+    { off: "remote", noun: "remote", verb: "status" },
+    // Workflows builds on Skills, so the module to turn on is Skills (PI-CAP-018).
+    { off: "skills", noun: "workflow", verb: "verify" },
+  ])("refuses $noun when the account config disables $off, and says how to turn it on", async ({ off, noun, verb }) => {
+    const directories = projectDisabling(off)
 
     expect(Object.hasOwn(SUBCOMMANDS, noun)).toBe(false)
     const dispatch = await subcommandDispatch(noun)
     expect(dispatch).toBeDefined()
     await dispatch?.([verb], directories, launcher, resources)
 
-    expect(errors).toEqual([`The ${module} module is off for this project.`])
+    expect(errors).toEqual([`flywheel ${noun} is unavailable: ${off} is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml.`])
     expect(process.exitCode).toBe(2)
   })
 
@@ -207,7 +209,7 @@ describe("a shipped module noun", () => {
     const dispatch = await subcommandDispatch("memory") ?? expect.unreachable("the learning module declares the memory noun")
     await dispatch(["show"], directories, launcher, resources)
 
-    expect(errors).toEqual(["The learning module is off for this project."])
+    expect(errors).toEqual(["flywheel memory is unavailable: learning is turned off. Turn it on in Settings, or remove it from disabled_modules in flywheel.toml."])
     expect(readFileSync(join(directories.userDataRoot, "flywheel.toml"), "utf8")).toBe(config)
   })
 

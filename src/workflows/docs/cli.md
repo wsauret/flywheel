@@ -84,7 +84,7 @@ Run `flywheel <subcommand> --help` for the details of one subcommand.
 
 | Command | Description |
 | --- | --- |
-| `flywheel kill [--dry-run]` | Stop every Flywheel process on this machine. The hard reset, for a runtime nothing else will end. |
+| `flywheel kill [all] [installed\|dev] [--dry-run]` | Stop every Flywheel process of this account home, or with 'all' every one on this machine. The hard reset, for a runtime nothing else will end. |
 
 ### `flywheel font`
 

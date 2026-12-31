@@ -141,6 +141,31 @@ describe("events search --count", () => {
   })
 })
 
+describe("events search --limit", () => {
+  test("says when the limit cuts the result and how to see the rest, and says nothing when it does not", async () => {
+    const projectRoot = currentProject("event-search-limit-")
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(projectRoot)))
+    for (const index of [1, 2, 3]) store.append({ aggregateId: "s", type: "a.note", version: index, timestamp: index, actor: "test", sessionId: "s", payload: {} })
+    store.close()
+    const oldest = "Only the oldest 2 match(es) are shown; more exist. Use --limit 0 for every match, or --latest for the newest first."
+
+    const text = (await runCommand(["--limit", "2"], projectRoot)).out.split("\n")
+    expect(text).toHaveLength(4)
+    expect(text[0]).toStartWith("2 match(es) in ")
+    expect(text[1]).toBe(oldest)
+    const json = await runCommand(["--limit", "2", "--json"], projectRoot)
+    expect(json.out.split("\n").map((line) => JSON.parse(line).timestamp)).toEqual([1, 2])
+    expect(json.err).toBe(oldest)
+    const latest = await runCommand(["--limit", "2", "--latest", "--json"], projectRoot)
+    expect(latest.out.split("\n").map((line) => JSON.parse(line).timestamp)).toEqual([3, 2])
+    expect(latest.err).toBe("Only the newest 2 match(es) are shown; more exist. Use --limit 0 for every match.")
+    for (const limit of ["3", "0"]) {
+      const whole = await runCommand(["--limit", limit, "--json"], projectRoot)
+      expect({ rows: whole.out.split("\n").length, err: whole.err }).toEqual({ rows: 3, err: "" })
+    }
+  })
+})
+
 describe("events search --request", () => {
   const hint = "The request-id index is not built; run `flywheel events maintain --build-request-index` while the project is closed for fast --request searches."
 

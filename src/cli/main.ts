@@ -171,7 +171,7 @@ async function runHeadless(args: readonly string[], directories: StartupDirector
   })
   const progressWriter = (line: string) => { process.stderr.write(`${line}\n`) }
   if (headlessChatAttaches(args)) {
-    const { runAttachedAcpChat } = await importComposing(() => import("./account-service/attached-acp-chat.js"))
+    const { runAttachedAcpChat } = await importComposing(() => import("./commands/attached-acp-chat.js"))
     return await runAttachedAcpChat({ directories, allowPersistentProcesses, authProfile: headlessAuthProfile(args), input: process.stdin, write, progressWriter })
   }
   if (isHeadlessChat(args)) {

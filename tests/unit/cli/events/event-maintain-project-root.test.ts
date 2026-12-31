@@ -121,6 +121,10 @@ describe("flywheel maintain and a live runtime", () => {
       const { errors, exitCode } = await runCapturing(["--vacuum", "--force"], root)
       expect(exitCode).toBe(1)
       expect(errors[0]).toContain("has this project open")
+      expect(errors[0]).toContain("stays open while work runs in it, and for 20 minutes after its last tab closes")
+      expect(errors[0]).toContain("Reclaim storage")
+      // Kill cuts every running turn of the account for one project's store.
+      expect(errors[0]).not.toContain("flywheel kill")
     } finally {
       release()
     }
@@ -187,6 +191,25 @@ describe("flywheel maintain and a live runtime", () => {
     expect(exitCode).toBe(1)
     expect(errors).toEqual([expect.stringMatching(/^This command needs 256\.\d MiB free on the disk that holds .*, and 0 B is free\. Free 256\.\d MiB more, then run it again\. Nothing was changed\.$/)])
     expect(readFileSync(dbPath).equals(before)).toBe(true)
+  })
+
+  test.each(["--prune-retired", "--prune-superseded", "--vacuum", "--build-request-index", "--full"])("--dry-run with %s reports and changes nothing, also while a runtime has the project open", async (write) => {
+    const { root, release } = storeWithRuntimeHold()
+    try {
+      const dbPath = resolveEventStoreDbFile(projectStateDir(root))
+      const store = createSqliteEventStore(dbPath)
+      store.append({ aggregateId: "session:s", sessionId: "s", type: "model.stream.started", version: 1, actor: "provider", timestamp: 1, payload: {} })
+      store.close()
+      const before = readFileSync(dbPath)
+
+      const { errors, printed, exitCode } = await runPrinting(["--dry-run", write, "--force"], root)
+
+      expect({ errors, exitCode }).toEqual({ errors: [], exitCode: 0 })
+      expect(printed).toContain("  retired-family rows eligible for deletion: 1")
+      expect(readFileSync(dbPath).equals(before)).toBe(true)
+    } finally {
+      release()
+    }
   })
 
   test("full maintenance preserves unsupported and current queue history in the same workflow", async () => {

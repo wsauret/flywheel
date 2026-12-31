@@ -38,6 +38,13 @@ describe("headless CLI args", () => {
     expect(headlessEffort(["--headless", "--task", "x", "--model=gpt-6.1-sol"])).toBeUndefined()
   })
 
+  it("refuses an effort that no request can state, and takes any spelling of a known one", () => {
+    const effort = (value: string) => headlessEffort(["--headless", "--task", "x", "--model=gpt-6.1-sol", `--effort=${value}`])
+    expect(effort(" High ")).toBe("high")
+    expect(effort("off")).toBe("off")
+    for (const typo of ["hihg", "extreme"]) expect(() => effort(typo)).toThrow("--effort must be one of off, low, medium, high, xhigh, max, ultra, adaptive")
+  })
+
   it("parses repeatable disabled tools and rejects duplicate exclusions", () => {
     expect(headlessDisabledTools(["--headless", "--task=x", "--disable-tool", "web", "--disable-tool=read"])).toEqual(["web", "read"])
     expect(() => headlessDisabledTools(["--headless", "--task=x", "--disable-tool=web", "--disable-tool", "web"])).toThrow("must not contain duplicates")

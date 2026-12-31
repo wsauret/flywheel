@@ -53,8 +53,8 @@ export async function runFlywheelCli(): Promise<void> {
     startupTrace("cli main")
     const action = await rootCliAction(process.argv.slice(2))
     if (action.kind === "help") {
-      const { rootUsage } = await import("./root-help.js")
-      process.stdout.write(`${await rootUsage()}\n`)
+      const [{ rootUsage }, { environmentAccountHome }, { FLYWHEEL_DIR_NAME }, { join }] = await Promise.all([import("./root-help.js"), import("../infra/platform/files/directory-authorities.js"), import("../infra/platform/files/project-state-directory.js"), import("node:path")])
+      process.stdout.write(`${await rootUsage({ userDataRoot: join(environmentAccountHome(process.env), FLYWHEEL_DIR_NAME) })}\n`)
       return
     }
     if (action.kind === "version") {

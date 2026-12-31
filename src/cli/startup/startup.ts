@@ -184,8 +184,8 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
   const jsonlMode = args.includes("--headless") && args.includes("--jsonl") && !isHeadlessChat(args)
   const output = jsonlMode ? (await import("../../orchestration/app-service/headless/headless-output.js")).createHeadlessOutputObserver(process.stdout) : undefined
   if (rootAction.kind === "error") {
-    const { rootUsage } = await import("../root-help.js")
-    sayWhyStartupEnds(`${rootAction.message}\n\n${await rootUsage()}`)
+    // The whole help is longer than a terminal, so it would push the reason off the screen.
+    sayWhyStartupEnds(`${rootAction.message}\nRun 'flywheel --help' for usage.`)
     if (output) await publishFailedHeadlessTerminal(output, process.cwd(), "usage_error")
     process.exit(1)
   }

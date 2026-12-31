@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { parseArgs } from "node:util"
-import { REASONING_EFFORTS, type ReasoningEffort } from "../../../../infra/providers/llm/models/models.js"
+import type { ReasoningEffort } from "../../../../infra/providers/llm/models/models.js"
+import { REASONING_EFFORTS } from "../../../../infra/providers/llm/models/reasoning-effort.js"
 import type { CliVerb } from "../../../module-contract/cli-contribution.js"
 
 const SYNTAX = "minimal-agent --project <dir> (--message <text> | --message-file <file>) --model <id> --session-dir <dir> [--effort <level>] [--no-agents-md] [--max-cost-usd <n>]"

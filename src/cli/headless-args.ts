@@ -1,3 +1,5 @@
+import { canonicalize } from "../infra/providers/canonical-name.js"
+import { REASONING_EFFORTS } from "../infra/providers/llm/models/reasoning-effort.js"
 import { canonicalModelId } from "../infra/providers/model-id.js"
 
 const AUTH_FLAGS = "[--auth-profile <profile>] [--auth-snapshot <absolute-path>]"
@@ -55,14 +57,17 @@ export function headlessModel(argv: readonly string[]): string | undefined {
   return canonicalModelId(value)
 }
 
+/** Reasoning effort for the `--model` of a direct headless task, in its canonical spelling. An effort that no request
+ *  can state is refused, because the run would drop it and still report it. */
 export function headlessEffort(argv: readonly string[]): string | undefined {
   const value = readFlagArg(argv, "--effort")
   if (value === undefined) return undefined
   if (headlessModel(argv) === undefined) throw new Error("--effort is only valid with --model")
   if (value.length === 0) throw new Error("--effort requires a non-empty value")
-  return value
+  const effort = canonicalize(value)
+  if (!REASONING_EFFORTS.some((known) => known === effort)) throw new Error(`--effort must be one of ${REASONING_EFFORTS.join(", ")}`)
+  return effort
 }
-
 
 export function headlessAuthProfile(argv: readonly string[]): string | undefined {
   const value = readFlagArg(argv, "--auth-profile")

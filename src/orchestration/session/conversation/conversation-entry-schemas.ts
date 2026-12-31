@@ -8,7 +8,7 @@ import { AccessProviderIdSchema } from "../../../infra/providers/llm/access/acce
 import { ContentSubstitutionSchema } from "../../../infra/providers/llm/content-substitution.js";
 import { SessionRelationSchema } from "../../../infra/substrate/events/chat-input-schema.js";
 import { LLM_APIS, LLM_STOP_REASONS, MODEL_FAMILIES } from "../../../infra/providers/llm/conversation/messages.js";
-import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js";
+import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js";
 
 const DateTimeStringSchema = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Expected ISO datetime string"),

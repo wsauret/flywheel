@@ -549,6 +549,8 @@ export type FirstPartyModuleSnapshot = () => FirstPartyModuleComposition
 /** One `flywheel <noun>` from the installed catalog and the module that owns it. */
 export interface InstalledCliNoun extends CliNounContribution {
   readonly module: string
+  /** The modules that the owner builds on, without which it is off too. */
+  readonly dependencies: readonly string[]
 }
 
 /** Every `flywheel <noun>` the installed catalog contributes, keyed by noun,
@@ -559,7 +561,7 @@ export function installedCliNouns(modules: readonly FirstPartyModule[] = install
   const nouns = new Map<string, InstalledCliNoun>()
   for (const module of modules) {
     for (const contribution of module.contributions) {
-      if (contribution.domain === "cli") nouns.set(contribution.id, { module: module.id, ...contribution.value })
+      if (contribution.domain === "cli") nouns.set(contribution.id, { module: module.id, dependencies: module.dependencies, ...contribution.value })
     }
   }
   return nouns

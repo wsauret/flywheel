@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test"
+import { writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { rootCliAction } from "../../../src/cli/root-args.js"
 import { rootUsage } from "../../../src/cli/root-help.js"
 import { SUBCOMMANDS } from "../../../src/cli/subcommands.js"
 import { installedCliNouns } from "../../../src/orchestration/module-contract/module-catalog.js"
+import { temporaryDirectories } from "../../helpers/directories.js"
+
+const accountHomes = temporaryDirectories()
 
 describe("root CLI args", () => {
   test("runs headless chat over ACP, with or without --acp", async () => {
@@ -177,7 +182,7 @@ describe("root CLI args", () => {
     // Every row keeps its description column and wraps to 80 columns; a label
     // that reaches the column keeps a fitting description on its line.
     expect(Math.max(...usage.split("\n").map((line) => line.length))).toBeLessThanOrEqual(80)
-    expect(usage).toContain("  kill [--dry-run]          Stop every Flywheel process on this machine. The\n                            hard reset, for a runtime nothing else will end.")
+    expect(usage).toContain("  kill [all] [installed|dev] [--dry-run]\n                            Stop every Flywheel process of this account home, or\n                            with 'all' every one on this machine.")
     expect(usage).toContain("  auth login --<provider>   Sign in to one provider, such as --copilot.")
     expect(usage).toContain("  events evidence --session <id>  Read durable execution evidence as JSON.")
     expect(usage).toContain("  headless snapshot-auth --auth-profile <profile> --output <absolute-path>\n                            Export one auth profile")
@@ -192,5 +197,18 @@ describe("root CLI args", () => {
     expect(usage).toContain("interactive")
     expect(usage).toContain("FLYWHEEL_PROJECT_ROOT")
     expect(usage).toContain(".flywheel")
+  })
+
+  test("lists of a module that the account turned off only the verbs that run while it is off (PI-CAP-001)", async () => {
+    const userDataRoot = accountHomes("flywheel-root-help-")
+    writeFileSync(join(userDataRoot, "flywheel.toml"), 'disabled_modules = ["mcp", "remote", "skills"]\n')
+    const rows = (usage: string, noun: string) => usage.split("\n").filter((line) => line.startsWith(`  ${noun} `)).map((line) => line.trim().split(" ").slice(0, 2).join(" "))
+    const usage = await rootUsage({ userDataRoot })
+    expect(rows(usage, "mcp")).toEqual([])
+    // Workflows builds on Skills, so it is off too (PI-CAP-018).
+    expect(rows(usage, "workflow")).toEqual([])
+    expect(new Set(rows(usage, "remote"))).toEqual(new Set(["remote machines", "remote profile"]))
+    expect(rows(usage, "memory")).not.toEqual([])
+    expect(rows(await rootUsage(), "mcp")).not.toEqual([])
   })
 })

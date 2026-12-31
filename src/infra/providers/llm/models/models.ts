@@ -18,7 +18,7 @@
 
 import * as fs from "node:fs";
 import bundledModelsJson from "./models-bundled.txt";
-import { FIXED_EFFORTS, SELECTABLE_EFFORTS } from "./reasoning-effort.js";
+import { FIXED_EFFORTS, type REASONING_EFFORTS } from "./reasoning-effort.js";
 import { writeFileAtomic } from "../../../platform/files/atomic-write.js";
 import { errorDetail, errorMessage } from "../../../diagnostics/error-message.js";
 import { Log } from "../../../diagnostics/log.js";
@@ -99,8 +99,6 @@ export interface ModelFast {
   /** The headers that the provider requires on a fast request. */
   readonly headers?: { readonly [name: string]: string };
 }
-
-export const REASONING_EFFORTS = ["off", ...SELECTABLE_EFFORTS] as const;
 
 /** Runtime vocabulary. Provider adapters map each choice to their wire unions. */
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];

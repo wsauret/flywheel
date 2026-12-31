@@ -81,15 +81,20 @@ export async function runEventSearch(args: readonly string[], { projectRoot, sta
 
 function printSearchResults(options: EventSearchOptions): void {
   printRequestIndexHint(options)
-  const result = searchEvents(toSearchQuery(options))
+  // One match past the limit proves that the limit cut the result.
+  const result = searchEvents({ ...toSearchQuery(options), limit: options.limit === 0 ? 0 : options.limit + 1 })
   if (!canSearch(result, options)) return
 
-  if (!options.json) {
-    console.log(`${result.matches.length} match(es) in ${describeSources(result)}`)
-  }
+  const cut = options.limit > 0 && result.matches.length > options.limit
+  const shown = cut ? result.matches.slice(0, options.limit) : result.matches
+  const cutNotice = cut
+    ? `Only the ${options.order === "asc" ? "oldest" : "newest"} ${shown.length} match(es) are shown; more exist. Use --limit 0 for every match${options.order === "asc" ? ", or --latest for the newest first" : ""}.`
+    : undefined
+  if (!options.json) console.log(`${shown.length} match(es) in ${describeSources(result)}${cutNotice === undefined ? "" : `\n${cutNotice}`}`)
+  else if (cutNotice !== undefined) console.error(cutNotice)
 
   let previousTimestamp: number | undefined
-  for (const row of result.matches) {
+  for (const row of shown) {
     const timestamp = rowTimestamp(row)
     // Under --latest rows run backwards in time; the gap stays a magnitude.
     const gapMs = options.showGapColumn && previousTimestamp !== undefined ? Math.abs(timestamp - previousTimestamp) : undefined

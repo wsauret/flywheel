@@ -6,7 +6,8 @@ import { importComposing } from "./composition/module-registries.js"
 import type { CliVerbSummary } from "../orchestration/module-contract/cli-contribution.js"
 import type { FirstPartyModule } from "../orchestration/module-contract/module-catalog.js"
 import { HEADLESS_FORMS } from "./headless-args.js"
-import { SUBCOMMANDS } from "./subcommands.js"
+import type { AccountDirectories } from "../infra/platform/files/directory-authorities.js"
+import { accountModules, SUBCOMMANDS } from "./subcommands.js"
 
 const ROOT_SYNOPSIS = [
   "flywheel [options]",
@@ -87,14 +88,19 @@ interface RootHelp {
 }
 
 /** The root help of a module catalog. A catalog other than the installed one
- *  is the reference generator's or a test's. */
-export async function rootHelp(modules?: readonly FirstPartyModule[]): Promise<RootHelp> {
+ *  is the reference generator's or a test's. With `enabledModuleIds`, a module
+ *  that is off lists only the verbs that run while it is off (PI-CAP-001). */
+export async function rootHelp(modules?: readonly FirstPartyModule[], enabledModuleIds?: readonly string[]): Promise<RootHelp> {
   const { installedCliNouns } = await importComposing(() => import("../orchestration/module-contract/module-catalog.js"))
   return {
     synopsis: ROOT_SYNOPSIS,
     summary: ROOT_SUMMARY,
     kernel: Object.entries(SUBCOMMANDS).map(([noun, { verbs }]) => ({ noun, verbs })),
-    contributed: [...installedCliNouns(modules)].map(([noun, { verbs }]) => ({ noun, verbs: Object.values(verbs).flatMap((verb) => [verb, ...verb.forms ?? []]) })),
+    contributed: [...installedCliNouns(modules)].map(([noun, { module, verbs }]) => ({
+      noun,
+      verbs: Object.values(verbs).flatMap((verb) =>
+        enabledModuleIds === undefined || enabledModuleIds.includes(module) || verb.runsWhileOff === true ? [verb, ...verb.forms ?? []] : []),
+    })),
     options: ROOT_OPTIONS,
     examples: ROOT_EXAMPLES,
   }
@@ -142,9 +148,11 @@ function optionRow({ flags, description, forms = [] }: RootOption): string[] {
   ]
 }
 
-/** The root help. Kernel and module subcommands share one row layout. */
-export async function rootUsage(modules?: readonly FirstPartyModule[]): Promise<string> {
-  const { synopsis: [first, ...more], summary, kernel, contributed, options, examples } = await rootHelp(modules)
+/** The root help for the module selection of `account`, or of the whole
+ *  catalog. Kernel and module subcommands share one row layout. */
+export async function rootUsage(account?: Pick<AccountDirectories, "userDataRoot">): Promise<string> {
+  const enabledModuleIds = account && (await accountModules(account)).composition.enabledModuleIds
+  const { synopsis: [first, ...more], summary, kernel, contributed, options, examples } = await rootHelp(undefined, enabledModuleIds)
   return [
     `Usage: ${first}`,
     ...more.map((line) => `       ${line}`),

@@ -2,6 +2,7 @@
 
 import { existsSync } from "node:fs"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
+import { HOLD_GRACE_MS } from "../../orchestration/app-service/account/projects/session-holds.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { isSqliteBusyError } from "../../infra/platform/files/sqlite-durability.js"
@@ -103,7 +104,8 @@ export async function runMaintain(argv: readonly string[], { projectRoot, stateD
   }
 }
 
-const PROJECT_OPEN = "A Flywheel process has this project open. Close its sessions, or run `flywheel kill`, then run this command again."
+const HOLD_MINUTES = HOLD_GRACE_MS / 60_000
+const PROJECT_OPEN = `A Flywheel process has this project open. A project stays open while work runs in it, and for ${HOLD_MINUTES} minutes after its last tab closes. To shrink the store now, run Reclaim storage in Flywheel. Otherwise, close the project's tabs, let its work finish, wait ${HOLD_MINUTES} minutes, then run this command again.`
 /** A program that takes no lease, such as a database browser, holds the store: `flywheel kill` would not release it. */
 const STORE_HELD = "Another program has this project's store open. Close that program, then run this command again. Nothing was changed."
 
@@ -240,6 +242,8 @@ function parseArgsOrThrow(args: string[]): MaintainOptions {
   }
 
   if (!options.stats && !options.dryRun && !options.prune && !options.pruneSuperseded && !options.vacuum && !options.buildRequestIndex && !options.full) options.stats = true
+  // A dry run writes nothing, so no option that writes reaches the command beside it. The report of --full stays.
+  if (options.dryRun) return { ...options, stats: options.stats || options.full, prune: false, pruneSuperseded: false, vacuum: false, buildRequestIndex: false, full: false }
   return options
 }
 
@@ -331,7 +335,7 @@ function usage(): string {
     "",
     "Options:",
     "      --stats                       Report store size, free pages, top event types, and retired-family rows.",
-    "      --dry-run                     Report what pruning would change without writing.",
+    "      --dry-run                     Report what --prune-retired would delete. Writes nothing, also with an option that writes.",
     "      --prune-retired               Delete all rows of retired fact families, then run thresholded vacuum.",
     "      --prune-superseded            Delete rows a newer row of the same live value replaced, as the retention registry declares, and the stored content that nothing names, then run thresholded vacuum.",
     "      --vacuum                      Copy the store into a new file that takes its place, when enough of it is free pages.",

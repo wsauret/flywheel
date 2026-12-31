@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { ToolStateReferenceSchema, type ToolStateReference } from "../../../infra/substrate/session-content-schema.js"
-import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js"
+import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js"
 import { ChatExecutionDirectoryMovedFactSchema } from "../metadata/session-metadata-facts.js"
 import { ConversationEntrySchema, StoredConversationEntryV5Schema, StoredConversationEntryV6Schema, StoredConversationEntryV7Schema, StoredConversationEntryV8Schema, StoredConversationEntryV9Schema, StoredConversationEntryV10Schema, StoredConversationEntryV11Schema } from "./conversation-entry-schemas.js"
 

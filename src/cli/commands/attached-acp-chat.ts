@@ -7,8 +7,8 @@ import { acpFraming } from "../../orchestration/app-service/headless/acp-chat.js
 import { runHeadlessChatChannel, type ChatTransport } from "../../orchestration/app-service/headless/headless-chat-channel.js"
 import { earlierChatsText } from "../../protocol/client/projects/project-data-copy.js"
 import { projectFailureText } from "../../protocol/client/copy/start-failure-copy.js"
-import { type AccountRuntimeAttach, createAccountRuntimeAttach } from "./runtime-attach.js"
-import { launchRuntimeClient } from "./runtime-launch.js"
+import { type AccountRuntimeAttach, createAccountRuntimeAttach } from "../account-service/runtime-attach.js"
+import { launchRuntimeClient } from "../account-service/runtime-launch.js"
 
 const AUTH_PROFILE_ENV = "FLYWHEEL_AUTH_PROFILE"
 

@@ -8,7 +8,8 @@
 import { liveExecutionCwd } from "../../../types.js";
 import { randomUUID } from "node:crypto";
 import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js";
-import { REASONING_EFFORTS, type ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
+import type { ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
+import { REASONING_EFFORTS } from "../../../../../infra/providers/llm/models/reasoning-effort.js";
 import { prepareLocalTokenizer } from "../../../../../infra/providers/local-tokenizer.js";
 import type { ProjectDefinitionRegistry } from "../../../../../workflows/definitions/definition-registry.js";
 import type { AgentLoopOptions, HistorySink } from "../../../agent-loop-types.js";

@@ -151,6 +151,15 @@ describe("prepareCliStartup", () => {
     expect(order.at(-1)).toBe("live build withdrawn")
   })
 
+  test("a mistyped command ends with its reason and a pointer to the help, not the whole help", async () => {
+    let written = ""
+    using _stderr = spyOn(process.stderr, "write").mockImplementation((text) => { written += String(text); return true })
+    using exit = spyOn(process, "exit").mockImplementation(() => { throw new Error("exited") })
+    await expect(prepareCliStartup({ kind: "error", message: "Unknown subcommand or argument: frobnicate" }, recordingBoundaries([]))).rejects.toThrow("exited")
+    expect(exit).toHaveBeenCalledWith(1)
+    expect(written).toBe("Unknown subcommand or argument: frobnicate\nRun 'flywheel --help' for usage.\n")
+  })
+
   test("a terminal start in a new account keeps its log in the project's entry and leaves nothing in its folder, and the next one reads its record once", async () => {
     const home = realpathSync(temporary("fw-startup-home-"))
     const root = join(home, "code", "app")
