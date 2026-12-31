@@ -164,7 +164,6 @@ describe("the sections of the built-in instructions", () => {
     ["bash", /^Keep writes inside the project, Flywheel's own folders, and registered worktrees,/],
     ["bash", /^Each line of stdout and stderr is an event - you keep working and notifications arrive in the chat\.$/],
     ["change_directory", /\ba worktree that you (?:created|work in)\b/],
-    ["log_experiment", /\bcommit\b/],
     ["message_session", /^Peers are not your workers:/],
     ["subagent", /"publication"|\bdetached worktree\b|\band so is publication\b/],
     ["workflow", /^When several units each need the same chain,/],

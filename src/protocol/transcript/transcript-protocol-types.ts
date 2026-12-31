@@ -132,7 +132,8 @@ export interface TranscriptSearchHit {
   readonly sessionId: string
   readonly sessionTitle?: string
   /** What the hit names for the `around` anchor: the chat entry, or the tool
-   *  use for a tool result, which is the block the transcript lands on. */
+   *  use for a tool result or a message of calls alone, which is the block
+   *  the transcript lands on. */
   readonly entryId: string
   readonly role: "user" | "assistant" | "tool" | "summary"
   /** The matching words in context, matches bracketed. */

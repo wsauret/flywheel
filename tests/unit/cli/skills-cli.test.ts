@@ -130,7 +130,7 @@ function seedWriteFact(root: string, id: string): void {
 }
 
 /** The fields of the CLI's JSON output that these tests read. */
-const WhyEvidence = Schema.Struct({ writes: Schema.Array(Schema.Struct({ reach: Schema.String })) })
+const WhyEvidence = Schema.Struct({ writes: Schema.Array(Schema.Struct({ reach: Schema.String, action: Schema.String, origin: Schema.String })) })
 const ListedSkills = Schema.Array(Schema.Struct({ name: Schema.String }))
 
 async function whyEvidence(cwd: string, name: string): Promise<typeof WhyEvidence.Type> {
@@ -324,6 +324,41 @@ describe("skills:restore", () => {
     expect(existsSync(join(root, ".flywheel", "skills", "shelved", "SKILL.md"))).toBe(true)
     expect(existsSync(join(nested, ".flywheel", "skills"))).toBe(false)
     expect(generationHolders(root)).toEqual([])
+  })
+})
+
+describe("skills:prune", () => {
+  async function dryRun(root: string): Promise<string> {
+    using print = spyOn(console, "log").mockImplementation(() => {})
+    await runSkillsPrune(["--dry-run"], launchedIn(root))
+    return print.mock.calls.flat().join("\n")
+  }
+
+  test("a restored skill stays off the archive list, and its restore is on record", async () => {
+    const root = projectRoot()
+    installSkill(root, "revived")
+    age(root, "revived", 200)
+    {
+      using _print = spyOn(console, "log").mockImplementation(() => {})
+      await runSkillsPrune([], launchedIn(root))
+      expect(existsSync(join(root, ".flywheel", "skills", "revived"))).toBe(false)
+      await runSkillsRestore(["revived"], launchedIn(root))
+    }
+
+    expect(await dryRun(root)).toContain("would archive (0): none")
+    expect((await whyEvidence(root, "revived")).writes.map(({ action, origin }) => `${action} by ${origin}`)).toEqual(["restored by user", "archived by pruner"])
+  })
+
+  test("refuses a skill name before it archives anything", async () => {
+    const root = projectRoot()
+    installSkill(root, "ancient")
+    age(root, "ancient", 200)
+    using report = spyOn(console, "error").mockImplementation(() => {})
+
+    expect(await exitCodeOf(() => runSkillsPrune(["ancient"], launchedIn(root)))).toBe(1)
+
+    expect(report.mock.calls.flat().join("\n")).toContain("skills prune takes no positional arguments")
+    expect(existsSync(join(root, ".flywheel", "skills", "ancient", "SKILL.md"))).toBe(true)
   })
 })
 

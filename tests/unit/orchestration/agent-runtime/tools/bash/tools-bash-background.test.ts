@@ -131,7 +131,7 @@ describe("bash tool: background process lifecycle", () => {
       exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
       await waitUntil(() => notifications.length === 1);
 
-      const settlementOutput = `${[...lines.slice(5, 1004), "final-red"].join("\n")}\n`;
+      const settlementOutput = `[... 5 lines omitted ...]\n${[...lines.slice(5, 1004), "final-red"].join("\n")}\n`;
       expect(recorded.length).toBeGreaterThanOrEqual(1);
       for (const [index, entry] of recorded.entries()) {
         expect(entry.toolUseId).toBe("toolu_recorded_tail");
@@ -141,7 +141,7 @@ describe("bash tool: background process lifecycle", () => {
       }
       const settlement = recorded.filter((entry) => entry.output === settlementOutput);
       expect(settlement).toHaveLength(1);
-      expect(settlement[0]!.output.split("\n").slice(0, -1)).toHaveLength(1000);
+      expect(settlement[0]!.output.split("\n").slice(0, -1)).toHaveLength(1001);
       expect(notifications[0]).not.toContain("durable-only-marker");
     } finally {
       fs.rmSync(localTmpDir, { recursive: true, force: true });

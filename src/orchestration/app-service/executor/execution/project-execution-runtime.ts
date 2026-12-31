@@ -622,7 +622,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
       ...machineAccess, catalog: commandCatalog, availability, moduleSelection, manager, sessionStore, supervisor: runtimeSupervisor, projectionReader, eventWriter,
       switchFast: createFastSwitch({ roles: roleProjection, assignments: authRuntime.modelAssignments }),
     }),
-    doctorReport: () => doctorReport(machineAccess, moduleSelection()),
+    doctorReport: () => doctorReport(machineAccess, moduleSelection(), runtimeConfig.snapshot()),
     runtimeSupervisor,
     warmTools: async () => { await (await import("../../../agent-runtime/tools/bash/policy/bash-parser.js")).warmBashParser() },
     publishReferences: async () => (await import("../../../../workflows/definitions/installer.js")).publishBundledReferences(userDataRoot, definitionCatalog),

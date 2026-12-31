@@ -3,6 +3,7 @@ import { createKeyResolver, createOwnedCredentialCommandRunner } from "../../../
 import type { LauncherScope } from "../../../../infra/process-supervisor.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
 import { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
+import { publishCustomProvidersFromConfig } from "../../../config/custom-providers.js"
 import { captureRuntimeConfigRequest } from "../../../config/request-config.js"
 import { acquireSharedProviderAvailability, disposeSharedProviderAvailability } from "../../../agent-runtime/llm/routing/shared-provider-availability.js"
 import { composeRealmModuleSnapshot, installedAccessProviderIds } from "../../../module-contract/module-composition.js"
@@ -32,6 +33,7 @@ export interface SkillCorpusCleanupProjectHostInput {
 export async function runSkillCorpusCleanupForProject(input: SkillCorpusCleanupProjectHostInput): Promise<SkillCorpusCleanupResult | { readonly kind: "refused"; readonly reason: string }> {
   const { directories, launcher, reader } = input
   const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, project: directories, watch: false })
+  publishCustomProvidersFromConfig(runtimeConfig.snapshot().config)
   const modules = await startModulePolicy({ userDataRoot: directories.userDataRoot }, runtimeConfig)
   try {
     const moduleAdmission = await modules.policy.admit({ operation: "skill corpus cleanup", required: moduleRequirementsForContribution("tools", "skill_manage") })

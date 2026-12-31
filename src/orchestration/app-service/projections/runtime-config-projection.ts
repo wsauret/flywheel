@@ -175,13 +175,11 @@ export function createRuntimeConfigProjection(options: {
   readonly notify?: (episode: NotificationEpisodeInput) => void
 }): RuntimeConfigProjection {
   let view = projectRuntimeConfig(options.owner.snapshot(), options)
+  // The first statement is never skipped: an earlier process can have left the
+  // notice active for a problem that was fixed since (PI-INTERACTION-015).
   let warningActive: boolean | undefined
   const publishWarningCondition = (next: RuntimeConfigView): void => {
     const hasWarnings = next.diagnostics.length > 0
-    if (warningActive === undefined && !hasWarnings) {
-      warningActive = false
-      return
-    }
     if (hasWarnings === warningActive) return
     options.notify?.(hasWarnings ? { type: "raise", occurrence: configWarning(next.status) } : { type: "resolve", sourceId: CONFIG_WARNING_SOURCE })
     warningActive = hasWarnings

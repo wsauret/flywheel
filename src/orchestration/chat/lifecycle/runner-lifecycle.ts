@@ -25,6 +25,7 @@ import { createChatQueuedInputRecall } from "./chat-queued-input-recall.js"
 import { createChatQuestionHold } from "./chat-question-hold.js"
 import { createChatMessageDelivery } from "./runner-message-delivery.js"
 import { createChatWorkspace } from "./chat-workspace.js"
+import { createChatTurnFailures } from "./chat-turn-failures.js"
 import { createChatIdleLanding } from "./chat-idle-landing.js"
 import type { OutputSession } from "../../session-store/output-session.js"
 import { createRunnerBusBridge } from "../../agent-runtime/runner/bus-bridge.js"
@@ -137,6 +138,10 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
   const chatProviderSessionKey = (): string => state.providerConversationId ?? (mintedProviderSessionKey ??= `agent-${randomUUID()}`)
 
   function workspaceFailure(message: string): void { session.pushSystemMessage(message, Date.now(), { level: "error" }); session.flush() }
+  const turnFailures = createChatTurnFailures({ sessionId, session, treeWriter: deps.treeWriter })
+  /** Shows the chat at work for a compaction that starts no logical turn.
+   *  The park after the compaction, or the end of the run, ends it. */
+  function showCompactionStart(): void { emit("agent.turn.resumed", { sessionId, data: {} }) }
   const workspace = createChatWorkspace({ deps, emit, background, onFailure: workspaceFailure })
   const requestOptions = createChatRequestOptions({
     deps, workspace: workspace.open, surfaces: { background, foregroundBashHold, askUser }, awaitDurableFacts, providerSessionKey: chatProviderSessionKey,
@@ -283,6 +288,8 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           wait.parked(ctx.park)
           await capacity.parked(ctx.park)
           busBridge.lifecycle.onTurnParked(ctx)
+          // The loop takes a compaction from this park and resumes no turn for it.
+          if (isLiveTurn(turn) && ctx.park === "interrupted" && mailbox.pendingInput?.kind === "compact") showCompactionStart()
           if (isLiveTurn(turn)) await durability.end()
           // The loop parks idle only when its turn was answered, no wait is
           // open, and no work that owes it a result runs: the turn's entries
@@ -414,11 +421,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           message,
           resilience: {
             setConnectionState: (next) => { if (isLiveTurn(turn)) setConnectionState(next) },
-            pushSystemMessage: (msg, level) => {
-              if (!isLiveTurn(turn)) return
-              session.pushSystemMessage(msg, Date.now(), { level })
-              session.flush()
-            },
+            pushSystemMessage: (msg) => { if (isLiveTurn(turn)) turnFailures.publish(msg) },
             onNotice: (operation) => {
               // Resilience clears notices before publishing a startup failure.
               // Input accepted in response must count as new authorization.
@@ -452,17 +455,16 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         state.detachRunner(session, completed ? "completed" : "paused")
       } catch (err) {
         if (!turns.ownsTurn(turn.lease)) return
-        if (err instanceof PersistenceWriteRefused && result?.terminal.kind !== "local_persistence_error") {
-          reportPersistenceWriteRefusal(err, { pushSystemMessage: (notice, level) => { session.pushSystemMessage(notice, Date.now(), { level }); session.flush() } })
-        }
+        if (err instanceof PersistenceWriteRefused && result?.terminal.kind !== "local_persistence_error") reportPersistenceWriteRefusal(err, { pushSystemMessage: turnFailures.publish })
         if (!runnerStarted) userInputAfterStartupStop ??= mailbox.observeUserInput()
-        if (!state.ended && endsRunLocally(err)) workspaceFailure(localFailureMessage(err))
+        if (!state.ended && endsRunLocally(err)) turnFailures.publish(localFailureMessage(err))
         else if (!state.ended && !(err instanceof PersistenceWriteRefused)) log.warn("agent turn exited unexpectedly", { error: errorMessage(err) })
         // Even on failure, completed messages already buffered must land:
         // committed pending writes are preserved across abort.
         await durability.end().catch(() => undefined)
         state.detachRunner(session, "paused")
       } finally {
+        await turnFailures.save()
         if (turns.ownsTurn(turn.lease) && !deps.commandHandover?.handsOver()) await workspace.park()
         lease.signal.removeEventListener("abort", observeStartupInterrupt)
         const owned = turns.ownsTurn(turn.lease)
@@ -640,7 +642,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // answer (ARCH-SESSIONS-050).
     if (deps.treeWriter.holdsForQuestion()) return false
     mailbox.enqueueRequestWithContext(input, context)
-    if (!hasActiveTurn() && !wait.stalled) startTurn(wakeInput(), { skipLogicalStart: true })
+    if (!hasActiveTurn()) startTurn(wakeInput(), { skipLogicalStart: true })
     return true
   }
 
@@ -746,9 +748,11 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         // Behind a waiting question the request waits in the mailbox for
         // the turn that the answer continues (ARCH-SESSIONS-050).
         if (deps.treeWriter.holdsForQuestion()) return "behind_question"
+        showCompactionStart()
         startTurn(wakeInput(), { skipLogicalStart: true, purpose: "maintenance" })
         return "started"
       }
+      if (!queued) showCompactionStart()
       return queued ? "queued" : "started"
     },
     adoptHeldInput: questionHold.adopt,

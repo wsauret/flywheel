@@ -3,12 +3,15 @@ import { ManagedRuntime } from "effect"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { EventReaderService, EventStoreLive, EventStoreWriterLaneService, EventStoreWriterService } from "../../../../infra/substrate/store/event-store-effect.js"
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
-import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
+import { CorruptEventRowError, type AsyncEventStateReadSurface, type AsyncEventWriter, type EventStoreAppend } from "../../../../infra/substrate/store/event-store-types.js"
+import { unseenEnd } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND } from "../../../session/command-handover.js"
 import { SAVED_WORK_IN_FLIGHT_KIND } from "../../../session/control/saved-work.js"
 import { readCapacityWaits } from "../../../session/control/capacity-wait-cell.js"
 import { interruptOwedWork, listOwedWork } from "../../../session/control/owed-work.js"
+import { salvageToolResultDisplayFact } from "../../../session/conversation/transcript/tool-result-display-meta.js"
 import { readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
+import { prepareSessionFactAppend } from "../../../session/persistence/session-fact-writer.js"
 import { relocateFactFolders } from "../../../workspace-state/fact-folders.js"
 import { prepareWorkspaceState } from "../../../workspace-state/workspace-state.js"
 import { projectStateComposition } from "./project-state-recovery.js"
@@ -21,7 +24,8 @@ const log = Log.create({ service: "cloned-project-state" })
  *  running or would continue ends as a person's interrupt ends it, so nothing
  *  here continues until a person asks. Every recorded folder where work runs
  *  moves through `moved`. The other computer's running commands are
- *  not here, so what hands them over goes. File changes and usage that were
+ *  not here, so what hands them over goes, and their records state an end that
+ *  no one here saw. File changes and usage that were
  *  not settled stay for the first open, which knows the final folder.
  *  Answers how much work it interrupted. A second call finds nothing to do. */
 export async function settleClonedProjectState(directories: ProjectDirectories, moved: (folder: string) => string | undefined): Promise<number> {
@@ -49,6 +53,7 @@ async function interruptCopiedWork(directories: ProjectDirectories, dbFile: stri
     const lane = await runtime.runPromise(EventStoreWriterLaneService)
     const { gate, manager, open } = composition.compose(reader, writer)
     await dropHandovers(reader, writer)
+    await endCommandRecords(reader, writer)
     // The repair names each cut as the runtime's own, as if the next start
     // continued it. The interrupt then records over that cut.
     gate.owe((await open(true)).owed)
@@ -79,4 +84,24 @@ async function dropHandovers(reader: AsyncEventStateReadSurface, writer: AsyncEv
       for (const { key } of await reader.readInFlight(sessionId, kind)) await writer.dropInFlight(sessionId, kind, key)
     }
   }
+}
+
+/** Ends the record of each command and script that ran in the original project when it was copied. A record that still
+ *  runs with no owner is one that a crash left, so the agent here would hear of a crash that did not happen. A record
+ *  that cannot be read tells no agent anything. */
+async function endCommandRecords(reader: AsyncEventStateReadSurface, writer: AsyncEventWriter): Promise<void> {
+  const running = new Map<string, EventStoreAppend>()
+  const upper = await reader.capturePosition()
+  for (let after: number | null = 0; after !== null;) {
+    const page: Awaited<ReturnType<typeof reader.readPage>> = await reader.readPage({ types: ["tool.background_command.recorded"] }, upper, after, true, "deferred")
+    for (const event of page.facts) {
+      const fact = event instanceof CorruptEventRowError ? undefined : salvageToolResultDisplayFact(event)
+      if (event instanceof CorruptEventRowError || fact?.type !== "tool.background_command.recorded") continue
+      const key = `${event.sessionId}\0${fact.payload.toolUseId}`
+      if (fact.payload.state === "running") running.set(key, prepareSessionFactAppend(event.sessionId, { ...fact, payload: unseenEnd(fact.payload) }))
+      else running.delete(key)
+    }
+    after = page.continuationPosition
+  }
+  if (running.size > 0) await writer.appendBatch([...running.values()])
 }

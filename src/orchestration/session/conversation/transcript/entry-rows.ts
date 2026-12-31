@@ -8,9 +8,8 @@ import { invocationBoundaryId } from "./invocation-boundary.js";
 import { contentText, malformedContentPart, userMessageRow } from "./user-message-row.js";
 import { redactSecrets } from "../../../../infra/redact-secrets.js";
 import { interruptedLabel, RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../../infra/substrate/output/run-labels.js";
-import { isContextResetRecord, isTurnContinuation, isVisibleTurnEnd, turnEndOfEntry } from "../turn-end-record.js";
-import { isBriefEntry } from "../tree/brief-entry.js";
-import { watchNoticeRow } from "../../../../infra/substrate/events/watch-notices.js";
+import { isContextResetRecord, isTurnContinuation, isTurnFailureEntry, isVisibleTurnEnd, turnEndOfEntry } from "../turn-end-record.js";
+import { shownUserMessage } from "../../../../infra/substrate/output/user-message-visibility.js";
 import { personShellRow } from "../../../../infra/substrate/output/projector/structured-output-state.js";
 import { Option } from "effect";
 import { decodePersonShellContent, isPersonShellEntry } from "../tree/conversation-message-entry.js";
@@ -146,6 +145,7 @@ export function projectEntry(entry: ConversationEntry, awaitingResume: boolean):
         id: entry.id,
         message: message.content,
         timestamp,
+        ...(isTurnFailureEntry(entry.id) ? { level: "error" as const } : {}),
         // The notice's own evidence, on the notice block: no tool row is
         // synthesized for a write no tool call in this branch made.
         ...("mutationEvidence" in message ? { mutationEvidence: message.mutationEvidence } : {}),
@@ -157,28 +157,19 @@ export function projectEntry(entry: ConversationEntry, awaitingResume: boolean):
 }
 
 function projectUserMessage(id: string, message: Extract<MessageEntry["message"], { kind: "user" }>, timestamp: number, row: (block: AnyBlock) => void): void {
-  // Inline step/skill invocations render as their divider plus the raw
-  // user arguments; the expanded prompt body is model-facing only.
-  if (message.invocation) {
-    row({ kind: "divider", id: invocationBoundaryId(id), label: message.invocation.label, timestamp });
-    if (message.invocation.args) {
-      row({ kind: "userMessage", id, content: message.invocation.args, timestamp, pending: false, injected: false, ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}) });
+  const shown = shownUserMessage(id, message, contentText(message.content));
+  switch (shown?.kind) {
+    case "invocation": {
+      const { label, args } = shown.invocation;
+      row({ kind: "divider", id: invocationBoundaryId(id), label, timestamp });
+      if (args) row({ kind: "userMessage", id, content: args, timestamp, pending: false, injected: false, ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}) });
+      return;
     }
-    return;
-  }
-  // A watch notice is a row named by the command's summary or text under
-  // the notice's key, as the live display paints it (PI-AGENT-159). A held notice commits
-  // under its one key as the entry id, so the id is the key.
-  const watch = message.origin === "system" ? watchNoticeRow([id], contentText(message.content)) : undefined;
-  if (watch) {
-    row({ kind: "system", id, message: watch.text, timestamp, watch: watch.watch });
-  } else if (message.origin !== "system" || isBriefEntry(id)) {
-    // System-origin user-role messages are model-visible but hidden from the
-    // user, matching the live renderer, which never paints them. An
-    // agent's brief is the one that stays a row: the agent view opens with
-    // it, and the workflow transcript filters it out with the other
-    // seeded prompts.
-    row(userMessageRow(id, message, timestamp));
+    case "watch":
+      return row({ kind: "system", id, message: shown.row.text, timestamp, watch: shown.row.watch });
+    case "message":
+      return row(userMessageRow(id, message, timestamp));
+    case undefined:
   }
 }
 

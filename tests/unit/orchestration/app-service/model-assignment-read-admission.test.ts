@@ -9,7 +9,7 @@ import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { authDir } from "../../../../src/infra/platform/files/paths.js"
 import { accessProviderAccountKey } from "../../../../src/infra/providers/auth/provider-account.js"
-import { apiKey, captureProviderConnection, resolveAuthContext } from "../../../../src/infra/providers/auth/auth-context.js"
+import { captureProviderConnection, resolveAuthContext } from "../../../../src/infra/providers/auth/auth-context.js"
 import { loadAuthStoreWithDiagnostics } from "../../../../src/infra/providers/auth/store/auth-store.js"
 import { createAuthConditionOwner } from "../../../../src/infra/providers/auth/store/auth-condition-owner.js"
 import { credentialSlotClassifier } from "../../../../src/orchestration/module-contract/module-catalog.js"
@@ -25,7 +25,7 @@ import { roleSlot } from "../../../../src/orchestration/config/models/role-selec
 import { temporaryDirectories, testDirectories, projectFolders } from "../../../helpers/directories.js"
 import { modelInfo } from "../../../helpers/model-tier-fixtures.js"
 import { repoDefinitions, repoModules } from "../../../helpers/project-definitions.js"
-import { testAuthContext } from "../../../helpers/auth-context.js"
+import { spentApiKey, testAuthContext } from "../../../helpers/auth-context.js"
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 import { testSessionAuthAdmission } from "../../../fixtures/runtime-supervisor-fixtures.js"
 import { managerDouble } from "./model-assignment-service-fixtures.js"
@@ -539,7 +539,7 @@ test("each model row names the provider that would serve now, read afresh from t
   }
 })
 
-test("keeps connection conditions with the credential capture when a transient fault repairs during key resolution", async () => {
+test("keeps connection conditions with the credential capture when a transient fault repairs during the capture", async () => {
   const dir = temporaryDirectory("flywheel-admission-conditions-")
   const directories = isolatedDirectories(dir)
   const profiles = new AuthProfileManager({ userDataRoot: directories.userDataRoot, projectRoot: dir, env: {} })
@@ -568,10 +568,15 @@ test("keeps connection conditions with the credential capture when a transient f
     prepare: preferences.prepare, publish: preferences.publish, current: preferences.state,
     inputRevision: authProfileEligibilityInputRevision, observeAuth: observe,
     resolveKey: async () => undefined,
-    resolveAuth: async () => resolveAuthContext({
-      authDir: profile.directory, load: observe(), definitions: [], credentialSlotClassifier: classifier,
-      resolveKey: async () => { entered.resolve(); await release.promise; return Redacted.make("captured-key") },
-    }),
+    resolveAuth: async () => {
+      const load = observe()
+      entered.resolve()
+      await release.promise
+      return resolveAuthContext({
+        authDir: profile.directory, load, definitions: [], credentialSlotClassifier: classifier,
+        resolveKey: async () => Redacted.make("captured-key"),
+      })
+    },
   })
   const runtimeConfig = await createRuntimeConfigOwner({ userDataRoot: directories.userDataRoot, configPath: join(dir, "flywheel.toml"), watch: false })
   const admission = createModelAssignmentReadAdmission({
@@ -595,7 +600,7 @@ test("keeps connection conditions with the credential capture when a transient f
     const result = await pending
     expect(result.auth.conditions ?? []).toEqual([])
     expect(result.capture.connection.auth.conditions ?? []).toEqual([])
-    expect(Redacted.value(apiKey(result.capture.connection.auth, "openai_api")!)).toBe("captured-key")
+    expect(await spentApiKey(result.capture.connection.auth, "openai_api")).toBe("captured-key")
     expect(conditions.snapshot(profile.directory)).toMatchObject([{ kind: "malformed", scope: "file" }])
   } finally {
     release.resolve()

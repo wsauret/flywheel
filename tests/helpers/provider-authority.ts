@@ -24,6 +24,7 @@ export function testProviderBilling(provider: AccessProviderId): ReturnType<Acce
 export function testEligibility(fields: Partial<AccessProviderModelEligibility>): AccessProviderModelEligibility {
   return {
     modelIds: new Set(),
+    refusedProviders: new Set(),
     modelUnavailableReason: () => undefined,
     candidateModelUnavailableReason: () => undefined,
     candidateOfferings: () => [],

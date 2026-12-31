@@ -205,7 +205,7 @@ describe("RuntimeConfigOwner", () => {
       await owner.refresh();
       expect(owner.snapshot().revision).toBe(revision + 1);
       expect(owner.snapshot().config.show_thinking).toBe(true);
-      expect(owner.snapshot().status).toEqual({ kind: "malformed", fallback: "last-valid", message: "Config text is malformed." });
+      expect(owner.snapshot().status).toEqual({ kind: "malformed", fallback: "last-valid", message: expect.stringContaining(`Failed to parse config file ${test.configPath}`) });
       writeFileSync(test.configPath, "show_thinking = true\n");
       await owner.refresh();
       expect(statuses).toEqual(["malformed", "valid"]);
@@ -244,14 +244,28 @@ describe("RuntimeConfigOwner", () => {
     writeFileSync(test.configPath, 'allow_persistent_processes = "invalid"\nshow_thinking = "invalid"\n');
     const owner = await createRuntimeConfigOwner({ configPath: test.configPath, watch: false });
     try {
-      expect(owner.snapshot().status).toEqual({ kind: "malformed", fallback: "defaults", message: "Config text is malformed." });
+      expect(owner.snapshot().status).toEqual({ kind: "malformed", fallback: "defaults", message: expect.stringContaining('- show_thinking: found "invalid"; expected boolean') });
       expect(owner.snapshot().diagnostics).toContainEqual({ kind: "setting", settingId: "allowPersistentProcesses", path: ["allow_persistent_processes"], reason: "normalized-value" });
       expect(owner.snapshot().diagnostics).toContainEqual({ kind: "setting", settingId: "showThinking", path: ["show_thinking"], reason: "invalid-value" });
       await owner.refresh();
-      expect(owner.snapshot().status).toEqual({ kind: "malformed", fallback: "defaults", message: "Config text is malformed." });
+      expect(owner.snapshot().status).toEqual({ kind: "malformed", fallback: "defaults", message: expect.stringContaining('- show_thinking: found "invalid"; expected boolean') });
     } finally {
       await owner.dispose();
     }
+  });
+
+  it("names no key that was pasted into the wrong setting, in a warning or in a fault", async () => {
+    const test = fixture();
+    const key = `sk-ant-api03-${"Ab1_".repeat(8)}`;
+    writeFileSync(test.configPath, `disabled_prompt_sections = ["${key}"]\n`);
+    const owner = await createRuntimeConfigOwner({ configPath: test.configPath, env: {}, watch: false });
+    try {
+      const warned = owner.snapshot().warnings.join("\n");
+      expect(warned).toContain('Unknown section in "disabled_prompt_sections": [redacted secret].');
+      writeFileSync(test.configPath, `show_thinking = "${key}"\n`);
+      await owner.refresh();
+      expect(owner.snapshot().status).toMatchObject({ kind: "malformed", message: expect.stringContaining('- show_thinking: found "[redacted secret]"; expected boolean') });
+    } finally { await owner.dispose(); }
   });
 
   it("distinguishes missing files from refused and oversized malformed snapshots", async () => {

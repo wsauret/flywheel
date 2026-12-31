@@ -11,7 +11,7 @@ import { createSessionFactWriter } from "../../../session/persistence/session-fa
 import { reconcileGlobalSkillStores } from "../skills/global-skill-mutation.js"
 import { startModulePolicy } from "../../../config/policy/module-policy.js"
 import { createRuntimeConfigOwner, type RuntimeConfigOwner } from "../../../config/runtime-config-owner.js"
-import { restoreSkill } from "../skills/skill-store.js"
+import { restoreSkill } from "../skills/skill-mutation-publisher.js"
 import type { ProjectDefinitionRegistry } from "../../../../workflows/definitions/definition-registry.js"
 import { prepareWorkspaceState, readWorkspaceState } from "../../../workspace-state/workspace-state.js"
 import { moduleRequirementsForContribution } from "../../../module-contract/module-requirements.js"
@@ -194,17 +194,20 @@ export async function runSkillsRestore(args: readonly string[], directories: Pro
   await withProjectState(directories, async () => {
     const definitions = await admitSkillMutation(directories, "skills:restore")
     if (!definitions) return
-    const result = await restoreSkill(
-      { projectRoot: directories.projectRoot, stateDir: directories.stateDir, userDataRoot: directories.userDataRoot, registry: definitions.skills },
-      { kind: "user" },
-      { name },
-    )
-    if (result.kind === "refused") {
-      console.error(result.error)
+    const restored = await withEventStore(directories.stateDir, async (store) => {
+      const writer = createSessionFactWriter({ sessionId: "skill-restore", writer: asAsyncEventWriter(store) })
+      try {
+        return await restoreSkill({ projectRoot: directories.projectRoot, stateDir: directories.stateDir, userDataRoot: directories.userDataRoot, registry: definitions.skills }, name, writer)
+      } finally {
+        writer.dispose()
+      }
+    })
+    if (restored.kind === "refused" || restored.kind === "stale") {
+      console.error(restored.error)
       process.exitCode = 1
       return
     }
-    console.log(result.message)
+    console.log(restored.result.message)
   })
 }
 
@@ -434,8 +437,8 @@ export async function runSkillsPrune(args: readonly string[], directories: Proje
       }
       return true
     })
-    // Parsed for rejection only: this command takes no other flag.
-    parseArgs(filtered)
+    // Parsed for rejection only: this command takes no other argument.
+    if (parseArgs(filtered).positional.length > 0) throw new Error("skills prune takes no positional arguments")
   } catch (err) {
     console.error(errorMessage(err))
     console.error("usage: flywheel skills prune [--dry-run]")

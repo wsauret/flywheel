@@ -11,6 +11,7 @@ import { useTickPool } from "@tui/context/tick-pool-context"
 import { createProjectToast, useToast } from "@tui/context/toast"
 
 import type { AccountProjects } from "../../../protocol/client/projects/account-projects-reader.js"
+import { configStatusText } from "../../../protocol/settings/config-problem-copy.js"
 import { isUntitledSession } from "../../../protocol/runtime/untitled-session.js"
 import { startupTrace, traceShellMount } from "../../../infra/diagnostics/startup-trace.js"
 import { LAUNCH_STATE_VERSION } from "../../../infra/update/distribution/launch-state.js"
@@ -199,10 +200,22 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
   startWhenReady(drawn, detectTerminalStatus)
 
   const configToasts = createToastPresenter(toast.show)
+  // The fault that each project showed when it was in front. Only its repair
+  // lets the same words show again for it, so a visit to another project does not.
+  const shownFaults = new Map<string, string>()
   createEffect(() => {
-    const status = projects.config()?.status
-    if (status === undefined || status.kind === "valid") return
-    configToasts.present("config.invalid", { message: status.message, variant: status.kind === "disposed" ? "error" : "warning", duration: 15000 })
+    // `projects.config` holds the settings of the project before while this one loads its own.
+    const project = projects.front()
+    const status = project?.runtimeConfig.view()?.status
+    if (project === undefined || status === undefined) return
+    if (status.kind === "valid") {
+      if (shownFaults.delete(project.id)) configToasts.reset("config.invalid")
+      return
+    }
+    const message = configStatusText(status)
+    if (shownFaults.get(project.id) === message) return
+    shownFaults.set(project.id, message)
+    configToasts.present("config.invalid", { message, dedupeKey: `${project.id}\0${message}`, variant: status.kind === "disposed" ? "error" : "warning", duration: 15000 })
   })
   // Rejected [keybindings] overrides are actionable config mistakes; surface
   // them rather than silently falling back to defaults.

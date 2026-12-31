@@ -8,8 +8,15 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { createTranscriptSearch, type TranscriptSearchService } from "../../../../../src/orchestration/session/conversation-records/transcript-search.js"
 import { transcriptSnippetParts } from "../../../../../src/protocol/transcript/search-snippet.js"
 import { acquireConversationSearchIndex, type ConversationSearchIndex } from "../../../../../src/infra/substrate/store/conversation-fts.js"
+import { buildFtsMatch, searchConversationRecall } from "../../../../../src/infra/substrate/store/search/conversation-recall-search.js"
 import { PROJECT_STATE_MAX_BYTES } from "../../../../../src/orchestration/app-service/project-state/project-state-protocol.js"
 import { closeFixtures, fixture } from "../../app-service/_project-state-worker-fixture.js"
+import { branchBlocks } from "../../../../helpers/branch-blocks.js"
+import { indexOutputBlocks } from "../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
+import type { ConversationEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import { briefEntryId } from "../../../../../src/infra/substrate/output/user-message-visibility.js"
+import { WATCH_EVENT_TAG, watchEventKey } from "../../../../../src/infra/substrate/events/watch-notices.js"
+import { turnEndEntryId } from "../../../../../src/orchestration/session/conversation/turn-end-record.js"
 
 let tmpDir: string
 let store: LocalSqliteEventStore
@@ -109,6 +116,62 @@ describe("transcript search for people", () => {
     expect(await search.search({ query: "kafka", sessionId: "s-unknown", page: 1 })).toEqual({ hits: [], total: 0, page: 1, pageSize: 20 })
   })
 
+  test("every hit opens to a row under its speaker, and what the transcript hides is neither a hit nor counted", async () => {
+    const timestamp = "2026-12-01T00:00:00.000Z"
+    const notice = watchEventKey("p1", 5)
+    const system = (id: string, content: string) => ({ id, message: { kind: "user" as const, origin: "system" as const, content } })
+    const calls = (id: string, content: Extract<Extract<ConversationEntry, { kind: "message" }>["message"], { kind: "assistant" }>["content"]) => ({ id, message: { kind: "assistant" as const, content } })
+    const call = (id: string, name: string, input: { [key: string]: unknown }) => ({ type: "tool_use" as const, id, name, input })
+    const thought = { type: "thinking" as const, thinking: "Which file is it?" }
+    const result = (id: string, toolUseId: string, text = "read") => ({ id, message: { kind: "toolResult" as const, toolUseId, content: [{ type: "text" as const, text }] } })
+    const visible = [
+      system(briefEntryId("attempt"), "kafka brief"),
+      { id: "typed", message: { kind: "user" as const, origin: "human" as const, content: "kafka typed" } },
+      calls("calls", [thought, call("first", "read", { path: "kafka.ts" }), call("second", "read", { path: "other.ts" })]), result("r1", "first"), result("r2", "second"),
+      calls("spoken", [{ type: "text", text: "reading" }, call("third", "read", { path: "kafka.ts" })]), result("r3", "third"),
+      system(notice, `<${WATCH_EVENT_TAG}>\n<description>tail log</description>\n<output>\nkafka lag\n</output>\n</${WATCH_EVENT_TAG}>`),
+    ]
+    const hidden = [
+      system("envelope", "<subagent_notifications>kafka</subagent_notifications>"),
+      system(turnEndEntryId({ reason: "paused", pausedBy: "person" }, "k"), "The person interrupted kafka."),
+      calls("waits", [thought, call("wait", "process", { action: "wait", process_id: "kafka", query: "kafka" })]), result("r4", "wait", "kafka is up"),
+    ]
+    const branch = [...visible, ...hidden].map((entry, at, all): ConversationEntry => ({ kind: "message", parentId: all[at - 1]?.id ?? null, timestamp, ...entry }))
+    // The result of a call can commit in a later fact than the call.
+    append("conv-alpha", branch.slice(0, -1))
+    append("conv-alpha", branch.slice(-1))
+
+    const rows = indexOutputBlocks(branchBlocks(branch, { executionCwd: tmpDir }))
+    const { hits, total } = await search.search({ query: "kafka", page: 1 })
+    expect(Object.fromEntries(hits.map((hit) => [hit.entryId, hit.role]))).toEqual({
+      [briefEntryId("attempt")]: "user", typed: "user", first: "assistant", spoken: "assistant", [notice]: "tool",
+    })
+    expect(total).toBe(hits.length)
+    for (const hit of hits) expect({ entryId: hit.entryId, opens: rows.indexOfEntry(hit.entryId) >= 0 }).toEqual({ entryId: hit.entryId, opens: true })
+  })
+
+  test("finds an invocation by its arguments and a watch notice by its row, and only an agent finds the text around them", async () => {
+    const invoked = (id: string, parentId: string | null, label: string, args?: string) => ({ ...user(id, parentId, ""), message: { kind: "user", origin: "human", content: `Validate the campaignmethod.\n\n${args ?? ""}`, invocation: { label, ...(args === undefined ? {} : { args }) } } })
+    const notice = watchEventKey("p1", 5)
+    append("conv-alpha", [
+      invoked("skill", null, "/experiment start", "faster zanzibar startup"), invoked("bare", "skill", "/papercuts"),
+      { ...user(notice, "bare", ""), message: { kind: "user", origin: "system", content: `<${WATCH_EVENT_TAG}>\n<handling>Stop the noticemethod.</handling>\n<description>tail log</description>\n<command_summary>Follow the errors</command_summary>\n<output>\nquokka lag\n</output>\n</${WATCH_EVENT_TAG}>` } },
+    ])
+    const found = async (query: string) => ({
+      hits: (await search.search({ query, page: 1 })).hits.map((hit) => [hit.entryId, hit.role]),
+      chats: (await search.findChats({ query, exclude: [] })).chats.map((chat) => [chat.entryId, chat.snippet]),
+    })
+    expect(await found("zanzibar")).toEqual({ hits: [["skill", "user"]], chats: [["skill", "faster [zanzibar] startup"]] })
+    for (const shown of ["quokka", "errors"]) expect((await found(shown)).hits).toEqual([[notice, "tool"]])
+    for (const hidden of ["campaignmethod", "noticemethod"]) expect(await found(hidden)).toEqual({ hits: [], chats: [] })
+
+    const upperPosition = await asAsyncEventReadSurface(store).capturePosition()
+    const recalled = (query: string) => searchConversationRecall(db, { conversationId: "conv-alpha", match: buildFtsMatch(query), upperPosition, limit: 10 }).map((hit) => [hit.entryId, hit.snippet])
+    const db = await index.through(upperPosition)
+    expect(recalled("campaignmethod")).toEqual(expect.arrayContaining([["skill", "Validate the [campaignmethod].\n\nfaster zanzibar startup"], ["bare", "Validate the [campaignmethod].\n\n"]]))
+    expect(recalled("noticemethod")).toEqual([[notice, expect.stringContaining("Stop the [noticemethod].")]])
+  })
+
   test("a query word with a dot finds the words it names", async () => {
     append("conv-alpha", [user("a1", null, "boot Windows 3.11 from win311.img"), assistant("a2", "a1", "unrelated reply")])
     for (const query of ["3.11 QEMU", "win311.img"]) {
@@ -172,6 +235,12 @@ describe("chat search", () => {
     append("conv-beta", [user("b1", null, "the dim_land table came up once among many other words about unrelated topics")])
 
     expect((await search.findChats({ query: "dim_land", exclude: [] })).chats.map((chat) => chat.sessionId)).toEqual(["s-alpha", "s-beta"])
+  })
+
+  test("a runtime message never ranks a chat, and a message that holds only calls opens at its first call", async () => {
+    append("conv-alpha", [{ ...user("a1", null, ""), message: { kind: "user", origin: "system", content: "dim_land dim_land" } }])
+    append("conv-beta", [{ ...toolCall("b1", "root", ""), message: { kind: "assistant", content: [{ type: "tool_use", id: "call-b1", name: "read", input: { path: "dim_land.sql" } }] } }])
+    expect((await search.findChats({ query: "dim_land", exclude: [] })).chats.map((chat) => [chat.sessionId, chat.entryId])).toEqual([["s-beta", "call-b1"]])
   })
 
   test("a word being typed searches only from its third letter, and a shorter query still brings the index current", async () => {

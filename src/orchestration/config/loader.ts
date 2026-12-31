@@ -142,7 +142,8 @@ export function decodeConfigReads(reads: ConfigReads, project: SettingsProject |
   if (!(both instanceof ConfigLoadError)) return { account: both, project: both };
   const account = decode(reads.account, NOTHING_STATED, env);
   const own = account instanceof ConfigLoadError ? decode(NOTHING_STATED, reads.project, {}) : both;
-  return { account, project: own instanceof ConfigLoadError ? new ConfigLoadError(`${path}: ${own.message}`, own.code, own.diagnostics) : own };
+  // A parse error names the file itself.
+  return { account, project: own instanceof ConfigLoadError && own.code !== "PARSE_ERROR" ? new ConfigLoadError(`${path}: ${own.message}`, own.code, own.diagnostics) : own };
 }
 
 function attempt(decode: () => LoadResult): DecodedFile {
@@ -154,7 +155,7 @@ function attempt(decode: () => LoadResult): DecodedFile {
 }
 
 function textOf(read: ConfigReadResult): string {
-  if (read.kind === "failure") throw new ConfigLoadError("Config file was refused or unreadable", "FILE_READ_ERROR", [{ kind: "document", reason: "unreadable" }]);
+  if (read.kind === "failure") throw new ConfigLoadError("Config file was refused or unreadable.", "FILE_READ_ERROR", [{ kind: "document", reason: "unreadable" }]);
   return read.kind === "text" ? read.text : "";
 }
 

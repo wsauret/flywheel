@@ -16,8 +16,8 @@
  */
 
 import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js";
-import { type AuthContext, captureProviderConnection, captureSubscriptionCredentials, singletonApiKeyCredential, usableCredential, type ProviderConnection, type RuntimeCredential } from "../../../../infra/providers/auth/auth-context.js";
-import { unsetVariableReason } from "../../../../infra/providers/auth/resolve-key.js";
+import { type AuthContext, captureProviderConnection, captureSubscriptionCredentials, readDeferredKey, singletonApiKeyCredential, type ProviderConnection, type RuntimeCredential } from "../../../../infra/providers/auth/auth-context.js";
+import { KeyUnavailableError } from "../../../../infra/providers/auth/resolve-key.js";
 import type { AuthStoreCondition } from "../../../../infra/providers/auth/store/auth-store.js";
 import type { CredentialSlotClassifier } from "../../../../infra/providers/auth/store/auth-store-types.js";
 import type { ProviderRequestOptions } from "../../../../infra/providers/llm/access/provider-options.js";
@@ -425,7 +425,7 @@ function buildChainClient(
   };
   const chain = (admission: ProviderRequestAdmission, { eligibility, allowTrainingRoutes }: RequestCapture): ModelClient => {
     const affordability = new Map<AccessProviderId, ProviderAffordabilityCapability | undefined>();
-    // The walk asks after it built the candidate's adapter, so a key that names a variable is read by then.
+    // The walk asks after it built the candidate's adapter, so a key that names a command or a variable is read by then.
     const affordabilityOf = (provider: AccessProviderId): ProviderAffordabilityCapability | undefined => {
       if (!affordability.has(provider)) affordability.set(provider, options.providers.affordability.get(provider)?.(usableConnections.get(provider) ?? connection));
       return affordability.get(provider);
@@ -516,15 +516,16 @@ export function credentialForCandidate(connection: ProviderConnection, candidate
   return connection.subscriptionCredentials.get(candidate.providerId)?.find((entry) => entry.instanceId === candidate.instanceId)?.credential;
 }
 
-/** `connection` with the key that `candidate` spends. A key that names a variable is read here, so only a
- *  request that spends it waits for the login shell. When the variable is not set, the route is refused by name and
- *  the walk tries the next one. */
+/** `connection` with the key that `candidate` spends. A key that names a command or a variable is read here, so
+ *  only a request that spends it waits for the command or the login shell. When it gives no key, the route is refused
+ *  with the cause and the walk tries the next one. */
 export async function connectionForCandidate(connection: EffectiveProviderConnection, candidate: AccessProviderCandidate): Promise<EffectiveProviderConnection> {
   const { providerId } = candidate;
   const held = candidate.kind === "subscription" ? credentialForCandidate(connection, candidate) : singletonApiKeyCredential(connection.auth, providerId);
-  if (held?.type !== "api_key_variable") return connection;
-  const usable = await usableCredential(held);
-  if (usable?.type !== "api_key") throw new RouteUnavailableError(unsetVariableReason(held.variable));
+  if (held?.type !== "api_key_deferred") return connection;
+  const usable = await readDeferredKey(held).catch((error: unknown) => {
+    throw error instanceof KeyUnavailableError ? new RouteUnavailableError(error.message) : error;
+  });
   if (candidate.kind === "subscription") {
     const accounts = (connection.subscriptionCredentials.get(providerId) ?? []).map((account) => account.instanceId === candidate.instanceId ? { ...account, credential: usable } : account);
     return { ...connection, subscriptionCredentials: new Map(connection.subscriptionCredentials).set(providerId, accounts) };

@@ -1,5 +1,5 @@
 import { singletonApiKeyCredential } from "../../infra/providers/auth/auth-context.js";
-import { unsetVariableReason } from "../../infra/providers/auth/resolve-key.js";
+import { KeyUnavailableError } from "../../infra/providers/auth/resolve-key.js";
 import { EXA_WEB_PROVIDER_DEFINITION } from "../../infra/providers/auth/web-providers.js";
 import { createExaWebSearch } from "../agent-runtime/web-search/exa.js";
 import { WebSearchError } from "../agent-runtime/web-search/types.js";
@@ -9,12 +9,10 @@ const backend = {
   id: "exa",
   create: ({ getAuth, connection }) => createExaWebSearch(() => {
     const credential = singletonApiKeyCredential(connection ? connection.auth : getAuth(), EXA_WEB_PROVIDER_DEFINITION.id);
-    if (credential?.type !== "api_key_variable") return credential?.key;
-    return async () => {
-      const key = await credential.read();
-      if (key === undefined) throw new WebSearchError(unsetVariableReason(credential.variable));
-      return key;
-    };
+    if (credential?.type !== "api_key_deferred") return credential?.key;
+    return () => credential.read().catch((error: unknown) => {
+      throw error instanceof KeyUnavailableError ? new WebSearchError(error.message) : error;
+    });
   }),
 } as const satisfies WebBackendContribution;
 

@@ -24,7 +24,7 @@ import { MAX_STATE_PAGE_ROWS, CorruptEventRowError, type AsyncEventStateReadSurf
 import { Log } from "../../../infra/diagnostics/log.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
 import { containSessionReads } from "../../../infra/substrate/session-read-containment.js"
-import type { BackgroundCommandRecord } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
+import { endWasSeen, type BackgroundCommandRecord } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import type { BackgroundWorkProgress, BackgroundWorkRow, BackgroundWorkStatus } from "../../../protocol/session/background-index-protocol-types.js"
 import type { StoppedBy } from "../../../protocol/runtime/app-service-types.js"
 import type { ActiveBackgroundCommandView, ReplyWaitView } from "../../../protocol/session/status-protocol-types.js"
@@ -508,8 +508,7 @@ function commandRow(sessionId: string, record: BackgroundCommandRecord, held: bo
   if (record.state === "running") {
     return held ? { ...base, status: "running", stop: { sessionId, toolUseId: record.toolUseId } } : { ...base, status: "ended" }
   }
-  // Flywheel did not see the end, so the row states only that it ended (PI-INTERACTION-093).
-  if (record.settledAtMs === record.startedAtMs && record.exitCode === undefined) return { ...base, status: "ended" }
+  if (!endWasSeen(record)) return { ...base, status: "ended" }
   return {
     ...base,
     status: record.status,

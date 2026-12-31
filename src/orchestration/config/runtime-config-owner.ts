@@ -5,7 +5,8 @@ import { createOrderedLane } from "../../infra/async/ordered-lane.js";
 import type { FlywheelConfig } from "./schema/schema.js";
 import { CONFIG_DEFAULTS } from "./schema/schema.js";
 import { projectSettingsFile } from "../../infra/platform/files/paths.js";
-import { ConfigPublicationError, heldConfigIdentity, publishedConfigIdentity, readConfigAt, watchConfigFile, withConfigOwnership, type ConfigFileLocation, type ConfigReadResult, type ConfigWatchOptions } from "./config-file.js";
+import { redactSecrets } from "../../infra/redact-secrets.js";
+import { configFilePath, ConfigPublicationError, heldConfigIdentity, publishedConfigIdentity, readConfigAt, watchConfigFile, withConfigOwnership, type ConfigFileLocation, type ConfigReadResult, type ConfigWatchOptions } from "./config-file.js";
 import { composeConfig, ConfigLoadError, decodeConfigReads, mergeDiagnostics, readProjectSettings, type ConfigDiagnostic, type ConfigReads, type DecodedConfigReads } from "./loader.js";
 import { settingsPlace, type SettingsFile, type SettingsPlace, type SettingsProject } from "./project-settings.js";
 import { type ModuleConfigSection, configSection, installedModuleConfigSettings } from "./schema/config-section.js";
@@ -25,6 +26,7 @@ type ConfigExpectedValue = ConfigTreeValue | typeof CONFIG_VALUE_ABSENT;
 type RuntimeConfigStatus =
   | { readonly kind: "valid" }
   | { readonly kind: "missing" }
+  /** `message` names each fault for the person and holds no private value. No log record carries it. */
   | { readonly kind: "malformed"; readonly fallback: "defaults" | "last-valid"; readonly message: string }
   | { readonly kind: "disposed" };
 
@@ -522,7 +524,7 @@ function snapshotFromReads(options: RuntimeConfigOwnerOptions, reads: ConfigRead
     revision: previous === undefined ? 0 : previous.revision + 1,
     config: account instanceof ConfigLoadError || account.moduleError === undefined ? composed
       : { ...composed, modules: fallback.modules, require_workflow_confirmation: fallback.require_workflow_confirmation },
-    warnings: account instanceof ConfigLoadError ? previous?.warnings ?? [] : account.warnings,
+    warnings: account instanceof ConfigLoadError ? previous?.warnings ?? [] : account.warnings.map((warning) => redactSecrets(warning)),
     diagnostics: mergeDiagnostics(account instanceof ConfigLoadError ? faultDiagnostics(account) : account.diagnostics, projectFault === undefined ? [] : faultDiagnostics(projectFault)),
     sourceIdentity: reads.project === undefined ? readIdentity(reads.account) : `${readIdentity(reads.account)}+${readIdentity(reads.project)}`,
     status: fileStatus(reads.account, accountFault, previous?.status),
@@ -534,8 +536,9 @@ function faultDiagnostics({ diagnostics }: ConfigLoadError): readonly ConfigDiag
   return diagnostics.length > 0 ? diagnostics : [{ kind: "document", reason: "unmapped-setting" }];
 }
 
+/** The person reads the message, and a key pasted into the wrong setting stands in it as the value that was refused. */
 function fileStatus(read: ConfigReadResult, fault: ConfigLoadError | undefined, previous: RuntimeConfigStatus | undefined): RuntimeConfigStatus {
-  if (fault !== undefined) return { kind: "malformed", fallback: malformedFallback(previous), message: read.kind === "failure" ? "Config file was refused or unreadable." : "Config text is malformed." };
+  if (fault !== undefined) return { kind: "malformed", fallback: malformedFallback(previous), message: redactSecrets(fault.message) };
   return read.kind === "missing" ? { kind: "missing" } : { kind: "valid" };
 }
 
@@ -552,7 +555,7 @@ function readIdentity(read: ConfigReadResult): string {
 }
 
 function decodeReads(reads: ConfigReads, options: RuntimeConfigOwnerOptions): DecodedConfigReads {
-  return decodeConfigReads(reads, options.project, options.env ?? process.env, options.userDataRoot);
+  return decodeConfigReads(reads, options.project, options.env ?? process.env, options.userDataRoot, configFilePath(options));
 }
 
 /** Decodes both files and throws for a fault of the edited one. A fault of the other file does not refuse the edit. */

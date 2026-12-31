@@ -11,20 +11,6 @@ export interface StandingBrief {
   readonly images: readonly Extract<ContentBlock, { type: "image" }>[]
 }
 
-const BRIEF_ENTRY_PREFIX = "workflow-step-task:"
-
-/** The entry id of an agent's brief in its conversation. The opening turn of
- *  a fresh attempt carries it, so a resume can tell whether the tree holds the
- *  brief, and the agent view opens with it. The stored prefix keeps its
- *  spelling from before the agent lexicon. */
-export function briefEntryId(attemptId: string): string {
-  return `${BRIEF_ENTRY_PREFIX}${attemptId}`
-}
-
-export function isBriefEntry(entryId: string): boolean {
-  return entryId.startsWith(BRIEF_ENTRY_PREFIX)
-}
-
 function userBrief(entry: ConversationEntry | undefined): StandingBrief | undefined {
   if (entry?.kind !== "message" || entry.message.kind !== "user") return undefined
   const { content } = entry.message

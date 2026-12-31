@@ -90,7 +90,7 @@ export class OutputProjector {
     const timing = personShellTiming(record);
     if (prior?.personShell) {
       this.builder.patchCommand(id, personShellFields(prior.personShell.shell, timing));
-    } else if (record.state === "running" || (record.status === "failed" && record.exitCode === undefined)) {
+    } else if (record.state === "running" || (timing.outcome === "failed" && record.exitCode === undefined)) {
       // A failed spawn has an anchor and a failure record but never ran.
       this.builder.pushStandaloneToolEntry(personShellRow(id, record.description, timing, projectShellFor(process.platform), projectRoot));
     }

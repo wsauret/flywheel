@@ -1,14 +1,16 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runSkillCorpusCleanupForProject } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.js";
 import { runSkillMaintenanceForProject } from "../../../../../../src/orchestration/modules/learning/maintenance/skill-maintenance-host.js";
+import { installCustomProviders } from "../../../../../helpers/custom-providers.js";
 import { temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js";
 import { withEventStore } from "../../../../../../src/infra/substrate/store/with-event-store.js";
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types.js";
 import type { StartupDirectories } from "../../../../../../src/infra/platform/files/directory-authorities.js";
 import type { LauncherScope } from "../../../../../../src/infra/process-supervisor.js";
 import { clearSharedModelListingClients, getSharedModelsClient } from "../../../../../../src/orchestration/config/models/llm-clients.js";
+import { customProviderIds } from "../../../../../../src/infra/providers/llm/custom-provider-registry.js";
 import * as workflowDeps from "../../../../../../src/orchestration/agent-runtime/runner/workflow-deps.js";
 
 describe("skill maintenance request hosts", () => {
@@ -55,6 +57,28 @@ describe("skill maintenance request hosts", () => {
       expect(prepared?.authDirectory?.()).toBe(join(dirs.userDataRoot, "auth/profiles/default"));
       expect(result).toMatchObject({ reason: expect.stringContaining("prepared request boundary") });
     } finally {
+      prepare.mockRestore();
+      refresh.mockRestore();
+      clearSharedModelListingClients();
+    }
+  });
+
+  test.each(hosts)("$name publishes the configured custom providers before its request", async (host) => {
+    const dirs = directories(2);
+    appendFileSync(join(dirs.userDataRoot, "flywheel.toml"), '[custom_providers.local_lab]\nbase_url = "http://127.0.0.1:9/v1"\nmodels = ["lab-model"]\n');
+    clearSharedModelListingClients();
+    const refresh = spyOn(getSharedModelsClient(dirs.userDataRoot), "refresh").mockResolvedValue(undefined);
+    let published: readonly string[] = [];
+    const prepare = spyOn(workflowDeps, "prepareWorkflowDeps").mockImplementation(async () => {
+      published = customProviderIds();
+      throw new Error("prepared request boundary");
+    });
+    installCustomProviders([]);
+    try {
+      await host.run(dirs).catch(() => undefined);
+      expect(published).toEqual(["local_lab"]);
+    } finally {
+      installCustomProviders([]);
       prepare.mockRestore();
       refresh.mockRestore();
       clearSharedModelListingClients();

@@ -11,7 +11,7 @@ import { redactSecrets } from "../../../../../infra/redact-secrets.js";
 import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import type { BackgroundOutputRequest } from "../../../../session/control/background-work/background-work-processes.js";
-import { rankableLines, renderShellLines, type ShellGap, type ShellLines } from "./bash-compressor.js";
+import { omissionMarker, rankableLines, renderShellLines, type ShellGap, type ShellLines } from "./bash-compressor.js";
 import type { ExitEvidence } from "./exit-evidence.js";
 import type { LineRanker } from "./shell-runtime-types.js";
 import { silentFailureStderr } from "./shell-stderr.js";
@@ -242,8 +242,35 @@ export async function readBackgroundProcessOutput(logPath: string, request: Back
 }
 
 
-/** Bounds sanitized settled display text by the existing line and UTF-8 byte limits. */
+/** The end of a command's sanitized output, and what came before it. */
+export interface OutputTail {
+  readonly text: string;
+  /** How many newlines came before `text`. It is 0 when `text` starts inside the first line. */
+  readonly omittedLines: number;
+  readonly omittedCharacters: number;
+}
+
+/** Bounds sanitized settled display text by the existing line and UTF-8 byte
+ *  limits. A first line states how many lines are not shown, or how many
+ *  characters when the cut is inside the first line. */
 export function boundedExecutionOutputTail(sanitized: string): string {
+  return withOmissionMarker(boundOutputTail({ text: sanitized, omittedLines: 0, omittedCharacters: 0 }));
+}
+
+/** The tail under the line that counts what is not shown, if anything is not. */
+export function withOmissionMarker({ text, omittedLines, omittedCharacters }: OutputTail): string {
+  if (omittedLines > 0) return `${omissionMarker(omittedLines, "lines")}\n${text}`;
+  return omittedCharacters > 0 ? `${omissionMarker(omittedCharacters, "characters")}\n${text}` : text;
+}
+
+/** Cuts a tail to the line and byte limits of display text, and counts what the cut takes. */
+export function boundOutputTail({ text, omittedLines, omittedCharacters }: OutputTail): OutputTail {
+  const bounded = lastLinesAndBytes(text);
+  const cut = text.slice(0, text.length - bounded.length);
+  return { text: bounded, omittedLines: omittedLines + countNewlines(cut), omittedCharacters: omittedCharacters + cut.length };
+}
+
+function lastLinesAndBytes(sanitized: string): string {
   const lines = sanitized.split("\n");
   const lineBounded = lines.length > EXECUTION_OUTPUT_TAIL_LINES
     ? lines.slice(sanitized.endsWith("\n") ? -(EXECUTION_OUTPUT_TAIL_LINES + 1) : -EXECUTION_OUTPUT_TAIL_LINES).join("\n")
@@ -272,7 +299,8 @@ export type ForegroundView =
 export interface SettledShellOutput {
   readonly foreground: ForegroundView;
   readonly notificationTail: string;
-  readonly executionOutputTail: string;
+  /** What a transcript row can show of the output. */
+  readonly displayTail: OutputTail;
 }
 interface ShellOutputAccumulator {
   push(text: string): void;
@@ -392,7 +420,7 @@ export function createShellOutputAccumulator(): ShellOutputAccumulator {
       settled = {
         foreground,
         notificationTail: retainedTail.slice(-BG_LOG_TAIL_CHARS).trim(),
-        executionOutputTail: boundedExecutionOutputTail(retainedTail),
+        displayTail: boundOutputTail({ text: retainedTail, omittedLines: totalNewlines - countNewlines(retainedTail), omittedCharacters: totalChars - retainedTail.length }),
       };
       return settled;
     },
@@ -479,6 +507,14 @@ function serverLaunchAdvice(launch: ServerLaunch): string {
   return `Run a server as its own command in the foreground; it moves to managed work at the runtime cap${launch === "foreground" ? " or on Detach" : ""}, and the process tool then manages it.`;
 }
 
+/** The tool result of a command that an interrupt of the turn ended while its
+ *  call held it: the output until then, and that its effects can be partial. */
+export function interruptedForegroundResult(command: string, foreground: ForegroundView, rawOutput: boolean): ToolResult {
+  const { text, ...recovery } = shellObservation(command, foreground, rawOutput);
+  const interrupted = "[The command was interrupted while it ran. It may have partly completed.]";
+  return { content: text ? `${text}\n${interrupted}` : interrupted, outcome: "interrupted", ...recovery };
+}
+
 /** The line that names the processes a command left running, which the
  *  runtime stopped when the command exited, and how the agent keeps a server
  *  running instead (PI-AGENT-170). Without `launch`, it names them only. */
@@ -497,7 +533,8 @@ export function stoppedAtExitNote(stopped: readonly TerminatedProcess[], launch:
  *  output, a note naming the processes its exit stopped, a note naming the
  *  failures that its last pipeline hides, and its exit code with the duration
  *  of a slow run. A deadline reports exit code 124, as
- *  `timeout` does. */
+ *  `timeout` does. The caller adds what the transcript row shows
+ *  (`ManagedSettlement.displayOutput`). */
 export function settledForegroundResult(input: {
   readonly command: string;
   readonly rawOutput: boolean;
@@ -535,7 +572,6 @@ export function settledForegroundResult(input: {
     details: { background: false, exitCode, durationMs, ...(noMatch ? { noMatch } : {}), ...(hiddenFailure ? { hiddenFailure: true } : {}) },
     commandOutput: { output: commandOutput },
     ...recovery,
-    ...(output.executionOutputTail ? { executionOutputTail: output.executionOutputTail } : {}),
   };
 }
 

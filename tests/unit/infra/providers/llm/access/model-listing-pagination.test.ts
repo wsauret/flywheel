@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { Redacted } from "effect";
+import { googleApiModule } from "../../../../../../src/orchestration/modules/provider-google-api/module.js";
 import { fetchCatalog, fetchPaginatedCatalog } from "../../../../../../src/infra/providers/llm/access/model-listing.js";
 import type { CatalogDiscovery } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
 import { TEST_CATALOG_LIMITS } from "../../../../../helpers/model-catalog-fixtures.js";
@@ -15,6 +17,24 @@ test("provider listing retains the HTTP status without reading the response body
     const result = await fetchCatalog("https://catalog.test/models", {}, { limits: TEST_CATALOG_LIMITS, extractRows: paginationRows }, new AbortController().signal);
     expect(result).toEqual({ kind: "failed", reason: "http", status: 503 });
     expect(response.bodyUsed).toBe(false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a paginated listing reads a refused key only from the refusal that its provider states", async () => {
+  const original = globalThis.fetch;
+  const fetchGoogle = googleApiModule.contributions[0].value.definition.dynamicCatalog.fetch;
+  const listed = async (reason: string) => {
+    globalThis.fetch = Object.assign(async () => Response.json({ error: {
+      code: 400, message: "Refused.", status: "INVALID_ARGUMENT",
+      details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain: "googleapis.com" }],
+    } }, { status: 400 }), { preconnect: original.preconnect });
+    return (await fetchGoogle({ credential: { type: "api_key", key: Redacted.make("made-up") }, signal: new AbortController().signal, authDir: "/scratch", classifySlot: () => "metered", oauthPersistence: "memory-only" })).discovery;
+  };
+  try {
+    expect(await listed("API_KEY_INVALID")).toEqual({ kind: "auth-invalid", status: 400 });
+    expect(await listed("FIELD_INVALID")).toEqual({ kind: "failed", reason: "http", status: 400 });
   } finally {
     globalThis.fetch = original;
   }

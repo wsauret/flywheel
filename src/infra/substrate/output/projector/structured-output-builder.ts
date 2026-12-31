@@ -15,7 +15,7 @@ import {
   type ToolStreamingText,
   isVisibleMessageBlock,
 } from "../../events/output-blocks.js";
-import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
+import { rowEndedAt, type BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
 import { formatAgentFailureDisplay } from "../output-formatter.js";
 import { randomUUID } from "node:crypto";
 import { Log } from "../../../diagnostics/log.js";
@@ -420,7 +420,7 @@ export class StructuredOutputBuilder implements StandaloneToolSink {
   }
   recordWatch(record: BackgroundCommandRecord): void {
     const command = this.watches.record(record);
-    this.patchCommand(record.toolUseId, { watchCommand: command, ...(record.state === "settled" ? { endedAt: record.settledAtMs } : {}) });
+    this.patchCommand(record.toolUseId, { watchCommand: command, ...(record.state === "settled" ? { endedAt: rowEndedAt(record) } : {}) });
   }
   pushSystemMessage(message: string, timestamp: number, options?: SystemMessageOptions): void {
     if (options?.id && this.systemIds.has(options.id)) return;

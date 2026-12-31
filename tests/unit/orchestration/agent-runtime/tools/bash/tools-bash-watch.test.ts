@@ -87,6 +87,30 @@ async function launchWatch(input: { readonly timeout?: number; readonly holds?: 
   return { registry, delivered, records, result, processId, write, exit, spawn, events: () => delivered.filter(({ key }) => key?.endsWith(":end") === false && key.startsWith("watch:")) };
 }
 
+describe("settled display output", () => {
+  // The row of a watch counts the lines before its tail itself.
+  it.each([
+    ["counts the omitted lines of a command once, also when its landing report takes room", undefined, "[... 502 lines omitted ...]\nline-503\n"],
+    ["states no count for a watch", { position: 0, events: 0 }, "line-503\n"],
+  ] as const)("%s", async (_name, watch, start) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-tools-display-"));
+    directories.push(directory);
+    const logPath = path.join(directory, "command.log");
+    await Bun.write(logPath, Array.from({ length: 1500 }, (_, index) => `line-${index + 1}\n`).join(""));
+    const { settlement } = startManagedCommand({
+      source: { observed: Promise.resolve({ kind: "exited", code: 0, signal: null }) },
+      processId: "bash-bg-display", description: "print", logPath, startedAtMs: Date.now(), identity: {},
+      executionOutputThrottleMs: 0, postExitDrainGraceMs: 0, ...(watch ? { watch } : {}),
+      privateCopy: { home: directory, land: async () => ({ report: "No project files changed." }) },
+    });
+
+    const { displayOutput } = await settlement;
+    expect(displayOutput).toStartWith(start);
+    expect(displayOutput).toEndWith("line-1500\n\nNo project files changed.");
+    expect(displayOutput.match(/omitted/g)?.length ?? 0).toBe(watch ? 0 : 1);
+  });
+});
+
 describe("bash watch", () => {
   it("falls back to the command for a non-text summary and delivers position-keyed batches only to its own registry", async () => {
     const other: string[] = [];

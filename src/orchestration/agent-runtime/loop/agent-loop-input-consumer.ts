@@ -247,11 +247,11 @@ export function createAgentLoopInputWaiter(input: LoopInputWaiter) {
         return "empty";
       }
       // Only what a person gives ends a park after an interrupt: a message
-      // they sent or their Resume. Every other input (a message from another
+      // they sent, a command they ran, or their Resume. Every other input (a message from another
       // session, a background notification, a runtime nudge, a wake) folds
       // into history and the loop parks again. The list allows; it never
       // excludes, so a new origin cannot authorize a request by omission.
-      const authorizesResume = raw.kind === "resume" || (raw.kind === "message" && raw.origin === "human");
+      const authorizesResume = raw.kind === "resume" || raw.kind === "request-context" || (raw.kind === "message" && raw.origin === "human");
       const resumedFromInterrupt = requireUserResume && authorizesResume;
       // A message the wake hop limit holds folds into history the same way:
       // it lands for the next turn and starts none.

@@ -1,5 +1,5 @@
 import { Redacted } from "effect";
-import { apiKey, type AuthContext } from "../../src/infra/providers/auth/auth-context.js";
+import { apiKey, singletonApiKeyCredential, usableCredential, type AuthContext } from "../../src/infra/providers/auth/auth-context.js";
 
 /** The per-credential state the providers map holds, derived from the context so the test helper names no source-private type. */
 type ProviderAuthState = AuthContext["providers"] extends ReadonlyMap<string, infer State> ? State : never;
@@ -41,4 +41,12 @@ export function testAuthContext(input: AuthProvidersInput & Partial<Pick<AuthCon
 export function plainApiKey(auth: AuthContext, providerId: string): string | undefined {
   const key = apiKey(auth, providerId);
   return key === undefined ? undefined : Redacted.value(key);
+}
+
+/** The plain API key that a request spends for one credential id: the stored key, or the key that its command or
+ *  variable gives; undefined when there is none. */
+export async function spentApiKey(auth: AuthContext, providerId: string): Promise<string | undefined> {
+  const held = singletonApiKeyCredential(auth, providerId);
+  const credential = held === undefined ? undefined : await usableCredential(held);
+  return credential?.type === "api_key" ? Redacted.value(credential.key) : undefined;
 }

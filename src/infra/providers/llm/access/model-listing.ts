@@ -78,13 +78,15 @@ export async function fetchCatalog(url: string, headers: RequestHeaders | undefi
   }
 }
 
-/** A provider listing that pages: `nextPage` reads the page's cursor from its body, or ends the walk. */
+/** A provider listing that pages: `nextPage` reads the page's cursor from its body, or ends the walk. A provider that
+ *  refuses a key with another status than 401 or 403 states in `refusesKey` which body of a 400 is that refusal. */
 export async function fetchPaginatedCatalog(
   url: string,
   headers: RequestHeaders,
   contribution: Pick<ModelCatalogContribution, "limits" | "extractRows">,
   signal: AbortSignal,
   nextPage: (body: CatalogJsonValue, currentUrl: string) => string | undefined,
+  refusesKey?: (body: CatalogJsonValue) => boolean,
 ): Promise<CatalogDiscovery> {
   const rows: unknown[] = [];
   const visited = new Set<string>();
@@ -100,6 +102,11 @@ export async function fetchPaginatedCatalog(
       pages += 1;
       const response = await fetch(pageUrl, { headers: { ...await providerRequestHeaders(), ...headers }, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]) });
       if (response.status === 401 || response.status === 403) return { kind: "auth-invalid", status: response.status };
+      if (response.status === 400 && refusesKey !== undefined) {
+        const refusal = await readBoundedJson(response, contribution.limits.responseBytes).catch(() => null);
+        signal.throwIfAborted();
+        if (refusesKey(refusal)) return { kind: "auth-invalid", status: response.status };
+      }
       if (!response.ok) return { kind: "failed", reason: "http", status: response.status };
       const page = await readBoundedJsonWithByteLength(response, contribution.limits.responseBytes);
       retainedBytes += page.byteLength;
@@ -125,7 +132,7 @@ export async function fetchPaginatedCatalog(
 
 /** Runs the definition's own listing fetch for one candidate, or nothing when
  *  the provider has no first-party listing or the account holds no usable
- *  credential. It waits for the variable that a key names. */
+ *  credential. It waits for the command or the variable that a key names. */
 async function fetchProviderCatalog(
   definition: AccessProviderDefinition,
   held: RuntimeCredential,
@@ -136,7 +143,7 @@ async function fetchProviderCatalog(
 ): Promise<AccessProviderCatalogFetchResult | undefined> {
   const contribution = definition.dynamicCatalog;
   if (contribution?.fetch === undefined) return undefined;
-  const credential = held.type === "api_key_variable" ? await awaitWithAbortSignal(usableCredential(held), signal) : held;
+  const credential = held.type === "api_key_deferred" ? await awaitWithAbortSignal(usableCredential(held), signal) : held;
   if (credential === undefined) return undefined;
   return contribution.fetch({
     credential,
@@ -149,7 +156,7 @@ async function fetchProviderCatalog(
   });
 }
 
-/** The credential of a provider's one singleton account: its stored key or the variable that the key names, or
+/** The credential of a provider's one singleton account: its stored key or how to read the key, or
  *  none for a provider that takes none. */
 function singletonCredential(definition: AccessProviderDefinition, auth: AuthContext): RuntimeCredential | undefined {
   return definition.auth.kind === "none" ? { type: "none" } : singletonApiKeyCredential(auth, definition.id);
@@ -163,7 +170,7 @@ function runtimeCredentialIdentity(credential: RuntimeCredential): string {
 function credentialMaterial(credential: RuntimeCredential): string {
   switch (credential.type) {
     case "api_key": return Redacted.value(credential.key);
-    case "api_key_variable": return `$${credential.variable}`;
+    case "api_key_deferred":
     case "api_key_reference": return Redacted.value(credential.reference);
     case "external": return credential.configDir;
     case "none": return "";

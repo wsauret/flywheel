@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach } from "bun:test";
 import { Redacted } from "effect";
 import * as fs from "node:fs";
-import { apiKey, apiKeyCredential, resolveAuthContext as resolveAuthContextWithSlots, singletonApiKeyCredential, usableCredential } from "../../../../../src/infra/providers/auth/auth-context.js";
+import { apiKey, resolveAuthContext as resolveAuthContextWithSlots, singletonApiKeyCredential } from "../../../../../src/infra/providers/auth/auth-context.js";
 import type { OwnedSecretResult } from "../../../../../src/infra/owned-command.js";
-import { plainApiKey } from "../../../../helpers/auth-context.js";
+import { plainApiKey, spentApiKey } from "../../../../helpers/auth-context.js";
 import { createKeyResolver, type CredentialCommandRunner } from "../../../../../src/infra/providers/auth/resolve-key.js";
 import { setMeteredCredentialWithReceipt } from "../../../../../src/infra/providers/auth/store/auth-store-mutations.js";
 import { installedAccessProviderDefinitions } from "../../../../../src/orchestration/module-contract/module-composition.js";
@@ -73,8 +73,10 @@ describe("resolveAuthContext", () => {
     await setMeteredCredentialWithReceipt("google_vertex", { type: "api_key", key: "!print-my-key", project: "412275039031" }, authDir, () => "metered");
     const resolver = keyResolver({ "print-my-key": "test-key-from-cmd" });
     const auth = await resolveAuthContext({ authDir, resolveKey: resolver.resolveKey });
-    expect(plainApiKey(auth, "google_vertex")).toBe("test-key-from-cmd");
-    expect(apiKeyCredential(auth, "google_vertex")?.project).toBe("412275039031");
+    // The snapshot runs no helper: the request that spends the key does.
+    expect(resolver.commands).toEqual([]);
+    expect(await spentApiKey(auth, "google_vertex")).toBe("test-key-from-cmd");
+    expect(singletonApiKeyCredential(auth, "google_vertex")?.project).toBe("412275039031");
     expect(resolver.commands).toEqual(["print-my-key"]);
   });
 
@@ -93,13 +95,8 @@ describe("resolveAuthContext", () => {
 
     expect(asked).toBe(0);
     const accounts = auth.subscriptionCredentials?.get("opencode_go") ?? [];
-    expect(accounts.map(({ instanceId, credential }) => [instanceId, credential.type])).toEqual([["plain", "api_key"], ["variable", "api_key_variable"]]);
-    const held = singletonApiKeyCredential(auth, "openai_api");
-    if (held === undefined) throw new Error("expected the variable");
-    const usable = async () => {
-      const credential = await usableCredential(held);
-      return credential?.type === "api_key" ? Redacted.value(credential.key) : credential;
-    };
+    expect(accounts.map(({ instanceId, credential }) => [instanceId, credential.type])).toEqual([["plain", "api_key"], ["variable", "api_key_deferred"]]);
+    const usable = () => spentApiKey(auth, "openai_api");
     // One snapshot serves until the store changes, so a variable that is set later reaches its next requests.
     answers[0]!.resolve({ tag: "failed", failure: { exitCode: 1, timedOut: false } });
     expect(await usable()).toBeUndefined();

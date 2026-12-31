@@ -42,6 +42,11 @@ describe("describeAgentFailure", () => {
     expect(copy.action?.command).toBe("/model")
   })
 
+  it("keeps the message that names a refused provider to reconnect", () => {
+    const reason = { kind: "model_unavailable", missing: "login", message: "No provider catalog lists the model \"x\". Reconnect OpenAI API Key with /auth, or choose a model that a provider offers." } as const
+    expect(blockedFailureRecord(describeAgentFailure(reason))).toBe(`Model unavailable. ${reason.message}`)
+  })
+
   it("says the account's model access is still being checked and to try again in a moment, with no setup or model switch", () => {
     const reason = { kind: "model_unavailable", missing: "access", message: "No captured provider catalog maps \"powerful\" to a wire model id." } as const
     expect(blockedFailureRecord(describeAgentFailure(reason))).toBe(

@@ -188,15 +188,16 @@ describe("auth status projection", () => {
     expect(await attentionOf(initial)).toEqual([
       { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [] },
       {
-        type: "raise",
+        type: "reconcile",
         profileId: "default",
-        occurrence: {
-          sourceId: "runtime:auth-status-warning:default",
+        prefix: "runtime:auth-status-warning:default",
+        desired: [{
+          sourceId: 'runtime:auth-status-warning:default:Credential provider "removed_provider" is not installed. Remove its entry from auth.json.',
           title: "Authentication needs attention",
-          message: "The authentication file names a provider that Flywheel does not recognize.",
+          message: 'Credential provider "removed_provider" is not installed. Remove its entry from auth.json.',
           severity: "warning",
           action: { kind: "open-auth" },
-        },
+        }],
       },
     ])
 
@@ -255,14 +256,14 @@ describe("auth status projection", () => {
     await attention.dispose()
 
     // Each change states the profile's whole attention set; the seam's
-    // observer raises what is new and resolves what cleared. The legacy
-    // diagnostics source is stated beside it.
+    // observer raises what is new and resolves what cleared. The
+    // unknown-provider diagnostics are stated beside it.
     const providerAttention: NotificationOccurrence = { sourceId: "runtime:auth-attention:default:provider:openai_api", title: "OpenAI API Key needs attention", message: "Reconnect OpenAI API Key.", severity: "warning", action: { kind: "open-auth-provider", providerId: "openai_api" } }
-    const legacy: NotificationEpisodeInput = { type: "resolve", profileId: "default", sourceId: "runtime:auth-status-warning:default" }
+    const noWarnings: NotificationEpisodeInput = { type: "reconcile", profileId: "default", prefix: "runtime:auth-status-warning:default", desired: [] }
     expect(notifications).toEqual([
-      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [providerAttention] }, legacy,
-      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [] }, legacy,
-      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [providerAttention] }, legacy,
+      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [providerAttention] }, noWarnings,
+      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [] }, noWarnings,
+      { type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired: [providerAttention] }, noWarnings,
     ])
     expect(JSON.stringify(notifications)).not.toContain("revision")
   })
@@ -277,7 +278,7 @@ describe("auth status projection", () => {
       const profile = { id: "default", displayName: "Default", source: "default" as const, directory, availableProfiles: [{ id: "default", displayName: "Default" }], persistedId: "default", projectBinding: undefined, retirements: {} }
       const projection = createAuthStatusProjection({ initialProfile: profile, moduleSelection: completeModuleSelection, subscriptionSpendConsent: emptyConsent })
       const claude = (view: RuntimeAuthView) => view.providers.find((provider) => provider.providerId === "claude_agent_sdk")
-      const desired = async (view: RuntimeAuthView) => (await attentionOf(view)).flatMap((episode) => episode.type === "reconcile" ? [episode.desired.map(({ sourceId, message }) => ({ sourceId, message }))] : []).at(-1)
+      const desired = async (view: RuntimeAuthView) => (await attentionOf(view)).flatMap((episode) => episode.type === "reconcile" ? episode.desired.map(({ sourceId, message }) => ({ sourceId, message })) : [])
 
       // Nobody logged in: the engine ships with Flywheel, so the row has nothing to install and no notice.
       const unusedView = await projection.snapshot()
@@ -444,7 +445,7 @@ describe("auth status projection", () => {
         severity: "warning",
         action: { kind: "open-auth" },
       }] },
-      { type: "resolve", profileId: "default", sourceId: "runtime:auth-status-warning:default" },
+      { type: "reconcile", profileId: "default", prefix: "runtime:auth-status-warning:default", desired: [] },
     ])
   })
 
@@ -458,7 +459,7 @@ describe("auth status projection", () => {
     }).snapshot()
     expect(await attentionOf(view)).toEqual([
       expect.objectContaining({ type: "reconcile", profileId: "default", desired: [expect.objectContaining({ sourceId: "runtime:auth-attention:default:provider:chatgpt" })] }),
-      { type: "resolve", profileId: "default", sourceId: "runtime:auth-status-warning:default" },
+      { type: "reconcile", profileId: "default", prefix: "runtime:auth-status-warning:default", desired: [] },
     ])
   })
 

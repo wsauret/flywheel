@@ -17,7 +17,7 @@ import type { createWorkerCallback } from "../../../../src/orchestration/workflo
 import { resolveWorkflowAgents } from "../../../../src/workflows/definitions/agent-resolution"
 import { noAccountRequests } from "../../../helpers/account-requests.js"
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
-import { briefEntryId } from "../../../../src/orchestration/session/conversation/tree/brief-entry"
+import { briefEntryId } from "../../../../src/infra/substrate/output/user-message-visibility"
 import { attemptBrief, planEveryCapability } from "../../../helpers/attempt-brief"
 import { temporaryDirectories, projectFolders } from "../../../helpers/directories"
 import { repoDefinitions } from "../../../helpers/project-definitions"

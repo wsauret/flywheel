@@ -7,6 +7,7 @@ import { createSeatReading, type SeatReading } from "./session/residents/session
 import { activeModelOf } from "./session/residents/active-model.js"
 import { backgroundReads } from "../../../src/protocol/client/runtime/background-reads.js"
 import type { RoleAssignmentView } from "../../../src/protocol/auth/role-protocol-types.js"
+import type { RuntimeConfigStatusView } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { RuntimeQuery } from "../../../src/protocol/runtime/app-service-types.js"
 import type { EffortOptionRow, ModelSelectionEffort } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import { configView, modulesView } from "../../../tests/helpers/runtime-views.js"
@@ -43,6 +44,16 @@ test("workspace settings preserve the runtime's compaction opt-out and automatic
   const configured = await readWorkspaceSettings(connection([], false, 14))
   assert.equal(configured.idleCompaction, false)
   assert.equal(configured.autoDeleteSessionDays, 14)
+})
+
+test("a malformed configuration says where its problem is named, and a valid one says nothing", async () => {
+  const settingsWith = (status: RuntimeConfigStatusView) => readWorkspaceSettings({ query: runtimeQuery({
+    moduleSnapshot: async () => ({ snapshotPosition: 0, capabilities: modulesView() }),
+    configSnapshot: async () => ({ snapshotPosition: 0, config: { ...configView(), status } }),
+  }) })
+  assert.equal((await settingsWith({ kind: "malformed", fallback: "defaults", message: "The configuration is malformed. Default values are active." })).configStatus,
+    "The configuration is malformed. Default values are active. Use /doctor to see what to fix.")
+  assert.equal((await settingsWith({ kind: "valid" })).configStatus, undefined)
 })
 
 test("a seat hidden before its read fails stays stale without a background notice", async () => {

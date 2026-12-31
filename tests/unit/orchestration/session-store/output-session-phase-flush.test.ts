@@ -48,7 +48,7 @@ describe("createOutputSession — model phase + flush", () => {
     session = createOutputSession({ updateEntry, executionCwd: "/other", projectRoot: "/workspace" })
     const toolUseId = "person-shell:32b4321a-7bda-431b-b1cc-2d3bed45554f"
     session.dispatchRuntimeEvent({ type: "tool.background_command.recorded", data: {
-      toolUseId, processId: "proc", description: "pwd", startedAtMs: 100, state: "settled", status: "failed", settledAtMs: 100,
+      toolUseId, processId: "proc", description: "pwd", startedAtMs: 99, state: "settled", status: "failed", settledAtMs: 100,
     } })
     expect(session.getBlocks()).toMatchObject([{ kind: "tool", id: toolUseId, executionCwd: "/workspace", endedAt: 100, personShell: { outcome: "failed" } }])
     expect(session.streamPhase).toBeNull()

@@ -70,9 +70,9 @@ describe("the header of a project", () => {
       const desired = ["time", "from-a-newer-build"]
       expect((await attached.mutate(headerWrite({ id: "header", expected: { kind: "value", value: view.values.header }, desired }))).kind).toBe("committed")
       expect(readFileSync(configPath, "utf8")).toBe(table('["time", "from-a-newer-build"]'))
-      expect(notifications).toMatchObject([{ type: "raise" }])
+      expect(notifications).toMatchObject([{ type: "resolve" }, { type: "raise" }])
       expect((await neighbour.refresh()).diagnostics).toEqual([])
-      expect(elsewhere).toEqual([])
+      expect(elsewhere).toMatchObject([{ type: "resolve" }])
 
       expect((await attached.mutate({ type: "config.reset", profileId: "work" })).kind).toBe("committed")
       expect(attached.view().values.header).toEqual(desired)
@@ -152,10 +152,10 @@ describe("the header of a project", () => {
       writeFileSync(configPath, `[projects.${JSON.stringify(PROJECT)}]\n${line}\n`)
       expect((await projection.refresh()).diagnostics).toEqual([{ kind: "setting", settingId: "header", reason: "invalid-value" }])
       expect(other.view().diagnostics).toEqual([])
-      expect(notifications).toMatchObject([{ type: "raise" }])
+      expect(notifications).toMatchObject([{ type: "resolve" }, { type: "raise" }])
       writeFileSync(configPath, "")
       expect((await projection.refresh()).diagnostics).toEqual([])
-      expect(notifications).toMatchObject([{ type: "raise" }, { type: "resolve" }])
+      expect(notifications).toMatchObject([{ type: "resolve" }, { type: "raise" }, { type: "resolve" }])
     } finally {
       await projection.dispose()
       await other.dispose()

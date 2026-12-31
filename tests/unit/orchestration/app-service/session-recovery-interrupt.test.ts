@@ -26,6 +26,32 @@ import { projectStateDir } from "../../../../src/infra/platform/files/project-st
 
 const temporary = temporaryDirectories()
 
+/** Records a workflow launch that the person approved and that no call used yet. */
+async function approveLaunch(writer: Parameters<typeof predecessorChat>[1], sessionId: string, conversationId: string): Promise<void> {
+  const question = "Launch the Implement workflow?"
+  const approve = { choiceId: "approve", label: "Start the Implement workflow" }
+  const reject = { choiceId: "reject", label: "Implement directly" }
+  await writer.appendBatch([
+    prepareSessionFactAppend(sessionId, { type: "agent_input.requested", version: 3, actor: "agent", payload: {
+      interactionId: "ask", conversationId, toolUseId: "ask",
+      request: [{ question, choices: [{ kind: "option", ...approve }, { kind: "option", ...reject }], multiSelect: false }],
+      decision: { kind: "workflow_launch", source: { kind: "path", path: "/scratch/implement.workflow.yaml", definitionSha256: "a".repeat(64) }, question, approve, reject },
+    } }),
+    prepareSessionFactAppend(sessionId, { type: "agent_input.answered", version: 3, actor: "user", payload: {
+      interactionId: "ask", answers: { [question]: { kind: "choice", selections: [{ choiceId: "approve" }], text: approve.label } },
+    } }),
+  ])
+}
+
+const VOIDED = { interactionId: "ask", claimId: "voided:user-interrupt" }
+
+/** The approvals that a new turn voided, once there is one or the polls are spent. */
+async function voidedApprovals(ctx: Parameters<typeof predecessorChat>[0], sessionId: string, polls = 200) {
+  const consumed = () => asAsyncEventReadSurface(ctx.store).readLatestByAggregateAndTypes(`session:${sessionId}`, ["agent_input.consumed"])
+  for (let poll = 0; poll < polls && (await consumed()).length === 0; poll++) await Bun.sleep(1)
+  return (await consumed()).map((fact) => fact.payload)
+}
+
 describe("a person's interrupt during session recovery", () => {
   test("an acknowledged live Interrupt survives a crash without resuming the cut turn", async () => {
     await withProject(async (ctx, writer) => {
@@ -107,22 +133,10 @@ describe("a person's interrupt during session recovery", () => {
   test("a message sent before the interrupt is saved continues the chat once and voids the approvals of the turn it leaves", async () => {
     await withProject(async (ctx, writer) => {
       const { sessionId, conversationId, model, supervisor } = await predecessorChat(ctx, writer)
-      const question = "Launch the Implement workflow?"
-      const approve = { choiceId: "approve", label: "Start the Implement workflow" }
-      const reject = { choiceId: "reject", label: "Implement directly" }
       try {
         expect(await supervisor.sendChat(sessionId, "Count to one hundred.")).toEqual({ ok: true })
         await model.requested
-        await writer.appendBatch([
-          prepareSessionFactAppend(sessionId, { type: "agent_input.requested", version: 3, actor: "agent", payload: {
-            interactionId: "ask", conversationId, toolUseId: "ask",
-            request: [{ question, choices: [{ kind: "option", ...approve }, { kind: "option", ...reject }], multiSelect: false }],
-            decision: { kind: "workflow_launch", source: { kind: "path", path: "/scratch/implement.workflow.yaml", definitionSha256: "a".repeat(64) }, question, approve, reject },
-          } }),
-          prepareSessionFactAppend(sessionId, { type: "agent_input.answered", version: 3, actor: "user", payload: {
-            interactionId: "ask", answers: { [question]: { kind: "choice", selections: [{ choiceId: "approve" }], text: approve.label } },
-          } }),
-        ])
+        await approveLaunch(writer, sessionId, conversationId)
         const interrupt = supervisor.interruptSession(sessionId, "person")
         await model.aborted
         expect(await supervisor.sendChat(sessionId, "Count to ten instead.")).toEqual({ ok: true })
@@ -137,11 +151,49 @@ describe("a person's interrupt during session recovery", () => {
         }
         for (let polls = 0; polls < 200 && !(await conversation()).includes("Count to ten instead."); polls++) await Bun.sleep(1)
         expect((await conversation()).split("Count to ten instead.")).toHaveLength(2)
-        const consumed = () => reader.readLatestByAggregateAndTypes(`session:${sessionId}`, ["agent_input.consumed"])
-        for (let polls = 0; polls < 200 && (await consumed()).length === 0; polls++) await Bun.sleep(1)
-        expect((await consumed()).map((fact) => fact.payload)).toEqual([{ interactionId: "ask", claimId: "voided:user-interrupt" }])
+        expect(await voidedApprovals(ctx, sessionId)).toEqual([VOIDED])
       } finally {
         model.unwind()
+        await supervisor.disposeAll()
+      }
+    })
+  })
+
+  test.each(["message", "command"] as const)("a %s after a reopened chat was compacted voids the approvals of the interrupted turn", async (by) => {
+    await withProject(async (ctx, writer) => {
+      const { sessionId, conversationId, model, supervisor: before } = await predecessorChat(ctx, writer)
+      try {
+        expect(await before.sendChat(sessionId, "Count to one hundred.")).toEqual({ ok: true })
+        await model.requested
+        await approveLaunch(writer, sessionId, conversationId)
+        const interrupt = before.interruptSession(sessionId, "person")
+        await model.aborted
+        model.unwind()
+        expect(await interrupt).toBe(true)
+      } finally {
+        model.unwind()
+        await before.disposeAll()
+      }
+
+      const reopened = slowToEndModel()
+      const admission = admissionStreamingFrom(reopened.client)
+      const reader = asAsyncEventReadSurface(ctx.store)
+      const supervisor = createRuntimeSupervisor({
+        ...supervisorBaseDeps(ctx, ctx.sessionStore, { createRunner: (deps) => createChatRunner({ ...deps, authAdmission: admission }) }),
+        sessionViewLoader: createSessionViewLoader({ reader, projectionReader: reader }),
+      })
+      try {
+        expect(await supervisor.activateSession(sessionId, { shown: true })).toBe(true)
+        await until("the runner", () => ctx.sessionStore.activeRunner(sessionId) !== null)
+        expect(await supervisor.compactChat(sessionId)).toBe(true)
+        expect(await voidedApprovals(ctx, sessionId, 1)).toEqual([])
+
+        if (by === "message") expect(await supervisor.sendChat(sessionId, "Count to ten instead.")).toEqual({ ok: true })
+        else expect(await supervisor.requestChatContext(sessionId, { text: "Run the campaign.", invocation: { label: "/papercuts" } }, "backlog")).toBe(true)
+
+        expect(await voidedApprovals(ctx, sessionId)).toEqual([VOIDED])
+      } finally {
+        reopened.unwind()
         await supervisor.disposeAll()
       }
     })

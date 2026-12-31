@@ -14,6 +14,7 @@ import type { MutationEvidence } from "../../infra/substrate/file-mutations/muta
 import type { ModuleRuntimeServices } from "../agent-runtime/request/module-services/module-runtime-services.js";
 import { createMemoryTool, type MemoryToolDeps } from "./learning/tools/memory.js";
 import { createSkillManageTool, type SkillManageToolDeps } from "./learning/tools/skill-manage.js";
+import { LEARNING_REVIEW_ROLE_ID, MEMORY_CURATION_ROLE_ID } from "../config/roles.js";
 import type { ToolDeclaration } from "../module-contract/module-seams.js";
 import type { FirstPartyModule } from "../module-contract/module-catalog.js";
 import type { CliCommandContext, CliNounContribution, CliVerb } from "../module-contract/cli-contribution.js";
@@ -203,6 +204,7 @@ export const learningModule = {
     { domain: "chatHosts", id: "learning", value: { handle: learningChatHost, create: createChatLearningReview } },
     { domain: "config", id: "memory", value: memoryConfigSection },
     { domain: "config", id: "skills", value: skillsConfigSection },
+    { domain: "modelRoles", id: "learning", value: [LEARNING_REVIEW_ROLE_ID, MEMORY_CURATION_ROLE_ID] },
     { domain: "managedPackageWrites", id: "learning", value: { create: (modules) => {
       const runtime = modules.get(learningRuntime)
       return runtime ? createManagedPackageWrites(runtime.skillManage) : undefined

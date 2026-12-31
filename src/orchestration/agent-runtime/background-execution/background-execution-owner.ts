@@ -92,7 +92,8 @@ export interface BackgroundExecutionOwner<R extends BackgroundWorkRegistry = Bac
   savedWorkLent(): Promise<void> | undefined;
   /** Ends each adopted script that still waits for a loop, with its report, because no loop could start. */
   abandonSavedWork(reason: string): Promise<void>;
-  /** Tells the agent, once, of each background script that a crash ended.
+  /** Tells the agent, once, of each background script and command that a crash
+   *  ended, after the first adoption pass, which finds the work that still runs.
    *  Resolves once each report is owed work of `tasks`, at once for a host
    *  built without its session's records, and never rejects. */
   reportLostScripts(): Promise<void>;
@@ -119,7 +120,7 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     readonly processorExempt?: boolean;
     /** The first wait before a left row is tried again; a test shortens it. */
     readonly adoptionRetryFirstMs?: number;
-    /** Where the host finds the scripts that a crash ended. The keeper of an
+    /** Where the host finds the work that a crash ended. The keeper of an
      *  executor runs no agent and has none. */
     readonly records?: SessionRecords;
   } = {},
@@ -148,13 +149,18 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     return adoption;
   };
   const reportLost = ({ reader, sessionId }: SessionRecords): Promise<void> => tasks.reportLostScripts(reader, sessionId).catch((err: unknown) => {
-    log.warn("scripts that a crash ended could not be read; they are left for a later host", { sessionId, errorName: err instanceof Error ? err.name : typeof err });
+    log.warn("work that a crash ended could not be read; it is left for a later host", { sessionId, errorName: err instanceof Error ? err.name : typeof err });
   });
   const adoptWork = (): Promise<void> => {
     workAdoption ??= savedWork?.adopt().catch((err: unknown) => {
       log.warn("saved scripts could not be read; they are left for a later host", { error: errorMessage(err) });
     }) ?? Promise.resolve();
     return workAdoption;
+  };
+  const adoptHandedOver = (): Promise<void> => {
+    if (handover === undefined || closing) return firstAdoption ?? Promise.resolve();
+    firstAdoption ??= adoptWork().then(() => adopt(handover, false)).then((left) => { if (left > 0) retryAdoption(handover, adoptionRetryFirstMs); });
+    return firstAdoption;
   };
   const retryAdoption = (host: CommandHandoverHost, delayMs: number): void => {
     if (closing) return;
@@ -216,11 +222,7 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
       if (closing) throw new Error("background execution owner is closed; nothing can be registered after close()");
       settles.push(settle);
     },
-    adoptHandedOver() {
-      if (handover === undefined || closing) return firstAdoption ?? Promise.resolve();
-      firstAdoption ??= adoptWork().then(() => adopt(handover, false)).then((left) => { if (left > 0) retryAdoption(handover, adoptionRetryFirstMs); });
-      return firstAdoption;
-    },
+    adoptHandedOver,
     continueSavedWork(dispatch) {
       if (!closing) savedWork?.continueWith(dispatch);
     },
@@ -231,8 +233,8 @@ export function createBackgroundExecutionOwner<R extends BackgroundWorkRegistry>
     reportLostScripts() {
       const { records } = options;
       if (records === undefined || closing) return lostReport ?? Promise.resolve();
-      // A saved script runs still, so its adoption comes first.
-      lostReport ??= adoptWork().then(() => reportLost(records));
+      // Saved scripts and handed-over commands run still, so their adoption comes first.
+      lostReport ??= adoptHandedOver().then(() => reportLost(records));
       return lostReport;
     },
     async release(processId) {

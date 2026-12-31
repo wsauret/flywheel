@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import { CONVERSATION_FTS_TABLE } from "../conversation-fts.js"
+import { CONVERSATION_FTS_TABLE, type TranscriptSpeaker } from "../conversation-fts.js"
 
 /** The words of a ranked conversation's snippet. A session list shows it on one line, so the window stays short and
  *  `conversationSnippet` starts it `CONVERSATION_SNIPPET_LEAD` words before the first match; a 32-token window put a
@@ -80,9 +80,13 @@ interface ScopePredicate {
   params: SqlParameters
 }
 
-/** One hit from the whole index, with the conversation it came from. */
-interface TranscriptIndexHit extends RecallSearchHit {
+/** One entry that a person's search found and the transcript shows. */
+interface TranscriptIndexHit {
   conversationId: string
+  /** The chat entry or tool use that names the row to open. */
+  anchorId: string
+  speaker: TranscriptSpeaker
+  snippet: string
 }
 
 export interface TranscriptIndexQuery {
@@ -105,23 +109,22 @@ function buildConversationsPredicate(conversationIds: ReadonlySet<string> | unde
   return { clause: ` and conversation_id in (${ids.map((_, i) => `$c${i}`).join(", ")})`, params }
 }
 
-/** Ranked hits across one or every conversation. A tool result lands on its
- *  tool use, not on the result entry. Keep that anchor out of the snippet. */
+/** Ranked hits across one or every conversation, only of entries that the
+ *  transcript shows. A tool result lands on its tool use, not on the result
+ *  entry. Keep that anchor out of the snippet. */
 export function searchTranscriptIndex(db: Database, query: TranscriptIndexQuery): TranscriptIndexHit[] {
   const scope = buildConversationsPredicate(query.conversationIds)
   if (!scope) return []
   const sql = `
-    select conversation_id, coalesce(tool_use_id, entry_id) as entry_id, entry_kind, role,
-      snippet(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001', '...', 32) as snippet,
-      bm25(${CONVERSATION_FTS_TABLE}) as rank
+    select conversation_id as conversationId, anchor_id as anchorId, speaker,
+      snippet(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001', '...', 32) as snippet
     from ${CONVERSATION_FTS_TABLE}
-    where content match $match${scope.clause} and source_position <= $upperPosition
-    order by rank
+    where content match $match${scope.clause} and speaker is not null and source_position <= $upperPosition
+    order by bm25(${CONVERSATION_FTS_TABLE})
     limit $limit offset $offset
   `
-  return db.query<RecallSearchSqlRow & { conversation_id: string }, [SqlParameters]>(sql)
+  return db.query<TranscriptIndexHit, [SqlParameters]>(sql)
     .all({ ...scope.params, $match: query.match, $upperPosition: query.upperPosition, $limit: query.limit, $offset: query.offset ?? 0 })
-    .map((r) => ({ conversationId: r.conversation_id, entryId: r.entry_id, entryKind: r.entry_kind, role: r.role, snippet: r.snippet, rank: r.rank }))
 }
 
 /** Which conversations to rank and how many to answer. */
@@ -138,15 +141,15 @@ export interface ConversationRankQuery {
   limit: number
 }
 
-/** A conversation that ranked, with the entry of its best message and a snippet of it. */
+/** A conversation that ranked, with a snippet of its best message and the entry or tool use that names its row. */
 export interface RankedConversation {
   conversationId: string
-  entryId: string
+  anchorId: string
   snippet: string
 }
 
 /** The conversations whose messages best match, best first, each with its best hit: only the person's and the
- *  model's messages rank, never tool results or summaries. A conversation ranks by the BM25 rank of its best message
+ *  model's messages that the transcript shows rank, never tool results, summaries, or runtime messages. A conversation ranks by the BM25 rank of its best message
  *  alone, so a long conversation gains nothing from many weak hits. FTS5 refuses bm25() under an aggregate, so the
  *  grouping happens here: the hits stream in rank order and stop at the `limit`-th conversation. The ranked query
  *  selects the rowid alone, because a column that a filter or the sort reads is read for every hit, and a common word
@@ -155,15 +158,17 @@ export interface RankedConversation {
  *  answered hit's snippet comes from its content (`conversationSnippet`): FTS5 builds a snippet only under a MATCH,
  *  and that MATCH ran again per answered hit, which took 50 ms to 3 s each. */
 export function rankConversationsByBestMessage(db: Database, query: ConversationRankQuery): RankedConversation[] {
-  const best = new Map<string, number>()
-  for (const row of rankedRecallRows(db, { ...query, roles: ["user", "assistant"], rowidFloor: newestMatchesFloor(db, query.match) })) {
-    if (best.has(row.conversationId)) continue
-    best.set(row.conversationId, row.rowid)
+  const best = new Map<string, { readonly rowid: number; readonly anchorId: string }>()
+  // Only the words that the transcript shows, never the whole text that an agent recalls.
+  const match = `content : (${query.match})`
+  for (const row of rankedRecallRows(db, { ...query, match, rowidFloor: newestMatchesFloor(db, match) })) {
+    if (best.has(row.conversationId) || row.anchorId === null || (row.speaker !== "user" && row.speaker !== "assistant")) continue
+    best.set(row.conversationId, { rowid: row.rowid, anchorId: row.anchorId })
     if (best.size === query.limit) break
   }
-  return [...best].flatMap(([conversationId, rowid]) => {
-    const snippet = bestMessageSnippet(db, rowid, query.terms, query.lastTermIsPrefix)
-    return snippet ? [{ conversationId, ...snippet }] : []
+  return [...best].flatMap(([conversationId, { rowid, anchorId }]) => {
+    const found = bestMessageSnippet(db, rowid, query, "person")
+    return found ? [{ conversationId, anchorId, snippet: found.snippet }] : []
   })
 }
 
@@ -175,10 +180,11 @@ export function newestMatchesFloor(db: Database, match: string): number {
 }
 
 /** The entry of a ranked conversation's best message and its short snippet (`conversationSnippet`), or undefined when
- *  a session deletion removed the row since it ranked. */
-export function bestMessageSnippet(db: Database, rowid: number, terms: readonly string[], lastTermIsPrefix: boolean): { entryId: string; snippet: string } | undefined {
+ *  a session deletion removed the row since it ranked. A person gets the words that the transcript shows, and an agent
+ *  the whole text. */
+export function bestMessageSnippet(db: Database, rowid: number, { terms, lastTermIsPrefix }: Pick<ConversationRankQuery, "terms" | "lastTermIsPrefix">, reader: "person" | "agent"): { entryId: string; snippet: string } | undefined {
   const row = db.query<{ entry_id: string; content: string }, [SqlParameters]>(
-    `select entry_id, content from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
+    `select entry_id, ${reader === "person" ? "content" : "coalesce(whole_text, content) as content"} from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
   ).get({ $rowid: rowid })
   return row ? { entryId: row.entry_id, snippet: conversationSnippet(row.content, terms, lastTermIsPrefix) } : undefined
 }
@@ -235,7 +241,7 @@ export function countTranscriptIndex(db: Database, query: TranscriptIndexQuery):
   const sql = `
     select count(*) as total
     from ${CONVERSATION_FTS_TABLE}
-    where content match $match${scope.clause} and source_position <= $upperPosition
+    where content match $match${scope.clause} and speaker is not null and source_position <= $upperPosition
   `
   const row = db.query<{ total: number }, [SqlParameters]>(sql).get({ ...scope.params, $match: query.match, $upperPosition: query.upperPosition })
   return row?.total ?? 0
@@ -328,6 +334,9 @@ export interface RankedRecallRow {
   entryId: string
   role: string
   sourcePosition: number
+  /** Whose words the transcript shows the entry as, and what names its row; null when the transcript hides it. */
+  speaker: TranscriptSpeaker | null
+  anchorId: string | null
 }
 
 /** The rows that match `query`, best first, one at a time, so a caller can admit each one and stop. The ranked query
@@ -344,8 +353,8 @@ export function* rankedRecallRows(db: Database, query: RankedRecallQuery): Gener
   const ranked = db.prepare<{ rowid: number }, [SqlParameters]>(
     `select rowid from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match${window.clause} order by rank`,
   )
-  const columns = db.query<{ conversation_id: string; entry_id: string; role: string; source_position: number }, [SqlParameters]>(
-    `select conversation_id, entry_id, role, source_position from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
+  const columns = db.query<{ conversation_id: string; entry_id: string; role: string; source_position: number; speaker: TranscriptSpeaker | null; anchor_id: string | null }, [SqlParameters]>(
+    `select conversation_id, entry_id, role, source_position, speaker, anchor_id from ${CONVERSATION_FTS_TABLE} where rowid = $rowid`,
   )
   const roles = query.roles ? new Set(query.roles) : undefined
   const excluded = new Set(query.excludedRowids)
@@ -355,7 +364,7 @@ export function* rankedRecallRows(db: Database, query: RankedRecallQuery): Gener
       const row = columns.get({ $rowid: rowid })
       if (row === null || row.source_position > query.upperPosition || !query.conversationIds.has(row.conversation_id)) continue
       if (roles && !roles.has(row.role)) continue
-      yield { rowid, conversationId: row.conversation_id, entryId: row.entry_id, role: row.role, sourcePosition: row.source_position }
+      yield { rowid, conversationId: row.conversation_id, entryId: row.entry_id, role: row.role, sourcePosition: row.source_position, speaker: row.speaker, anchorId: row.anchor_id }
     }
   } finally {
     ranked.finalize()
@@ -367,7 +376,7 @@ export function* rankedRecallRows(db: Database, query: RankedRecallQuery): Gener
 export function recallSnippet(db: Database, match: string, rowid: number): string {
   const marked = db.query<{ marked: string }, [SqlParameters]>(
     `select coalesce('[' || highlight(${CONVERSATION_FTS_TABLE}, 1, '\uE000', '\uE001') || '] ', '')
-      || highlight(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001') as marked
+      || coalesce(highlight(${CONVERSATION_FTS_TABLE}, 2, '\uE000', '\uE001'), highlight(${CONVERSATION_FTS_TABLE}, 0, '\uE000', '\uE001')) as marked
       from ${CONVERSATION_FTS_TABLE} where ${CONVERSATION_FTS_TABLE} match $match and rowid = $rowid`,
   ).get({ $match: match, $rowid: rowid })?.marked ?? ""
   const matches = [...marked.matchAll(/\uE000([^\uE001]*)\uE001/g)].map((found) => ({ word: found[1]?.toLowerCase(), start: found.index, end: found.index + found[0].length }))

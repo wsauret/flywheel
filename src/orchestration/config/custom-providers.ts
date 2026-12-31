@@ -62,6 +62,7 @@ export function buildCustomProvidersFromConfig(sections: ConfigProviderSections)
     }
     const modelIds = entry.models === undefined ? undefined : new Set<string>();
     const modelFacts = new Map<string, ConfiguredModelFacts>();
+    const claimed: string[] = [];
     let invalidModelId = false;
     for (const item of entry.models ?? []) {
       const model = typeof item === "string" ? item : item.id;
@@ -74,6 +75,7 @@ export function buildCustomProvidersFromConfig(sections: ConfigProviderSections)
       const owner = claimedModels.get(canonical);
       if (owner) {
         warnings.push(`WARNING: [${section}.${id}] model "${model}" is already declared by [${owner}]; the first declaration wins.`);
+        claimed.push(`"${model}" in [${owner}]`);
         continue;
       }
       claimedModels.set(canonical, `${section}.${id}`);
@@ -83,7 +85,9 @@ export function buildCustomProvidersFromConfig(sections: ConfigProviderSections)
     }
     if (invalidModelId) continue;
     if (modelIds?.size === 0) {
-      reject("it declares no models. List at least one model id in `models`, or remove `models` to use the models that the endpoint lists.");
+      reject(claimed.length === 0
+        ? "it declares no models. List at least one model id in `models`, or remove `models` to use the models that the endpoint lists."
+        : `other entries already declare all its models: ${claimed.join(", ")}. Remove each model from one of the entries.`);
       continue;
     }
     definitions.push({

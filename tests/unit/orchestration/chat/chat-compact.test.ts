@@ -9,7 +9,7 @@ import type { ConversationTreeWriterController } from "../../../../src/orchestra
 import type { ResolvedRoles } from "../../../../src/orchestration/config/roles"
 import { newTestRunner } from "../../../helpers/agent-runner"
 import { asModelClient } from "../agent-runtime/_model-client"
-import { createTestChatSessionDeps, makeMemoryTreeWriter } from "./_chat-session-agent-runtime-fixtures"
+import { captureBlocks, createTestChatSessionDeps, makeMemoryTreeWriter } from "./_chat-session-agent-runtime-fixtures"
 
 function completedTree(
   onRecord?: (input: { tokensBefore: number; measureTokensAfter(messages: readonly ConversationMessage[]): number }) => void,
@@ -51,6 +51,9 @@ describe("idle chat compaction", () => {
     await treeWriter.endTurn()
 
     const requests: Array<{ model: string; messages: ConversationMessage[] }> = []
+    // The activity that clients show, in order, with the checkpoint request among its changes.
+    const activity: string[] = []
+    const view = captureBlocks((patch) => { if (patch.runnerState !== undefined && patch.runnerState !== activity.at(-1)) activity.push(patch.runnerState) })
     const createClient = async (model: string) => asModelClient({
       accessProvider: "anthropic_api",
       modelFamily: "anthropic",
@@ -61,6 +64,7 @@ describe("idle chat compaction", () => {
       priceFor() { return { status: "unavailable", reason: "missing-rate-card" } as const },
       async *streamWithTools(options: StreamOptions) {
         requests.push({ model, messages: [...options.messages] })
+        activity.push("request")
         yield { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "durable checkpoint" } } } as const
         yield { kind: "done", stopReason: "tool_use" } as const
       },
@@ -95,6 +99,7 @@ describe("idle chat compaction", () => {
       sessionId: "idle-compact",
       treeWriter,
       eventBus,
+      updateEntry: view.updateEntry,
       hasPriorBlocks: true,
       resolveRoles: async () => roles,
       createAgent: (options) => {
@@ -122,6 +127,7 @@ describe("idle chat compaction", () => {
       throw new Error(JSON.stringify({ events, errors, buildOptions, models: requests.map(({ model }) => model) }))
     }
     expect(errors).toEqual([])
+    expect(activity).toEqual(["streaming", "request", "idle"])
 
     expect(requests.map(({ model }) => model)).toEqual(["main-model"])
     expect(requests[0]?.messages.at(-1)?.content).toContain("Save the checkpoint now:")

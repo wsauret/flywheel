@@ -74,7 +74,7 @@ test("a config publication clears a repaired selection error even when the effec
   }
 })
 
-async function handEditFixture(prefix: string, source: string) {
+async function handEditFixture(prefix: string, source: string, notify?: Parameters<typeof createModuleProjection>[0]["notify"]) {
   const configPath = join(temporaryDirectory(prefix), "flywheel.toml")
   writeFileSync(configPath, source)
   const runtimeConfig = await createRuntimeConfigOwner({ configPath, watch: false })
@@ -86,6 +86,7 @@ async function handEditFixture(prefix: string, source: string) {
     persistentProcesses: { persisted: false, forcedByCli: false, effective: false },
     publish: () => {},
     settlePublication: async () => {},
+    notify,
   })
   return {
     configPath,
@@ -106,6 +107,16 @@ test("a refused stale capability change republishes the hand-edited file so the 
     expect(fixture.projection.view().workflowsMode).toBe("ask")
     expect(await fixture.projection.setWorkflowMode(fixture.projection.view().workflowsMode, "off")).toEqual({ ok: true })
     expect(fixture.projection.view().workflowsMode).toBe("off")
+  } finally {
+    await fixture.dispose()
+  }
+})
+
+test("a healthy first read ends the warning that an earlier process left active", async () => {
+  const notifications: unknown[] = []
+  const fixture = await handEditFixture("fw-module-healthy-", "", (operation) => { notifications.push(operation) })
+  try {
+    expect(notifications).toEqual([{ type: "resolve", sourceId: "runtime:module-warning" }])
   } finally {
     await fixture.dispose()
   }

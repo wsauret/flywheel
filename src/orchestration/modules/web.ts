@@ -28,7 +28,7 @@ const WEB_TOOL_CONTRIBUTION = {
         const port = modules.get(webRuntime)?.(kernel.moduleSnapshot, kernel.runtimeConfig.webSearchProvider);
         if (port?.available()) return { tool: createWebTool(port) };
         const backends = kernel.moduleSnapshot.contributions.flatMap((contribution) => contribution.domain === "webBackends" ? [contribution.value.id] : []);
-        return { unusable: { tool: WEB_TOOL_DEFINITION, reason: `no web search provider available (${webSearchRemedy(backends)})` } };
+        return { unusable: { tool: WEB_TOOL_DEFINITION, reason: `no web search provider available (${port?.unavailableReason?.() ?? webSearchRemedy(backends)})` } };
       },
     },
   },

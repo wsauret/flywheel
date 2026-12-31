@@ -149,7 +149,7 @@ async function listChats(deps: ProjectRecallDeps, chats: readonly TranscriptSear
   }
   const terms = query.split(/[^\p{L}\p{N}]+/u).filter((term) => term.length > 0)
   const found = [...best].slice(first, first + RECALL_LIST_PAGE_SIZE).flatMap(([conversationId, rowid]) => {
-    const snippet = bestMessageSnippet(db, rowid, terms, typedWordIsPrefix(query))
+    const snippet = bestMessageSnippet(db, rowid, { terms, lastTermIsPrefix: typedWordIsPrefix(query) }, "agent")
     // SAFETY: the ranked rows come only from the conversations of `byConversation`.
     return snippet ? [{ chat: byConversation.get(conversationId)!, best: snippet }] : []
   })

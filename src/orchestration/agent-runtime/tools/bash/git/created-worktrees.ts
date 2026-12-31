@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { isAbsolute, relative, sep } from "node:path";
+import { basename, isAbsolute, relative, sep } from "node:path";
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { OwnedCommandRunner } from "../../../../../infra/owned-command.js";
@@ -11,6 +11,10 @@ const log = Log.create({ service: "created-worktrees" });
  *  redirects, pipes, and `bash -c` all count. Only such a command pays for the
  *  registry reads of `track`. */
 const WORKTREE_ADD = /\bworktree\s+add\b/;
+
+/** What ends a path component in a command: white space, a path separator, a
+ *  quote, or a shell operator. */
+const SHELL_WORD_END = /[\s/\\"'`;&|()<>=]+/;
 
 const GIT_TIMEOUT_MS = 30_000;
 
@@ -37,7 +41,8 @@ interface DueWorktrees {
 export interface CreatedWorktrees {
   /** Starts watching one command that runs in `cwd`: it reads the worktree
    *  registry of the repository of `cwd` now, and the returned settle, called
-   *  when the command exits, records each worktree that the registry gained.
+   *  when the command exits, records each worktree that the registry gained,
+   *  or only those that the command names when it names at least one.
    *  A command that cannot add a worktree is not watched. */
   track(command: string, cwd: string): (() => void) | undefined;
   /** Asks Git, in each recorded worktree that a reminder can still name,
@@ -71,11 +76,17 @@ export function createCreatedWorktrees(): CreatedWorktrees {
       if (!WORKTREE_ADD.test(command)) return undefined;
       // Creation is what the run proves, not what the command text predicts:
       // a skipped or failed add, or an add of a path that exists, gains
-      // nothing. An add that another session makes in the same repository
-      // while this command runs also counts, which costs one extra reminder.
+      // nothing. Another session can add a worktree in the same repository
+      // while this command runs, so when the text names a gained root, only
+      // the named ones count. A path that the command computed is in no text,
+      // so without a named root every gained one counts. The whole name must
+      // match, because parallel worktrees often share the start of theirs.
+      const words = new Set(command.split(SHELL_WORD_END));
       const before = new Set(registeredRoots(cwd));
       return () => {
-        for (const root of registeredRoots(cwd)) if (!before.has(root)) recorded.set(root, { reminded: "none", published: false });
+        const gained = registeredRoots(cwd).filter((root) => !before.has(root));
+        const named = gained.filter((root) => words.has(basename(root)));
+        for (const root of named.length > 0 ? named : gained) recorded.set(root, { reminded: "none", published: false });
       };
     },
     async refresh(runGit) {

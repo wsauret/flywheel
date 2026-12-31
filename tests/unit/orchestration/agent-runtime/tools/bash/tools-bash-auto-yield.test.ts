@@ -307,6 +307,38 @@ describe("bash automatic yield", () => {
     expect(notifications).toEqual([]);
   });
 
+  it.each([
+    ["short", "step 1\nstep 2\n"],
+    ["bounded", Array.from({ length: 200_000 }, (_, index) => `step ${index + 1}\n`).join("")],
+  ] as const)("keeps the %s output of an interrupted command for the person and the agent, and says that it ran", async (size, output) => {
+    const exit = Promise.withResolvers<OwnedExit>();
+    const turn = new AbortController();
+    const spawn = ownedSpawnProbe(() => makeMockOwnedProcess({
+      exited: exit.promise,
+      terminate: async () => {
+        const killed: OwnedExit = { code: 143, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" };
+        exit.resolve(killed);
+        return killed;
+      },
+    }));
+    const def = createBashDefinition({ ...bashExecution(), operations: commandOutputOps(output), totalYieldMs: 60_000 });
+
+    const execution = def.execute({ command: "bun slow-task.ts" }, backgroundContext({ signal: turn.signal, toolUseId: "toolu_interrupted", spawnOwned: spawn.spawnOwned }));
+    await waitUntil(() => spawn.launches.length === 1);
+    turn.abort();
+    const result = await execution;
+
+    const last = output.trimEnd().split("\n").at(-1);
+    expect(result.outcome).toBe("interrupted");
+    expect(result.content).toStartWith("step 1\nstep 2\n");
+    expect(result.content).toEndWith(`${last}\n[The command was interrupted while it ran. It may have partly completed.]`);
+    expect(result.executionOutputTail).toStartWith(size === "bounded" ? "[... 199000 lines omitted ...]\nstep 199001\n" : "step 1\n");
+    expect(result.executionOutputTail).toEndWith(`${last}\n`);
+    expect(result.executionOutputTail).not.toContain("interrupted");
+    const retained = result.retainedFullContent?.path;
+    expect(retained === undefined ? undefined : fs.readFileSync(retained, "utf8")).toBe(size === "bounded" ? output : undefined);
+  });
+
   it("settles a natural exit observed with an abort as the exit, with no termination and no transfer", async () => {
     const exit = Promise.withResolvers<OwnedExit>();
     const launched = Promise.withResolvers<void>();

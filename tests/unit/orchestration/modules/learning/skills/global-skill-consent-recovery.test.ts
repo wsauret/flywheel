@@ -230,6 +230,39 @@ describe("recovery finishes the operation a crash interrupted", () => {
     expect(auditOutbox()).toEqual([]);
     expect(harness.auditedTransitions()).toEqual(["refused"]);
   });
+
+  describe("an archive over an older archived copy", () => {
+    const archiveDir = () => join(globalRoot(), ".archive");
+    const archivedBody = (name: string) => readFileSync(join(archiveDir(), name, SKILL_FILE), "utf8");
+
+    beforeEach(() => {
+      mkdirSync(join(archiveDir(), NAME), { recursive: true });
+      writeFileSync(join(archiveDir(), NAME, SKILL_FILE), "---\ndescription: Older copy.\nmanaged: flywheel\n---\nOlder.\n");
+    });
+
+    it("keeps both copies when a hidden operation resumes", () => {
+      const manifest = interrupted({ kind: "archive", name: NAME }, "hidden");
+      writePackageInto(stagingDir(globalRoot(), manifest.operationId), manifest);
+      hideLivePackage(manifest.operationId);
+
+      reconcileGlobalSkillOperations(globalRoot());
+
+      expect(harness.manifest(manifest.operationId).state).toBe("completed");
+      expect(archivedBody(NAME)).toContain("Alpha.");
+      const older = readdirSync(archiveDir()).filter((name) => name.startsWith(`${NAME}.`));
+      expect(older.map(archivedBody)).toEqual([expect.stringContaining("Older.")]);
+    });
+
+    it("does not take the older copy for the result when the live package is gone", () => {
+      const manifest = interrupted({ kind: "archive", name: NAME }, "claimed");
+      rmSync(packageDir(), { recursive: true });
+
+      reconcileGlobalSkillOperations(globalRoot());
+
+      expect(harness.manifest(manifest.operationId).state).toBe("refused");
+      expect(archivedBody(NAME)).toContain("Older.");
+    });
+  });
 });
 
 describe("an operation is applied exactly once", () => {

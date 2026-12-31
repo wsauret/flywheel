@@ -296,6 +296,7 @@
       "substitutions": [
         { "from": "TypeBox Type.Object", "to": "plain JSON Schema objects with additionalProperties: false" },
         { "from": "RunParams.command", "to": "removed: run_experiment executes the recorded measure_command" },
+        { "from": "LogParams.commit", "to": "removed: the settlement records the commit that it made" },
         {
           "from": "InitParams name, metric_name, metric_unit, direction",
           "to": "plus measure_command, checks_command, work_dir, max_iterations, protected_paths, sealed_paths",

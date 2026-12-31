@@ -230,6 +230,14 @@ describe("createChatControls", () => {
     expect(idle.calls).toEqual(["resumeCommitted:explicit", "system:Resumed", "flush"])
     await idle.controls.send("a new turn")
     expect(idle.calls).toContain("supersede")
+
+    // A command's request leaves the last turn behind as a message does.
+    const command = createControls(true)
+    command.controls.requestWithContext("Run the campaign.", "backlog")
+    expect(command.calls).not.toContain("supersede")
+    command.controls.interrupt()
+    command.controls.requestWithContext("Run the campaign.", "backlog")
+    expect(command.calls).toContain("supersede")
   })
 
   it("resume after a cut no one saw continues without saying so", () => {

@@ -20,6 +20,8 @@ import { LlmStreamError, StreamIdleTimeoutError } from "../../../../src/orchestr
 import { normalizeProviderAttemptFailure } from "../../../../src/orchestration/agent-runtime/llm/stream/provider-failure"
 import { CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { createConversationTreeWriterController } from "../../../../src/orchestration/chat/tree-writer"
+import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
+import { branchBlocks } from "../../../helpers/branch-blocks"
 import { ConversationTreeStorage } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
 import { forkConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-fork"
 import { applySessionNoticeOperation, type SessionNotice } from "../../../../src/infra/substrate/events/session-notice"
@@ -469,7 +471,7 @@ describe("chat session with agent runtime request-owned recovery", () => {
     }
   })
 
-  it("requires a user retry after a terminal stall without carrying recovery context", async () => {
+  it.each(["message", "command"] as const)("requires a person's %s after a terminal stall without carrying recovery context", async (retry) => {
     const optionsSeen: AgentOptions[] = []
     let runnerDetached = false
     let background: BackgroundExecutionOwner | undefined
@@ -529,14 +531,64 @@ describe("chat session with agent runtime request-owned recovery", () => {
       expect(backgroundTurns).toHaveLength(1)
       expect(optionsSeen).toHaveLength(1)
 
-      void session.send("retry")
+      if (retry === "message") void session.send("retry")
+      else expect(session.requestWithContext("Run the campaign.", "backlog")).toBe(true)
       const resumedDeadline = Date.now() + 3000
       while (optionsSeen.length < 2 && Date.now() < resumedDeadline) await Bun.sleep(10)
       expect(optionsSeen).toHaveLength(2)
-      expect(optionsSeen[1]?.requestContext).toBeUndefined()
+      // The command's own context, and none of the stall's.
+      expect(optionsSeen[1]?.requestContext).toBe(retry === "message" ? undefined : "backlog")
     } finally {
       await session?.dispose()
       session = null
+    }
+  })
+
+  it("keeps the reason a turn failed in the conversation, after what the turn wrote, under the id and level of its live row, and out of the next request", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flywheel-chat-failure-"))
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
+    const handle = { conversationId: "conv-chat-failure", sessionId: "chat-failure", store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) }
+    const contexts: string[] = []
+    const view = captureBlocks()
+    try {
+      session = createChatSession({ onError() {}, onEnded() {} }, withStoreCells(createTestChatSessionDeps({
+        sessionId: handle.sessionId,
+        createAgent: (options): Agent => {
+          contexts.push(JSON.stringify(options.conversation))
+          const done = Promise.withResolvers<AgentRunResult>()
+          const send = () => {
+            if (contexts.length > 1) { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "completed" } }); return }
+            if (options.conversation.kind === "durable-tree") options.conversation.append({ kind: "assistant", content: "partial answer" })
+            // A run that throws reaches no save point before the failure's row.
+            done.reject(new Error("the disk is full"))
+          }
+          return { send, abort() {}, done: done.promise }
+        },
+        ...projectFolders(tmpDir),
+        executionCwd: tmpDir,
+        treeWriter: createConversationTreeWriterController({ ...handle, ...projectFolders(tmpDir), projectionReader: handle.store }),
+        updateEntry: view.updateEntry,
+      }), store))
+      await session.send("start")
+      await session.awaitTurnSettlement()
+      const live = view.blocks().filter((block) => block.kind === "system")
+      expect(live).toMatchObject([{ level: "error", message: expect.stringContaining("the disk is full") }])
+
+      using reopened = { tree: (await tryOpenConversationTree(handle))!, [Symbol.dispose]() { this.tree.dispose() } }
+      const rows = branchBlocks(await reopened.tree.getBranch(), { executionCwd: tmpDir })
+      expect(rows.map((block) => block.kind)).toEqual(["userMessage", "text", "system"])
+      expect(rows.at(-1)).toEqual({ ...live[0]!, timestamp: expect.any(Number) })
+
+      await session.send("again")
+      await session.awaitTurnSettlement()
+      expect(contexts).toHaveLength(2)
+      expect(contexts[1]).toContain("start")
+      expect(contexts[1]).not.toContain("the disk is full")
+    } finally {
+      await session?.dispose()
+      session = null
+      store.close()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 

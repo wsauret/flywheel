@@ -2,7 +2,8 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Redacted } from "effect";
 import { join } from "node:path";
-import { apiKey, captureSubscriptionCredentials, resolveAuthContext } from "../../../../src/infra/providers/auth/auth-context.js";
+import { captureSubscriptionCredentials, resolveAuthContext } from "../../../../src/infra/providers/auth/auth-context.js";
+import { spentApiKey } from "../../../helpers/auth-context.js";
 import { normalizeAuthProfile } from "../../../../src/infra/providers/auth/auth-profile-normalization.js";
 import { createKeyResolver } from "../../../../src/infra/providers/auth/resolve-key.js";
 import { Log } from "../../../../src/infra/diagnostics/log.js";
@@ -147,7 +148,7 @@ describe("catalog auth eligibility", () => {
     const refusals = spyOn(Log.create({ service: "auth-conditions" }), "warn").mockImplementation(() => {})
     const service = createProviderModelPreferenceService({ ...unusedProviderModelWrites(), displayName: (id) => id, allowTrainingRoutes: () => false, persist: async () => "next", persistAllDeselected: async () => "next" })
     const modes: string[] = []
-    const capturedKeys: string[] = []
+    const capturedKeys: (string | undefined)[] = []
     let metadataRefreshes = 0
     const prepare = createEligibilityPreparation({
       allowTrainingRoutes: () => false,
@@ -165,7 +166,7 @@ describe("catalog auth eligibility", () => {
         return result
       },
       resolveCatalog: async ({ auth, discoveryMode }) => {
-        capturedKeys.push(Redacted.value(apiKey(auth, "anthropic_api")!))
+        capturedKeys.push(await spentApiKey(auth, "anthropic_api"))
         modes.push(discoveryMode ?? "missing")
         return { providers: new Map(), accounts: new Map(), inventoryCandidates: new Map(), modelInfos: new Map(), enabledModels: new Map() }
       },
@@ -186,8 +187,8 @@ describe("catalog auth eligibility", () => {
       expect(metadataRefreshes).toBe(1)
       writeFileSync(file, JSON.stringify({ anthropic_api: { type: "api_key", key: "rotated", lineageId: "11111111-1111-4111-8111-111111111111" } }))
       const repaired = await prepare.capture(profile, (_state, auth) => auth)
-      expect(Redacted.value(apiKey(first, "anthropic_api")!)).toBe("healthy")
-      expect(Redacted.value(apiKey(repaired, "anthropic_api")!)).toBe("rotated")
+      expect(await spentApiKey(first, "anthropic_api")).toBe("healthy")
+      expect(await spentApiKey(repaired, "anthropic_api")).toBe("rotated")
       expect(repaired.conditions).toBeUndefined()
       expect(modes).toEqual(["cached-first", "refresh", "cached-first"])
       expect(metadataRefreshes).toBe(1)

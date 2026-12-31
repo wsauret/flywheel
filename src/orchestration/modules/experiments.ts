@@ -163,9 +163,11 @@ export const experimentsModule = {
     seam: "chat",
     observer: (context) => {
       const projection = createExperimentProjection(context.projectionReader, context.sessionId)
+      const readInFlight = (kinds: readonly string[]) => context.eventStore.readInFlight(context.sessionId, kinds)
       return createExperimentChatObserver({
         replay: () => projection.replay(),
-        pendingResult: () => findPendingResult((kinds) => context.eventStore.readInFlight(context.sessionId, kinds)),
+        pendingResult: () => findPendingResult(readInFlight),
+        interruption: () => findExperimentInterruption(readInFlight),
         record: async (fact) => { await context.writer.record(fact) },
         enqueueSilentSystem: context.enqueueSilentSystem,
         showSystemMessage: context.showSystemMessage,

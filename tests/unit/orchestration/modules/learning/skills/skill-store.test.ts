@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applyPlannedMutation, refuseUncontainedSkillStores, restoreSkill } from "../../../../../../src/orchestration/modules/learning/skills/skill-store.js";
+import { applyPlannedMutation, refuseUncontainedSkillStores } from "../../../../../../src/orchestration/modules/learning/skills/skill-store.js";
 import { admitSkillMutationPlan, planSkillMutation } from "../../../../../../src/orchestration/modules/learning/skills/skill-mutation-plan.js";
 import { prepareSkillPackage } from "../../../../../../src/orchestration/modules/learning/skills/skill-package-planning.js";
 import type { SkillMutation, SkillStoreConfig, SkillStoreResult, SkillWriteOrigin } from "../../../../../../src/orchestration/modules/learning/skills/skill-store-types.js";
@@ -319,6 +319,23 @@ describe("the SKILL.md body budget", () => {
 });
 
 describe("archive restrictions", () => {
+  // The audit intent records what the archive holds, so a crash after it must find the slot as the intent states it.
+  it("frees the archive of an older copy before the audit intent opens", async () => {
+    await mutate(config(), AGENT, { kind: "save", name: "again", description: "Use for repeated work.", body: "First.", reach: "project" });
+    await mutate(config(), AGENT, { kind: "archive", name: "again" });
+    await mutate(config(), AGENT, { kind: "save", name: "again", description: "Use for repeated work.", body: "Second.", reach: "project" });
+    const planned = planSkillMutation(config(), AGENT, { kind: "archive", name: "again" });
+    if (planned.kind === "refused") throw new Error(planned.error);
+    const slot = join(ownedSkillStoreDirs(DIRS).project, ".archive", "again");
+    const held: boolean[] = [];
+
+    const result = await applyPlannedMutation(planned.plan, undefined, { openAudit: () => { held.push(existsSync(slot)); return undefined; } });
+
+    expect(result.kind).toBe("written");
+    expect(held).toEqual([false]);
+    expect(readFileSync(join(slot, SKILL_FILE), "utf8")).toContain("Second.");
+  });
+
   it("refuses a review archive without a real absorbedInto target", async () => {
     await mutate(config(), AGENT, { kind: "save", name: "duplicate-skill", description: "Use for dup work.", body: "Body.", reach: "project" });
     await mutate(config(), AGENT, { kind: "save", name: "umbrella", description: "Use for umbrella work.", body: "Body.", reach: "project" });
@@ -581,7 +598,7 @@ describe("the diff a write captures", () => {
       [join(archived, "references/notes.md"), "added"],
     ]);
 
-    const restored = await restoreSkill(config(), AGENT, { name: "diffed" });
+    const restored = await mutate(config(), AGENT, { kind: "restore", name: "diffed" });
     expect(restored.kind).toBe("written");
     expect(config().registry().skills.has("diffed")).toBe(true);
   });

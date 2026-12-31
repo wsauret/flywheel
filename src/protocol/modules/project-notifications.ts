@@ -143,7 +143,7 @@ export const projectNotificationsProtocol = defineProtocolModule({
   rows: {
     intro: (read) => {
       const unresolved = unresolvedNotifications(read(projectNotificationsDomain) ?? [], Date.now())
-      return unresolved.length === 0 ? [] : [{ id: "project-notifications", label: "attention", value: plural(unresolved.length), hint: "to review", action: OPEN }]
+      return unresolved.length === 0 ? [] : [{ id: "project-notifications", label: "attention", value: plural(unresolved.length), hint: "to review", action: { kind: "command", id: NOTIFICATIONS_COMMAND } }]
     },
     status: (read) => {
       const episodes = read(projectNotificationsDomain)

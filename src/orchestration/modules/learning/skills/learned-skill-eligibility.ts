@@ -10,8 +10,6 @@ export interface LearnedSkillEligibilityInput {
   readonly revision: SkillRegistryRevision;
   /** The skill store of the project. */
   readonly projectStore: string;
-  readonly globalRoot?: string;
-  readonly reach: "project" | "project-and-global";
 }
 
 export interface EligibleLearnedSkill {
@@ -19,16 +17,15 @@ export interface EligibleLearnedSkill {
   readonly package: PreparedPackage;
 }
 
-function canonicalRoot(path: string | undefined): string | undefined {
-  if (!path) return undefined;
+function canonicalRoot(path: string): string | undefined {
   try { return realpathSync(path); } catch { return undefined; }
 }
 
-function eligibleDefinition(definition: SkillDefinition, roots: readonly string[]): EligibleLearnedSkill | undefined {
+function eligibleDefinition(definition: SkillDefinition, root: string | undefined): EligibleLearnedSkill | undefined {
   if (definition.managed !== "flywheel" || definition.source.kind !== "filesystem" || definition.source.authority !== "external") return undefined;
   const source = definition.source;
   if (source.linked) return undefined;
-  if (!roots.some((root) => source.canonicalDir.startsWith(`${root}${sep}`))) return undefined;
+  if (root === undefined || !source.canonicalDir.startsWith(`${root}${sep}`)) return undefined;
   const files = readSkillPackageFiles(source, "external");
   if (!files) return undefined;
   const prepared = prepareSkillPackage(files);
@@ -36,28 +33,18 @@ function eligibleDefinition(definition: SkillDefinition, roots: readonly string[
   return { definition, package: prepared.package };
 }
 
-interface EligibilityContext {
-  readonly roots: readonly string[];
-}
-
-function eligibilityContext(input: LearnedSkillEligibilityInput): EligibilityContext {
-  const project = canonicalRoot(input.projectStore);
-  const global = input.reach === "project-and-global" ? canonicalRoot(input.globalRoot) : undefined;
-  return { roots: [project, global].filter((root): root is string => root !== undefined) };
-}
-
 /** Revalidates one named package without scanning the registry. */
 export function eligibleLearnedSkill(input: LearnedSkillEligibilityInput, id: string): EligibleLearnedSkill | undefined {
   const definition = input.revision.skills.get(id);
   if (!definition) return undefined;
-  return eligibleDefinition(definition, eligibilityContext(input).roots);
+  return eligibleDefinition(definition, canonicalRoot(input.projectStore));
 }
-/** Captures exact active Flywheel-managed packages eligible for autonomous learning maintenance. */
+/** Captures exact active Flywheel-managed packages of the project eligible for autonomous learning maintenance. */
 export function eligibleLearnedSkills(input: LearnedSkillEligibilityInput): readonly EligibleLearnedSkill[] {
-  const { roots } = eligibilityContext(input);
+  const root = canonicalRoot(input.projectStore);
   const eligible: EligibleLearnedSkill[] = [];
   for (const definition of input.revision.skills.values()) {
-    const candidate = eligibleDefinition(definition, roots);
+    const candidate = eligibleDefinition(definition, root);
     if (candidate) eligible.push(candidate);
   }
   return eligible.sort((left, right) => left.definition.id.localeCompare(right.definition.id));

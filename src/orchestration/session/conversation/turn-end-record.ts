@@ -337,6 +337,20 @@ export function turnEndEntryId(end: TurnEnd, key: string): string {
   return `${TURN_END_ID_PREFIX}${reason}-${key}`
 }
 
+const TURN_FAILURE_ID_PREFIX = "turn-failure:"
+
+/** The id of the display-only entry that states why a chat's turn failed. It
+ *  is no turn end: the model never reads it, and no reader of the branch's
+ *  tail counts it. */
+export function turnFailureEntryId(): string {
+  return `${TURN_FAILURE_ID_PREFIX}${crypto.randomUUID()}`
+}
+
+/** Whether an entry states a turn's failure, which its row shows as an error. */
+export function isTurnFailureEntry(entryId: string): boolean {
+  return entryId.startsWith(TURN_FAILURE_ID_PREFIX)
+}
+
 /** The id reason of a parent agent's interrupt (`turnEndEntryId`). */
 const AGENT_INTERRUPT_REASON = "paused-person-agent"
 

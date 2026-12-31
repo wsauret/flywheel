@@ -1,3 +1,4 @@
+import { personShellStatus } from "../../../../../../src/protocol/client/chat/person-shell.js";
 import { describe, expect, it } from "bun:test";
 import { pathToFileURL } from "node:url";
 import { join, resolve } from "node:path";
@@ -247,6 +248,29 @@ describe("OutputProjector", () => {
     expect(firstToolRow(projector.getBlocks()).endedAt).toBeUndefined();
     runtime.dispatch({ type: "tool.background_command.recorded", data: { ...record, state: "settled", status: "completed", exitCode: 0, settledAtMs: 46_600 } } satisfies RuntimeEvent);
     expect(firstToolRow(projector.getBlocks())).toMatchObject({ status: "completed", endedAt: 46_600 });
+  });
+
+  it("says of work whose end no one saw only that it ended, with no outcome and no time after its row", () => {
+    const projector = new OutputProjector({ executionCwd: "/workspace" });
+    const runtime = new RuntimeEventProjector(projector, "/workspace");
+    const end = (record: { readonly toolUseId: string; readonly watch?: true }) => {
+      const running = { processId: `proc-${record.toolUseId}`, description: "sleep 45", startedAtMs: 1010, ...record };
+      runtime.dispatch({ type: "tool.background_command.recorded", data: { ...running, state: "running" } } satisfies RuntimeEvent);
+      runtime.dispatch({ type: "tool.background_command.recorded", data: { ...running, state: "settled", status: "failed", settledAtMs: 1010 } } satisfies RuntimeEvent);
+    };
+    for (const id of ["bash-1", "watch-1"]) projector.apply({ type: "tool-use", toolUseId: id, name: "bash", input: { command: "sleep 45" }, timestamp: 1000 });
+    const person = "person-shell:32b4321a-7bda-431b-b1cc-2d3bed45554f";
+    end({ toolUseId: "bash-1" });
+    end({ toolUseId: "watch-1", watch: true });
+    end({ toolUseId: person });
+
+    const rows = projector.getBlocks().filter((block): block is ToolEntry => block.kind === "tool");
+    expect(rows.map(({ id, endedAt, watchCommand, personShell }) => ({ id, endedAt, watch: watchCommand?.outcome, person: personShell?.outcome }))).toEqual([
+      { id: "bash-1", endedAt: 0, watch: undefined, person: undefined },
+      { id: "watch-1", endedAt: 0, watch: "ended", person: undefined },
+      { id: person, endedAt: 0, watch: undefined, person: undefined },
+    ]);
+    expect(personShellStatus(rows[2]!, false)).toBe("Ended");
   });
 
   it("paints a recorded watch event of the chat as one row under its notice key, and a repeated or nested echo adds none", () => {

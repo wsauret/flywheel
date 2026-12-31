@@ -130,8 +130,9 @@ export function createExaWebSearch(apiKey: () => Redacted.Redacted<string> | (()
     const entry = Array.isArray(body.results) ? body.results.find(isRecord) : undefined;
     const text = entry && typeof entry.text === "string" ? entry.text : undefined;
     if (text === undefined) throw new WebSearchError(contentsFailure(body));
+    // Exa can return a link as the page writes it, so a relative one is resolved here as a browser would.
     const links = entry && isRecord(entry.extras) && Array.isArray(entry.extras.links)
-      ? entry.extras.links.filter(<Value>(link: Value): link is Value & string => typeof link === "string").slice(0, MAX_LINKS)
+      ? entry.extras.links.filter(<Value>(link: Value): link is Value & string => typeof link === "string").slice(0, MAX_LINKS).map((link: string) => URL.parse(link, url)?.href ?? link)
       : [];
     const document: RetrievalDocument = {
       url,

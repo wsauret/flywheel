@@ -174,7 +174,8 @@ const ToolEntryBaseSchema = Schema.Struct({
   /** When the call's work ended: a foreground command by its measured run
    *  time, or work that outlived the call, such as a background command that
    *  ran on after its launch returned. Absent while that work runs and when
-   *  no end was measured or recorded. */
+   *  no end was measured or recorded. Zero for an end that no one saw,
+   *  which has no time. */
   endedAt: Schema.optionalKey(Schema.Number),
   /** A person (`stopped`) or the agent (`cancelled`) ended the background
    *  command that the call launched (PI-INTERACTION-140). A watch and a
