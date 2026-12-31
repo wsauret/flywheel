@@ -1,5 +1,5 @@
 import type { ModuleComposerStatus } from "../../../../protocol/protocol-module.js"
-import { watchStatusWidth } from "../../activity/spinner-status-animation.js"
+import { reservedStatusWidth } from "../../activity/spinner-status-animation.js"
 import { keyHintPlainText, PROMPT_LABEL_SEPARATOR, type KeyHintSpec } from "./key-hint-row-state.js"
 
 /** The border renderer pads a label with one space per side and shows it only
@@ -62,6 +62,7 @@ export interface ComposerBorderUpdate {
 
 /** The bar stays one line (PI-INTERACTION-192). Close tab never
  *  shortens to Close (PI-INTERACTION-021).
+ *  The hints leave room for the status word, so they drop before it does.
  *  Removal hierarchy on width pressure (first dropped → last dropped):
  *    Tab switch → new/close tab verbs → ctrl+s sessions → ctrl+r resume →
  *    primary hints.
@@ -107,9 +108,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
 
   // The left and right labels need two corners, two rule cells and the
   // right label's two padding cells. The left width includes its padding.
-  const hintWidth = input.watch
-    ? Math.max(0, input.terminalWidth - watchStatusWidth(input.watch.lines, input.watch.processes) - 6)
-    : contentWidth
+  const hintWidth = Math.max(0, input.terminalWidth - reservedStatusWidth(input.watch) - 6)
   for (const level of levels) {
     const hints: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
     if (level.resume && resumeHint) hints.push(resumeHint)

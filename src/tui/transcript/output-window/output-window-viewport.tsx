@@ -240,12 +240,17 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       // A thumb step can skip the entire overscan. Keep the synchronous
       // cover and its safety margin, then backfill after release.
       const must = viewportRange(indices, index, viewport)
-      const goal = viewport.dragging ? must : eagerMeasuring ? { start: 0, end: indices.length } : mountedProjectionRange(indices, index, viewport)
+      const neighborhood = viewport.dragging ? must : eagerMeasuring ? { start: 0, end: indices.length } : mountedProjectionRange(indices, index, viewport)
       const scrollingUp = viewport.scrollTop < lastScrollTop
       lastScrollTop = viewport.scrollTop
       const prev = emittedAbs === undefined
         ? undefined
         : { start: lowerBound(indices, emittedAbs.firstBlock), end: upperBound(indices, emittedAbs.lastBlock) }
+      // The selection anchors to a mounted row and copies only from mounted
+      // rows, so the range only grows until the drag ends.
+      const goal = prev !== undefined && renderer.getSelection()?.isDragging === true
+        ? { start: Math.min(prev.start, neighborhood.start), end: Math.max(prev.end, neighborhood.end) }
+        : neighborhood
       const next = widenTowards({
         prev,
         goal,

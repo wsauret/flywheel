@@ -12,10 +12,7 @@ import {
   type SpinnerStatus,
   type StatusAction,
 } from "./spinner-status-model.js"
-import {
-  advanceAnimationInternals,
-  THINKING_RAMP_START_MS,
-} from "./spinner-status-animation-advance.js"
+import { advanceAnimationInternals } from "./spinner-status-animation-advance.js"
 
 const METADATA_SEP = "──"
 export const STALL_THRESHOLDS = [10_000, 45_000, 300_000] as const
@@ -41,19 +38,22 @@ function backgroundProcessSegments(count: number, lines = 0): MetadataSegment[] 
   return segments
 }
 
-/** Reserve the spinner, verb and both controls before fitting key hints. */
-export function watchStatusWidth(lines: number, processes: number): number {
-  const parts = statusLineParts({
-    verb: activityLabel(null), segments: backgroundProcessSegments(processes, lines),
+/** The columns that the key hints leave to the status: the spinner with the
+ *  verb and both controls of an unread watch, or else with the longest
+ *  one-word verb. The width is the same at rest, so no hint moves when a turn
+ *  starts. */
+export function reservedStatusWidth(watch: { readonly lines: number; readonly processes: number } | undefined): number {
+  const parts = statusLineParts(watch ? {
+    verb: activityLabel(null), segments: backgroundProcessSegments(watch.processes, watch.lines),
     indicator: "circle", intensity: 0, colorMode: "normal",
-  })
+  } : DISCONNECTED)
   return 2 + parts.reduce((width, part) => width + part.text.length, 0)
 }
 
 function buildSegments(s: SegmentInputs): MetadataSegment[] {
   const segs: MetadataSegment[] = []
 
-  if (s.thinkingElapsedMs !== null && s.thinkingElapsedMs >= THINKING_RAMP_START_MS) {
+  if (s.thinkingElapsedMs !== null && s.thinkingElapsedMs >= 1000) {
     segs.push({ text: `for ${formatElapsed(s.thinkingElapsedMs)}`, colored: false })
   }
 
@@ -67,9 +67,10 @@ function buildSegments(s: SegmentInputs): MetadataSegment[] {
   return segs
 }
 
+const DISCONNECTED: SpinnerStatus = { verb: "Disconnected", segments: [], colorMode: "stalled", intensity: 1, indicator: "spinner" }
 
 function connectionStatus(state: ConnectionState): SpinnerStatus | null {
-  if (state === "down") return { verb: "Disconnected", segments: [], colorMode: "stalled", intensity: 1, indicator: "spinner" }
+  if (state === "down") return DISCONNECTED
   // Between runners the session is being re-seated, which is nobody's status.
   if (state === "reconnecting") return null
   if (state === "retrying") return { verb: "Retrying", segments: [], colorMode: "stalled", intensity: 0.5, indicator: "spinner" }

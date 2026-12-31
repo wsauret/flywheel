@@ -1,6 +1,6 @@
 import type { AnimationInput, AnimationState } from "./spinner-status-model.js"
 
-export const THINKING_RAMP_START_MS = 10_000
+const THINKING_RAMP_START_MS = 10_000
 const THINKING_RAMP_END_MS = 20_000
 const INTENSITY_RAMP_MS = 10_000
 const THINKING_DISPLAY_MS = 5_000

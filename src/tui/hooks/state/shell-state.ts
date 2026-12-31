@@ -459,7 +459,9 @@ export function createShellState(deps: {
       // every cache read that touches `now` a reactive subscriber of the ticker).
       now: () => Date.now(),
       activeSessions: () => new Set(sessionCatalog.rows().filter((row) => row.lifecycleState === "active").map((row) => row.id)),
-      includeThinkingContent: () => display.showThinking,
+      // The first reads can start before the config arrives. They ask for the text,
+      // because a refresh reads only the tail again and leaves older pages blank.
+      includeThinkingContent: () => publishedValues()?.showThinking ?? true,
       ...(deps.transcriptRecoveryBackoff ? { recoveryBackoff: deps.transcriptRecoveryBackoff } : {}),
     }),
     status: createStatusCache({ appService: hydration }),

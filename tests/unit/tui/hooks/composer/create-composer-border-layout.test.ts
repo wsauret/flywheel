@@ -59,7 +59,7 @@ describe("composer border hints", () => {
       const signals = createSignals()
       const { layout } = createComposerBorderLayout({
         signals,
-        terminalWidth: () => 54,
+        terminalWidth: () => 71,
         chordFor: (commandId) => keymap().chordFor(commandId),
         resumeOffered: () => false,
         openTabs: () => 1,

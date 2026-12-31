@@ -1,6 +1,6 @@
-import { expect, it, mock, spyOn } from "bun:test"
+import { expect, it, jest, mock, spyOn } from "bun:test"
 import * as fs from "node:fs"
-import { exitTUI, leaveTerminal, registerPreExitCleanup, setExitHandler, setLaunchStateCapture, setRendererHandoff } from "../../../../src/tui/terminal/exit.js"
+import { exitTUI, leaveTerminal, registerPreExitCleanup, runPreExitCleanups, setExitHandler, setLaunchStateCapture, setRendererHandoff } from "../../../../src/tui/terminal/exit.js"
 import { HANDOFF_SCREEN_ENV, holdHandoffScreen, releaseHandoffScreen } from "../../../../src/tui/terminal/handoff-screen.js"
 import type { LaunchState } from "../../../../src/infra/update/distribution/launch-state.js"
 
@@ -71,6 +71,30 @@ it("observes rejected cleanup and still leaves the TUI", async () => {
   await exitObserved.promise
 
   expect(exited).toHaveBeenCalledTimes(1)
+})
+
+it("ends the wait for a cleanup that never settles, for the exit and for a caller that joins it", async () => {
+  jest.useFakeTimers()
+  try {
+    const hung = mock(() => new Promise<void>(() => {}))
+    const exited = mock(() => {})
+    const joined = mock(() => {})
+    registerPreExitCleanup(hung)
+    setExitHandler(exited)
+
+    exitTUI()
+    const joining = runPreExitCleanups().then(joined)
+    jest.advanceTimersByTime(2_999)
+    await flush()
+    expect(exited).not.toHaveBeenCalled()
+    expect(joined).not.toHaveBeenCalled()
+
+    jest.advanceTimersByTime(1)
+    await joining
+    expect(exited).toHaveBeenCalledTimes(1)
+    await runPreExitCleanups()
+    expect(hung).toHaveBeenCalledTimes(1)
+  } finally { jest.useRealTimers() }
 })
 
 it("captures the place before it suspends the renderer, keeps exits off the handed-over terminal, and resumes on failure", async () => {

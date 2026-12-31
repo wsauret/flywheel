@@ -311,7 +311,7 @@ describe("buildStatus — normal and thinking", () => {
     ])
   })
 
-  it("thinking with streamed progress keeps token metadata", () => {
+  it("thinking shows its elapsed time from the first second, before token metadata", () => {
     const thinking = {
       ...initialAnimationState(0, 0),
       agentActive: true,
@@ -320,8 +320,8 @@ describe("buildStatus — normal and thinking", () => {
       displayedChars: 4,
     }
 
-    expect(buildStatus({ ...thinking, lastSampledAt: 9_999 }, baseLive)!.segments.map((seg) => seg.text)).toEqual(["↓ 1 tokens"])
-    expect(buildStatus({ ...thinking, lastSampledAt: 10_000 }, baseLive)!.segments.map((seg) => seg.text)).toEqual(["for 10s", "↓ 1 tokens"])
+    expect(buildStatus({ ...thinking, lastSampledAt: 999 }, baseLive)!.segments.map((seg) => seg.text)).toEqual(["↓ 1 tokens"])
+    expect(buildStatus({ ...thinking, lastSampledAt: 1_000 }, baseLive)!.segments.map((seg) => seg.text)).toEqual(["for 1s", "↓ 1 tokens"])
   })
 
   it("narrow thinking status keeps elapsed time before token metadata", () => {

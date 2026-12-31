@@ -222,7 +222,7 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
   const { armProcessWatchdog, installProcessWatchdog } = await import("../infra/supervision/process-watchdog.js")
   const { startTUI } = await import("../tui/shell/launcher.js");
   startupTrace("tui launcher imported")
-  const { exitTUI, registerPreExitCleanup } = await import("../tui/terminal/exit.js");
+  const { exitTUI, registerPreExitCleanup, runPreExitCleanups } = await import("../tui/terminal/exit.js");
   const { RUNTIME_SHUTDOWN_HARD_EXIT_MS } = await import("../orchestration/app-service/runtime/runtime-shutdown.js")
   // Parent death without a signal (SIGKILLed shell, crashed terminal emulator)
   // attempts the same graceful path as SIGHUP; the watchdog Worker's hard-exit
@@ -292,9 +292,9 @@ async function runTUI(directories: StartupDirectories, launcher: CliLauncher, te
   } finally {
     // Renderer teardown can resolve without passing through exitTUI(), such as
     // when its terminal disappears. Every path into runtime disposal gets the
-    // same bounded hard-exit owner.
+    // same cleanup deadline and the same bounded hard-exit owner.
     armProcessWatchdog()
-    await launchedRuntime.dispose();
+    await runPreExitCleanups();
   }
   timeline?.finish("incomplete")
   // exitTUI() restores terminal state; the explicit exit in runCliCommand() prevents

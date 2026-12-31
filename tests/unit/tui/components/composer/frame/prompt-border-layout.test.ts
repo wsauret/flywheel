@@ -411,19 +411,19 @@ describe("computeComposerBorderLayout", () => {
   })
 
   it("drops the new/close tab verbs after Tab switch and before sessions", () => {
-    const tighter = computeComposerBorderLayout({ ...baseInput, terminalWidth: 43 })
+    const tighter = computeComposerBorderLayout({ ...baseInput, terminalWidth: 51 })
     expect(tighter.hints.map((h) => h.label)).toEqual(["cancel", "sessions"])
   })
 
   it("drops Switch but keeps the full Close tab label clickable", async () => {
-    const fits = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: 68 })
+    const fits = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: 85 })
     expect(fits.hints.map((h) => h.label)).toEqual(["new", "close tab", "switch", "sessions"])
     expect(fits.sessionsClickHint).toBe(fits.hints.at(-1)!)
-    const narrower = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: 67 })
+    const narrower = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: 84 })
     expect(narrower.hints.map((h) => h.label)).toEqual(["new", "close tab", "sessions"])
     let closes = 0
     const result = await renderPromptLabelsFrame({
-      theme: resolvedTheme, width: 67, modelLabel: "model", hints: narrower.hints,
+      theme: resolvedTheme, width: 84, modelLabel: "model", hints: narrower.hints,
       onClose: () => { closes++ },
     })
     try {
@@ -435,8 +435,29 @@ describe("computeComposerBorderLayout", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("keeps the status word beside the hints of two tabs", async () => {
+    const statuses = [
+      buildStatus({ ...initialAnimationState(0, 0), agentActive: true, activity: "tool_executing" }, { terminalWidth: 80, compacting: false, activeBackgroundProcessCount: 0 }),
+      buildStatus(initialAnimationState(0, 0), { terminalWidth: 80, compacting: true, activeBackgroundProcessCount: 0 }),
+      buildStatus({ ...initialAnimationState(0, 0), connectionState: "down" }, { terminalWidth: 80, compacting: false, activeBackgroundProcessCount: 0 }),
+    ]
+    for (const width of [40, 57, 70, 80, 85]) {
+      const { hints } = computeComposerBorderLayout({ ...baseInput, primaryHints: [], activeSessionCount: 2, terminalWidth: width })
+      expect(hints.length).toBeGreaterThan(0)
+      for (const [index, word] of ["Executing", "Compacting", "Disconnected"].entries()) {
+        const result = await renderPromptLabelsFrame({ theme: resolvedTheme, width, modelLabel: "model", hints, status: statuses[index]! })
+        try {
+          await result.renderOnce()
+          const line = result.captureCharFrame().split("\n")[2]!
+          expect(line).toMatch(new RegExp(`${spinnerPattern.source} ${word} `))
+          expect(line).toContain("ctrl+s sessions")
+        } finally { result.renderer.destroy() }
+      }
+    }
+  })
+
   it("drops sessions before primary hints without dropping the top-right model", () => {
-    const result = computeComposerBorderLayout({ ...baseInput, terminalWidth: 24 })
+    const result = computeComposerBorderLayout({ ...baseInput, terminalWidth: 40 })
     expect(result.modelLabel).toBe("claude-opus-4")
     expect(result.hints).toEqual(primary)
     expect(result.sessionsClickHint).toBeNull()
@@ -489,10 +510,10 @@ describe("computeComposerBorderLayout", () => {
 
     it("outlives Tab switch, the tab verbs, and sessions under width pressure, and yields before primary hints", () => {
       const labels = (terminalWidth: number) => computeComposerBorderLayout({ ...baseInput, terminalWidth, resumeHint }).hints.map((h) => h.label)
-      expect(labels(85)).toEqual(["cancel", "resume", "new", "close tab", "sessions"])
-      expect(labels(60)).toEqual(["cancel", "resume", "sessions"])
-      expect(labels(35)).toEqual(["cancel", "resume"])
-      expect(labels(20)).toEqual(["cancel"])
+      expect(labels(102)).toEqual(["cancel", "resume", "new", "close tab", "sessions"])
+      expect(labels(68)).toEqual(["cancel", "resume", "sessions"])
+      expect(labels(49)).toEqual(["cancel", "resume"])
+      expect(labels(40)).toEqual(["cancel"])
     })
   })
 

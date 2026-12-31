@@ -12,6 +12,7 @@ import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispa
 import { configView, detailView } from "../../../../helpers/runtime-views.js"
 import { catalogRow, snapshotResult } from "../../../../helpers/session-catalog.js"
 import { onePlace } from "../../../../helpers/terminal-places.js"
+import { rangeOk, textBlock } from "../_output-transcript-cache-fixtures.js"
 import {
   attachChat,
   buildShellState,
@@ -388,6 +389,37 @@ describe("Shell state derived memos", () => {
 
         setView({ ...configured, status: { kind: "disposed", message: "The configuration owner is disposed." } })
         expect({ ...signals.display }).toEqual(defaults)
+      } finally { dispose() }
+    })
+  })
+
+  it("reads transcripts with thinking text until config says that it is hidden", async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const asked: (boolean | undefined)[] = []
+        const query = runtimeQuery({
+          outputWindow: async ({ request }) => {
+            asked.push(request.range.includeThinkingContent)
+            return { range: rangeOk([textBlock("b1", "loaded")], { startBlockIndex: 1, endBlockIndex: 1, hasBefore: true }), totalBlocks: 2, visibleMessageCount: 2, snapshotPosition: 0 }
+          },
+          outputRange: async ({ request }) => {
+            asked.push(request.includeThinkingContent)
+            return { ...rangeOk([textBlock("b0", "earlier")]), anchor: request.anchor }
+          },
+        })
+        const [view, setView] = createSignal<RuntimeConfigView | undefined>()
+        const { signals } = createShellState({
+          appService: { query, dispatch: runtimeDispatch({}), subscribe: () => () => {}, ...fakeLanes().client },
+          runtimeConfig: { view, settlePublication: async () => false },
+          now: () => 0, projectRoot: "/scratch/project", place: onePlace().place, showToast: () => {},
+        })
+        // The chat in front reads its tail, then its older page in the background.
+        signals.setForegroundId("early")
+        await waitForAssertion(() => expect(asked).toEqual([true, true]))
+
+        setView(configView({ showThinking: false }))
+        signals.setForegroundId("late")
+        await waitForAssertion(() => expect(asked).toEqual([true, true, false, false]))
       } finally { dispose() }
     })
   })

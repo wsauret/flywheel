@@ -12,8 +12,8 @@ import { consumeSelectedText } from "../../../../../src/tui/terminal/selection.j
 import { transcriptOf } from "./_output-window-transcript.js"
 import { scrollFrameHook } from "../../../../helpers/scroll-frame-hook.js"
 
-function blocks(): TextBlock[] {
-  return Array.from({ length: 100 }, (_, index) => ({
+function blocks(count = 100): TextBlock[] {
+  return Array.from({ length: count }, (_, index) => ({
     kind: "text",
     id: `block-${index}`,
     content: `transcript row ${String(index).padStart(3, "0")}`,
@@ -104,7 +104,7 @@ interface ShellSurface {
   readonly setOutputVisible: (visible: boolean) => void
 }
 
-async function mountShellSurface(): Promise<ShellSurface> {
+async function mountShellSurface(blockCount?: number): Promise<ShellSurface> {
   let selectionState = (): { isActive: boolean; isDragging: boolean } | null => null
   let scrollbox!: ScrollBoxRenderable
   let composer!: BoxRenderable
@@ -130,7 +130,7 @@ async function mountShellSurface(): Promise<ShellSurface> {
           <Show when={outputVisible()}>
           <OutputWindow
             layoutSlot={{}}
-            transcript={transcriptOf(blocks())}
+            transcript={transcriptOf(blocks(blockCount))}
             running={false}
             captureScrollbox={(value) => { scrollbox = value }}
             registerSelectionAutoScroll={selectionDrag.register}
@@ -258,6 +258,30 @@ describe("selection drag across shell regions", () => {
       expect(scrollbox.scrollTop).toBeLessThan(before)
       expect(transcriptRowRange(selected).min).toBeLessThan(visibleRange.min)
       expect(selected).not.toContain("HEADER SHOULD NOT COPY")
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  it("copies every row of an upward drag held far past the mounted neighborhood", async () => {
+    const { result, scrollbox } = await mountShellSurface(300)
+    try {
+      const start = visibleTranscriptCoordinates(result).at(-1)
+      if (!start) throw new Error("No visible transcript row")
+      const anchorRow = transcriptRowRange(result.captureCharFrame()).max
+
+      await result.mockMouse.pressDown(start.x + "transcript row 000".length, start.y)
+      await result.mockMouse.moveTo(start.x, 0)
+      for (let frame = 0; frame < 200 && scrollbox.scrollTop > 0; frame += 1) {
+        updateFrame(scrollbox, 100)
+        await result.renderOnce()
+      }
+      expect(scrollbox.scrollTop).toBe(0)
+      await result.mockMouse.release(start.x, 0)
+
+      const copied = [...(consumeSelectedText(result.renderer) ?? "").matchAll(/transcript row (\d+)/g)].map((match) => Number(match[1]))
+      expect(anchorRow).toBeGreaterThan(200)
+      expect(copied).toEqual(Array.from({ length: anchorRow + 1 }, (_, row) => row))
     } finally {
       result.renderer.destroy()
     }

@@ -25,6 +25,8 @@ import { TUI_MODULES } from "../../../../src/tui/modules.js"
 import type { DomainReader } from "../../../../src/protocol/protocol-module.js"
 import { fakeLanes } from "../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../helpers/runtime-dispatch.js"
+import { moduleProtocolRows } from "../../../../src/orchestration/module-contract/module-catalog.js"
+import { handed, NOTIFICATIONS, terminals, waitUntil } from "../shell/terminal/_terminal-shell-fixtures.js"
 
 const theme = resolveTheme(flywheelTheme, "dark")
 
@@ -259,5 +261,24 @@ describe("ExperimentDashboardModal", () => {
     } finally {
       rendered.renderer.destroy()
     }
+  })
+})
+
+describe("ExperimentStrip above the prompt", () => {
+  const terminal = terminals()
+
+  it.each([6, 12])("yields its rows to a draft of %i lines on an 80x24 screen, the lowest first", async (count) => {
+    const text = Array.from({ length: count }, (_, index) => `draft line ${index + 1}.`).join("\n")
+    const t = await terminal(({ alpha }) => {
+      const modules = ["experiments"] as const
+      alpha.queries.moduleSnapshot = () => ({ capabilities: { ...NOTIFICATIONS, capabilities: modules, moduleIds: modules, modules: moduleProtocolRows(modules) }, snapshotPosition: 0 })
+      alpha.queries.experimentViewSnapshot = async () => ({ experimentView: { ...historyView, running: true }, snapshotPosition: 0 })
+    }, { ...handed, places: handed.places.map((place) => ({ ...place, drafts: { same: { text, pastes: [], attachments: [], caret: text.length } } })) })
+    await waitUntil(t, "Experiment · speedup")
+    t.resize(80, 24)
+    await t.settle()
+    for (let line = 1; line <= count; line++) expect(t.screen()).toContain(`draft line ${line}.`)
+    expect(t.screen()).toContain("ctrl+s sessions")
+    expect(t.screen()).toContain("Experiment · speedup")
   })
 })

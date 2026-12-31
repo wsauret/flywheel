@@ -153,7 +153,12 @@ export function ShellComposer(props: {
         {(fault) => <RuntimeNotice notice={fault()} placement="composer" />}
       </Show>
       <Show when={signals.sessionState() !== null && signals.foregroundId()} keyed>
-        {(id) => <ModuleStrips sessionId={id} width={lineWidth} />}
+        {(id) => (
+          // On a short screen the strips give up their rows, the lowest first, before the prompt gives up any.
+          <box flexShrink={1000} minHeight={0} overflow="hidden">
+            <ModuleStrips sessionId={id} width={lineWidth} />
+          </box>
+        )}
       </Show>
       <CapacityWaitNotice notices={signals.sessionNotices()} own={inChat()} width={lineWidth()} />
       <Composer

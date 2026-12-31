@@ -7,6 +7,7 @@
 import { errorDetail, errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { LaunchState } from "../../infra/update/distribution/launch-state.js"
 import { Log } from "../../infra/diagnostics/log.js"
+import { withDeadline } from "../../infra/timing/with-deadline.js"
 import { armProcessWatchdog } from "../../infra/supervision/process-watchdog.js"
 import { blankScreenForSuccessor, holdDisplay, releaseDisplay, releaseHandoffScreen } from "./handoff-screen.js"
 
@@ -14,6 +15,10 @@ const log = Log.create({ service: "tui-exit" })
 
 let globalExit: (() => void) | "exiting" | null = null
 const preExitCleanups: (() => Promise<void>)[] = []
+let cleaning: Promise<unknown> = Promise.resolve()
+
+/** The user must never be trapped in a dead TUI by a cleanup that hangs. */
+const CLEANUP_DEADLINE_MS = 3_000
 
 export function exitTUI(): void {
   armProcessWatchdog()
@@ -27,20 +32,20 @@ export function exitTUI(): void {
   const exit = globalExit
   globalExit = "exiting"
 
-  const cleanups = preExitCleanups.splice(0)
+  void runPreExitCleanups().then(exit)
+}
 
+/** Runs every registered cleanup once, side by side. Resolves when all have
+ *  settled or their deadline has passed, and never rejects: a cleanup that
+ *  fails or overruns is logged. A call during a run waits for that run. */
+export async function runPreExitCleanups(): Promise<void> {
+  const cleanups = preExitCleanups.splice(0)
   if (cleanups.length > 0) {
-    // 3s hard timeout; user must never be trapped in a dead TUI. unref() so an
-    // idle event loop can still exit before the deadline fires.
-    const forceExitTimer = setTimeout(() => { exit() }, 3_000)
-    forceExitTimer.unref?.()
-    void Promise.all(cleanups.map(fn => fn().catch((err) => {
+    cleaning = Promise.all([cleaning, ...cleanups.map((fn) => withDeadline(fn(), CLEANUP_DEADLINE_MS).catch((err) => {
       log.warn("pre-exit cleanup failed", { error: errorMessage(err), errorDetail: errorDetail(err) })
-    })))
-      .finally(() => { clearTimeout(forceExitTimer); exit() })
-  } else {
-    exit()
+    }))])
   }
+  await cleaning
 }
 
 export function setExitHandler(handler: () => void): void {
