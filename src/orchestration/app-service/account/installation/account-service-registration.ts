@@ -212,10 +212,10 @@ export function systemdUnit(command: ServiceCommand, accountHome: string): strin
  *  grants that account full access: an elevated registration otherwise
  *  leaves it only read access, which blocks later unelevated updates.
  *
- *  RestartOnFailure covers a start that fails. Whether Task Scheduler also
- *  restarts a task whose program exits with a code other than 0 is not
- *  proven on a Windows host, so nothing relies on it: the successor of a
- *  retired service starts at the next client start request or at logon. */
+ *  RestartOnFailure covers a start that fails. Task Scheduler does not
+ *  restart a task whose program exits with a code other than 0: on a Windows
+ *  11 host, a service that retired with exit 75 was not started again within
+ *  two weeks. So a retiring service has its task started again itself. */
 export function windowsTaskXml(command: ServiceCommand, sid: string): string {
   const [executable, ...leading] = command
   // Windows splits an action's arguments at spaces outside double quotes.

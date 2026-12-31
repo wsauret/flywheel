@@ -93,19 +93,25 @@ async function writeProductionWrapperFixture(): Promise<string> {
   return text
 }
 
+/** The archive's own installer beside a build payload, as the archive of
+ *  version 1.2.3 holds them. The caller writes the payload's executable. */
+function packagedInstaller() {
+  const generator = readFileSync(new URL("../../../scripts/build-binary.ts", import.meta.url), "utf-8");
+  const declaration = generator.indexOf("function unixInstallScript(");
+  const opened = generator.indexOf("`", declaration);
+  const closed = generator.indexOf("`;", opened);
+  const shell = generator.slice(opened + 1, closed)
+    .replaceAll("\\\\", "\\").replaceAll("\\$", "$")
+    .replaceAll(/\$\{targetBinaryName\}/g, "flywheel-bin").replaceAll(/\$\{packageVersion\}/g, "1.2.3");
+  const installer = join(payloads, "install.sh");
+  writeFileSync(installer, shell);
+  mkdirSync(join(payloads, "build"));
+  return { installer, executable: join(payloads, "build", "flywheel-bin") };
+}
+
 unixInstallation("installing one build", () => {
   test("the packaged shell installer prints start instructions only after a successful install", async () => {
-    const generator = readFileSync(new URL("../../../scripts/build-binary.ts", import.meta.url), "utf-8");
-    const declaration = generator.indexOf("function unixInstallScript(");
-    const opened = generator.indexOf("`", declaration);
-    const closed = generator.indexOf("`;", opened);
-    const shell = generator.slice(opened + 1, closed)
-      .replaceAll("\\\\", "\\").replaceAll("\\$", "$")
-      .replaceAll(/\$\{targetBinaryName\}/g, "flywheel-bin").replaceAll(/\$\{packageVersion\}/g, "1.2.3");
-    const installer = join(payloads, "install.sh");
-    writeFileSync(installer, shell);
-    mkdirSync(join(payloads, "build"));
-    const executable = join(payloads, "build", "flywheel-bin");
+    const { installer, executable } = packagedInstaller();
     mkdirSync(join(home, ".flywheel", "current"), { recursive: true });
     writeFileSync(join(home, ".flywheel", "current", "build.json"), '{"version":"0.9.0"}');
     mkdirSync(wrapperDir);
@@ -132,6 +138,29 @@ unixInstallation("installing one build", () => {
         expect(stdout).not.toContain("To start:");
       }
     }
+  });
+
+  test.each([
+    ["its default configuration directory", undefined, ".config"],
+    ["the configuration directory XDG_CONFIG_HOME names", "xdg", "xdg"],
+  ])("puts the command directory on a fish user's PATH in %s, once however often it installs, and keeps what the file held", (_name, xdg, config) => {
+    const { installer, executable } = packagedInstaller();
+    writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const { XDG_CONFIG_HOME: _inherited, FLYWHEEL_NO_MODIFY_PATH: _declined, ...inherited } = process.env;
+    const env = { ...inherited, HOME: home, SHELL: "/usr/bin/fish", FLYWHEEL_INSTALL_DIR: wrapperDir, ...(xdg === undefined ? {} : { XDG_CONFIG_HOME: join(home, xdg) }) };
+    const startup = join(home, config, "fish", "conf.d", "flywheel.fish");
+
+    mkdirSync(dirname(startup), { recursive: true });
+    writeFileSync(startup, "set -g theirs kept");
+
+    for (let run = 0; run < 2; run += 1) {
+      const result = Bun.spawnSync(["sh", installer], { env, stdout: "pipe", stderr: "pipe", windowsHide: true });
+
+      expect({ exitCode: result.exitCode, stderr: result.stderr.toString() }).toEqual({ exitCode: 0, stderr: "" });
+      expect(result.stdout.toString()).toContain(`Added ${wrapperDir} to PATH in ${startup}`);
+      expect(readFileSync(startup, "utf-8")).toBe(`set -g theirs kept\nfish_add_path -g "${wrapperDir}"\n`);
+    }
+    expect(existsSync(join(home, ".profile"))).toBe(false);
   });
 
   test("the install role reports a payload error without leaking cleanup diagnostics", async () => {
@@ -164,15 +193,15 @@ unixInstallation("installing one build", () => {
       utimesSync(join(dirname(executable), "build.json"), stamp, stamp);
     }
     // The role installs the build it runs, so the child names the payload as
-    // its own executable, and the payload starts the guardian that role opens
-    // through the source.
+    // its own executable, with the embedded entry of a compiled build, and the
+    // payload starts the guardian that role opens through the source.
     const sourceCli = fileURLToPath(new URL("../../../scripts/source-cli.ts", import.meta.url));
     const payload = await makePayload("collecting", {
       version: "1.2.3",
       prelude: `if [ "$1" = "${EXECUTABLE_ROLES.guardian}" ]; then exec "${process.execPath}" --conditions=browser "${sourceCli}" "$@"; fi\n`,
     });
     const entry = new URL("../../../src/cli/binary-install.ts", import.meta.url).href;
-    const script = `${LOAD_SHIPPED_CATALOG} process.execPath = ${JSON.stringify(join(payload.dir, "flywheel-bin"))}; const { runBinaryInstall } = await import(${JSON.stringify(entry)}); process.exitCode = await runBinaryInstall()`;
+    const script = `${LOAD_SHIPPED_CATALOG} process.execPath = ${JSON.stringify(join(payload.dir, "flywheel-bin"))}; Bun.main = "/$bunfs/root/flywheel-bin"; const { runBinaryInstall } = await import(${JSON.stringify(entry)}); process.exitCode = await runBinaryInstall()`;
     const child = Bun.spawn([process.execPath, "--conditions=browser", "-e", script], {
       cwd: home,
       env: { ...process.env, HOME: home, FLYWHEEL_INSTALL_DIR: wrapperDir },
@@ -422,12 +451,13 @@ unixInstallation("the build current already names", () => {
     expect(realpathSync(join(userDataRoot, "current"))).toBe(realpathSync(join(userDataRoot, "versions", "1.2.3")));
   });
 
-  test("metadata that describes another build refuses the next activation", async () => {
+  test("metadata that describes another build does not decide what is active: its directory does", async () => {
     const first = await install((await makePayload("first", { version: "1.2.3" })).dir);
-    writeFileSync(join(first.buildDir, "build.json"), `${JSON.stringify({ version: "1.2.4", buildId: first.buildId, asset: ASSET }, null, 2)}\n`);
+    writeFileSync(join(first.buildDir, "build.json"), `${JSON.stringify({ version: "9.0.0", buildId: first.buildId, asset: ASSET }, null, 2)}\n`);
 
-    expect(await install((await makePayload("next", { version: "1.3.0" })).dir).catch((error: unknown) => error)).toMatchObject({ _tag: "Install", reason: expect.any(String) });
-    expect(realpathSync(join(userDataRoot, "current"))).toBe(realpathSync(first.buildDir));
+    const next = await install((await makePayload("next", { version: "1.3.0" })).dir);
+
+    expect(realpathSync(join(userDataRoot, "current"))).toBe(realpathSync(next.buildDir));
   });
 
   test("a changed active payload does not block a verified newer build", async () => {

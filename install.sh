@@ -110,8 +110,10 @@ fetch() {
   fetch_hops=0
   while : ; do
     check_hop "$fetch_url" "$fetch_label"
+    # A release serves the archive only after a redirect, and curl draws a
+    # stray bar for the redirect's own empty answer.
     fetch_progress="-sS"
-    if [ "$fetch_label" = "$asset" ] && [ -t 2 ]; then
+    if [ "$fetch_label" = "$asset" ] && [ "$fetch_hops" -gt 0 ] && [ -t 2 ]; then
       fetch_progress="--progress-bar"
     fi
     fetch_status="$(curl --proto "=${ORIGIN_SCHEME}" --no-location -f "$fetch_progress" --connect-timeout "$CONNECT_TIMEOUT" --max-time "$fetch_max_time" --max-filesize "$fetch_max_bytes" -D "$fetch_headers" -o "$fetch_destination" -w '%{http_code}' "$fetch_url")" ||

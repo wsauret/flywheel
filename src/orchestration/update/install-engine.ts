@@ -59,11 +59,11 @@ import { Log } from "../../infra/diagnostics/log.js";
 import type { OwnedCommandRunner } from "../../infra/owned-command.js";
 import { CURRENT_BUILD_LINK, updateAuthorityDbFile, versionsDir } from "../../infra/platform/files/paths.js";
 import { ActivationError, openActiveBuild, publishActivation } from "../../infra/update/active-build.js";
-import { assertInstallLocation, BUILD_METADATA_FILE, buildExecutable, type BuildIdentity, buildInstallDir, type BuildRef, computeBuildId, decodeBuildMetadata, NATIVE_DIR } from "../../infra/update/build-identity.js";
+import { BUILD_METADATA_FILE, buildExecutable, type BuildIdentity, buildInstallDir, type BuildRef, computeBuildId, decodeBuildMetadata, NATIVE_DIR } from "../../infra/update/build-identity.js";
 import { launcherName } from "../../infra/update/wrapper-directory.js";
 import { isSharingRefusal } from "../../infra/platform/files/windows/windows-file-replacement.js";
 import { createUpdateAuthority, UPDATE_PROTOCOL_VERSION, type UpdateAuthority } from "../../infra/update/update-authority.js";
-import { compareReleaseVersions } from "../../infra/update/version-order.js";
+import { compareReleaseVersions, parseReleaseVersion } from "../../infra/update/version-order.js";
 import { createRuntimeConfigOwner } from "../config/runtime-config-owner.js";
 import { provedBuild } from "../../infra/update/service-start-record.js";
 import { writeRefusedBuild } from "./refused-build.js";
@@ -615,11 +615,11 @@ function quoted(text: string): string {
  *  missing activation is an initial activation.
  *
  *  What comes back is an installed build or nothing: the activation is
- *  followed once to a held directory exactly two components below the
- *  account's versions root (`active-build.ts`), and its metadata describes the
- *  place it was found in. The old payload is not rehashed: the candidate has
- *  already proved its own identity, and changed old bytes must not block
- *  replacement with that verified build. */
+ *  followed once to a directory exactly two components below the account's
+ *  versions root (`active-build.ts`), and those two components are the
+ *  build's version and id. No file of the old build is read: the candidate
+ *  has already proved its own identity, and a damaged old build must not
+ *  block its replacement with that verified build (PI-UPDATES-001). */
 function readActiveBuild(accountRoot: ContainedDirectory, userDataRoot: string): BuildIdentity | undefined {
   let active;
   try {
@@ -628,18 +628,9 @@ function readActiveBuild(accountRoot: ContainedDirectory, userDataRoot: string):
     refuse(error instanceof ActivationError ? error.message : `the current build does not resolve to a usable build: ${errorMessage(error)}`);
   }
   if (!active) return undefined;
-  try {
-    const raw = active.directory.readFile(BUILD_METADATA_FILE, METADATA_READ_BYTES);
-    if (!raw) refuse("the current build resolves to a tree that states no build metadata");
-    const identity = decodeBuildMetadata(raw.toString("utf-8"));
-    assertInstallLocation(identity, active.path);
-    return identity;
-  } catch (error) {
-    if (error instanceof InstallError) throw error;
-    refuse(`the current build does not resolve to a usable build: ${errorMessage(error)}`);
-  } finally {
-    active.directory.close();
-  }
+  active.directory.close();
+  const version = path.basename(path.dirname(active.path));
+  return { version: parseReleaseVersion(version) ?? { canonical: version }, buildId: path.basename(active.path) };
 }
 
 /** The launcher directory's ownership on the platform's launcher, proved

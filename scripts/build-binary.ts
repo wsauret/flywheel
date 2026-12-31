@@ -431,11 +431,18 @@ elif ! echo "$PATH" | tr ':' '\\n' | grep -qx "$INSTALL_DIR"; then
   case "$SHELL_NAME" in
     zsh)  PROFILE="$HOME/.zshrc" ;;
     bash) PROFILE="$HOME/.bashrc" ;;
+    fish) PROFILE="\${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/flywheel.fish" ;;
     *)    PROFILE="$HOME/.profile" ;;
   esac
 
-  echo "" >> "$PROFILE"
-  printf 'export PATH="%s:$PATH"\\n' "$INSTALL_DIR" >> "$PROFILE"
+  if [ "$SHELL_NAME" = "fish" ]; then
+    # fish reads no POSIX profile.
+    mkdir -p "$(dirname "$PROFILE")"
+    PATH_LINE="fish_add_path -g \\"$INSTALL_DIR\\""
+  else
+    PATH_LINE="export PATH=\\"$INSTALL_DIR:\\$PATH\\""
+  fi
+  if ! grep -qsxF "$PATH_LINE" "$PROFILE"; then printf '\\n%s\\n' "$PATH_LINE" >> "$PROFILE"; fi
   echo "  Added $INSTALL_DIR to PATH in $PROFILE"
   echo "  Open a new terminal to use the updated PATH."
 fi

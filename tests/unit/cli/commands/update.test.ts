@@ -50,6 +50,7 @@ describe("the update command's arguments", () => {
     expect(process.exitCode ?? 0).toBe(0);
     expect(out.join("\n")).toContain("does not bypass the durable update control");
     expect(out.join("\n")).toContain("while automatic updates are off");
+    expect(out.join("\n")).not.toMatch(/restart/i);
   });
 
   test("refuses an argument it does not take, and says what it takes", async () => {
@@ -82,9 +83,9 @@ async function updateReport(result: UpdateRunResult, currentVersion: string): Pr
 }
 
 describe("what one run reports", () => {
-  test("an installed release names the version and says a restart is needed", async () => {
+  test("an installed release names the version and asks for no restart", async () => {
     expect(await updateReport({ kind: "installed", version: "1.5.0" }, "1.4.0")).toEqual({
-      message: "Flywheel 1.5.0 is installed. Restart Flywheel to use it.",
+      message: "Flywheel 1.5.0 is installed. A running Flywheel moves to it on its own.",
       failed: false,
     });
   });

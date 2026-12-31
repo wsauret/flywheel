@@ -1,6 +1,7 @@
 /**
  * The install engine's own proofs of a payload: that its build runs here,
- * and what it records when the tree is not the one `build.json` names.
+ * what it records when the tree is not the one `build.json` names, and what
+ * a damaged active build lets the next one do.
  *
  * Each case installs a Windows build, because the path-held Windows
  * contained-directory backend runs on every host and needs no execute bit,
@@ -14,6 +15,7 @@ import type { DebugLogRecordInput } from "../../../../src/infra/diagnostics/debu
 import { Log } from "../../../../src/infra/diagnostics/log.js";
 import type { OwnedCommandOptions, OwnedCommandResult } from "../../../../src/infra/owned-command.js";
 import { versionsDir } from "../../../../src/infra/platform/files/paths.js";
+import { activeBuildDir } from "../../../../src/infra/update/active-build.js";
 import { computeBuildId } from "../../../../src/infra/update/build-identity.js";
 import { installBuild } from "../../../../src/orchestration/update/install-engine.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
@@ -36,15 +38,18 @@ interface Account {
  *  is what its `build.json` states; the tree's own digest by default. */
 function account(options: { readonly buildId?: string } = {}): Account & { readonly digest: string } {
   const home = temporaryDirectory("flywheel-install-engine-");
-  const payload = path.join(home, "payload");
+  return { userDataRoot: path.join(home, ".flywheel"), wrapperDir: path.join(home, "bin"), ...writePayload(path.join(home, "payload"), VERSION, options.buildId) };
+}
+
+function writePayload(payload: string, version: string, buildId?: string) {
   const native = path.join(payload, "native", PLATFORM_ARCH);
   fs.mkdirSync(native, { recursive: true });
   fs.writeFileSync(path.join(payload, "flywheel-bin.exe"), "build");
   fs.writeFileSync(path.join(native, "flywheel-launcher.exe"), "launcher");
   fs.writeFileSync(path.join(native, "flywheel-service-launcher.exe"), "service launcher");
   const digest = computeBuildId(payload, "win32");
-  fs.writeFileSync(path.join(payload, "build.json"), `${JSON.stringify({ version: VERSION, buildId: options.buildId ?? digest })}\n`);
-  return { userDataRoot: path.join(home, ".flywheel"), wrapperDir: path.join(home, "bin"), payload, digest };
+  fs.writeFileSync(path.join(payload, "build.json"), `${JSON.stringify({ version, buildId: buildId ?? digest })}\n`);
+  return { payload, digest };
 }
 
 /** A run of the build's executable that answers `timedOut` for each bound in
@@ -98,5 +103,24 @@ describe("a tree that is not the build its build.json names", () => {
     expect(mismatches[0]?.type).toBe("log.info");
     expect(JSON.stringify(mismatches[0])).toContain(stated);
     expect(JSON.stringify(mismatches[0])).toContain(target.digest);
+  });
+});
+
+describe("an active build whose build.json is damaged", () => {
+  const damages: readonly (readonly [string, (metadata: string) => void])[] = [
+    ["states nothing", (metadata) => { fs.writeFileSync(metadata, "{}"); }],
+    ["is missing", (metadata) => { fs.rmSync(metadata); }],
+  ];
+
+  test.each(damages)("that %s is replaced by a newer build and never by an older one", async (_name, damage) => {
+    const target = account();
+    const first = await install(target, runner([], []));
+    damage(path.join(first.buildDir, "build.json"));
+    const payloadOf = (version: string) => ({ ...target, ...writePayload(path.join(path.dirname(target.payload), `payload-${version}`), version) });
+
+    await expect(install(payloadOf("1.9.0"), runner([], []))).rejects.toThrow(`the active build is version ${VERSION}`);
+    const next = await install(payloadOf("2.1.0"), runner([], []));
+
+    expect(activeBuildDir(target.userDataRoot)).toBe(fs.realpathSync(next.buildDir));
   });
 });

@@ -42,7 +42,7 @@ import { processRunningBuild, runningDisplayBuildId } from "../../infra/update/d
 import { confirmServiceStart, endServiceStart, failServiceStart, type ProbationSchedule, withdrawServiceStart } from "../../orchestration/update/service-start.js"
 import { lingerNotice } from "../../protocol/client/copy/process-initiation-copy.js"
 import { SERVE_EXIT } from "./serve-contract.js"
-import { nextService, restartRefusal, serveExitCode, startNextService, startSuccessorService, successorLaunchRefusal, type NextService, type ServeStop } from "./serve-next-service.js"
+import { nextService, restartEndedTask, restartRefusal, serveExitCode, startNextService, startSuccessorService, successorLaunchRefusal, type NextService, type ServeStop } from "./serve-next-service.js"
 import { startAddressVerdict, type PreviousService } from "./serve-address.js"
 import { accountHomeWatch, createRegistrationFollower, createRegistrationRetirement, createSupersededRetirementDecision, rememberAnsweredLoginHome, serveResidency, type ServeResidency } from "./serve-retirement.js"
 import { runtimeWorkerUrl } from "./runtime-launch.js"
@@ -130,6 +130,9 @@ export interface ServeSeams extends Pick<AccountServiceRuntimeOptions, "startHub
    *  retires and no service manager restarts it, in place of this lane's
    *  service launch. */
   readonly startSuccessor?: () => Promise<void>
+  /** The start of the scheduled task that a service it ran asks for when it
+   *  retires, in place of the process that asks Task Scheduler for it. */
+  readonly restartEndedTask?: () => Promise<void>
   /** The service's one login shell PATH: serve probes it and every project
    *  executor is told it. The process's own holder by default. */
   readonly loginShellPath?: LoginShellPath
@@ -256,7 +259,7 @@ export async function runServe(
   if (!scheduledTask && args[0] !== undefined) return await runServeOperation(args[0], args, directories, launcher, allowPersistentProcesses, seams.serviceInstallation)
   if (args[1] !== undefined) return refuseServeArgument(args[1])
 
-  const { drainWatchdog, collectorRaiser: startRaiser = startCollectorRaiser, serveLifetime, residency: seamResidency, serviceInstallation: seamInstallation, ownBuildId: seamOwnBuild, installedBuild: seamBuildReader, registrationRefresh: seamRefresh, startSuccessor: seamSuccessor, buildCheckMs = BUILD_CHECK_MS, loginShellPath = processLoginShellPath, startLockBaseDelayMs, ownerAnswerMs = OWNER_ANSWER_MS, probation, ...runtimeOptions } = seams
+  const { drainWatchdog, collectorRaiser: startRaiser = startCollectorRaiser, serveLifetime, residency: seamResidency, serviceInstallation: seamInstallation, ownBuildId: seamOwnBuild, installedBuild: seamBuildReader, registrationRefresh: seamRefresh, startSuccessor: seamSuccessor, restartEndedTask: seamEndedTask, buildCheckMs = BUILD_CHECK_MS, loginShellPath = processLoginShellPath, startLockBaseDelayMs, ownerAnswerMs = OWNER_ANSWER_MS, probation, ...runtimeOptions } = seams
   // The build this service executes is the one its executable named when
   // this process started, never `current`: an install can activate a newer
   // build at any moment after that, and a service that named that build
@@ -522,7 +525,7 @@ export async function runServe(
     }, buildCheckMs)
     buildTimer.unref?.()
     stop = await stopped.promise
-    next = nextService(stop, { resident: lifetime.resident, startedByManager, startsRegisteredJob: decided?.startsRegisteredJob === true })
+    next = nextService(stop, { resident: lifetime.resident, startedByManager, startsRegisteredJob: decided?.startsRegisteredJob === true }, process.platform)
     // The service's exit decision: why it stops, and the code its manager
     // reads. The drain that follows records its own settlement.
     log.info("account service stopping", { reason: stop, exitCode: serveExitCode(stop), pid: process.pid, next })
@@ -562,7 +565,11 @@ export async function runServe(
     await publicationWorker?.close()
     // The next service finds the address and the hub port free, and the
     // armed watchdog bounds a start that does not answer.
-    await startNextService(next, { registration: serviceInstallation, successor: seamSuccessor ?? (() => startSuccessorService(directories, allowPersistentProcesses)) })
+    await startNextService(next, {
+      registration: serviceInstallation,
+      successor: seamSuccessor ?? (() => startSuccessorService(directories, allowPersistentProcesses)),
+      endedTask: seamEndedTask ?? (() => restartEndedTask(directories, allowPersistentProcesses)),
+    })
     // Before the watchdog, which bounds the wait for this thread's end.
     await collectorRaiser?.dispose()
     await watchdog?.dispose()
@@ -643,6 +650,8 @@ async function ensureServing(directories: StartupDirectories, allowPersistentPro
     process.stdout.write(encodeServeStatusRecord({ flywheel: "serve.listening", pid: identity.pid, version: identity.version, protocolVersion: identity.protocolVersion, lane: attach.lane }))
     return 0
   } catch (error) {
+    // Nobody reads the output of the `ensure` that a retired service left.
+    log.warn("no account service could be found or started", { error: errorMessage(error) })
     process.stdout.write(encodeServeStartFailure(errorMessage(error), error instanceof ServeStartupFailure ? error.refusal : undefined))
     return 1
   } finally {

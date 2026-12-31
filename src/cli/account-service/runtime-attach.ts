@@ -5,7 +5,7 @@ import { AGENT_SESSION_ENV, serveLaneFor, sourceCheckout, type ServeLane } from 
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { ProjectId } from "../../infra/projects/project-records.js"
 import { accountServeErrorLogPath, accountServeRecordPath, accountServeSocketPath } from "../../infra/platform/files/paths.js"
-import { launchPersistentSubprocess, type PersistentSubprocess } from "../../infra/supervision/persistent/persistent-subprocess.js"
+import type { PersistentSubprocess } from "../../infra/supervision/persistent/persistent-subprocess.js"
 import { startupTrace } from "../../infra/diagnostics/startup-trace.js"
 import { AccountAttachFailedError, type RuntimeStartupStatus } from "../../protocol/runtime/app-service-types.js"
 import { createAccountAttachResponseReader, encodeAccountAttach, type AccountAttachResponseReader, type AccountModuleAnswerHandler, type AccountModuleRequest, type ForgetProjectOutcome } from "../../protocol/runtime/account-attach.js"
@@ -26,6 +26,7 @@ import { errnoCode } from "../../infra/platform/files/system-error.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { trustedCommandRun } from "../../infra/process/container/process-container.js"
 import { readRuntimeIdentity, type RuntimeIdentity } from "./runtime-identity-record.js"
+import { launchServe, type ProjectRuntimeOptions } from "./serve-launch.js"
 import type { TerminalSuccessor } from "./terminal-handoff.js"
 
 const log = Log.create({ service: "runtime-attach" })
@@ -58,11 +59,6 @@ const CUTOVER_REQUEST_DEADLINE_MS = 10_000
 const SERVICE_COMMAND_TIMEOUT_MS = 5_000
 /** How much of a start's last error output its failure carries. */
 const OUTPUT_TAIL_BYTES = 4_096
-
-export interface ProjectRuntimeOptions extends StartupDirectories {
-  readonly allowPersistentProcesses: boolean
-  readonly idleTimeoutSeconds?: number
-}
 
 export interface AccountRuntimeAttachOptions extends ProjectRuntimeOptions {
   /** How this terminal replaces itself with another program and never
@@ -613,22 +609,7 @@ export async function launchAccountRuntime(
   report({ kind: "phase", ...startupPhase({ step: "account-service" }) })
   startupTrace("account service launch start")
   const buildId = installedBuildId(options)
-  const started = await launchPersistentSubprocess([
-    ...runtimeCommand(options),
-    ...(options.allowPersistentProcesses ? ["--allow-persistent-processes"] : []),
-    "serve",
-  ], {
-    cwd: options.executionCwd,
-    env: {
-      ...process.env,
-      HOME: options.accountHome,
-      ...(options.idleTimeoutSeconds === undefined ? {} : { FLYWHEEL_PROJECT_IDLE_TIMEOUT_SECONDS: String(options.idleTimeoutSeconds) }),
-    },
-    selfManaged: true,
-    // The service serves every client of the account, so it must outlive
-    // this one, also when an editor ends the job it holds this client in.
-    outsideJobs: true,
-  })
+  const started = await launchServe(options, [])
   startupTrace("account service launched")
   try {
     await awaitServeHandshake(started, report, shutdown, buildId)

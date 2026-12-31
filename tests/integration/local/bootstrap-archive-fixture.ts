@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+/** The repository the release servers publish. */
+export const REPO = "acme/flywheel";
 const PLATFORM_ARCH = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 export const ASSET = `flywheel-${PLATFORM_ARCH}.tar.gz`;
 export const ROOT = `flywheel-${PLATFORM_ARCH}`;
@@ -111,3 +114,46 @@ export function admissionCorpus(root: string): readonly (readonly [string, Uint8
     ["a FIFO entry", tarEntry(`${root}/pipe`, "6", ""), "not a regular file or a directory"],
   ];
 }
+
+/** Spawned rather than run synchronously: the release server of a test answers on
+ *  this thread, so a blocking child would deadlock against its own downloads. */
+export async function run(command: readonly string[], env: { [key: string]: string }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const child = Bun.spawn([...command], { env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe", windowsHide: true });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { exitCode, stdout, stderr };
+}
+
+/** Runs a command on an 80-column terminal, and answers everything it drew. */
+export async function runInTerminal(command: readonly string[], env: { [key: string]: string }): Promise<{ exitCode: number; shown: string }> {
+  const decoder = new TextDecoder();
+  let shown = "";
+  const child = Bun.spawn([...command], {
+    env: { ...process.env, ...env },
+    terminal: { cols: 80, rows: 24, data(_terminal, bytes) { shown += decoder.decode(bytes, { stream: true }); } },
+    windowsHide: true,
+  });
+  const exitCode = await child.exited;
+  child.terminal?.close();
+  return { exitCode, shown };
+}
+
+/** One tag serves one archive under either asset name, so a Windows run and a
+ *  Unix run face the same bytes and the same stated digest. */
+export function checksums(bytes: Uint8Array): string {
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  return `${digest}  ${ASSET}\n${digest}  ${WINDOWS_ASSET}\n`;
+}
+
+/** A hop a release server states, and the refusal it must earn. Both
+ *  installers judge a hop before they request it, so a hop that leaves the
+ *  releases of the configured repository, names another port, downgrades the
+ *  scheme, carries credentials, or holds a dot segment is refused by both. The
+ *  location is built when the test runs, because it names the port the release
+ *  server was given. */
+export const REFUSED_HOPS: readonly (readonly [string, (originUrl: string, port: number | undefined) => string, RegExp])[] = [
+  ["a path outside the releases of the repository", (originUrl) => `${originUrl}/planted/evil.tar.gz`, /outside the releases of/],
+  ["another port on the origin host", () => `http://127.0.0.1:1/${REPO}/releases/download/v6.7.0/planted.tar.gz`, /host is not one this install may request/],
+  ["another scheme", (_originUrl, port) => `https://127.0.0.1:${port}/${REPO}/releases/download/v6.7.0/planted.tar.gz`, /which is not http/],
+  ["credentials", (_originUrl, port) => `http://someone:secret@127.0.0.1:${port}/${REPO}/releases/download/v6.7.0/planted.tar.gz`, /carries credentials/],
+  ["a dot segment", (originUrl) => `${originUrl}/${REPO}/releases/download/../../planted/evil.tar.gz`, /holds a dot segment|outside the releases of/],
+];

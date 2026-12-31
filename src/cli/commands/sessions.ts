@@ -12,7 +12,8 @@ import { groupSessionList } from "../../protocol/client/session/session-list-gro
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
 import { isWorkingStatus } from "../../protocol/session/status-protocol-types.js"
 import { projectFailureText } from "../../protocol/client/copy/start-failure-copy.js"
-import { createAccountRuntimeAttach, type ProjectRuntimeOptions } from "../account-service/runtime-attach.js"
+import { createAccountRuntimeAttach } from "../account-service/runtime-attach.js"
+import type { ProjectRuntimeOptions } from "../account-service/serve-launch.js"
 import { launchRuntimeClient } from "../account-service/runtime-launch.js"
 
 interface ListingDependencies {

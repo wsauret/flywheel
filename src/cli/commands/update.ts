@@ -33,10 +33,9 @@ import { createUpdateService, type UpdateService } from "../../orchestration/upd
 
 const USAGE = `Usage: flywheel update
 
-Check the release channel for a newer Flywheel and install it. On macOS and
-Linux the installed build is account-global and the running Flywheel keeps its
-own build until it is restarted. On Windows the installation is replaced in
-place by the installer, so restart Flywheel before using it again.
+Check the release channel for a newer Flywheel and install it for this
+account. A running Flywheel moves to the new release on its own, with its open
+clients and its running work.
 
 This command checks on demand. It does not bypass the durable update control:
 while automatic updates are off, it reports what is available and installs
@@ -57,7 +56,7 @@ interface UpdateReport {
 function updateReport(result: UpdateRunResult, currentVersion: string): UpdateReport {
   switch (result.kind) {
     case "installed":
-      return { message: `Flywheel ${result.version} is installed. Restart Flywheel to use it.`, failed: false };
+      return { message: `Flywheel ${result.version} is installed. A running Flywheel moves to it on its own.`, failed: false };
     case "available":
       return { message: `Flywheel ${result.version} is available, and was not installed.`, failed: false };
     case "policy-blocked":

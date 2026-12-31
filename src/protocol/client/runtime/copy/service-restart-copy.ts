@@ -5,14 +5,8 @@
 /** Why a restart is refused while nothing would start the service again. */
 export const RESTART_NO_STARTER_REASON = "Nothing would start Flywheel again. Turn on Start at login to restart from here."
 
-/** Why a restart is refused on Windows while Task Scheduler runs the
- *  service: it does not start the task again when the service exits, and
- *  Start at login is already on, so the sentence names the action that
- *  works instead. */
-export const RESTART_TASK_SCHEDULER_REASON = "Windows does not start Flywheel again after it stops. Use /restart in a terminal on this computer."
-
-/** Why a restart is refused when the service would start its own successor
- *  but the program it would run is not there. */
+/** Why a restart is refused when the service must launch a program to bring
+ *  its successor, but that program is not there. */
 export function restartLaunchMissingReason(path: string): string {
   return `Flywheel could not start again, because ${path} is missing.`
 }

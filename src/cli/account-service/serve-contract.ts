@@ -19,9 +19,10 @@ import { SCHEDULED_TASK_ARGUMENT } from "../../orchestration/app-service/account
  *  a registration reload is in flight, a start that another holder of the
  *  start lock or an address probe that proves nothing refuses, a stop by a
  *  signal, such as the one `flywheel kill` sends, and a crash whose failure
- *  has not persisted. Task Scheduler is not proven to restart a task on its
- *  exit code, so on Windows the next client start request or logon starts
- *  the successor. */
+ *  has not persisted. Task Scheduler restarts no task for its exit code, so
+ *  on Windows a retiring service has its task started again itself
+ *  (`NextService`), and after any other end the next client start request or
+ *  logon starts the service. */
 export const SERVE_EXIT = { parked: 0, restart: 75 } as const
 
 /** Whether this process's arguments run `serve` to start the account

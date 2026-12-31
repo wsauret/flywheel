@@ -52,11 +52,9 @@ export interface ActiveBuild {
 /** The build `current` selects, held open, or nothing when there is no
  *  activation or it names nothing. A `current` that names anything but a
  *  directory exactly two components below the account's versions root is
- *  refused with an `ActivationError`. The caller closes the directory.
- *
- *  The metadata inside it is the caller's to prove against the path, because
- *  what a proof needs differs: activation proves the version it compares, a
- *  collector needs only the build id. */
+ *  refused with an `ActivationError`, so those two components are the
+ *  build's version and id. No file of the build is read. The caller closes
+ *  the directory. */
 export function openActiveBuild(accountRoot: ContainedDirectory, userDataRoot: string): ActiveBuild | undefined {
   let linked: ContainedDirectory | undefined;
   try {

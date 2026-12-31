@@ -637,7 +637,7 @@ function taskSchedulerManager(platform: AccountServicePlatform): ServiceManager 
     async uninstall() {
       // A deletion leaves a running instance alone, as a replacement of the
       // definition does, and a deleted task starts nothing, so the instance
-      // serves until it exits and nothing starts it again. `/End` from the
+      // serves until it exits. `/End` from the
       // service's own tree would end the process that asked for it, and an
       // `/End` from outside is a hard termination with no drain.
       assertOk("schtasks delete", await run(["schtasks", "/Delete", "/F", "/TN", task]))

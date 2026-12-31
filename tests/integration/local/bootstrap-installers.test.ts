@@ -17,14 +17,12 @@
  *  reading it: this host has no PowerShell. */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, linkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { statedMessage } from "./powershell-output.js";
-import { ASSET, ROOT, WINDOWS_ROOT, WINDOWS_ASSET, buildArchive, tarball, payloadEntries, windowsPayloadEntries, admissionCorpus } from "./bootstrap-archive-fixture.js";
+import { REPO, REFUSED_HOPS, checksums, run, runInTerminal, ASSET, ROOT, WINDOWS_ROOT, WINDOWS_ASSET, buildArchive, tarball, payloadEntries, windowsPayloadEntries, admissionCorpus } from "./bootstrap-archive-fixture.js";
 
-const REPO = "acme/flywheel";
 const INSTALL_SH_SOURCE = join(import.meta.dir, "..", "..", "..", "install.sh");
 const INSTALL_PS1_SOURCE = join(import.meta.dir, "..", "..", "..", "install.ps1");
 
@@ -58,30 +56,17 @@ function publish(tag: string, served: Uint8Array, stated: Uint8Array = served): 
 const STALL_TAG = "v5.5.5";
 /** What `latest` resolves to. Moved by the test between two requests. */
 let latestTag = "v1.0.0";
-
-/** Spawned rather than run synchronously: the release server below answers on
- *  this thread, so a blocking child would deadlock against its own downloads. */
-async function run(command: readonly string[], env: { [key: string]: string }): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn([...command], { env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe", windowsHide: true });
-  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  return { exitCode, stdout, stderr };
-}
-
-/** One tag serves one archive under either asset name, so a Windows run and a
- *  Unix run face the same bytes and the same stated digest. */
-function checksums(bytes: Uint8Array): string {
-  const digest = createHash("sha256").update(bytes).digest("hex");
-  return `${digest}  ${ASSET}\n${digest}  ${WINDOWS_ASSET}\n`;
-}
+/** How long a stated hop takes to answer. */
+let redirectDelayMs = 0;
 
 /** One release server, answering on two authorities. `requested` records what
  *  it was asked for, and `redirects` states which of those it answers with a
  *  hop instead of a release. */
-function handle(request: Request): Response {
+function handle(request: Request): Response | Promise<Response> {
   const { pathname } = new URL(request.url);
   requested.push(pathname);
   const redirect = redirects.get(pathname);
-  if (redirect) return new Response(null, { status: 302, headers: { location: redirect } });
+  if (redirect) return Bun.sleep(redirectDelayMs).then(() => new Response(null, { status: 302, headers: { location: redirect } }));
   if (pathname === "/oversized/stated") {
     const bytes = new Uint8Array(OVERSIZED_BYTES);
     return new Response(bytes, { headers: { "content-length": String(bytes.length) } });
@@ -170,20 +155,6 @@ function bootstrapEnv(marker: string) {
     FLYWHEEL_TEST_MARKER: marker,
   };
 }
-
-/** A hop a release server states, and the refusal it must earn. Both
- *  installers judge a hop before they request it, so a hop that leaves the
- *  releases of the configured repository, names another port, downgrades the
- *  scheme, carries credentials, or holds a dot segment is refused by both. The
- *  location is built when the test runs, because it names the port the release
- *  server was given. */
-const REFUSED_HOPS: readonly (readonly [string, (originUrl: string, port: number | undefined) => string, RegExp])[] = [
-  ["a path outside the releases of the repository", (originUrl) => `${originUrl}/planted/evil.tar.gz`, /outside the releases of/],
-  ["another port on the origin host", () => `http://127.0.0.1:1/${REPO}/releases/download/v6.7.0/planted.tar.gz`, /host is not one this install may request/],
-  ["another scheme", (_originUrl, port) => `https://127.0.0.1:${port}/${REPO}/releases/download/v6.7.0/planted.tar.gz`, /which is not http/],
-  ["credentials", (_originUrl, port) => `http://someone:secret@127.0.0.1:${port}/${REPO}/releases/download/v6.7.0/planted.tar.gz`, /carries credentials/],
-  ["a dot segment", (originUrl) => `${originUrl}/${REPO}/releases/download/../../planted/evil.tar.gz`, /holds a dot segment|outside the releases of/],
-];
 
 /** The download of one tag, answered with a hop instead of the release. */
 function statePayloadHop(tag: string, asset: string, location: string): void {
@@ -536,6 +507,30 @@ describe.skipIf(process.platform === "win32")("the Unix bootstrap installer", ()
       expect(requested).toContain("/hop/1");
       expect(requested).toContain(`/asset/${tag}/${ASSET}`);
     } finally {
+      redirects.clear();
+    }
+  });
+
+  test("a terminal shows one progress bar for the archive, and none for the redirect before it", async () => {
+    const tag = "v6.7.0";
+    latestTag = tag;
+    publish(tag, tarball(payloadEntries(tag)));
+    statePayloadHop(tag, ASSET, `${assetOrigin}/asset/${tag}/${ASSET}`);
+    // curl draws nothing for an answer that comes within a tenth of a second.
+    redirectDelayMs = 300;
+    const marker = join(workspace, "progress-bar");
+
+    try {
+      const { exitCode, shown } = await runInTerminal(["sh", installSh], { ...bootstrapEnv(marker), NO_COLOR: "1" });
+
+      expect(exitCode).toBe(0);
+      expect(readFileSync(marker, "utf-8")).toBe(tag);
+      expect(shown.match(/100[.,]0%/g)).toHaveLength(1);
+      // What curl draws while it knows no size, as for a redirect's empty
+      // answer. Its shape differs by curl version: "#=#=#" or "##O#-#".
+      expect(shown).not.toMatch(/#=#|##O/);
+    } finally {
+      redirectDelayMs = 0;
       redirects.clear();
     }
   });
