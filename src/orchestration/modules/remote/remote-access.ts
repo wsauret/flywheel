@@ -104,7 +104,7 @@ export interface RemoteAccess {
   setPushSubscription(deviceId: string, subscription: RemotePushSubscription | undefined): Promise<boolean>
   /** Every paired device that can be notified, with the key that signs to its push service. */
   pushTargets(): readonly PushTarget[]
-  notificationAddress(): Promise<{ readonly runtimeId: string; readonly placementId: string; readonly machine: string; readonly project: string }>
+  notificationAddress(): Promise<{ readonly runtimeId: string; readonly placementId: string; readonly machine: string; readonly project: string; readonly relay: string }>
   /** Forgets a subscription the push service reported gone. */
   forgetPushSubscription(deviceId: string, subscription: RemotePushSubscription): Promise<void>
   /** Registers the one handler that receives accepted device channels, which
@@ -621,7 +621,9 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     },
     async notificationAddress() {
       const current = await requireIdentity()
-      return { runtimeId: current.runtimeId, placementId: current.placementId(address.name), machine: machineName(options.lane), project: projectLabel }
+      // `relayUrl` is the relay this runtime dials and the one its pairing
+      // codes name, so it is the relay a paired device holds for it.
+      return { runtimeId: current.runtimeId, placementId: current.placementId(address.name), machine: machineName(options.lane), project: projectLabel, relay: relayUrl }
     },
     forgetPushSubscription: (deviceId, subscription) => run(async () => {
       await loadStore()

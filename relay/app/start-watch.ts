@@ -4,8 +4,9 @@
  *
  *  One try is one load of the page. It runs from step to step, and each step
  *  names how long it may stay silent. A step that fails or stays silent puts
- *  the trouble words on the loading screen, and the page loads again after a
- *  wait that grows with each failure. Loading again is the only retry, because
+ *  the trouble words on the loading screen with the step it waits on, and the
+ *  page loads again after a wait that grows with each failure. Loading again
+ *  is the only retry, because
  *  it also replaces a broken IndexedDB connection and leaves no script of the
  *  old try behind. A step that was only slow takes its try up again when it
  *  answers before that. The first thing drawn in `#root`, the client or the
@@ -31,13 +32,18 @@ const FAILURES_KEY = "flywheel-start-failures"
  *  waiting for the next try. */
 export type StartState = "opening" | "retrying" | "failed"
 
+/** What a step waits on: the page's script, the device's storage, the machine
+ *  or relay, or the client's drawing. */
+export type StartStep = "script" | "storage" | "network" | "draw"
+
 export interface StartWatchEffects {
   readonly storage: Pick<Storage, "getItem" | "setItem" | "removeItem">
   now(): number
   /** Runs `run` once after `ms`; the answer cancels it. */
   after(ms: number, run: () => void): () => void
   inFront(): boolean
-  show(state: StartState): void
+  /** Shows `state` and the `step` the try is on, when `state` or a troubled step changes. */
+  show(state: StartState, step: StartStep): void
   /** Takes the loading screen away. */
   remove(): void
   /** Resolves when the page's host answers. A reload without an answer would
@@ -53,9 +59,10 @@ export interface StartWatch {
   readonly signal: AbortSignal
   /** Resolves when something is drawn in `#root`. */
   readonly drawn: Promise<void>
-  /** Starts a step, or notes progress in one: silence for `silenceMs` from now
-   *  is a stall. Throws when this try is over, which stops its caller. */
-  expect(silenceMs: number): void
+  /** Starts a step waiting on `step`, or notes progress in one: silence for
+   *  `silenceMs` from now is a stall. Throws when this try is over, which
+   *  stops its caller. */
+  expect(silenceMs: number, step: StartStep): void
   /** This try cannot go on. */
   fail(): void
 }
@@ -71,7 +78,9 @@ export function createStartWatch(effects: StartWatchEffects) {
   const attempt = new AbortController()
   let failures = readFailures()
   let phase: "trying" | "failed" | "over" = "trying"
-  let shown: StartState | undefined
+  let currentStep: StartStep = "script"
+  let shownState: StartState | undefined
+  let shownStep: StartStep | undefined
   let since = effects.now()
   let limit = PAGE_SCRIPT_MS
   let cancel = () => {}
@@ -100,13 +109,15 @@ export function createStartWatch(effects: StartWatchEffects) {
   }
 
   function show(state: StartState): void {
-    if (state === shown) return
-    shown = state
-    effects.show(state)
+    const changed = state !== shownState || (state !== "opening" && currentStep !== shownStep)
+    shownState = state
+    shownStep = currentStep
+    if (changed) effects.show(state, currentStep)
   }
 
-  function step(silenceMs: number): void {
+  function step(silenceMs: number, next: StartStep): void {
     phase = "trying"
+    currentStep = next
     since = effects.now()
     limit = silenceMs
     cancel()
@@ -126,7 +137,8 @@ export function createStartWatch(effects: StartWatchEffects) {
   function retry(): void {
     if (phase === "over") return
     attempt.abort()
-    step(NETWORK_SILENCE_MS)
+    // Until the reload, keep naming the step that failed.
+    step(NETWORK_SILENCE_MS, currentStep)
     effects.reachable().then(() => {
       if (phase === "over") return
       if (effects.inFront()) return effects.reload()
@@ -137,14 +149,14 @@ export function createStartWatch(effects: StartWatchEffects) {
     }, giveUp)
   }
 
-  step(PAGE_SCRIPT_MS)
+  step(PAGE_SCRIPT_MS, "script")
 
   return {
     signal: attempt.signal,
     drawn,
-    expect(silenceMs: number) {
+    expect(silenceMs: number, next: StartStep) {
       attempt.signal.throwIfAborted()
-      step(silenceMs)
+      step(silenceMs, next)
     },
     fail() {
       if (!attempt.signal.aborted) giveUp()

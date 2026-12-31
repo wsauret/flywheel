@@ -160,6 +160,9 @@ describe("remote access against a relay", () => {
     expect(address.machine).toBe(machine)
     expect(address.project).toBe(basename(projectRoot))
     expect(address.machine).not.toBe(address.project)
+    // The relay the runtime is attached to and the one the device paired through are the same.
+    expect(address.relay).toBe(stub.url)
+    expect(code.relay).toBe(address.relay)
     const gone = Promise.withResolvers<void>()
     const removal = gone.promise.then(() => remote.forgetPushSubscription(device.id, subscription))
     const replacement = { ...subscription, endpoint: "https://push.test/replacement" }

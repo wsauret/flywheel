@@ -67,6 +67,31 @@ test("a download cut halfway keeps nothing, not even the file that arrived, and 
   expect(subject.kept()).toEqual(["desk/ahead b"])
 })
 
+test("the page opens a kept client only when its recorded relay is the machine's relay, and one with no record still opens", async () => {
+  using subject = phone()
+  const cache = await subject.memory.caches.open(FILES)
+  await cache.put("/stored-client/desk/ahead", Response.json({ script: "foreign script", style: "foreign style" }, { headers: { "x-client-identity": B, "x-client-relay": "wss://other.test" } }))
+  expect(await subject.open(build("desk", B))).toEqual(files(B))
+  expect(subject.asked).toHaveLength(2)
+
+  // A build the worker fetched records its relay and replaces an entry from another relay.
+  await cache.put("/stored-client/desk/ahead", Response.json({ script: "foreign script", style: "foreign style" }, { headers: { "x-client-identity": B, "x-client-relay": "wss://other.test" } }))
+  await subject.ahead(build("desk", B))
+  expect(subject.asked).toHaveLength(4)
+  const [kept] = subject.memory.entries(FILES).filter((entry) => entry.path === "/stored-client/desk/ahead")
+  expect(kept?.headers.get("x-client-identity")).toBe(B)
+  expect(kept?.headers.get("x-client-relay")).toBe(RELAY)
+  expect(await subject.open(build("desk", B))).toEqual(files(B))
+  expect(subject.asked).toHaveLength(4)
+
+  // Entries from before the record, or from a page or shell that writes none, stay valid.
+  await cache.put("/stored-client/desk/opened", Response.json({ script: "kept opened", style: "kept style" }, { headers: { "x-client-identity": A } }))
+  expect(await subject.open(build("desk", A))).toEqual({ script: "kept opened", style: "kept style" })
+  await cache.put("/stored-client/desk/opened", Response.json({ script: "paired relay", style: "paired style" }, { headers: { "x-client-identity": C, "x-client-relay": RELAY } }))
+  expect(await subject.open(build("desk", C))).toEqual({ script: "paired relay", style: "paired style" })
+  expect(subject.asked).toHaveLength(4)
+})
+
 test("storage that refuses or holds something unreadable falls back to the download", async () => {
   using subject = phone()
   await subject.memory.caches.open(FILES).then((cache) => cache.put("/stored-client/desk/opened", new Response("{", { headers: { "x-client-identity": A } })))

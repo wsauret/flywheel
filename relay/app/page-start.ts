@@ -44,6 +44,7 @@ export interface PageStartEffects {
   /** The pairing code the page URL carries, removed from the URL so that a
    *  reload does not pair again. */
   takePairingCode(): string | undefined
+  /** The address the notification link carries, when the page opened from one. */
   readonly notificationAddress?: () => NotificationAddress | undefined
   /** Which client each paired machine's relay names, waiting up to `waitMs`
    *  for the relay to name one for the preferred machine. */
@@ -106,8 +107,14 @@ export function createPageStart(effects: PageStartEffects) {
     const paired = await store.runtimes()
     if (paired.length === 0) return showPairing({ code: undefined, unreachable: undefined, pair })
     const addressed = effects.notificationAddress?.()?.selection
-    if (addressed && paired.some((runtime) => runtime.runtimeId === addressed.runtimeId)) await store.setSelection(addressed)
-    const preferred = justPaired ?? (await store.selection())?.runtimeId
+    // The shell selects and saves the address itself. The page writes no
+    // selection, because an IndexedDB write waits as long as another
+    // process holds a transaction, which a suspended one can on iOS (WebKit bug
+    // 315804). With a paired machine in the address it reads none
+    // either (PI-REMOTE-028).
+    const preferred = justPaired
+      ?? (addressed !== undefined && paired.some((runtime) => runtime.runtimeId === addressed.runtimeId) ? addressed.runtimeId : undefined)
+      ?? (await store.selection())?.runtimeId
     const lastLoaded = readLastClient(storage)
     const waitMs = justPaired !== undefined || lastLoaded === undefined ? FIRST_CURRENT_WAIT_MS : CURRENT_WAIT_MS
     // A phone with one saved machine and no selection still names that machine.

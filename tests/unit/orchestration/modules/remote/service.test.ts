@@ -51,7 +51,7 @@ function fixture(transports?: ModuleTransports, onSelectionChanged?: AccountProj
         cancelPairing: async () => {}, revokeDevice: async () => { calls.push(`revoke ${id}`); return true }, renameDevice: async () => true,
         forgetProject: async () => true, setProcessInitiation: async () => {}, setPushSubscription: async () => true,
         pushTargets: () => [], forgetPushSubscription: async () => {},
-        notificationAddress: async () => ({ runtimeId: "machine", placementId: "project", machine: "Machine", project: "Project" }),
+        notificationAddress: async () => ({ runtimeId: "machine", placementId: "project", machine: "Machine", project: "Project", relay: "wss://relay.test" }),
         acceptChannels: (accept) => { registered.resolve(accept); return () => { calls.push(`unaccept ${id}`) } }, onChange: () => () => {},
         async dispose() { calls.push(`closing ${id}`); await hold; calls.push(`closed ${id}`) },
       }

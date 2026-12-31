@@ -98,6 +98,10 @@ Opening the app on a phone that has paired and chosen a project shows a Flywheel
 
 Tapping a notification opens its machine and project on the session or workflow it is about. A session opens at its newest output, and a workflow opens as its full-size card over its session. A question the notification is about shows open at the prompt. Back follows ordinary navigation, so Back from a workflow returns to its session.
 
+## PI-REMOTE-058: A troubled opening names what it waits for
+
+When opening the hosted page is in trouble, the loading screen names in plain words what it waits for: the page's script, this device's storage, the machine or relay, or drawing the client. A first opening that has not failed shows no such line. After one of these stalls, both the waiting message and the failed message keep naming it until another runs or something is drawn.
+
 ## PI-REMOTE-011: The machine's Remote view shows a code or the remote state, never both
 
 While a pairing code is showing, the machine's Remote view shows only the code, its link, and its lifetime. The view returns to the remote state when a phone pairs or the code expires. The remote state lists each paired phone, whether it is attached, and when it paired. A phone appears under the name the person gave it on the phone before pairing or on the machine after. The remote state also lists each known project a phone can open, with paths under the account home shortened to ~. It omits relay reachability, which the prompt frame already shows.

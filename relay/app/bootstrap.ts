@@ -82,7 +82,7 @@ function pageRoot(): HTMLElement {
 async function currentClients(watch: StartWatch, paired: readonly PairedRuntime[], preferred: string | undefined, waitMs: number): Promise<KnownRuntime[]> {
   const deadline = Date.now() + waitMs
   for (;;) {
-    watch.expect(NETWORK_SILENCE_MS)
+    watch.expect(NETWORK_SILENCE_MS, "network")
     const known = await Promise.all(paired.map(async (runtime): Promise<KnownRuntime> => {
       let answered = false
       const current = await currentClient(runtime.relay, runtime.runtimeId, async (url) => {
@@ -109,10 +109,10 @@ async function loadShell(watch: StartWatch, root: HTMLElement, source: ClientSou
   const files = await openClient(source, {
     fetch: (url, signal) => fetch(url, { signal }),
     signal: watch.signal,
-    progress: () => watch.expect(NETWORK_SILENCE_MS),
+    progress: () => watch.expect(NETWORK_SILENCE_MS, "network"),
   })
   if (files === undefined) return undefined
-  watch.expect(DRAW_SILENCE_MS)
+  watch.expect(DRAW_SILENCE_MS, "draw")
   // From here the client owns `#root`, where a pairing screen would join it.
   document.querySelector("#start .pair-instead")?.remove()
   root.dataset.clientIdentity = source.identity
@@ -228,7 +228,7 @@ function takePairingCode(): string | undefined {
 
 async function boot(watch: StartWatch): Promise<void> {
   const root = pageRoot()
-  watch.expect(STORAGE_SILENCE_MS)
+  watch.expect(STORAGE_SILENCE_MS, "storage")
   const store = await openCarriedStore(window, installed(), openDeviceStore)
   if (store.device !== undefined) void keepPairing()
   store.onRuntimePut(() => { void keepPairing() })
@@ -251,6 +251,7 @@ async function boot(watch: StartWatch): Promise<void> {
     // A shell loads only for a phone that has paired, so its key exists. The
     // shell's store is the page's, with the key it reads as a plain field.
     loadShell: async (source) => {
+      watch.expect(STORAGE_SILENCE_MS, "storage")
       const device = await store.committedDevice()
       if (device === undefined) throw new Error("this phone has machines but no key")
       const files = await loadShell(watch, root, source, { store: { ...store, device } })
@@ -262,7 +263,7 @@ async function boot(watch: StartWatch): Promise<void> {
     offerPairing: (request) => offerPairing(() => showPairing(root, store, request)),
   })
   // A try that was given up must not take the pairing code from the URL.
-  watch.expect(STORAGE_SILENCE_MS)
+  watch.expect(STORAGE_SILENCE_MS, "storage")
   await page.start()
   setTimeout(() => {
     void store.runtimes().then(async (paired) => {

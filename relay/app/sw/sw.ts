@@ -1,7 +1,6 @@
 import { readNotificationAddress } from "../../../src/protocol/modules/remote/notification-address.js"
 import { currentClient } from "../client/client-choice.js"
 import { fetchAhead } from "../client/client-store.js"
-import { readPairedRuntimes } from "../device/device-database.js"
 import { createStoredPage } from "./stored-page.js"
 
 /** The phone host's service worker. It receives Web Push while the app is
@@ -11,10 +10,11 @@ import { createStoredPage } from "./stored-page.js"
  *  already open.
  *
  *  It also shortens the next opening. After it shows a notification it fetches
- *  the client that the notification's machine serves now
- *  (`../client/client-store.ts`), and it opens the hosted page from a kept copy while
- *  the page's host is slow (`stored-page.ts`). Neither makes the app work
- *  offline, because the client is useless without its runtime. */
+ *  the client that the notification's machine serves now, from the relay the
+ *  push names (`../client/client-store.ts`), and it opens the hosted page from a
+ *  kept copy while the page's host is slow (`stored-page.ts`). It never opens
+ *  the phone's database. Neither makes the app work offline, because the
+ *  client is useless without its runtime. */
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -23,6 +23,18 @@ interface PushMessage {
   readonly body: string
   readonly url: string
   readonly tag?: string
+  readonly relay?: string
+}
+
+/** The relay address a push names when it is a WebSocket URL, else nothing. */
+const relayAddress = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined
+  try {
+    const url = new URL(value)
+    return url.protocol === "ws:" || url.protocol === "wss:" ? value : undefined
+  } catch {
+    return undefined
+  }
 }
 
 const readMessage = (event: PushEvent): PushMessage => {
@@ -30,12 +42,14 @@ const readMessage = (event: PushEvent): PushMessage => {
   try {
     const parsed: unknown = event.data?.json()
     if (typeof parsed !== "object" || parsed === null) return fallback
-    const record: { title?: unknown; body?: unknown; url?: unknown; tag?: unknown } = parsed
+    const record: { title?: unknown; body?: unknown; url?: unknown; tag?: unknown; relay?: unknown } = parsed
+    const relay = relayAddress(record.relay)
     return {
       title: typeof record.title === "string" ? record.title : fallback.title,
       body: typeof record.body === "string" ? record.body : fallback.body,
       url: typeof record.url === "string" ? record.url : fallback.url,
       ...(typeof record.tag === "string" ? { tag: record.tag } : {}),
+      ...(relay === undefined ? {} : { relay }),
     }
   } catch {
     return fallback
@@ -61,15 +75,15 @@ const page = createStoredPage()
 /** Aborted when the app opens: the client it downloads then has the whole link. */
 let preloading = new AbortController()
 
-/** Fetches the client of the machine that a notification names. */
-async function preload(url: string, signal: AbortSignal): Promise<void> {
+/** Fetches the client of the machine that a notification names, from the
+ *  relay the push names. A push that names no relay preloads nothing. */
+async function preload(url: string, relay: string | undefined, signal: AbortSignal): Promise<void> {
+  if (relay === undefined) return
   const runtimeId = readNotificationAddress(new URL(url, self.location.origin).hash)?.selection.runtimeId
   if (runtimeId === undefined) return
-  const machine = (await readPairedRuntimes()).find((runtime) => runtime.runtimeId === runtimeId)
-  if (machine === undefined) return
-  const identity = await currentClient(machine.relay, runtimeId, (address) => fetch(address, { cache: "no-store", signal }))
+  const identity = await currentClient(relay, runtimeId, (address) => fetch(address, { cache: "no-store", signal }))
   if (identity === undefined) return
-  await fetchAhead({ runtimeId, relay: machine.relay, identity }, { fetch: (address) => fetch(address, { signal }), signal, progress: () => signal.throwIfAborted() })
+  await fetchAhead({ runtimeId, relay, identity }, { fetch: (address) => fetch(address, { signal }), signal, progress: () => signal.throwIfAborted() })
 }
 
 self.addEventListener("fetch", (event) => {
@@ -97,7 +111,7 @@ self.addEventListener("push", (event) => {
   // iOS can stop the worker at any moment after this, and any failure only
   // means that the next opening downloads.
   const { signal } = preloading
-  event.waitUntil(shown.then(() => preload(message.url, signal)).catch(() => {}))
+  event.waitUntil(shown.then(() => preload(message.url, message.relay, signal)).catch(() => {}))
 })
 
 self.addEventListener("notificationclick", (event) => {

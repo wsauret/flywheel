@@ -9,7 +9,8 @@ function load(kept = new Map<string, string>(), options: { readonly inFront?: bo
   let timers: { readonly at: number; readonly run: () => void }[] = []
   const reloads: number[] = []
   const shown: string[] = []
-  const page = { inFront: options.inFront ?? true, online: true, reloads, shown, removed: 0 }
+  const steps: string[] = []
+  const page = { inFront: options.inFront ?? true, online: true, reloads, shown, steps, removed: 0 }
   const refuse = () => { throw new Error("storage is refused") }
   const watch = createStartWatch({
     storage: options.storage === false
@@ -22,7 +23,7 @@ function load(kept = new Map<string, string>(), options: { readonly inFront?: bo
       return () => { timers = timers.filter((other) => other !== timer) }
     },
     inFront: () => page.inFront,
-    show: (state) => { page.shown.push(state) },
+    show: (state, step) => { page.shown.push(state); page.steps.push(step) },
     remove: () => { page.removed += 1 },
     reachable: async () => { if (!page.online) throw new Error("offline") },
     reload: () => { page.reloads.push(time) },
@@ -49,9 +50,9 @@ function load(kept = new Map<string, string>(), options: { readonly inFront?: bo
 const answered = () => new Promise((resolve) => { setTimeout(resolve, 0) })
 
 test("each step that stays silent for its limit shows the trouble and loads the page again", async () => {
-  for (const limit of [PAGE_SCRIPT_MS, STORAGE_SILENCE_MS, NETWORK_SILENCE_MS, DRAW_SILENCE_MS]) {
+  for (const [limit, step] of [[PAGE_SCRIPT_MS, "script"], [STORAGE_SILENCE_MS, "storage"], [NETWORK_SILENCE_MS, "network"], [DRAW_SILENCE_MS, "draw"]] as const) {
     const { watch, page, pass } = load()
-    if (limit !== PAGE_SCRIPT_MS) watch.expect(limit)
+    if (limit !== PAGE_SCRIPT_MS) watch.expect(limit, step)
     await pass(limit - 1)
     expect(page.shown).toEqual(["opening"])
     await pass(1)
@@ -65,13 +66,13 @@ test("each step that stays silent for its limit shows the trouble and loads the 
 test("a slow download never stalls while bytes arrive, and one that resumes takes its try up again", async () => {
   const { watch, page, pass } = load()
   for (let chunk = 0; chunk < 50; chunk += 1) {
-    watch.expect(NETWORK_SILENCE_MS)
+    watch.expect(NETWORK_SILENCE_MS, "network")
     await pass(NETWORK_SILENCE_MS - 1)
   }
   expect(page.shown).toEqual(["opening"])
   await pass(1)
   expect(page.shown.at(-1)).toBe("failed")
-  watch.expect(NETWORK_SILENCE_MS)
+  watch.expect(NETWORK_SILENCE_MS, "network")
   await pass(NETWORK_SILENCE_MS - 1)
   expect(page.shown.at(-1)).toBe("retrying")
   expect(page.reloads).toEqual([])
@@ -137,7 +138,7 @@ test("a page that leaves the front while its host is asked does not load again u
 
 test("a page suspended in a step tries again on its return only when the step had time to stall", async () => {
   const { watch, page, suspend } = load()
-  watch.expect(NETWORK_SILENCE_MS)
+  watch.expect(NETWORK_SILENCE_MS, "network")
   suspend(NETWORK_SILENCE_MS - 1)
   watch.cameToFront()
   await answered()
@@ -164,11 +165,11 @@ test("a try that was given up can start no further step, so nothing of it draws 
   const { watch, page, pass } = load()
   watch.fail()
   // Until the next try starts, a step that was only slow may go on.
-  expect(() => watch.expect(DRAW_SILENCE_MS)).not.toThrow()
+  expect(() => watch.expect(DRAW_SILENCE_MS, "draw")).not.toThrow()
   await pass(DRAW_SILENCE_MS + 4_000)
   expect(page.reloads).toHaveLength(1)
   expect(watch.signal.aborted).toBe(true)
-  expect(() => watch.expect(DRAW_SILENCE_MS)).toThrow()
+  expect(() => watch.expect(DRAW_SILENCE_MS, "draw")).toThrow()
 })
 
 test("once something is drawn, the page never loads again, whatever fails or however often it returns", async () => {
@@ -182,6 +183,38 @@ test("once something is drawn, the page never loads again, whatever fails or how
   await pass(600_000)
   expect(page.reloads).toEqual([])
   expect(page.removed).toBe(1)
-  expect(() => watch.expect(DRAW_SILENCE_MS)).toThrow()
+  expect(() => watch.expect(DRAW_SILENCE_MS, "draw")).toThrow()
   await watch.drawn
+})
+
+test("a stalled step keeps its name in the failed and waiting states, and a moving step updates it", async () => {
+  for (const [limit, step] of [[PAGE_SCRIPT_MS, "script"], [STORAGE_SILENCE_MS, "storage"], [NETWORK_SILENCE_MS, "network"], [DRAW_SILENCE_MS, "draw"]] as const) {
+    const { watch, page, pass } = load()
+    expect(page.shown).toEqual(["opening"])
+    if (step !== "script") watch.expect(limit, step)
+    await pass(limit - 1)
+    expect(page.shown).toEqual(["opening"])
+
+    await pass(1)
+    const stalledAt = page.shown.length - 1
+    expect(page.shown[stalledAt]).toBe("failed")
+    expect(page.steps[stalledAt]).toBe(step)
+
+    // The failed state and the try that waits to load again both keep naming the step that failed.
+    page.online = false
+    await pass(2_000)
+    expect(page.shown.slice(stalledAt)).toEqual(["failed", "retrying", "failed"])
+    expect(page.steps.slice(stalledAt)).toEqual([step, step, step])
+  }
+
+  // A slow step that answers after a stall moves on and names the new step, though the state stays retrying.
+  const resumed = load()
+  resumed.watch.expect(STORAGE_SILENCE_MS, "storage")
+  await resumed.pass(STORAGE_SILENCE_MS)
+  expect(resumed.page.shown.at(-1)).toBe("failed")
+  const before = resumed.page.shown.length
+  resumed.watch.expect(NETWORK_SILENCE_MS, "network")
+  expect(resumed.page.shown.length).toBeGreaterThan(before)
+  expect(resumed.page.shown.at(-1)).toBe("retrying")
+  expect(resumed.page.steps.at(-1)).toBe("network")
 })

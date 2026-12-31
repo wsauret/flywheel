@@ -1,5 +1,5 @@
 import { readNotificationAddress } from "../../src/protocol/modules/remote/notification-address.js"
-import { createStartWatch, type StartState } from "./start-watch.js"
+import { createStartWatch, type StartState, type StartStep } from "./start-watch.js"
 import "./bootstrap.css"
 
 /** The page's inline script: it wires the loading screen that `index.html`
@@ -18,6 +18,14 @@ const WORDS = {
   failed: "Flywheel is having trouble opening. It will try again soon.",
 } satisfies { readonly [State in StartState]: string }
 
+// The styles show it only while the start is in trouble (PI-REMOTE-058).
+const STEPS = {
+  script: "Waiting for the page's script",
+  storage: "Waiting for this device's storage",
+  network: "Waiting for the machine or relay",
+  draw: "Waiting for the client to draw",
+} satisfies { readonly [Step in StartStep]: string }
+
 function part(selector: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(selector)
   if (!found) throw new Error(`the hosted page has no ${selector}`)
@@ -27,6 +35,7 @@ function part(selector: string): HTMLElement {
 const root = part("#root")
 const start = part("#start")
 const words = part("#start p")
+const stepWords = part("#start .start-step")
 
 /** Draws the loading screen in the colours that the client last wore. */
 function wearKeptColors(): void {
@@ -75,9 +84,10 @@ const watch = createStartWatch({
     return () => clearTimeout(timer)
   },
   inFront: () => document.visibilityState === "visible",
-  show: (state) => {
+  show: (state, step) => {
     start.dataset.state = state
     words.textContent = WORDS[state]
+    stepWords.textContent = STEPS[step]
   },
   remove: () => start.remove(),
   reachable: async () => {
