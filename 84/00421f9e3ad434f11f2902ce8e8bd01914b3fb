@@ -1,0 +1,38 @@
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 68,81,364-365
+scripts/uat/tmux-driver.ts
+  h_4b47e9e4a8b456 193-197,218-219
+  h_4b47e9e4a8b456 220,222-227
+src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md
+  h_4b47e9e4a8b456 5,16,22,28,30-32,40
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 14,16,35-36,353,364,373-374,383-386,397-403
+  h_4b47e9e4a8b456 387,390,404-411,481-486
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 8,168
+tests/unit/scripts/uat/answer-gate.test.ts
+  h_4b47e9e4a8b456 1-86
+src/orchestration/modules/development/definitions/skills/webview-uat/SKILL.md
+  h_4b47e9e4a8b456 5,18,21-22,26-27
+tests/integration/scripts/uat/lifecycle.test.ts
+  h_4b47e9e4a8b456 64
+scripts/uat/tui.ts
+  h_4b47e9e4a8b456 3,7-8,15,19,35-41,72,90,101-104,147-160,170
+src/orchestration/modules/development/definitions/skills/late-answer-uat/SKILL.md
+  h_4b47e9e4a8b456 1-41
+scripts/uat/answer-proxy.ts
+  h_4b47e9e4a8b456 1-185
+scripts/uat/answer-gate.ts
+  h_4b47e9e4a8b456 1-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8400421f9e3ad434f11f2902ce8e8bd01914b3fb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
