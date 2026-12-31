@@ -1,0 +1,36 @@
+src/orchestration/modules/development/definitions/skills/flywheel-uat/SKILL.md
+  h_4b47e9e4a8b456 5,16,22,28,30-32,40
+tests/unit/scripts/uat/harness.test.ts
+  h_4b47e9e4a8b456 8,168
+tests/integration/scripts/uat/lifecycle.test.ts
+  h_4b47e9e4a8b456 64
+scripts/uat/answer-proxy.ts
+  h_4b47e9e4a8b456 1-185
+scripts/uat/tmux-driver.ts
+  h_4b47e9e4a8b456 193-197,218-220,222-227
+scripts/uat/answer-gate.ts
+  h_4b47e9e4a8b456 1-129
+tests/unit/scripts/uat/answer-gate.test.ts
+  h_4b47e9e4a8b456 1-86
+scripts/uat/harness.ts
+  h_4b47e9e4a8b456 14,16,35-36,353,364,373-374,383-387,390,397-411,481-486
+scripts/uat/tui.ts
+  h_4b47e9e4a8b456 3,7-8,15,19,35-41,72,90,101-104,147-160,170
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 68,81,364-365
+src/orchestration/modules/development/definitions/skills/late-answer-uat/SKILL.md
+  h_4b47e9e4a8b456 1-41
+src/orchestration/modules/development/definitions/skills/webview-uat/SKILL.md
+  h_4b47e9e4a8b456 5,18,21-22,26-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "eafb144e8e62fd2baed590e1dcecc7cab4878f65",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
