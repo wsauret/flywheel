@@ -1,0 +1,68 @@
+docs/privacy.md
+  h_4b47e9e4a8b456 110
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 101-104
+relay/README.md
+  h_4b47e9e4a8b456 6,40,43-46
+relay/app/bootstrap.css
+  h_4b47e9e4a8b456 60
+relay/app/bootstrap.ts
+  h_4b47e9e4a8b456 85,112,115,231,254,266
+relay/app/client/client-choice.ts
+  h_4b47e9e4a8b456 10-11
+relay/app/client/client-store.test.ts
+  h_4b47e9e4a8b456 70-94
+relay/app/client/client-store.ts
+  h_4b47e9e4a8b456 18-21
+relay/app/device/device-database.ts
+  h_4b47e9e4a8b456 3-4
+relay/app/device/device-store.test.ts
+  h_4b47e9e4a8b456 51,79
+relay/app/index.html
+  h_4b47e9e4a8b456 34
+relay/app/page-start.test.ts
+  h_4b47e9e4a8b456 20,49-54,57-58,60,98,189,192-195,199-223
+relay/app/page-start.ts
+  h_4b47e9e4a8b456 47,110-117
+relay/app/start-screen.ts
+  h_4b47e9e4a8b456 2,21-28,38,87,90
+relay/app/start-watch.test.ts
+  h_4b47e9e4a8b456 12-13,26,53,55,69,75,141,168,172,186,189-220
+relay/app/start-watch.ts
+  h_4b47e9e4a8b456 7-9,35-38,45-46,62-65,81-83,112-115,118,120,140-141,152,157,159
+relay/app/sw/sw.test.ts
+  h_4b47e9e4a8b456 32-34,54,84,158-160,163,169,172,176-183,185-188,190,192,194,196,205-206
+relay/app/sw/sw.ts
+  h_4b47e9e4a8b456 13-17,26-37,45-46,52,78-81,84,86,114
+src/infra/substrate/output/notify/web-push.ts
+  h_4b47e9e4a8b456 27-29
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 107,624-626
+src/orchestration/modules/remote/remote-notifier.ts
+  h_4b47e9e4a8b456 30,105
+src/protocol/modules/remote/kept-client.ts
+  h_4b47e9e4a8b456 7-12,21-22,26,35,43-47,51,54-55
+tests/unit/orchestration/modules/remote/protocol.test.ts
+  h_4b47e9e4a8b456 25
+tests/unit/orchestration/modules/remote/remote-access.test.ts
+  h_4b47e9e4a8b456 163-165
+tests/unit/orchestration/modules/remote/remote-notifier.test.ts
+  h_4b47e9e4a8b456 61,97-98,100,155
+tests/unit/orchestration/modules/remote/service.test.ts
+  h_4b47e9e4a8b456 54
+webview/phone/client-replacement.test.ts
+  h_4b47e9e4a8b456 82
+webview/phone/client-replacement.ts
+  h_4b47e9e4a8b456 33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0a66e044fb6401eb24295fa0104cb226d13b28af",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
