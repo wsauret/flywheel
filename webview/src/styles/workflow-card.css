@@ -203,7 +203,8 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 .card-action-menu .panel-scroll-content { grid-template-columns: auto minmax(0, 1fr); }
 .card-action-menu .panel-row { background: transparent; color: var(--fw-fg); text-align: left; }
 .card-action-menu .panel-row:hover, .card-action-menu .panel-row:focus-visible { background: var(--fw-list-active-bg); color: var(--fw-list-active-fg); }
-.card-action-menu .panel-row:active { background: var(--fw-press); }
+.card-action-menu .panel-row:active:not([aria-disabled="true"]) { background: var(--fw-press); }
+.card-action-menu .panel-row[aria-disabled="true"] { cursor: default; opacity: 0.4; }
 .card-action-meaning { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
 .card-action-menu .panel-row:is(:hover, :focus-visible) .card-action-meaning { color: inherit; }
 

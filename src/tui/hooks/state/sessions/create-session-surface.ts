@@ -8,7 +8,7 @@ import type { BudgetView } from "../../../../protocol/session/budget-protocol-ty
 import type { OutputView } from "../../../../protocol/transcript/output-protocol-types.js"
 import type { PendingQuestionView } from "../../../../protocol/session/question-protocol-types.js"
 import type { RuntimeSessionDetailView } from "../../../../protocol/session/session-detail-protocol-types.js"
-import type { ActiveBackgroundCommandView, StatusView } from "../../../../protocol/session/status-protocol-types.js"
+import type { StatusView } from "../../../../protocol/session/status-protocol-types.js"
 import type { SessionLifecycleState } from "../../../../orchestration/session/metadata/types.js"
 import type { SessionDetailCache } from "../../../adapters/session-detail-cache.js"
 import type { OutputTranscriptCache, OutputTranscriptView } from "../../../transcript/transcript-store/output-transcript-cache-types.js"
@@ -45,7 +45,6 @@ export interface SessionSurface {
   readonly interruptible: Accessor<boolean>
   readonly activeSubagentCount: Accessor<number>
   readonly waitingOnBackgroundWork: Accessor<boolean>
-  readonly activeBackgroundCommands: Accessor<readonly ActiveBackgroundCommandView[]>
   readonly sessionKind: Accessor<"chat" | "subagent" | "workflow-agent" | null>
   readonly sessionState: Accessor<SessionLifecycleState | null>
   /** The time the session worked, or undefined while its status is not known. */
@@ -163,7 +162,6 @@ export function createSessionSurface(deps: SessionSurfaceDeps, sessionId: Access
     interruptible: () => isInterruptible(status()),
     activeSubagentCount: () => status()?.activeSubagentCount ?? 0,
     waitingOnBackgroundWork: () => status()?.waitingOnBackgroundWork ?? false,
-    activeBackgroundCommands: () => status()?.activeBackgroundCommands ?? [],
     sessionKind,
     sessionState: () => summary()?.lifecycleState ?? null,
     elapsed,

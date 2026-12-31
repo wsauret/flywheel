@@ -11,6 +11,8 @@ import type { TextEntryKeyEvent } from "../terminal/keymap/text-entry.js"
 import { useTheme } from "../context/theme.js"
 import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, stopMutation, type ControlRefusal } from "../../protocol/client/work/session-controls.js"
 import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
+import { agentsHeader } from "../../protocol/client/work/background-index.js"
+import { agentsCountColumns } from "../components/chrome/agents-count.js"
 import { readingsLine } from "../components/chrome/reading-text.js"
 import { displayWidth } from "../terminal/text.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
@@ -353,7 +355,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     const row = summary()
     if (row) void props.appService.dispatch(resumeMutation(row)).then(report)
   }
-  const readings = createMemo(() => readingsLine(props.readingsOf(surface), contentWidth() - displayWidth(props.sessionId) - READINGS_GAP, theme))
+  const readings = createMemo(() => readingsLine(props.readingsOf(surface), contentWidth() - agentsCountColumns(agentsHeader(props.backgroundIndex(props.sessionId))) - displayWidth(props.sessionId) - READINGS_GAP, theme))
   const reportRefusal = (refusal: ControlRefusal | undefined): void => {
     if (refusal) props.showToast({ message: `Interrupt failed: ${refusal.reason}`, variant: refusal.variant })
   }

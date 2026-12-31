@@ -9,7 +9,8 @@ import type { BlockProps } from "./app/transcript/blocks/blocks.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import type { ClientContextValue } from "./app/client-context.js"
 import type { HeaderPlace } from "./app/toolbar/header-place.js"
-import type { BackgroundWorkTarget } from "../../src/protocol/session/background-index-protocol-types.js"
+import type { CardAction } from "./app/work/card-action-header.js"
+import type { BackgroundWorkRow, BackgroundWorkTarget } from "../../src/protocol/session/background-index-protocol-types.js"
 
 /** Module presentation composes around the resident ordinary conversation. */
 export interface WebModuleClientHost {
@@ -61,11 +62,15 @@ export interface WebModuleClient {
   readonly input: Accessor<ConversationInput | undefined>
   readonly openUri: (uri: string) => boolean
   readonly openTarget?: (target: BackgroundWorkTarget) => boolean
+  /** What the runtime admits on the work that `row` of the agents list names,
+   *  except Cancel, which the row carries itself. It reads only while `wanted`.
+   *  Undefined until that is read, and for a row of another owner. */
+  readonly rowActions?: (row: Accessor<BackgroundWorkRow>, wanted: Accessor<boolean>) => Accessor<readonly CardAction[] | undefined>
   readonly move: (direction: 1 | -1) => boolean
   readonly back: () => boolean
   /** Shows `sessionId`'s own conversation where a module place covers it,
    *  such as a full-size workflow card over the chat that launched the run,
-   *  before the page selects that session to bring its question into view. */
+   *  before the page brings a question or a card of that session into view. */
   readonly reveal?: (sessionId: string) => void
   readonly command?: (command: ClientCommand) => boolean
   readonly initialMessageLabel?: (block: Extract<FrontendOutputBlock, { kind: "userMessage" }>) => string | undefined

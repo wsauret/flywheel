@@ -68,7 +68,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       { id: "effort", title: "Effort", description: "The model of the transcript in view", aliases: [], opens: "models", target: { kind: "transcript-in-view" }, menu: { group: "top", rank: 20 } },
       { id: "model", title: "Models", description: "Every role's model", aliases: [], opens: "models", menu: { group: "top", rank: 30 } },
       { id: "status", title: "Status", description: "Show Flywheel's status", aliases: [], opens: "status", menu: { group: "top", rank: 100 } },
-      { id: "bg", title: "Background work", description: "The session's background work", aliases: [], opens: "background", menu: { group: "top", rank: 200 } },
+      { id: "bg", title: "Agents and commands", description: "Show this session's agents and work in the background", aliases: [], opens: "background", menu: { group: "top", rank: 200 } },
       { id: "shortcuts", title: "Keyboard shortcuts", description: "Every key chord", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top", rank: 300 } },
       { id: "compact", title: "Compact session", description: "Compact", aliases: [], menu: { group: "chat", rank: 100 } },
       { id: "resume", title: "Resume", description: "Continue the session", aliases: [], opens: "resume" },
@@ -519,11 +519,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       question: () => nodes(root).some((node) => node.properties.class === "command-panel question-panel"),
       publishBackground: (pending: boolean) => setState((current) => ({
         ...current,
-        processStatus: {
-          activeForegroundBashToolCallIds: [],
-          processorHeldToolCallIds: [],
-          activeBackgroundCommands: pending ? [{ id: "background", description: "Review", toolUseId: "background", startedAtMs: 1, model: "model" }] : [],
-        },
+        backgroundIndex: { status: "ready", rows: pending ? [{ id: "review", kind: "subagent", title: "Review", startedAtMs: 1, cardToolUseId: "review", status: "running" }] : [] },
       })),
       text: () => field().properties.value,
       /** How many times the page emptied the browser's undo history. */

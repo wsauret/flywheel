@@ -92,7 +92,7 @@ interface BackgroundWorkMetaBase extends ToolCallIdentity {
   /** What the work is for, in words that an agent or a workflow's author
    *  wrote, and absent when nobody wrote any. A session list names awaited
    *  work by it. For a shell command it is the call's summary (PI-AGENT-158),
-   *  which also names the command in the background list, a watch's rows, and
+   *  which also names the command in the agents list, a watch's rows, and
    *  the check of a running command; other model-facing text keeps
    *  `description`. */
   summary?: string;

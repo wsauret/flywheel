@@ -30,6 +30,7 @@ import { flattenWorkflowView } from "../../../../../src/workflows/vm/view/view-f
 import { testResolvedAgent, testResolvedAgents, testSkill } from "../../../../helpers/skill-fixtures"
 import type { BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types"
+import { createStartedAgentStates, readStartedAgentsLive } from "../../../../../src/orchestration/workflow-host/started-agent-states"
 import type { SessionStore } from "../../../../../src/orchestration/session-store/types"
 import { chatEntry } from "../app-service-doubles"
 import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
@@ -90,6 +91,7 @@ function project(temporaryDirectory: (prefix: string) => string) {
   }
   const indexOn = (reader: AsyncEventStateReadSurface) => createBackgroundIndex({
     reader,
+    startedAgents: readStartedAgentsLive(reader),
     readSession,
     liveCommands: (sessionId) => live.get(sessionId) ?? [],
     // The waits the sessions store, read as the runtime's index reads them.
@@ -98,7 +100,7 @@ function project(temporaryDirectory: (prefix: string) => string) {
   const indexOver = (reader: LocalSqliteEventStore) => indexOn(asAsyncEventReadSurface(reader))
   const facts = (sessionId: string) => createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
   return {
-    store, manager, sessions, live, sessionReads, gates, refusals, readSession, indexOn,
+    dir, store, manager, sessions, live, sessionReads, gates, refusals, readSession, indexOn,
     async workflow(startMember = false) {
       await manager.createChat({ id: "chat", conversationId: "conversation", name: "Chat" })
       await publishTestWorkflow(manager, { id: "workflow", description: "Implement", launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_workflow" } })
@@ -169,6 +171,10 @@ function project(temporaryDirectory: (prefix: string) => string) {
       })
       writer.dispose()
     },
+    /** Records the active time of a subagent's session over all of its runs. */
+    worked(sessionId: string, accumulatedActiveMs: number, version = 1): void {
+      store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), type: "session.duration.recorded", version, actor: "flywheel", payload: { accumulatedActiveMs } })
+    },
     /** Ends the run `subagentRun` started for `sessionId`. */
     async endRun(sessionId: string, status: "completed" | "partial" | "failed"): Promise<void> {
       const writer = facts(sessionId)
@@ -232,10 +238,13 @@ export function backgroundIndexFixtures() {
     const deliver = (events: readonly StoredFact[]): void => { for (const listener of listeners) listener(events) }
     const stopStored = fixture.store.onStored(deliver)
     const patches: RuntimeUiPatchInput[] = []
+    const onStored = (listener: (events: readonly StoredFact[]) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
+    const startedAgents = createStartedAgentStates({ reader, onStored })
     const owner = composeBackgroundIndex({
       reader,
+      startedAgents,
       readSession: fixture.readSession,
-      onStored: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      onStored,
       publish: (patch) => { patches.push(patch) },
       snapshotPosition: () => patches.length,
       sessionStore: options.sessionStore ?? {
@@ -247,6 +256,7 @@ export function backgroundIndexFixtures() {
     })
     closing.push(() => {
       owner.dispose()
+      startedAgents.dispose()
       stopStored()
     })
     return {
@@ -263,19 +273,19 @@ export function backgroundIndexFixtures() {
     }
   }
 
-  /** A client that follows the chat's index through an owner over the
+  /** A client that follows the index of `sessionId` through an owner over the
    *  fixture's store. Its rows are the snapshot with every later patch
    *  applied. */
-  async function follow(fixture: Project, reader: AsyncEventStateReadSurface = asAsyncEventReadSurface(fixture.store)) {
+  async function follow(fixture: Project, reader: AsyncEventStateReadSurface = asAsyncEventReadSurface(fixture.store), sessionId = "chat") {
     const owned = ownedIndex(fixture, { reader })
     const { owner, patches, settled } = owned
-    const snapshot = await owner.snapshot("chat")
+    const snapshot = await owner.snapshot(sessionId)
     const rows = new Map(snapshot.rows.map((row) => [row.id, row]))
     let applied = snapshot.snapshotPosition
     return {
-      settled: () => settled(),
+      settled: () => settled(sessionId),
       async rows(): Promise<readonly BackgroundWorkRow[]> {
-        await settled()
+        await settled(sessionId)
         for (const { payload } of patches.slice(applied)) {
           if (payload.kind === "background.row.updated") rows.set(payload.row.id, payload.row)
           else if (payload.kind === "background.row.removed") rows.delete(payload.rowId)

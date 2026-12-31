@@ -7,7 +7,7 @@ type BuiltInCommandId = string
  *  surfaces are named in that module's protocol home. A surface receives the
  *  command's argument text.
  *
- *  - `background`: Background work of the chat in front.
+ *  - `background`: The agents list of the chat in front.
  *  - `models`: Models, the screen of every role's model and effort; with
  *    target `transcript-in-view`, the model and effort of that one session.
  *  - `provider-models`: Available models for one connected account.

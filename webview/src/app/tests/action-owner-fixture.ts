@@ -1,6 +1,6 @@
-import { createClientActions, type ClientActions } from "../client/actions.js"
-import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
-import { fakeSessionView } from "./client-context-fixture.js"
+import { createClientActions, type ClientActions } from "../../client/actions.js"
+import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
+import { fakeSessionView } from "../client-context-fixture.js"
 
 /** The real actions layer's owner of running actions, for a fixture that
  *  renders controls over a partial client. Work run through it starts,

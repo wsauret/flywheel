@@ -174,5 +174,7 @@ export interface SubagentRunState {
   completedCount: number
   failedCount: number
   interruptedCount: number
+  /** The newest active time that the child's session recorded, or zero. */
+  activeMs: number
   runs: HashMap.HashMap<string, { readonly entry: SubagentRunEntry; readonly ordinal: number }>
 }

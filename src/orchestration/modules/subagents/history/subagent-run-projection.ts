@@ -3,11 +3,17 @@ import { createEventProjection, parseProjectionFact, reduceEvents } from "../../
 import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import { heldProjection } from "../../../../infra/substrate/projection/projection-registry.js"
 import { InvariantViolation } from "../../../../infra/guards/invariant.js"
+import type { ChildSessionWork } from "../../../module-contract/module-seams.js"
+import { reduceSessionDurationEvent, SESSION_DURATION_FACT_TYPES } from "../../../session/runtime-facts/session-duration-projection.js"
 import { parseSubagentRunFact, type SubagentRunFact } from "../facts.js"
 import type { SubagentRunEntry, SubagentRunState } from "./subagent-run-types.js"
 import { HashMap, Option } from "effect"
 
 export const SUBAGENT_RUN_FACT_TYPES = ["child_run.created", "subagent.prompted", "subagent.completed", "subagent.interrupted", "subagent.paused", "subagent.resumed", "subagent.canceled"] as const
+
+/** What the held ledger of a child folds: its runs, and the active time that its session records over all of them. */
+const LEDGER_FACT_TYPES: readonly string[] = [...SUBAGENT_RUN_FACT_TYPES, ...SESSION_DURATION_FACT_TYPES]
+const isDurationFact = (event: StoredFact): boolean => SESSION_DURATION_FACT_TYPES.some((type) => type === event.type)
 
 // Equal activity timestamps keep the original ledger's creation order.
 function subagentRunsFromProjection(state: SubagentRunState): SubagentRunEntry[] {
@@ -36,23 +42,28 @@ export async function readSubagentRuns(
   return subagentRunsFromProjection(await subagentRunProjection(reader, sessionId).replay())
 }
 
-/** Reads the run ledger of each named child, from one read of every child. A
- *  ledger that cannot be read rejects only its own child's outcome. */
-export async function readSubagentRunsOfEach(
+/** Reads the run ledger and the active time of each named child, from one read
+ *  of every child. A ledger that cannot be read rejects only its own child's outcome. */
+export async function readSubagentWorkOfEach(
   reader: AsyncEventStateReadSurface,
   sessionIds: readonly string[],
-): Promise<ReadonlyMap<string, PromiseSettledResult<SubagentRunEntry[]>>> {
-  const outcomes = await advanceTogether(reader, sessionIds.map((sessionId) => ({ aggregateId: `session:${sessionId}`, projection: subagentRunProjection(reader, sessionId) })), SUBAGENT_RUN_FACT_TYPES)
+): Promise<ReadonlyMap<string, PromiseSettledResult<Pick<ChildSessionWork, "activeMs"> & { readonly runs: readonly SubagentRunEntry[] }>>> {
+  const outcomes = await advanceTogether(reader, sessionIds.map((sessionId) => ({ aggregateId: `session:${sessionId}`, projection: subagentRunProjection(reader, sessionId) })), LEDGER_FACT_TYPES)
   // SAFETY: one outcome answers each session, in order.
-  return new Map(outcomes.map((outcome, index) => [sessionIds[index]!, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: subagentRunsFromProjection(outcome.value) }]))
+  return new Map(outcomes.map((outcome, index) => [sessionIds[index]!, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: { runs: subagentRunsFromProjection(outcome.value), activeMs: outcome.value.activeMs } }]))
 }
 
 function subagentRunProjection(reader: AsyncEventStateReadSurface, sessionId: string) {
   return heldProjection(reader, `subagent-runs:${sessionId}`, () => createEventProjection<SubagentRunState>(reader, {
     aggregateId: `session:${sessionId}`,
-    factTypes: SUBAGENT_RUN_FACT_TYPES,
+    factTypes: LEDGER_FACT_TYPES,
     initialState,
-    reduce: reduceSubagentRunEvent,
+    reduce: (state, event) => isDurationFact(event) ? { ...state, activeMs: reduceSessionDurationEvent({ accumulatedActiveMs: state.activeMs }, event).accumulatedActiveMs } : reduceSubagentRunEvent(state, event),
+    // A newer build can write a duration that this one cannot read. The runs, which decide a Resume, still read.
+    reduceUnreadableFact(state, event, violation) {
+      if (isDurationFact(event)) return state
+      throw violation
+    },
   }))
 }
 
@@ -62,6 +73,7 @@ function initialState(): SubagentRunState {
     completedCount: 0,
     failedCount: 0,
     interruptedCount: 0,
+    activeMs: 0,
     runs: HashMap.empty(),
   }
 }
@@ -299,6 +311,7 @@ function commitRun(
 ): SubagentRunState {
   const ordinal = Option.getOrUndefined(HashMap.get(state.runs, next.childRunId))?.ordinal ?? state.runCount
   return {
+    ...state,
     runCount: state.runCount + (increments.runCount ?? 0),
     completedCount: state.completedCount + (increments.completedCount ?? 0),
     failedCount: state.failedCount + (increments.failedCount ?? 0),

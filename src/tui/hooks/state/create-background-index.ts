@@ -26,7 +26,7 @@ interface HeldIndexes {
 
 /** The terminal's follower of the `background` domain: the foreground
  *  session, and each session that an open child viewer shows. Opening or
- *  closing the background modal reads and discards nothing; a session that
+ *  closing the agents list reads and discards nothing; a session that
  *  no longer is either stops being followed, and the runtime lets its index
  *  go once no client follows it. */
 export function createBackgroundIndexFollower(deps: {

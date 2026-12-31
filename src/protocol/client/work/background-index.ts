@@ -1,6 +1,6 @@
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { CANCELED_LABEL, PARENT_CANCELED_LABEL, PARTIAL_LABEL, STOPPED_LABEL, SUBAGENT_INTERRUPTED_LABEL } from "../../../infra/substrate/output/run-labels.js"
-import { modelSeatPace, sessionServingSelection, type RoleAssignmentView, type RuntimeRoleAssignmentEntry } from "../../auth/role-protocol-types.js"
+import { modelSeatLabel, sessionServingSelection, type RoleAssignmentView, type RuntimeRoleAssignmentEntry } from "../../auth/role-protocol-types.js"
 import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
 import {
   backgroundCursor,
@@ -12,13 +12,9 @@ import {
 } from "../../session/background-index-protocol-types.js"
 import { lostWithLane } from "../runtime/connection-failures.js"
 import { releaseAfterLastRead } from "../session/held-read-release.js"
-import { formatDuration } from "../format.js"
+import { formatDuration, formatElapsed } from "../format.js"
 import { createSessionReadingFamily, type SessionReadingFamily, type SessionViewStore } from "../session/session-reading-family.js"
-import { workflowProgressCount } from "./workflow/workflow-progress.js"
 import { WAITING_ON_PARENT } from "./session-controls.js"
-
-/** Active work only, active subagents and workflows only, or every row the chat ever started. */
-export type BackgroundIndexFilter = "active" | "agents" | "all"
 
 /** The background index of one followed session. Loading lasts only until
  *  the first read of the session answers; after that the client holds rows,
@@ -32,64 +28,134 @@ export type BackgroundIndexState =
 export type HeldBackgroundIndex = Exclude<BackgroundIndexState, { readonly status: "loading" }>
 
 const LOADING: BackgroundIndexState = { status: "loading" }
+const NO_ROWS: readonly BackgroundWorkRow[] = []
 
-/** One row as a client lists it: how deep it nests, and whether it is dimmed because it is not running. */
-export interface BackgroundIndexEntry {
+/** The tabs of the agents list, in the order they show. */
+export const BACKGROUND_TABS = [{ id: "agents", label: "Agents" }, { id: "commands", label: "Commands" }] as const
+export type BackgroundTab = (typeof BACKGROUND_TABS)[number]["id"]
+
+/** The groups of the Agents tab, in the order they show (PI-INTERACTION-092). */
+const AGENT_GROUPS = ["working", "failed", "unfinished", "finished"] as const
+type AgentGroupKind = (typeof AGENT_GROUPS)[number]
+
+const GROUP_LABELS = { working: "Working", failed: "Failed", unfinished: "Unfinished", finished: "Finished" } as const satisfies { readonly [G in AgentGroupKind]: string }
+
+/** The group of an agent's own state. `ended` is a state of commands alone. */
+const GROUP_OF = {
+  running: "working", waiting_on_parent: "working", failed: "failed", interrupted: "unfinished", partial: "unfinished",
+  completed: "finished", stopped: "finished", cancelled: "finished", ended: "finished",
+} as const satisfies { readonly [S in BackgroundWorkStatus]: AgentGroupKind }
+
+/** How many families of a long Finished group show before the person asks for the rest. */
+const FINISHED_PREVIEW = 5
+
+/** One cell of the line that joins a nested row to its parent: a line that
+ *  passes the row, one that also turns to it, the last turn, or no line. */
+export type AgentRail = "pass" | "tee" | "elbow" | "none"
+
+/** One agent as a client lists it. */
+export interface AgentEntry {
   readonly row: BackgroundWorkRow
-  readonly depth: number
-  readonly dimmed: boolean
+  /** One cell for each level above the row, from its root. Empty for a root. */
+  readonly rails: readonly AgentRail[]
+  /** Whether a line leaves the row toward the rows that hang from it. */
+  readonly opens: boolean
 }
 
-const ACTIVE_STATUSES: ReadonlySet<BackgroundWorkStatus> = new Set(["running", "waiting_on_parent"])
-
-function isActiveBackgroundRow(row: BackgroundWorkRow): boolean {
-  return ACTIVE_STATUSES.has(row.status)
+export interface AgentGroup {
+  readonly kind: AgentGroupKind
+  readonly label: string
+  /** The rows of the group that are in its state themselves. */
+  readonly count: number
+  readonly entries: readonly AgentEntry[]
+  /** The control of a long group: what it says, and whether it shows the rest or folds it. */
+  readonly more?: { readonly label: string; readonly shown: boolean }
 }
 
-/** The one order of a background index, which the runtime leaves to its
- *  clients: each level in start order, ties broken by id, and each row
- *  followed by the rows it started. A row whose parent row is not in the
- *  index is a top-level row. */
-function orderBackgroundRows(rows: readonly BackgroundWorkRow[]): readonly (readonly [BackgroundWorkRow, number])[] {
-  const ids = new Set(rows.map((row) => row.id))
-  const children = new Map<string | undefined, BackgroundWorkRow[]>()
-  for (const row of rows) {
-    const parent = row.parentRowId !== undefined && ids.has(row.parentRowId) ? row.parentRowId : undefined
-    children.set(parent, [...children.get(parent) ?? [], row])
+export interface AgentsList {
+  /** The groups that hold a row. */
+  readonly groups: readonly AgentGroup[]
+  /** How many rows the tab holds, also those that a preview leaves out. */
+  readonly count: number
+}
+
+const isAgent = (row: BackgroundWorkRow): boolean => row.kind !== "command"
+
+const byStart = (a: BackgroundWorkRow, b: BackgroundWorkRow): number => a.startedAtMs - b.startedAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+/** The runtime leaves the order to its clients. A row whose parent is not in
+ *  `rows` is a root. */
+function agentFamilies(rows: readonly BackgroundWorkRow[]): readonly (readonly AgentEntry[])[] {
+  const agents = rows.filter(isAgent).toSorted(byStart)
+  const ids = new Set(agents.map((row) => row.id))
+  const children = Map.groupBy(agents, (row) => row.parentRowId !== undefined && ids.has(row.parentRowId) ? row.parentRowId : undefined)
+  const family = (row: BackgroundWorkRow, above: readonly AgentRail[], own: readonly AgentRail[]): readonly AgentEntry[] => {
+    const nested = children.get(row.id) ?? []
+    const below = [...above, ...own.map((rail): AgentRail => rail === "tee" ? "pass" : "none")]
+    return [
+      { row, rails: [...above, ...own], opens: nested.length > 0 },
+      ...nested.flatMap((child, index) => family(child, below, [index === nested.length - 1 ? "elbow" : "tee"])),
+    ]
   }
-  const ordered: (readonly [BackgroundWorkRow, number])[] = []
-  const visit = (parent: string | undefined, depth: number): void => {
-    const level = (children.get(parent) ?? []).toSorted((a, b) => a.startedAtMs - b.startedAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    for (const row of level) {
-      ordered.push([row, depth])
-      visit(row.id, depth + 1)
-    }
-  }
-  visit(undefined, 0)
-  return ordered
+  return (children.get(undefined) ?? []).map((root) => family(root, [], []))
 }
 
-function shownByFilter(row: BackgroundWorkRow, filter: BackgroundIndexFilter): boolean {
-  if (filter === "all") return true
-  return isActiveBackgroundRow(row) && (filter === "active" || row.kind !== "command")
+/** The Agents tab from the rows of an index in any order. A family, which is
+ *  a root with every row under it, stands whole in the first group that one
+ *  of its rows belongs to, so a working or failed child stays in view.
+ *  Finished starts with the family that started last and shows a preview
+ *  until `showAll`. The other groups keep start order. */
+export function agentsList(rows: readonly BackgroundWorkRow[], showAll: boolean): AgentsList {
+  const families = Map.groupBy(agentFamilies(rows), (family): AgentGroupKind =>
+    AGENT_GROUPS.find((group) => family.some(({ row }) => GROUP_OF[row.status] === group)) ?? "finished")
+  const groups = AGENT_GROUPS.flatMap((kind): AgentGroup[] => {
+    const members = families.get(kind)
+    if (members === undefined) return []
+    const ordered = kind === "finished" ? members.toReversed() : members
+    const count = ordered.flat().filter(({ row }) => GROUP_OF[row.status] === kind).length
+    const long = kind === "finished" && ordered.length > FINISHED_PREVIEW
+    return [{
+      kind, label: GROUP_LABELS[kind], count,
+      entries: (long && !showAll ? ordered.slice(0, FINISHED_PREVIEW) : ordered).flat(),
+      ...(long ? { more: { label: showAll ? "Show fewer" : `Show all ${count}`, shown: showAll } } : {}),
+    }]
+  })
+  return { groups, count: rows.filter(isAgent).length }
 }
 
-/** The rows a filter shows, in the index's order, from rows in any order.
- *  Active keeps the running rows and the rows that wait on their parent.
- *  Agents keeps only the subagents and workflows among them, so no command
- *  shows at any depth. Both keep the parent row of each kept nested row in
- *  view, dimmed when it does not run. */
-export function backgroundIndexEntries(rows: readonly BackgroundWorkRow[], filter: BackgroundIndexFilter): readonly BackgroundIndexEntry[] {
-  const byId = new Map(rows.map((row) => [row.id, row]))
-  const shown = new Set<string>()
-  for (const row of rows) {
-    if (shownByFilter(row, filter)) {
-      for (let current: BackgroundWorkRow | undefined = row; current !== undefined && !shown.has(current.id); current = current.parentRowId === undefined ? undefined : byId.get(current.parentRowId)) {
-        shown.add(current.id)
-      }
-    }
-  }
-  return orderBackgroundRows(rows).filter(([row]) => shown.has(row.id)).map(([row, depth]) => ({ row, depth, dimmed: !isActiveBackgroundRow(row) }))
+/** The Commands tab: every command of the index in start order, also one that a subagent runs. */
+export function commandsList(rows: readonly BackgroundWorkRow[]): readonly BackgroundWorkRow[] {
+  return rows.filter((row) => !isAgent(row)).toSorted(byStart)
+}
+
+/** The subagent that runs a command, whose session streams its output, or
+ *  undefined for a command of the session whose list it is in. */
+function commandSubagent(row: BackgroundWorkRow): string | undefined {
+  return row.target?.kind === "session" ? row.target.sessionId : undefined
+}
+
+/** How many commands run, as the terminal's prompt bar counts them (PI-INTERACTION-314). */
+export function runningCommandCount(state: BackgroundIndexState | undefined): number {
+  return backgroundRows(state).filter((row) => !isAgent(row) && row.status === "running").length
+}
+
+/** What the session header says of its agents (PI-INTERACTION-314). */
+export interface AgentsHeader {
+  /** The count beside the Working heading. */
+  readonly working: number
+  readonly label: string
+  /** The count of the session shown before, until the index of this one is read (PI-INTERACTION-298). */
+  readonly updating?: true
+}
+
+/** The header's count of the shown session, or undefined for a session that
+ *  has no agent. `shown` is what the header says now. */
+export function agentsHeader(state: BackgroundIndexState | undefined, shown?: AgentsHeader): AgentsHeader | undefined {
+  if (state?.status === "loading") return shown && { ...shown, updating: true }
+  const rows = backgroundRows(state)
+  if (!rows.some(isAgent)) return undefined
+  const working = rows.filter((row) => isAgent(row) && GROUP_OF[row.status] === "working").length
+  return { working, label: working === 0 ? "Agents" : `${working} working` }
 }
 
 const STATUS_LABELS = {
@@ -108,71 +174,135 @@ const STATUS_LABELS = {
  *  The same words name the command on its transcript row. */
 export const COMMAND_END_LABELS = { stopped: STOPPED_LABEL, cancelled: CANCELED_LABEL } as const
 
-/** The status of a row in the words both clients show. */
-function backgroundStatusLabel(row: BackgroundWorkRow): string {
-  return row.kind === "command" && (row.status === "stopped" || row.status === "cancelled") ? COMMAND_END_LABELS[row.status] : STATUS_LABELS[row.status]
-}
-
 /** How many names of running agents a workflow row lists before it counts the rest. */
 const ACTIVE_NAMES = 3
 
-/** A workflow's progress beside its status: the count its card shows, and
- *  while it runs, the names of the agents that run. Only an active
- *  workflow names running agents: an interrupt holds the agents it cut. */
-function workflowProgressParts(progress: BackgroundWorkProgress, active: boolean): readonly string[] {
-  if (!active) return [workflowProgressCount({ ...progress, running: 0, lists: [] })]
-  const names = progress.active.length > ACTIVE_NAMES
-    ? `${progress.active.slice(0, ACTIVE_NAMES).join(", ")} +${progress.active.length - ACTIVE_NAMES} more`
-    : progress.active.join(", ")
-  return [workflowProgressCount({ ...progress, lists: [] }), ...(names === "" ? [] : [names])]
+/** The agents of a workflow that run, by name. Only a running workflow names
+ *  them: an interrupt holds the agents it cut. */
+function activeNames({ active }: BackgroundWorkProgress): string | undefined {
+  if (active.length === 0) return undefined
+  const more = active.length > ACTIVE_NAMES ? ` +${active.length - ACTIVE_NAMES} more` : ""
+  return `${active.slice(0, ACTIVE_NAMES).join(", ")}${more} running`
+}
+
+/** The mark before a row's title: one for each state that reads apart. */
+export type BackgroundMark = "running" | "waiting" | "done" | "failed" | "held" | "ended"
+
+const MARK_OF = {
+  running: "running", waiting_on_parent: "waiting", completed: "done", failed: "failed", interrupted: "held", partial: "held",
+  stopped: "ended", cancelled: "ended", ended: "ended",
+} as const satisfies { readonly [S in BackgroundWorkStatus]: BackgroundMark }
+
+/** What an agent's row shows with its title. Each client lays the parts out. */
+export interface AgentRowWords {
+  readonly mark: BackgroundMark
+  readonly kind: "Subagent" | "Workflow"
+  /** How far a workflow is, how long a finished subagent worked, or the state in words. */
+  readonly state: string
+  /** Whether the mark of the row already says all that `state` says. */
+  readonly plain: boolean
+  readonly failed?: string
+  readonly active?: string
+  readonly model?: string
+  /** One part for each unit of a running workflow, for a client that draws a bar. */
+  readonly parts?: readonly WorkflowPart[]
+}
+
+/** What stands on the row of either kind of agent, and its state in words. */
+function agentState(row: BackgroundWorkRow) {
+  return { mark: MARK_OF[row.status], word: STATUS_LABELS[row.status], plain: row.status === "running" && row.progress === undefined }
+}
+
+function workflowRowWords(row: BackgroundWorkRow): AgentRowWords {
+  const { mark, word, plain } = agentState(row)
+  const { progress } = row
+  if (progress === undefined) return { mark, kind: "Workflow", state: word, plain }
+  const running = row.status === "running"
+  const active = running ? activeNames(progress) : undefined
+  // The count of failed agents says that the workflow failed.
+  const named = running || (row.status === "failed" && progress.failed > 0)
+  return {
+    mark, kind: "Workflow", plain,
+    state: [...(named ? [] : [word]), `${progress.done} of ${progress.total} done`].join(" · "),
+    ...(progress.failed > 0 ? { failed: `${progress.failed} failed` } : {}),
+    ...(active === undefined ? {} : { active }),
+    ...(running ? { parts: workflowParts(progress) } : {}),
+  }
+}
+
+/** The words of an agent's row. `roles` is the role reading of its child, under the row's `roleSessionId`, which can
+ *  name a newer model than the row. */
+export function agentRowWords(row: BackgroundWorkRow, roles?: RoleAssignmentView): AgentRowWords {
+  if (row.kind === "workflow") return workflowRowWords(row)
+  const { mark, word, plain } = agentState(row)
+  const { model, effort, runsFast } = servedBackgroundRow(row, roles)
+  // Whole seconds, as the agent's card states the same time.
+  const ran = row.durationMs === undefined ? undefined : formatElapsed(row.durationMs)
+  return {
+    mark, kind: "Subagent", plain,
+    state: row.status === "completed" && ran !== undefined ? ran : [word, ...(ran === undefined ? [] : [ran])].join(" · "),
+    ...(model === undefined ? {} : { model: modelSeatLabel({ model, effort, ...(runsFast ? { runsFast } : {}) }) }),
+  }
+}
+
+type WorkflowPart = "done" | "failed" | "running" | "waiting"
+
+function workflowParts({ done, total, failed, doneFailed = 0, running }: BackgroundWorkProgress): readonly WorkflowPart[] {
+  const passed = done - doneFailed
+  const rest = total - passed - failed - running
+  return [
+    ...Array.from({ length: passed }, () => "done" as const), ...Array.from({ length: failed }, () => "failed" as const),
+    ...Array.from({ length: running }, () => "running" as const), ...Array.from({ length: rest }, () => "waiting" as const),
+  ]
 }
 
 /** A row that can also say that its child runs fast now (PI-MODEL-106). */
-export type ServedBackgroundRow = BackgroundWorkRow & Pick<RuntimeRoleAssignmentEntry, "runsFast">
+type ServedBackgroundRow = BackgroundWorkRow & Pick<RuntimeRoleAssignmentEntry, "runsFast">
 
 /** The row with the model that serves its child now. It keeps the model that the child was launched with until the
  *  child's role reading, under the row's `roleSessionId`, names a serving selection. */
-export function servedBackgroundRow(row: BackgroundWorkRow, roles: RoleAssignmentView | undefined): ServedBackgroundRow {
+function servedBackgroundRow(row: BackgroundWorkRow, roles: RoleAssignmentView | undefined): ServedBackgroundRow {
   const serving = sessionServingSelection(roles)
   return serving === undefined ? row : { ...row, model: serving.model, effort: serving.effort, ...(serving.runsFast ? { runsFast: true } : {}) }
 }
 
-/** What a row states beside its title: its status, the mark of a watch,
- *  the exit code of a command that ended by itself, the duration of a finished command or
- *  subagent, the model of a running child, and a workflow's progress. A
- *  stopped or canceled command shows no exit code: the code is the
+/** What a command's row shows with its title, and whose output it shows. */
+interface CommandRowWords {
+  readonly mark: BackgroundMark
+  readonly detail: string
+  /** The subagent that runs the command (`commandSubagent`). */
+  readonly subagent: string | undefined
+}
+
+/** What a command's row states beside its title: its status, the mark of a
+ *  watch, the exit code of a command that ended by itself, and how long it
+ *  ran. A stopped or canceled command shows no exit code: the code is the
  *  command's reaction to the stop, such as 143 from a trapped SIGTERM or the
  *  1 that Windows job termination sets, not its outcome. */
-export function backgroundRowDetail(row: ServedBackgroundRow): string {
+export function commandRowWords(row: BackgroundWorkRow): CommandRowWords {
   const endedByStop = row.status === "stopped" || row.status === "cancelled"
-  return [
-    backgroundStatusLabel(row),
+  const detail = [
+    endedByStop ? COMMAND_END_LABELS[row.status] : STATUS_LABELS[row.status],
     row.watch ? "watch" : undefined,
     row.exitCode === undefined || endedByStop ? undefined : `exit ${row.exitCode}`,
     row.durationMs === undefined ? undefined : formatDuration(row.durationMs),
-    ...(row.model === undefined ? [] : [row.model, modelSeatPace(row)]),
-    ...(row.progress === undefined ? [] : workflowProgressParts(row.progress, isActiveBackgroundRow(row))),
-  ].filter((part) => part !== undefined && part !== "").join(" · ")
+  ].filter((part) => part !== undefined).join(" · ")
+  return { mark: MARK_OF[row.status], detail, subagent: commandSubagent(row) }
 }
 
-/** A person stops a command but cancels a child, which is then final. */
-export function backgroundStopWord(row: Pick<BackgroundWorkRow, "kind">): "Stop" | "Cancel" {
-  return row.kind === "command" ? "Stop" : "Cancel"
-}
-
-/** Whether the runtime admits Stop or Cancel on the row now. */
-export function canStopBackgroundRow(row: BackgroundWorkRow): row is BackgroundWorkRow & { readonly stop: NonNullable<BackgroundWorkRow["stop"]> } {
-  return row.stop !== undefined && isActiveBackgroundRow(row)
-}
-
-/** Stops or cancels an active row through its launching call. False when the
+/** Stops or cancels a row through its launching call. False when the
  *  row admits neither. Rejects with the runtime's reason when the runtime
  *  refuses the Stop or Cancel, so the person sees why the row did not end. */
 export async function stopBackgroundRow(client: Pick<AttachedRuntimeClient, "dispatch">, row: BackgroundWorkRow): Promise<boolean> {
-  if (!canStopBackgroundRow(row)) return false
+  if (row.stop === undefined) return false
   const result = await client.dispatch({ type: "background.terminate", sessionId: row.stop.sessionId, toolUseId: row.stop.toolUseId })
   if (!result.ok) throw new Error(result.error)
   return true
+}
+
+/** The rows that a client holds of an index, also while a later read failed. */
+export function backgroundRows(state: BackgroundIndexState | undefined): readonly BackgroundWorkRow[] {
+  return state === undefined || state.status === "loading" ? NO_ROWS : state.rows ?? NO_ROWS
 }
 
 /** The state of a followed session's index from what the client's store holds for it. */

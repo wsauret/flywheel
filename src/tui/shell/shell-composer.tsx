@@ -205,7 +205,7 @@ export function ShellComposer(props: {
         onNew={() => { reportAsync(navigation.newChatInFront) }}
         onClose={navigation.closeFront}
         onNextTab={navigation.next}
-        onOpenBackground={modals.openBackgroundModal}
+        onOpenBackground={() => modals.openBackgroundModal({ tab: "commands" })}
         onRevealWatch={() => {
           const watch = signals.outputTranscript().unreadWatch?.()
           if (watch) props.navigateToProcess(watch.toolUseId)

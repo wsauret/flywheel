@@ -236,7 +236,7 @@ describe("dispatch before the command catalog arrives", () => {
 })
 
 const PUBLISHED: readonly BuiltInCommandDescriptor[] = [
-  { id: "bg", title: "Background work", description: "Manage background work", aliases: ["tasks"] },
+  { id: "bg", title: "Agents and commands", description: "See agents and commands", aliases: ["tasks"] },
   { id: "fork", title: "Fork session", description: "Fork this chat", aliases: [] },
   { id: "papercuts", title: "Papercuts", description: "Drain project papercuts", aliases: [] },
   { id: "learn", title: "Learn", description: "Run the learning review", aliases: [] },

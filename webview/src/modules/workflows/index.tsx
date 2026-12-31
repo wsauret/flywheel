@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 import { workflowBriefLine } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { parseWorkflowLink } from "../../../../src/protocol/client/session/session-links.js"
-import { resumeNotice } from "../../../../src/protocol/client/work/session-controls.js"
+import { resumeNotice, workflowCardControls } from "../../../../src/protocol/client/work/session-controls.js"
 import { controlActionKey, actionKey } from "../../client/action-key.js"
 import { summaryOf } from "../../client/session/view-state.js"
 import type { WebModule } from "../../web-module.js"
@@ -11,7 +11,8 @@ import { createWorkflowAgentDescription, createWorkflowAgentHeaderPlace } from "
 import { WorkflowActivity } from "./activity.js"
 import { WorkflowCardScreen } from "./screen/card-screen.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
-import { createWorkflowInspections, NO_READING, type WorkflowReading } from "./inspection.js"
+import { workflowControls } from "./card.js"
+import { createWorkflowInspections, NO_READING, planOf, type WorkflowReading } from "./inspection.js"
 import { createWorkflowAgentAdoption, createWorkflowNavigation } from "./navigation.js"
 import type { WorkflowCardChoices } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { createWorkflowCardPreparation } from "../../../../src/protocol/client/work/workflow/workflow-card-preparation.js"
@@ -114,6 +115,23 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
       if (target.kind !== "workflow") return false
       context.open(target.workflowId)
       return true
+    },
+    rowActions(row, wanted) {
+      const id = createMemo(() => { const { target } = row(); return wanted() && target?.kind === "workflow" ? target.workflowId : undefined })
+      const running = createMemo(() => row().status === "running")
+      const [rowReading, setRowReading] = createSignal<WorkflowReading>(NO_READING)
+      createEffect(() => {
+        const followed = id()
+        if (followed === undefined) setRowReading(NO_READING)
+        else onCleanup(inspections.subscribe(followed, setRowReading, { kind: "card", status: running() ? "active" : "paused", hasChoices: false }))
+      })
+      return () => {
+        const workflow = id()
+        const { detail, plan } = rowReading()
+        // Only the plan says that an agent failed, so a running workflow's actions wait for it and none joins an open menu.
+        if (workflow === undefined || !detail || (running() && plan.kind !== "ready" && plan.kind !== "failed")) return undefined
+        return workflowControls(context, workflow, workflowCardControls(detail, running(), !running(), planOf(rowReading())))
+      }
     },
     move: direction => visible()?.kind === "agent" && navigation.move(direction),
     back: navigation.back,

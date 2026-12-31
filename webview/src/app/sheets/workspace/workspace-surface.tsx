@@ -14,10 +14,13 @@ export function WorkspaceSurface(props: {
   readonly onClose: () => void
   readonly tools?: JSX.Element
   readonly children: JSX.Element
-  readonly contentRef?: (element: HTMLDivElement) => void
+  /** Stands in the header in place of the title, which then only names the surface. */
+  readonly heading?: JSX.Element
+  /** The page of the surface that shows. Each page keeps its scroll place. */
+  readonly page?: string
 }) {
   return (
-    <Sheet title={props.title} fill docked={props.place?.docked} suspended={props.place?.covered} onClose={props.place?.onClose ?? props.onClose} contentRef={props.contentRef} tools={<>
+    <Sheet title={props.title} fill docked={props.place?.docked} suspended={props.place?.covered} onClose={props.place?.onClose ?? props.onClose} heading={props.heading} place={props.page} tools={<>
       <Show when={props.place?.onBack}>{(back) => <button class="ghost-text" onClick={() => back()()}>Back to {KERNEL_COMMAND_NAMES.settings}</button>}</Show>
       {props.tools}
     </>}>{props.children}</Sheet>

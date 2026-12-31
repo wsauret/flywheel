@@ -5,6 +5,7 @@ import * as path from "node:path"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { LaunchState } from "../../../../../src/infra/update/distribution/launch-state.js"
 import type { AnyBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
+import { backgroundCursor, type BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import { questionCursor } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { statusCursor } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { hydrateDerivedOutputRange } from "../../../../../src/orchestration/app-service/projections/output/transcript-queries.js"
@@ -29,6 +30,48 @@ function answerStatusProbe(t: Awaited<ReturnType<typeof terminal>>, states: stri
   expect(t.status()).toContain("]7501;?")
   t.renderer.stdin.emit("data", Buffer.from(`\x1b]7501;?:states=${states}\x1b\\`))
 }
+
+describe("the count of working agents", () => {
+  const agent = (id: string, status: BackgroundWorkRow["status"], fields: Partial<BackgroundWorkRow> = {}): BackgroundWorkRow =>
+    ({ id, kind: "subagent", title: `Agent ${id}`, status, startedAtMs: 1, cardToolUseId: id, target: { kind: "session", sessionId: id }, ...fields })
+  const command: BackgroundWorkRow = { id: "server", kind: "command", title: "Dev server", status: "running", startedAtMs: 2, cardToolUseId: "server" }
+  const header = (t: Awaited<ReturnType<typeof terminal>>) => t.screen().split("\n").slice(0, 3)
+
+  it("stands at the right end of the header at every width, opens the list on Agents, and the prompt bar opens it on Commands", async () => {
+    const t = await terminal(({ alpha, beta }) => {
+      alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [agent("a", "running"), agent("b", "waiting_on_parent", { parentRowId: "a" }), command] })
+      beta.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [command] })
+    })
+    await waitUntil(t, "● 2 working")
+    expect(header(t)[1]).toMatch(/● 2 working {2}$/)
+    expect(header(t)[2]).toMatch(/─ $/)
+    for (const width of [48, 34]) {
+      t.renderer.resize(width, 30)
+      await t.settle()
+      expect(header(t)[1]).toMatch(/● 2 working {2}$/)
+      expect(header(t)[2]?.trimEnd()).toHaveLength(width - 1)
+    }
+    t.renderer.resize(120, 30)
+    await t.settle()
+    await click(t, "1 command running")
+    await waitUntil(t, "Dev server")
+    expect(t.screen()).toContain("tab agents")
+    t.mockInput.pressEscape()
+    await t.settle()
+    await click(t, "2 working")
+    await waitUntil(t, "Agent b")
+    expect(t.screen()).toContain("tab commands")
+
+    // Without a working agent the control stays without a number, and it goes with the last agent.
+    t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.updated", row: agent("b", "completed", { parentRowId: "a" }) } })
+    t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.updated", row: agent("a", "failed") } })
+    await waitUntil(t, "Failed 1")
+    expect(header(t)[1]).toMatch(/○ Agents {2}$/)
+    for (const rowId of ["a", "b"]) t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.removed", rowId } })
+    await waitUntil(t, "No agents in this session")
+    expect(header(t)[1]).not.toMatch(/○|●/)
+  })
+})
 
 describe("a terminal with two projects", () => {
   it("gives the keys, a paste, the focus, the title, presence, and a new chat to the project in front only", async () => {

@@ -31,7 +31,6 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
   scope.shutdown("event-loop-lag-sampler", "release-state")
   scope.sequence("background-runtime", "close-client-streams", ["background-lane", "background-process-client"])
   scope.shutdown("streaming-edit-validation", "close-client-streams")
-  scope.shutdown("background-index", "close-client-streams")
   scope.sequence("frontend-projection", "close-client-streams", [
     // Publishes to the bus, so it stops before the bus does.
     "settlement-wake",
@@ -59,7 +58,8 @@ export function completeProjectExecutionOwnership(scope: RuntimeOwnership, input
     "git-ai-attribution-service",
     "output-projection", "kept-output-projection", "status-projection", "budget-projection", "question-projection",
     "wait-activity",
-    "module-protocol-runtimes",
+    // Both read the started agents, so the owner of those stops after them.
+    "module-protocol-runtimes", "background-index", "started-agent-states",
     "definition-root-watch",
     "command-catalog",
     "command-usage-projection",

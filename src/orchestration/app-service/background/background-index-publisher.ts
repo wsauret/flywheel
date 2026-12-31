@@ -9,7 +9,9 @@ import { workflowPlacements } from "../../module-contract/module-catalog.js"
 import type { WorkflowPlacements } from "../../module-contract/module-seams.js"
 import type { ActiveBackgroundCommandDescriptor } from "../../session/control/background-work/background-work.js"
 import type { SessionStore } from "../../session-store/types.js"
+import type { StartedAgentStates } from "../../workflow-host/started-agent-states.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
+import { SESSION_DURATION_FACT_TYPES } from "../../session/runtime-facts/session-duration-projection.js"
 import { onReplyWaitsChanged, readReplyWaitViews } from "../../session/control/messaging/reply-waits.js"
 import { parseStoredSessionRuntimeFact } from "../../../infra/substrate/runtime-facts/runtime-fact-parser.js"
 import type { RuntimeReadAnchor } from "../projections/runtime-ui-patch-sequencer.js"
@@ -19,8 +21,9 @@ const log = Log.create({ service: "background-index-owner" })
 
 /** The command records of a session change its own command rows. */
 const COMMAND_FACT_TYPE = "tool.background_command.recorded"
-/** The metadata facts of a subagent that change its own row. */
-const CHILD_FACT_TYPES: ReadonlySet<string> = new Set(["session.lifecycle.changed", "session.label.updated"])
+/** The facts of a subagent's session that change its own row. The session records its active time apart from the end of
+ *  a run, before or after it. */
+const CHILD_FACT_TYPES: ReadonlySet<string> = new Set(["session.lifecycle.changed", "session.label.updated", ...SESSION_DURATION_FACT_TYPES])
 /** The facts that change the child list of the session they land on. */
 const CHILD_LIST_FACT_TYPES: ReadonlySet<string> = new Set(["session.child.linked", "session.child.unlinked"])
 /** The root's facts that can record a Stop of a workflow's launching call,
@@ -41,6 +44,8 @@ export interface BackgroundIndexOwnerDeps {
   readonly sessionStore: Pick<SessionStore, "onChange" | "get" | "allIds">
   /** The word that the commands the executor's keeper holds for a session changed. */
   readonly onKeptChange: (listener: (sessionId: string) => void) => () => void
+  /** The word that the conversations of a workflow's started agents, or the waits that decide their ends, changed. */
+  readonly onStartedAgentsChange: StartedAgentStates["onChange"]
   /** The word that the reply waits of a session changed. */
   readonly onReplyWaitsChange: (listener: (sessionId: string) => void) => () => void
 }
@@ -67,6 +72,8 @@ type Change =
   /** The commands the executor's keeper holds for a session changed. */
   | { readonly kind: "kept"; readonly sessionId: string }
   | { readonly kind: "waits"; readonly sessionId: string }
+  /** What decides whether started agents of a workflow are held changed. */
+  | { readonly kind: "agents"; readonly workflowId: string; readonly conversationIds: ReadonlySet<string> }
   /** The session that launched a workflow, as placements read it now. */
   | { readonly kind: "placement"; readonly workflowId: string; readonly parentId: string | undefined }
 
@@ -169,6 +176,9 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
         // A root's own wait is no row of its index; only a subagent's wait is.
         if (tree.role(change.sessionId) === "child") mark(index, { kind: "child", sessionId: change.sessionId })
         return
+      case "agents":
+        if (tree.hasWorkflow(change.workflowId)) mark(index, change)
+        return
       case "placement":
         // A workflow the root launched, or one adopted away from it.
         if ((change.parentId === index.rootId) !== tree.hasWorkflow(change.workflowId)) mark(index, { kind: "launches" })
@@ -235,6 +245,9 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
     }
   }, "background-index")
   const stopKept = deps.onKeptChange((sessionId) => { routeAll({ kind: "kept", sessionId }) })
+  const stopAgents = deps.onStartedAgentsChange((workflowIds, conversationIds) => {
+    for (const workflowId of workflowIds) routeAll({ kind: "agents", workflowId, conversationIds })
+  })
   const stopWaits = deps.onReplyWaitsChange((sessionId) => { routeAll({ kind: "waits", sessionId }) })
 
   function hold(rootId: string): HeldIndex {
@@ -277,6 +290,7 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
       stopStored()
       stopStore()
       stopKept()
+      stopAgents()
       stopWaits()
       held.clear()
       liveCommands.clear()
@@ -285,8 +299,10 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
 }
 
 /** One part that covers both marks of the same part: command rows join
- *  their named calls, and a mark that names no call reads every row. */
+ *  their named calls, and a mark that names no call reads every row. The
+ *  agents of a workflow join their conversations. */
 function mergedPart(marked: BackgroundIndexPart | undefined, part: BackgroundIndexPart): BackgroundIndexPart {
+  if (marked?.kind === "agents" && part.kind === "agents") return { ...part, conversationIds: marked.conversationIds.union(part.conversationIds) }
   if (marked?.kind !== "commands" || part.kind !== "commands") return part
   if (marked.toolUseIds === undefined || part.toolUseIds === undefined) return { kind: "commands", sessionId: part.sessionId }
   return { ...part, toolUseIds: marked.toolUseIds.union(part.toolUseIds) }
@@ -298,6 +314,7 @@ function mergedPart(marked: BackgroundIndexPart | undefined, part: BackgroundInd
  *  store. `dispose` ends the publication. */
 export function composeBackgroundIndex(deps: {
   readonly reader: AsyncEventStateReadSurface
+  readonly startedAgents: StartedAgentStates
   readonly readSession: BackgroundIndexDeps["readSession"]
   readonly onStored: BackgroundIndexOwnerDeps["onStored"]
   readonly publish: BackgroundIndexOwnerDeps["publish"]
@@ -309,12 +326,14 @@ export function composeBackgroundIndex(deps: {
     ...deps,
     index: createBackgroundIndex({
       reader: deps.reader,
+      startedAgents: deps.startedAgents,
       readSession: deps.readSession,
       liveCommands: (sessionId) => deps.sessionStore.get(sessionId)?.activeBackgroundCommands ?? [],
       replyWaits: (sessionId) => readReplyWaitViews(deps.reader, async (id) => await deps.readSession(id) ?? null, sessionId),
     }),
     workflowPlacements: workflowPlacements(deps.reader),
     childRunFactTypes: installedChildSessionHistory().factTypes,
+    onStartedAgentsChange: deps.startedAgents.onChange,
     onReplyWaitsChange: (listener) => onReplyWaitsChanged(deps.reader, listener),
   })
 }

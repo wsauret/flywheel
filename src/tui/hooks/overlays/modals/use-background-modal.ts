@@ -1,29 +1,38 @@
-import { batch, createEffect, createMemo, createSignal, type Accessor, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, mapArray, type Accessor, type JSX } from "solid-js"
 import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
-import { firstReadWords, keepEqual } from "../../../../protocol/runtime/reading.js"
+import { firstReadFailure, firstReadWords, keepEqual } from "../../../../protocol/runtime/reading.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../../protocol/runtime/app-service-types.js"
 import type { BackgroundWorkRow, BackgroundWorkTarget } from "../../../../protocol/session/background-index-protocol-types.js"
 import {
-  backgroundIndexEntries,
-  backgroundRowDetail,
-  canStopBackgroundRow,
-  servedBackgroundRow,
+  agentsList,
+  agentRowWords,
+  backgroundRows,
+  commandRowWords,
+  commandsList,
   stopBackgroundRow as dispatchStop,
-  type BackgroundIndexEntry,
-  type BackgroundIndexFilter,
   type BackgroundIndexState,
+  type BackgroundTab,
 } from "../../../../protocol/client/work/background-index.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
-import { flattenWithCategories } from "../../../components/modal/select/modal-select-helpers.js"
-import type { ModalSelectOption, FilteredResult } from "../../../components/modal/select/modal-select-types.js"
 import type { ModalContext } from "../../../components/modal-stack.js"
+import type { SessionSurface } from "../../state/sessions/create-session-surface.js"
 import type { ShellServices, ShellSignals } from "../../state/shell-state.js"
+import type { BackgroundListRow, BackgroundTabView, CancelQuestion } from "../../../modals/background-list.js"
 import { childCancelKeyAnswer } from "../../../modals/child-cancel-confirmation.js"
 
 /** Lines of live output shown for each expanded process. */
 const TAIL_LINES = 12
 const NO_LINES: readonly string[] = []
+/** How many commands the list draws before the person asks for the rest: the newest ones, and every older one that
+ *  still runs or shows its output. */
+const DRAWN_COMMANDS = 200
+
+/** What the list reads of the subagent that runs a command. */
+interface CommandOutputSource {
+  readonly streamingToolText: SessionSurface["streamingToolText"]
+  readonly transcript: Pick<SessionSurface["transcript"], "visibleRange">
+}
 
 interface BackgroundModalDeps {
   modal: ModalContext
@@ -35,6 +44,8 @@ interface BackgroundModalDeps {
    *  transcript when the card is not resident. */
   navigateToProcess: (toolUseId: string) => void
   openTarget: (target: BackgroundWorkTarget) => void | Promise<void>
+  /** Follows a session for as long as the calling owner lives. */
+  createSessionSurface: (sessionId: Accessor<string | undefined>) => CommandOutputSource
 }
 
 /** The viewed session owns both its live output and transcript navigation. */
@@ -45,45 +56,38 @@ export interface BackgroundModalTarget {
 }
 
 export interface BackgroundModalHook {
-  backgroundModalResult: Accessor<FilteredResult<BackgroundIndexEntry>>
-  backgroundModalCursor: Accessor<number>
-  backgroundModalNavigationRevision: Accessor<number>
-  backgroundModalHasWork: Accessor<boolean>
-  backgroundModalFilter: Accessor<BackgroundIndexFilter>
-  /** What the list says when it shows no row. */
-  backgroundModalEmpty: Accessor<string>
+  backgroundModalTab: Accessor<BackgroundTab>
+  backgroundModalView: (tab: BackgroundTab) => BackgroundTabView
   /** Undefined while collapsed; an empty tail means that no output came yet. An ended command keeps its last lines. */
   backgroundModalTail: (rowId: string) => readonly string[] | undefined
   /** Whether Space shows or hides the output of `row`. */
   backgroundModalTogglesOutput: (row: BackgroundWorkRow) => boolean
-  /** Opens the target session's work, or the foreground chat when omitted. */
-  openBackgroundModal: (target?: BackgroundModalTarget) => void
-  /** A click: closes the list and lands on the row's card. */
-  landBackgroundRow: (rowIndex: number) => void
+  /** Opens the list of `target`, or of the foreground chat, on `tab`, or on the tab that the person used last. */
+  openBackgroundModal: (options?: { readonly target?: BackgroundModalTarget; readonly tab?: BackgroundTab }) => void
+  /** A click on a row of the shown tab, which does what Enter does. */
+  pressBackgroundRow: (rowIndex: number) => void
   stopBackgroundRow: (rowIndex: number) => void
-  setBackgroundFilter: (filter: BackgroundIndexFilter) => void
+  setBackgroundTab: (tab: BackgroundTab) => void
   /** The child whose Cancel the list asks about now, by name. */
   backgroundModalCancelQuestion: Accessor<CancelQuestion | undefined>
   /** The person's answer to that question. */
   answerBackgroundCancel: (confirmed: boolean) => void
 }
 
-/** A child-Cancel question that waits for the person's answer. */
-interface CancelQuestion {
-  readonly kind: "workflow" | "subagent"
-  readonly name: string
-  readonly answer: (confirmed: boolean) => void
-}
-
 function isRunningCommand(row: BackgroundWorkRow): boolean {
   return row.kind === "command" && row.status === "running"
 }
+
+const selectable = (row: BackgroundListRow): boolean => row.kind !== "heading"
+const keysOf = (rows: readonly BackgroundListRow[]) => rows.map((row) => selectable(row) ? row.id : undefined)
 
 export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHook {
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
   const [target, setTarget] = createSignal<BackgroundModalTarget>()
   // A convenience for this terminal only, kept for the life of its process.
-  const [filter, setFilter] = createSignal<BackgroundIndexFilter>("active")
+  const [tab, setTab] = createSignal<BackgroundTab>("agents")
+  const [allFinished, setAllFinished] = createSignal(false)
+  const [allCommands, setAllCommands] = createSignal(false)
   const index = deps.signals.backgroundIndex
   const [cancelQuestion, setCancelQuestion] = createSignal<CancelQuestion>()
 
@@ -91,47 +95,89 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     const sessionId = target()?.sessionId
     return sessionId === undefined ? undefined : index.state(sessionId)
   })
-  const allRows = createMemo<readonly BackgroundWorkRow[]>(() => {
-    const state = indexState()
-    return state !== undefined && "rows" in state ? state.rows ?? [] : []
-  })
+  const allRows = createMemo(() => backgroundRows(indexState()))
 
   createEffect(() => {
     deps.signals.ensureRoleViews(allRows().flatMap((row) => row.roleSessionId === undefined ? [] : [row.roleSessionId]))
   })
 
-  const result = createMemo<FilteredResult<BackgroundIndexEntry>>(() => {
-    const options: ModalSelectOption<BackgroundIndexEntry>[] = backgroundIndexEntries(allRows(), filter()).map((entry) => {
-      const row = servedBackgroundRow(entry.row, entry.row.roleSessionId === undefined ? undefined : deps.signals.roleView(entry.row.roleSessionId))
-      return { id: row.id, title: row.title, rightDetail: backgroundRowDetail(row), value: { ...entry, row } }
-    })
-    return flattenWithCategories(options, false)
+  const agents = createMemo(() => agentsList(allRows(), allFinished()))
+  const agentRows = createMemo(() => agents().groups.flatMap((group): BackgroundListRow[] => [
+    { kind: "heading", id: `heading:${group.kind}`, label: group.label, count: group.count },
+    ...group.entries.map((entry): BackgroundListRow => {
+      const { roleSessionId } = entry.row
+      const words = agentRowWords(entry.row, roleSessionId === undefined ? undefined : deps.signals.roleView(roleSessionId))
+      return { kind: "agent", id: entry.row.id, entry, words }
+    }),
+    ...(group.more === undefined ? [] : [{ kind: "more" as const, id: "more", label: group.more.label }]),
+  ]))
+  const commands = createMemo(() => commandsList(allRows()))
+  const commandRows = createMemo((): readonly BackgroundListRow[] => {
+    const all = commands()
+    const older = all.length - DRAWN_COMMANDS
+    const preview = older <= 0 ? all : all.filter((row, position) => position >= older || row.status === "running" || expanded().has(row.id))
+    const left = all.length - preview.length
+    const label = allCommands() ? "Show fewer" : `Show ${left} older ${left === 1 ? "command" : "commands"}`
+    return [
+      ...(left === 0 ? [] : [{ kind: "more" as const, id: "more", label }]),
+      ...(allCommands() ? all : preview).map((row): BackgroundListRow => ({ kind: "command", id: row.id, row, ...commandRowWords(row) })),
+    ]
   })
 
-  const empty = createMemo(() => {
-    const state = indexState()
-    if (state?.status === "error") return `Could not read background work: ${state.error}`
-    if (allRows().length === 0) return state?.status === "loading" ? firstReadWords("Reading background work") : "No background work in this session"
-    return filter() === "agents" ? "No active agents · a shows all" : "No active background work · a shows all"
-  })
-
-  const selection = createKeyedListSelection(() => result().rows.map((row) => row.kind === "option" ? row.option.id : undefined))
-
-  function rowAt(rowIndex: number): BackgroundWorkRow | undefined {
-    const row = result().rows[rowIndex]
-    return row?.kind === "option" ? row.option.value.row : undefined
+  const selections = {
+    agents: createKeyedListSelection(() => keysOf(agentRows())),
+    // Commands stand in start order, so the first highlight brings the first one that runs into view.
+    commands: createKeyedListSelection(() => keysOf(commandRows()), { initial: () => (commands().find(isRunningCommand) ?? commandRows().find((row) => row.kind === "command"))?.id }),
   }
+  const rowsOf = (of: BackgroundTab) => of === "agents" ? agentRows() : commandRows()
+  const selection = () => selections[tab()]
+
+  function emptyWords(what: BackgroundTab): string {
+    const state = indexState()
+    if (state?.status === "error") return `Could not read the ${what}: ${state.error}`
+    return state?.status === "loading" ? firstReadWords(`Reading ${what}`) : `No ${what} in this session`
+  }
+
+  const itemAt = (rowIndex: number): BackgroundListRow | undefined => rowsOf(tab())[rowIndex]
+  function rowAt(rowIndex: number): BackgroundWorkRow | undefined {
+    const item = itemAt(rowIndex)
+    return item?.kind === "agent" ? item.entry.row : item?.kind === "command" ? item.row : undefined
+  }
+
+  /** The expanded commands that subagents run, by id. */
+  const nested = createMemo<ReadonlyMap<string, { readonly subagent: string; readonly running: boolean }>>(() => {
+    if (expanded().size === 0) return new Map()
+    return new Map(commandRows().flatMap((item) => item.kind !== "command" || item.subagent === undefined || !expanded().has(item.id) ? []
+      : [[item.id, { subagent: item.subagent, running: isRunningCommand(item.row) }] as const]))
+  })
+  // A session streams its output only to a client that follows it, and one follow serves all of its commands.
+  const followed = () => [...new Set([...nested().values()].flatMap(({ subagent, running }) => running ? [subagent] : []))]
+  const follows = createMemo(mapArray(followed, (subagent) => [subagent, deps.createSessionSurface(() => subagent)] as const))
+  const sources = createMemo<ReadonlyMap<string, CommandOutputSource>>(() => new Map(follows()))
 
   /** The lines that each expanded row shows. The runtime takes the live text away when the command ends, so the row
    *  keeps its last lines until the person collapses it. */
   const tails = createMemo<ReadonlyMap<string, readonly string[]>>((shown) => {
-    const live = target()?.streamingToolText()
     return new Map([...expanded()].map((rowId) => {
-      const content = live?.[rowId]?.content
+      const command = nested().get(rowId)
+      const content = (command === undefined ? target() : sources().get(command.subagent))?.streamingToolText()[rowId]?.content
       const last = shown.get(rowId)
       return [rowId, content ? keepEqual(last, content.replace(/\r?\n$/, "").split(/\r?\n/).slice(-TAIL_LINES)) : last ?? NO_LINES]
     }))
   }, new Map())
+
+  function tailOf(rowId: string): readonly string[] | undefined {
+    const lines = tails().get(rowId)
+    if (lines === undefined || lines.length > 0) return lines
+    const command = nested().get(rowId)
+    const status = command && sources().get(command.subagent)?.transcript.visibleRange()?.status
+    switch (status?.kind) {
+      case "loading": return [firstReadWords("Reading output")]
+      case "recovery-failed": return [firstReadFailure("the output", status.message)]
+      case "unavailable": return [firstReadFailure("the output", status.diagnostic)]
+      default: return lines
+    }
+  }
 
   /** Only a running command has live output to show; a finished one's card holds its settled output. */
   function togglesOutput(row: BackgroundWorkRow): boolean {
@@ -160,67 +206,75 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
    *  runtime's reason. */
   function stopBackgroundRow(rowIndex: number): void {
     const row = rowAt(rowIndex)
-    if (!row || !selection.claim(rowIndex) || !canStopBackgroundRow(row)) return
+    if (!row || !selection().claim(rowIndex) || row.stop === undefined) return
     const confirmed = row.kind === "command" ? Promise.resolve(true) : askCancel(row.title, row.kind)
     void confirmed
       .then((stop) => stop ? dispatchStop(deps.appService, row) : false)
       .catch((err: unknown) => { deps.showToast({ message: errorMessage(err), variant: "error" }) })
   }
 
-  function landBackgroundRow(rowIndex: number): void {
+  /** Closes the list and lands on the row's card. */
+  function showInConversation(rowIndex: number): void {
     const row = rowAt(rowIndex)
-    if (!row || !selection.claim(rowIndex)) return
+    if (!row || !selection().claim(rowIndex)) return
     // Read before clear: closing the modal releases its target.
     const navigateToProcess = target()?.navigateToProcess
     deps.modal.clear()
     navigateToProcess?.(row.cardToolUseId)
   }
 
-  /** Enter opens the producer's typed place, or lands on a command without one. */
-  function openBackgroundRow(rowIndex: number): void {
-    const row = rowAt(rowIndex)
-    if (row?.target === undefined) {
-      landBackgroundRow(rowIndex)
+  /** Enter and a click: an agent opens, a command shows its card, and the control of a long group shows the rest. */
+  function pressBackgroundRow(rowIndex: number): void {
+    const item = itemAt(rowIndex)
+    if (item?.kind === "more") {
+      if (selection().claim(rowIndex)) (tab() === "agents" ? setAllFinished : setAllCommands)((shown) => !shown)
       return
     }
-    if (!selection.claim(rowIndex)) return
+    const row = rowAt(rowIndex)
+    if (row === undefined) return
+    if (row.kind === "command" || row.target === undefined) {
+      showInConversation(rowIndex)
+      return
+    }
+    if (!selection().claim(rowIndex)) return
     deps.modal.clear()
     void Promise.resolve(deps.openTarget(row.target)).catch((err: unknown) => deps.showToast({ message: errorMessage(err), variant: "error" }))
   }
 
-  function setBackgroundFilter(next: BackgroundIndexFilter): void {
+  function setBackgroundTab(next: BackgroundTab): void {
     batch(() => {
-      setFilter(next)
-      selection.reveal()
+      setTab(next)
+      selections[next].reveal()
     })
   }
 
-  const listKeys = createListModalKeys({
-    rows: () => result().rows,
-    cursor: selection.cursor,
-    setCursor: selection.select,
-    onSelect: openBackgroundRow,
+  const listKeys = createListModalKeys<BackgroundListRow>({
+    rows: () => rowsOf(tab()),
+    cursor: () => selection().cursor(),
+    setCursor: (rowIndex) => selection().select(rowIndex),
+    selectable,
+    onSelect: pressBackgroundRow,
     onClose: () => deps.modal.clear(),
     extra: (event) => {
       if (event.name === "x") {
         event.preventDefault?.()
-        stopBackgroundRow(selection.cursor())
+        stopBackgroundRow(selection().cursor())
         return true
       }
-      if (event.name === "a") {
+      if (event.name === "c") {
         event.preventDefault?.()
-        setBackgroundFilter(filter() === "all" ? "active" : "all")
+        showInConversation(selection().cursor())
         return true
       }
-      if (event.name === "g") {
+      if (event.name === "tab") {
         event.preventDefault?.()
-        setBackgroundFilter(filter() === "agents" ? "active" : "agents")
+        setBackgroundTab(tab() === "agents" ? "commands" : "agents")
         return true
       }
       if (event.name !== "space") return false
       event.preventDefault?.()
-      const row = rowAt(selection.cursor())
-      if (selection.claim() && row && togglesOutput(row)) {
+      const row = rowAt(selection().cursor())
+      if (selection().claim() && row && togglesOutput(row)) {
         setExpanded((current) => {
           const next = new Set(current)
           if (next.has(row.id)) next.delete(row.id)
@@ -240,33 +294,38 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     if (answer !== undefined) question.answer(answer)
   }
 
-  function openBackgroundModal(nextTarget?: BackgroundModalTarget): void {
+  const openBackgroundModal: BackgroundModalHook["openBackgroundModal"] = (options = {}) => {
     const foregroundId = deps.signals.foregroundId()
-    const opened = nextTarget ?? (foregroundId === undefined ? undefined
+    const opened = options.target ?? (foregroundId === undefined ? undefined
       : { sessionId: foregroundId, streamingToolText: deps.signals.streamingToolText, navigateToProcess: deps.navigateToProcess })
     if (opened === undefined) return
     setExpanded(new Set<string>())
+    setAllFinished(false)
+    setAllCommands(false)
     // Replace first: it closes the previous entry, whose onClose releases
     // the target that this open sets. The foreground or the child viewer
     // that opens the list follows its index, so the list reads nothing.
     deps.modal.replace(deps.renderModal, { onKey: handleKey, onClose: () => { cancelQuestion()?.answer(false); setTarget(undefined) } })
     setTarget(opened)
-    selection.reset()
+    if (options.tab !== undefined) setTab(options.tab)
+    for (const each of Object.values(selections)) each.reset()
   }
 
   return {
-    backgroundModalResult: result,
-    backgroundModalCursor: selection.cursor,
-    backgroundModalNavigationRevision: selection.revision,
-    backgroundModalHasWork: () => allRows().length > 0,
-    backgroundModalFilter: filter,
-    backgroundModalEmpty: empty,
-    backgroundModalTail: (rowId) => tails().get(rowId),
+    backgroundModalTab: tab,
+    backgroundModalView: (of) => ({
+      get rows() { return rowsOf(of) },
+      get cursor() { return selections[of].cursor() },
+      get revision() { return selections[of].revision() },
+      get count() { return of === "agents" ? agents().count : commands().length },
+      get empty() { return emptyWords(of) },
+    }),
+    backgroundModalTail: tailOf,
     backgroundModalTogglesOutput: togglesOutput,
     openBackgroundModal,
-    landBackgroundRow,
+    pressBackgroundRow,
     stopBackgroundRow,
-    setBackgroundFilter,
+    setBackgroundTab,
     backgroundModalCancelQuestion: cancelQuestion,
     answerBackgroundCancel: (confirmed) => cancelQuestion()?.answer(confirmed),
   }

@@ -56,7 +56,7 @@ Flywheel shows each transcript-visible tool call and its outcome as soon as it c
 
 ## PI-INTERACTION-198: A shell command shows as its summary
 
-On every client, a shell command's row shows the command's summary in place of the command text, and the row appears with its summary once the agent starts writing the command. Opening the row shows the command. The background list and the activity line of a subagent or workflow name the command by the same summary. A command without a summary shows its command text.
+On every client, a shell command's row shows the command's summary in place of the command text, and the row appears with its summary once the agent starts writing the command. Opening the row shows the command. The agents list and the activity line of a subagent or workflow name the command by the same summary. A command without a summary shows its command text.
 
 ## PI-INTERACTION-139: A running command can be detached or stopped
 
@@ -148,7 +148,7 @@ In the terminal, a subagent's card opens its child's ordinary transcript in a ne
 
 ## PI-INTERACTION-262: A view returns to where the person opened it
 
-On every client, a subagent or workflow that a person opens from a card, a transcript row, or a link opens over the view in front, whichever session started it. Escape or Back returns to that view, and the next message goes to the session the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. A run opened from a session's preview opens over that session. One opened from a notification, a search hit, or the background list opens over the session that started it.
+On every client, a subagent or workflow that a person opens from a card, a transcript row, or a link opens over the view in front, whichever session started it. Escape or Back returns to that view, and the next message goes to the session the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. A run opened from a session's preview opens over that session. One opened from a notification, a search hit, or the agents list opens over the session that started it.
 
 ## PI-INTERACTION-155: A card header stays on one line on a phone
 
@@ -200,7 +200,7 @@ Messages take priority over routine tool headers. Completed counts, tool failure
 
 ## PI-INTERACTION-160: A launched workflow appears in its session as a named row
 
-A workflow launched from a session appears in its transcript marked with the workflow glyph before its name. Its header shows the workflow's goal, its total operations across all its agents, and its duration, and names no model. The card, the background list, and the workflow's views show the name its launch gave, or a name that Flywheel generates when the launch gave none.
+A workflow launched from a session appears in its transcript marked with the workflow glyph before its name. Its header shows the workflow's goal, its total operations across all its agents, and its duration, and names no model. The card, the agents list, and the workflow's views show the name its launch gave, or a name that Flywheel generates when the launch gave none.
 
 ## PI-INTERACTION-006: Session statistics stay live and remain visible
 
@@ -518,33 +518,41 @@ When Flywheel cannot restore a project's sessions after its process stops, every
 
 When the background service cannot start for a cause that the kill command alone does not fix, every client that starts it shows that cause and its own remedy. The terminal keeps trying until the cause is gone.
 
-## PI-INTERACTION-037: The background list shows a session's background work
+## PI-INTERACTION-037: The agents list shows a session's background work
 
-Each session has one background list of commands, subagents and workflows in start order, including those a script started. Neither the list nor its count includes scripts. A subagent or workflow that another child started shows under that child. A workflow is one row and its agents have no rows of their own. The list includes work outside the loaded part of the transcript and work that finished before Flywheel restarted.
+Each session has one list of its subagents, workflows and commands, including those a script started. The Agents tab holds the subagents and workflows, and the Commands tab holds the commands in start order. Neither the list nor its counts include scripts. A subagent or workflow that another child started shows under that child, joined to it by a line. A workflow is one row and its agents have no rows of their own. The list includes work outside the loaded part of the transcript and work that finished before Flywheel restarted.
 
-## PI-INTERACTION-092: The background list opens on active work
+## PI-INTERACTION-092: The agents list groups agents by their state
 
-The background command opens the background list, and the web command menu offers it while listed work runs. In the terminal, the background count in the prompt bar also opens the list and counts only active rows. The list opens on active work: commands that run, and subagents and workflows that run or wait on their parent. One control shows only those subagents and workflows, and another shows all work. Each control is a button in the list or a key. Each client remembers the last choice for the person who uses it.
+The Agents tab groups its rows under Working, Failed, Unfinished and Finished, and hides an empty group. Working holds agents that run or wait on their parent. Unfinished holds interrupted and partial agents, which can resume. Finished holds completed and canceled agents, newest first, and a long Finished group shows its newest agents with a control that shows the rest. A child stays under its parent, and both stand in the first of these groups that either one belongs to.
 
-## PI-INTERACTION-093: Background rows show progress and outcome
+## PI-INTERACTION-314: The session header counts working agents
 
-A workflow's row states how many of its agents are done of all and how many failed, and while it runs, how many agents run and their names. A finished command shows its exit status and how long it ran, or only that it ended when Flywheel did not record its end. A subagent or workflow that does not run shows its status: interrupted, completed, partial, failed, or canceled. Such a subagent also shows how long it ran, and rows that do not run are dimmed.
+On every client, the header of the open session shows how many of its agents work, and choosing it opens the agents list on Agents. The count includes nested agents and agents that wait on their parent, and never commands. While no agent works, the control stays without a number for as long as the session has agents. It always shows, apart from the readings that the person chooses. The terminal's prompt bar counts running commands only, and choosing that count opens the list on Commands.
 
-## PI-INTERACTION-176: The background list shows its rows at once
+## PI-INTERACTION-311: The agents list opens where the person left it
 
-Opening the background list of the session a person views shows its rows at once, and the rows change in place while the list is open.
+The background command opens the agents list on every client, and the web command menu offers it while the session has agents or commands. The list opens on Agents the first time, then on the tab that the person used last on that client. Changing the tab keeps the rows, the selection and the open output of each tab.
 
-## PI-INTERACTION-094: A background row shows its card in the transcript
+## PI-INTERACTION-093: Rows in the agents list show progress and outcome
 
-Clicking or tapping a row in the background list closes the list and shows the row's card at once in the middle of the transcript view, and loads older transcript when necessary. A card taller than the view shows from its top, and a nested row shows the card of the child that contains it. In the terminal, the card's background stays highlighted for three seconds.
+An agent's row names its kind, and a subagent's row names its model and effort, also after it finished. A workflow's row states how many of its agents are done of all and how many failed, and names the agents that run. An agent that does not run shows its state in words or how long it ran. A finished command shows its exit status and how long it ran, or only that it ended when Flywheel did not record its end. Titles of failed and finished agents are not dimmed.
 
-## PI-INTERACTION-095: A background row opens or stops its work
+## PI-INTERACTION-176: The agents list shows its rows at once
 
-Enter, or the Open control on the web client, opens a subagent in its viewer or a workflow's full-size card. An active row offers Stop for a command or Cancel for a child. The x key in the terminal does the same. Every client asks for confirmation before it cancels a child, because a canceled child is final.
+Opening the agents list of the session a person views shows its rows at once, and the rows change in place while the list is open.
 
-## PI-INTERACTION-096: Background command output expands in the list
+## PI-INTERACTION-094: A row opens its agent or finds its command
 
-Background commands in the background list start with their output collapsed. Each running command can show or hide its recent live output directly under it, independently of other commands. In the terminal, select it with the arrow keys and press Space.
+Choosing an agent's row opens the subagent in its viewer or the workflow's full-size card. Show in conversation, in the row's menu or with a key in the terminal, shows the agent's card and closes a list that covers the conversation. Choosing a command's row shows its card the same way. The card appears at once in the middle of the transcript view, or from its top when it is taller than the view. A nested row shows the card of the child that contains it. In the terminal, the card's background stays highlighted for three seconds.
+
+## PI-INTERACTION-095: A row in the agents list controls its work
+
+On the web client, an agent row's menu offers Interrupt, Resume and Cancel as the agent's state admits, and a running command's row offers Stop. In the terminal, the x key cancels the selected agent or stops the selected command, and the opened agent offers the rest. Every client asks for confirmation before it cancels a child, because a canceled child is final.
+
+## PI-INTERACTION-096: Command output expands in the list
+
+Commands in the agents list start with their output collapsed. Each running command can show or hide its recent live output directly under it, independently of other commands. In the terminal, select it with the arrow keys and press Space.
 
 ## PI-INTERACTION-038: Kill progress distinguishes planned and completed work
 
@@ -560,7 +568,7 @@ On Windows, Linux, macOS, Android, and iOS, a user can copy the current web sess
 
 ## PI-INTERACTION-040: Session navigation lists no subagents or workflows
 
-Session navigation lists sessions only. The terminal session picker, the web session list, tabs, and their counts never show a subagent, an agent of a workflow, or a workflow. A workflow is not a session. A person reaches a subagent or workflow from its card in the parent's transcript or from the session's background list.
+Session navigation lists sessions only. The terminal session picker, the web session list, tabs, and their counts never show a subagent, an agent of a workflow, or a workflow. A workflow is not a session. A person reaches a subagent or workflow from its card in the parent's transcript or from the session's agents list.
 
 ## PI-INTERACTION-041: Generated tab titles use title case
 
@@ -614,7 +622,7 @@ In the terminal, Escape in a workflow's views goes back one level and never inte
 
 ## PI-INTERACTION-051: A workflow shows its whole plan on its card
 
-In the terminal and on the web client, the parent session shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the background list, or a link shows it full-size, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress, the person's choices, and a change of the pane's width change it.
+In the terminal and on the web client, the parent session shows every workflow it launched as a card in its transcript. A workflow has no transcript of its own, so its card alone shows its plan and progress. Each agent opens in an agent view. Opening the card from its header, the agents list, or a link shows it full-size, with no composer. On a phone, the full-size card is the workflow's screen. The card's height is final from its first frame. Only run progress, the person's choices, and a change of the pane's width change it.
 
 ## PI-INTERACTION-161: A workflow card names each phase and round of its plan
 
@@ -790,7 +798,7 @@ No client adds a file list or a count of changed files to a finished turn. A per
 
 ## PI-INTERACTION-056: A wide web pane docks the workspace beside the transcript
 
-On a web pane wide enough to keep the transcript column beside it, Background and Status open as a panel docked at the right of the transcript rather than a sheet over it. The panel shows the selected session, stays open while the person moves between sessions, and closes with its own control or Escape. A narrower pane and the phone show them as sheets.
+On a web pane wide enough to keep the transcript column beside it, the agents list and Status open as a panel docked at the right of the transcript rather than a sheet over it. The panel shows the selected session, stays open while the person moves between sessions, and closes with its own control or Escape. A narrower pane and the phone show them as sheets.
 
 ## PI-INTERACTION-057: The web session list leads with what needs the person
 

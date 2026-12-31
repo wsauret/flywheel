@@ -15,10 +15,11 @@ export interface ModalScrollController {
    *  because the rows above it have variable height. One that is taller than
    *  the viewport shows from its start, where its name is. With `preferTop`, the
    *  content's first row also stays in view whenever the descendant fits
-   *  below it, so a heading above a focused row is not scrolled away. The
+   *  below it, so a heading above a focused row is not scrolled away. With
+   *  `heading`, that element above the descendant shows too when both fit. The
    *  reveal applies again when the viewport changes size, until a scroll
    *  through this controller replaces it. */
-  scrollIntoView: (element: Renderable, options?: { readonly preferTop?: boolean; readonly row?: number }) => void
+  scrollIntoView: (element: Renderable, options?: { readonly preferTop?: boolean; readonly row?: number; readonly heading?: Renderable | undefined }) => void
   /** Whether a screen row lies inside the scrollbox viewport. */
   showsScreenRow: (screenY: number) => boolean
   /** Keep one mounted descendant at its current screen row across the next
@@ -34,7 +35,7 @@ export interface ModalScrollController {
 
 type ScrollTarget =
   | { readonly kind: "row"; readonly row: number }
-  | { readonly kind: "element"; readonly element: Renderable; readonly preferTop: boolean; readonly row: number | undefined; pending: boolean }
+  | { readonly kind: "element"; readonly element: Renderable; readonly preferTop: boolean; readonly row: number | undefined; readonly heading: Renderable | undefined; pending: boolean }
 
 /** The scroll that brings one span into a viewport along one axis, with
  *  positions relative to the viewport's start. It moves the least, but a span
@@ -110,8 +111,10 @@ export function createModalScrollController(): ModalScrollController {
       if (!place) return
       const { left } = place
       // A row target reveals one row of the element, such as an editor's caret line.
-      const top = place.top + (target.row ?? 0)
-      const bottom = top + (target.row === undefined ? element.getLayout().height : 1)
+      const start = place.top + (target.row ?? 0)
+      const bottom = start + (target.row === undefined ? element.getLayout().height : 1)
+      const heading = target.heading && !target.heading.isDestroyed ? placeOf(scroll, target.heading) : undefined
+      const top = heading && bottom - heading.top <= scroll.viewport.height ? heading.top : start
       if (target.preferTop && bottom + scroll.scrollTop <= scroll.viewport.height) {
         scroll.scrollTo({ x: scroll.scrollLeft, y: 0 })
         return
@@ -214,7 +217,7 @@ export function createModalScrollController(): ModalScrollController {
       afterLayout(renderable)
     },
     scrollTo: (row) => seek({ kind: "row", row }),
-    scrollIntoView: (element, options) => seek({ kind: "element", element, preferTop: options?.preferTop ?? false, row: options?.row, pending: true }),
+    scrollIntoView: (element, options) => seek({ kind: "element", element, preferTop: options?.preferTop ?? false, row: options?.row, heading: options?.heading, pending: true }),
     showsScreenRow,
     preserveAnchor: (element, inView) => {
       target = undefined

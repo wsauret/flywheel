@@ -1,11 +1,12 @@
 import { describe, expect, it, mock } from "bun:test"
-import { createRoot, createSignal } from "solid-js"
+import { createRoot, createSignal, onCleanup } from "solid-js"
 import type { FrontendEvent, FrontendMutation, MutationResult } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { backgroundCursor, type BackgroundPatchPayload, type BackgroundWorkRow, type BackgroundWorkTarget } from "../../../../../../src/protocol/session/background-index-protocol-types.js"
 import type { BackgroundIndexState } from "../../../../../../src/protocol/client/work/background-index.js"
 import type { RoleAssignmentView } from "../../../../../../src/protocol/auth/role-protocol-types.js"
 import { useBackgroundModal } from "../../../../../../src/tui/hooks/overlays/modals/use-background-modal.js"
 import { createBackgroundIndexFollower, type BackgroundIndexView } from "../../../../../../src/tui/hooks/state/create-background-index.js"
+import type { TranscriptSnapshot } from "../../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 import type { ShellServices } from "../../../../../../src/tui/hooks/state/shell-state.js"
 import { createModalStack } from "../../../../../../src/tui/components/modal-stack.js"
 import { buildCommandCatalog } from "../../../../../helpers/command-catalog.js"
@@ -15,7 +16,7 @@ import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 type BackgroundTerminate = Extract<FrontendMutation, { readonly type: "background.terminate" }>
 
-const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"] } as const
+const BG_COMMAND = { id: "bg", title: "Agents and commands", description: "See the agents and commands", aliases: ["tasks"] } as const
 const row = (fields: Partial<BackgroundWorkRow> & Pick<BackgroundWorkRow, "id" | "status">): BackgroundWorkRow => ({
   kind: "command", title: fields.id, startedAtMs: 0, cardToolUseId: fields.id, ...fields,
 })
@@ -59,6 +60,10 @@ function createModal(options: {
   const showToast = mock<ShellServices["showToast"]>(options.showToast ?? (() => {}))
   const navigateToProcess = mock((_toolUseId: string) => {})
   const openTarget = mock((_target: BackgroundWorkTarget) => {})
+  // The subagents whose sessions the list follows now, each with its own output.
+  const surfaces: string[] = []
+  const [subagentText, setSubagentText] = createSignal<{ readonly [sessionId: string]: StreamingToolText }>({})
+  const [subagentStatus, setSubagentStatus] = createSignal<TranscriptSnapshot["status"]>({ kind: "complete" })
   const ensureRoleViews = mock((_sessionIds: readonly string[]) => {})
   const modal = useBackgroundModal({
     modal: modals,
@@ -78,41 +83,53 @@ function createModal(options: {
     showToast,
     navigateToProcess,
     openTarget,
+    createSessionSurface: (sessionId) => {
+      const id = sessionId() ?? ""
+      surfaces.push(id)
+      onCleanup(() => { surfaces.splice(surfaces.indexOf(id), 1) })
+      return {
+        streamingToolText: () => subagentText()[id] ?? {},
+        transcript: { visibleRange: () => ({
+          status: subagentStatus(), source: { kind: "live" }, totalBlocks: 0, heightEstimates: [], blocks: [], seedEpoch: 0, generation: 0,
+          window: { startBlockIndex: null, endBlockIndex: null, hasBefore: false, hasAfter: false, contentBytes: 0, estimatedRows: 0 },
+        }) },
+      }
+    },
   })
   const press = (name: string) => modals.stack[0]?.onKey?.({ name })
-  const ids = () => modal.backgroundModalResult().rows.map((candidate) => candidate.id)
-  return { modal, modals, dispatch, showToast, navigateToProcess, openTarget, ensureRoleViews, setState, setStreamingToolText, setRoles, shown, followed, press, ids }
+  const view = () => modal.backgroundModalView(modal.backgroundModalTab())
+  const ids = () => view().rows.map((candidate) => candidate.id)
+  const highlighted = () => ids()[view().cursor]
+  return { view, highlighted, modal, modals, dispatch, showToast, navigateToProcess, openTarget, ensureRoleViews, setState, setStreamingToolText, setRoles, shown, followed, press, ids, surfaces, setSubagentText, setSubagentStatus }
 }
 
 describe("useBackgroundModal", () => {
-  it("keeps the highlighted work through a filter change, and gives it back after a filter that hid it", async () => {
+  it("each tab keeps its own highlight and open output, and the list opens again on the tab used last", async () => {
     await createRoot(async (dispose) => {
-      const { modal, press, ids, dispatch } = createModal()
-      const highlighted = () => ids()[modal.backgroundModalCursor()]
+      const { modal, press, ids, view, highlighted, dispatch } = createModal({ streamingToolText: { "tool-b": { content: "worker line" } } })
       modal.openBackgroundModal()
-      while (highlighted() !== "tool-b") press("down")
-      const revision = modal.backgroundModalNavigationRevision()
-      press("a")
-      expect([modal.backgroundModalFilter(), highlighted()]).toEqual(["all", "tool-b"])
-      // The list shows the highlight again, because the rows around it changed.
-      expect(modal.backgroundModalNavigationRevision()).toBeGreaterThan(revision)
-      press("g")
-      expect(ids()).not.toContain("tool-b")
-      expect(highlighted()).toBe("workflow")
-      press("x")
-      expect(modal.backgroundModalCancelQuestion()).toBeUndefined()
-      press("a")
-      expect(highlighted()).toBe("workflow")
-      press("g")
+      expect([modal.backgroundModalTab(), ids(), highlighted()]).toEqual(["agents", ["heading:working", "workflow", "reviewer"], "workflow"])
       press("down")
-      modal.setBackgroundFilter("active")
-      while (highlighted() !== "tool-b") press("down")
-      modal.setBackgroundFilter("agents")
-      modal.setBackgroundFilter("active")
-      expect(highlighted()).toBe("tool-b")
+      const { revision } = modal.backgroundModalView("commands")
+      press("tab")
+      expect([modal.backgroundModalTab(), ids(), highlighted()]).toEqual(["commands", ["tool-a", "tool-b", "tool-c"], "tool-a"])
+      // The list shows the highlight of the tab again.
+      expect(view().revision).toBeGreaterThan(revision)
+      press("down")
+      press("space")
+      press("tab")
+      expect(highlighted()).toBe("reviewer")
+      modal.setBackgroundTab("commands")
+      expect([highlighted(), modal.backgroundModalTail("tool-b")]).toEqual(["tool-b", ["worker line"]])
       press("x")
       await flush()
-      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(dispatch.mock.calls).toEqual([[{ type: "background.terminate", sessionId: "chat-1", toolUseId: "tool-b" }]])
+      press("escape")
+      modal.openBackgroundModal()
+      expect(modal.backgroundModalTab()).toBe("commands")
+      // The header's count names the tab, and so does the prompt bar's.
+      modal.openBackgroundModal({ tab: "agents" })
+      expect(modal.backgroundModalTab()).toBe("agents")
       dispose()
     })
   })
@@ -121,16 +138,16 @@ describe("useBackgroundModal", () => {
     createRoot((dispose) => {
       const { modal, modals, press, ids, setState, navigateToProcess, openTarget } = createModal()
       const remove = (id: string) => setState({ status: "ready", rows: ROWS.filter((candidate) => candidate.id !== id) })
-      for (const act of [() => modal.landBackgroundRow(ids().indexOf("workflow")), () => press("return"), () => press("space")]) {
+      for (const act of [() => modal.pressBackgroundRow(ids().indexOf("tool-b")), () => press("return"), () => press("space"), () => press("c")]) {
         setState({ status: "ready", rows: ROWS })
-        modal.openBackgroundModal()
+        modal.openBackgroundModal({ tab: "commands" })
         remove("tool-a")
         act()
         expect(modals.stack).toHaveLength(1)
         expect([navigateToProcess.mock.calls, openTarget.mock.calls]).toEqual([[], []])
       }
       press("return")
-      expect(openTarget).toHaveBeenCalledTimes(1)
+      expect(navigateToProcess).toHaveBeenCalledTimes(1)
       dispose()
     })
   })
@@ -138,59 +155,81 @@ describe("useBackgroundModal", () => {
     createRoot((dispose) => {
       const fixture = createModal({ streamingToolText: { "tool-a": { content: "parent output" } } })
       const navigateToProcess = mock((_toolUseId: string) => {})
-      fixture.modal.openBackgroundModal({
+      fixture.modal.openBackgroundModal({ tab: "commands", target: {
         sessionId: "workflow",
         streamingToolText: () => ({ "tool-a": { content: "workflow output\n" } }),
         navigateToProcess,
-      })
+      } })
       // The viewer follows its index; the list only reads what it holds.
       expect([...fixture.shown]).toEqual(["workflow"])
       expect(fixture.followed).toEqual([])
       fixture.press("space")
       expect(fixture.modal.backgroundModalTail("tool-a")).toEqual(["workflow output"])
-      fixture.modal.landBackgroundRow(0)
+      fixture.modal.pressBackgroundRow(0)
       expect(navigateToProcess).toHaveBeenCalledWith("tool-a")
       expect(fixture.navigateToProcess).not.toHaveBeenCalled()
       fixture.modal.openBackgroundModal()
       fixture.press("space")
       expect(fixture.modal.backgroundModalTail("tool-a")).toEqual(["parent output"])
-      fixture.modal.landBackgroundRow(0)
+      fixture.modal.pressBackgroundRow(0)
       expect(fixture.navigateToProcess).toHaveBeenCalledWith("tool-a")
       dispose()
     })
   })
 
-  it("shows the foreground chat's held index, opens on Active, and `a` shows All with finished rows", () => {
+  it("shows the foreground chat's held index in groups that follow each change, with the highlight on its agent", () => {
     createRoot((dispose) => {
-      const fixture = createModal()
+      const agent = (id: string, status: BackgroundWorkRow["status"], startedAtMs: number) => row({ id, kind: "subagent", status, startedAtMs, target: { kind: "session", sessionId: id } })
+      const running = [agent("a", "running", 1), agent("b", "running", 2), ...Array.from({ length: 6 }, (_, index) => agent(`done-${index}`, "completed", 10 + index))]
+      const fixture = createModal({ rows: running })
       fixture.modal.openBackgroundModal()
-
       expect([...fixture.shown]).toEqual(["chat-1"])
-      expect(fixture.ids()).toEqual(["tool-a", "workflow", "tool-b"])
-      fixture.press("a")
-      expect(fixture.modal.backgroundModalFilter()).toBe("all")
-      expect(fixture.ids()).toEqual(["tool-a", "workflow", "reviewer", "tool-b", "tool-c"])
-      expect(fixture.modal.backgroundModalResult().rows[4]).toMatchObject({ kind: "option", option: { rightDetail: "Completed · exit 0 · 2.0s", value: { dimmed: true } } })
-      fixture.press("a")
-      expect(fixture.ids()).toEqual(["tool-a", "workflow", "tool-b"])
-      fixture.press("g")
-      expect(fixture.modal.backgroundModalFilter()).toBe("agents")
-      expect(fixture.ids()).toEqual(["workflow"])
-      fixture.press("a")
-      expect(fixture.modal.backgroundModalFilter()).toBe("all")
-      fixture.press("g")
-      fixture.press("g")
-      expect(fixture.modal.backgroundModalFilter()).toBe("active")
+      expect(fixture.ids()).toEqual(["heading:working", "a", "b", "heading:finished", "done-5", "done-4", "done-3", "done-2", "done-1", "more"])
+      expect(fixture.view().count).toBe(8)
       fixture.press("down")
-      fixture.setState({ status: "ready", rows: [row({ id: "new", status: "running" }), ...ROWS.map((entry) => ({ ...entry }))] })
-      expect(fixture.modal.backgroundModalResult().rows[fixture.modal.backgroundModalCursor()]?.id).toBe("workflow")
-      fixture.setState({ status: "ready", rows: ROWS.map((entry) => ({ ...entry })) })
-
-      fixture.setState({ status: "ready", rows: [ROWS[3]!] })
-      expect(fixture.ids()).toEqual(["tool-b"])
+      fixture.setState({ status: "ready", rows: running.map((entry) => entry.id === "b" ? { ...entry, status: "failed" } : { ...entry }) })
+      expect([fixture.ids().slice(0, 5), fixture.highlighted()]).toEqual([["heading:working", "a", "heading:failed", "b", "heading:finished"], "b"])
+      // The control of the long group is a row that Enter presses.
+      fixture.press("up")
+      fixture.press("up")
+      expect(fixture.highlighted()).toBe("more")
+      fixture.press("x")
+      fixture.press("return")
+      expect(fixture.ids().slice(-3)).toEqual(["done-1", "done-0", "more"])
+      expect(fixture.highlighted()).toBe("more")
       fixture.press("escape")
       // Opening and closing the list follow and let go of nothing.
-      expect(fixture.followed).toEqual([])
+      expect([fixture.followed, fixture.openTarget.mock.calls, fixture.dispatch.mock.calls]).toEqual([[], [], []])
+      dispose()
+    })
+  })
+
+  it("draws the newest commands of a long chat and every older one that runs or shows output, and one row brings the rest", () => {
+    createRoot((dispose) => {
+      const rows = Array.from({ length: 210 }, (_, index) => row({ id: `tool-${index}`, status: index === 3 || index === 205 ? "running" : "completed", startedAtMs: index }))
+      const { modal, ids, view, highlighted, press, setState, navigateToProcess } = createModal({ rows })
+      modal.openBackgroundModal({ tab: "commands" })
+      expect(ids().slice(0, 3)).toEqual(["more", "tool-3", "tool-10"])
+      expect(view().rows[0]).toMatchObject({ label: "Show 9 older commands" })
+      expect([view().count, highlighted()]).toEqual([210, "tool-3"])
+      // A command that ends keeps its row while its last output is open.
+      press("space")
+      const ended = rows.map((entry) => entry.id === "tool-3" ? { ...entry, status: "completed" as const } : entry)
+      setState({ status: "ready", rows: ended })
+      expect([ids()[1], highlighted()]).toEqual(["tool-3", "tool-3"])
+      press("up")
+      press("return")
+      expect([ids().length, ids().slice(0, 3), view().rows[0], highlighted()]).toEqual([211, ["more", "tool-0", "tool-1"], { kind: "more", id: "more", label: "Show fewer" }, "more"])
+      press("return")
+      expect(ids()).toHaveLength(202)
+      press("return")
+      press("down")
+      press("return")
+      expect(navigateToProcess.mock.calls).toEqual([["tool-0"]])
+      // The rest stays folded in a list that opens again, and with no running command the highlight starts on a command.
+      setState({ status: "ready", rows: ended.map((entry) => ({ ...entry, status: "completed" })) })
+      modal.openBackgroundModal({ tab: "commands" })
+      expect([ids().length, highlighted()]).toEqual([201, "tool-10"])
       dispose()
     })
   })
@@ -216,7 +255,7 @@ describe("useBackgroundModal", () => {
       })
       const fixture = createModal({ index })
       fixture.modal.openBackgroundModal()
-      expect(fixture.modal.backgroundModalEmpty()).toBe("Reading background work…")
+      expect(fixture.view().empty).toBe("Reading agents…")
       fixture.press("escape")
       expect(counter.take()).toEqual([])
 
@@ -225,14 +264,14 @@ describe("useBackgroundModal", () => {
       expect(counter.take().map((request) => request.method)).toEqual(["query"])
 
       fixture.modal.openBackgroundModal()
-      expect(fixture.ids()).toEqual(["tool-a", "workflow", "tool-b"])
-      patch({ kind: "background.row.updated", row: { ...ROWS[3]!, status: "completed" } })
-      expect(fixture.ids()).toEqual(["tool-a", "workflow"])
+      expect(fixture.ids()).toEqual(["heading:working", "workflow", "reviewer"])
+      patch({ kind: "background.row.updated", row: { ...ROWS[1]!, status: "failed" } })
+      expect(fixture.ids()).toEqual(["heading:failed", "workflow", "reviewer"])
       fixture.press("escape")
 
-      patch({ kind: "background.row.removed", rowId: "tool-a" })
+      patch({ kind: "background.row.removed", rowId: "reviewer" })
       fixture.modal.openBackgroundModal()
-      expect(fixture.ids()).toEqual(["workflow"])
+      expect(fixture.ids()).toEqual(["heading:failed", "workflow"])
       await flush()
       expect(counter.take()).toEqual([])
       dispose()
@@ -290,12 +329,12 @@ describe("useBackgroundModal", () => {
     await flush()
 
     expect(fixture.ensureRoleViews.mock.calls.at(-1)?.[0]).toEqual(["child-review", "child-analyze"])
-    expect(fixture.modal.backgroundModalResult().rows[0]).toMatchObject({ kind: "option", option: { rightDetail: "Running · gpt-6.1-sol · low" } })
-    expect(fixture.modal.backgroundModalResult().rows[2]).toMatchObject({ kind: "option", option: { rightDetail: "Running · watch" } })
+    const models = () => fixture.modal.backgroundModalView("agents").rows.flatMap((item) => item.kind === "agent" ? [item.words.model] : [])
+    expect(models()).toEqual(["gpt-6.1-sol low", "claude-haiku-4-5 low"])
+    expect(fixture.modal.backgroundModalView("commands").rows[0]).toMatchObject({ detail: "Running · watch" })
 
     fixture.setRoles({ "child-review": { assignments: { chat: { model: "wrong", effort: "low" } }, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "claude-opus-4-6", effort: "high", speed: "fast", runsFast: true } } } })
-    expect(fixture.modal.backgroundModalResult().rows[0]).toMatchObject({ kind: "option", option: { rightDetail: "Running · claude-opus-4-6 · high fast" } })
-    expect(fixture.modal.backgroundModalResult().rows[1]).toMatchObject({ kind: "option", option: { rightDetail: "Running · claude-haiku-4-5 · low" } })
+    expect(models()).toEqual(["claude-opus-4-6 high fast", "claude-haiku-4-5 low"])
     fixture.dispose()
   })
 
@@ -303,7 +342,7 @@ describe("useBackgroundModal", () => {
     const fixture = await new Promise<ReturnType<typeof createModal>>((resolve) => {
       createRoot(() => resolve(createModal()))
     })
-    fixture.modal.openBackgroundModal()
+    fixture.modal.openBackgroundModal({ tab: "commands" })
     fixture.press("x")
     await flush()
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "background.terminate", sessionId: "chat-1", toolUseId: "tool-a" }]])
@@ -311,13 +350,13 @@ describe("useBackgroundModal", () => {
 
     // A canceled child is final: the list asks inside itself, so it stays
     // mounted, the question takes every key, and Escape keeps the child.
-    fixture.press("down")
+    fixture.press("tab")
     fixture.press("x")
     expect(fixture.modals.stack).toHaveLength(1)
     fixture.press("return")
     expect(fixture.modal.backgroundModalCancelQuestion()).toMatchObject({ name: "Implement", kind: "workflow" })
     fixture.press("down")
-    expect(fixture.modal.backgroundModalCursor()).toBe(1)
+    expect(fixture.view().cursor).toBe(1)
     fixture.press("escape")
     await flush()
     expect(fixture.modals.stack).toHaveLength(1)
@@ -332,8 +371,10 @@ describe("useBackgroundModal", () => {
     expect(fixture.dispatch.mock.calls.slice(1)).toEqual([[{ type: "background.terminate", sessionId: "chat-1", toolUseId: "toolu_workflow" }]])
     expect(fixture.showToast).not.toHaveBeenCalled()
 
-    fixture.press("a")
-    fixture.modal.stopBackgroundRow(4)
+    fixture.press("down")
+    fixture.press("x")
+    fixture.modal.setBackgroundTab("commands")
+    fixture.modal.stopBackgroundRow(2)
     await flush()
     expect(fixture.dispatch.mock.calls).toHaveLength(2)
   })
@@ -356,50 +397,37 @@ describe("useBackgroundModal", () => {
     expect(modal.backgroundModalCancelQuestion()).toBeUndefined()
   })
 
-  it("a click closes the list and lands on the row's card, and a nested row lands on its top-level card", () => {
+  it("Enter and a click open an agent, and c shows its card, which for a nested agent is the card of its top-level child", () => {
     createRoot((dispose) => {
       const fixture = createModal()
-      fixture.modal.openBackgroundModal()
-      fixture.modal.landBackgroundRow(1)
-      expect(fixture.modals.stack).toHaveLength(0)
-      expect(fixture.navigateToProcess.mock.calls).toEqual([["toolu_workflow"]])
-
-      fixture.modal.openBackgroundModal()
-      fixture.press("a")
-      fixture.modal.landBackgroundRow(2)
-      expect(fixture.navigateToProcess.mock.calls.at(-1)).toEqual(["toolu_workflow"])
-      expect(fixture.dispatch).not.toHaveBeenCalled()
-      dispose()
-    })
-  })
-
-  it("Enter opens a child in its viewer and lands a command on its card", () => {
-    createRoot((dispose) => {
-      const fixture = createModal()
+      for (const open of [() => fixture.press("return"), () => fixture.modal.pressBackgroundRow(1)]) {
+        fixture.modal.openBackgroundModal()
+        open()
+        expect(fixture.modals.stack).toHaveLength(0)
+        // A workflow opens as its full-size card.
+        expect(fixture.openTarget.mock.calls.at(-1)).toEqual([{ kind: "workflow", workflowId: "workflow" }])
+      }
+      expect(fixture.openTarget).toHaveBeenCalledTimes(2)
       fixture.modal.openBackgroundModal()
       fixture.press("down")
-      fixture.press("return")
-      // A workflow opens as its full-size card.
-      expect(fixture.openTarget.mock.calls).toEqual([[{ kind: "workflow", workflowId: "workflow" }]])
+      fixture.press("c")
       expect(fixture.modals.stack).toHaveLength(0)
-
-      fixture.modal.openBackgroundModal()
-      fixture.press("return")
-      expect(fixture.navigateToProcess.mock.calls).toEqual([["tool-a"]])
+      expect(fixture.navigateToProcess.mock.calls).toEqual([["toolu_workflow"]])
       expect(fixture.dispatch).not.toHaveBeenCalled()
       dispose()
     })
   })
 
-  it("opens the full-size card of the workflow whose agent started a command", () => {
+  it("Enter and a click show the card of a command, also of one that a subagent runs", () => {
     createRoot((dispose) => {
-      const rows = [ROWS[1]!, row({ id: "tool-w", title: "agent server", status: "running", startedAtMs: 300, parentRowId: "member", cardToolUseId: "toolu_workflow", target: { kind: "session", sessionId: "member" } })]
-      const { modal, press, openTarget, navigateToProcess } = createModal({ rows })
-      modal.openBackgroundModal()
-      press("down")
+      const nested = row({ id: "tool-w", title: "agent server", status: "running", startedAtMs: 500, parentRowId: "member", cardToolUseId: "toolu_workflow", target: { kind: "session", sessionId: "member" } })
+      const { modal, press, openTarget, navigateToProcess } = createModal({ rows: [...ROWS, nested] })
+      modal.openBackgroundModal({ tab: "commands" })
       press("return")
-      expect(openTarget.mock.calls).toEqual([[{ kind: "session", sessionId: "member" }]])
-      expect(navigateToProcess).not.toHaveBeenCalled()
+      modal.openBackgroundModal()
+      modal.pressBackgroundRow(3)
+      expect(navigateToProcess.mock.calls).toEqual([["tool-a"], ["toolu_workflow"]])
+      expect(openTarget).not.toHaveBeenCalled()
       dispose()
     })
   })
@@ -410,35 +438,22 @@ describe("useBackgroundModal", () => {
     const { modal } = await new Promise<ReturnType<typeof createModal>>((resolve) => {
       createRoot(() => resolve(createModal({ dispatch, showToast })))
     })
-    modal.openBackgroundModal()
+    modal.openBackgroundModal({ tab: "commands" })
     modal.stopBackgroundRow(0)
     await flush()
 
     expect(showToast.mock.calls.at(-1)?.[0]).toEqual({ message: "worker gone", variant: "error" })
   })
 
-  it("clamps the cursor and names the filter toggle as active work disappears", () => {
+  it("says which tab is empty, with its count, as work disappears", () => {
     createRoot((dispose) => {
-      const { modal, setState, press, ids } = createModal()
+      const { modal, setState, view, ids } = createModal()
       modal.openBackgroundModal()
-      modal.stopBackgroundRow(2)
-      expect(modal.backgroundModalCursor()).toBe(2)
-
-      setState({ status: "ready", rows: [ROWS[0]!, ROWS[4]!] })
-      expect(modal.backgroundModalCursor()).toBe(0)
-      press("g")
-      expect(ids()).toEqual([])
-      expect(modal.backgroundModalEmpty()).toBe("No active agents · a shows all")
-      setState({ status: "ready", rows: [ROWS[4]!] })
-      press("g")
-      expect(ids()).toEqual([])
-      expect(modal.backgroundModalEmpty()).toBe("No active background work · a shows all")
-      expect(modal.backgroundModalHasWork()).toBe(true)
-
-
-      setState({ status: "ready", rows: [] })
-      expect(modal.backgroundModalHasWork()).toBe(false)
-      expect(modal.backgroundModalCursor()).toBe(0)
+      setState({ status: "ready", rows: [ROWS[0]!] })
+      expect([ids(), view().count, view().empty, view().cursor]).toEqual([[], 0, "No agents in this session", 0])
+      setState({ status: "error", error: "the store is busy", rows: [] })
+      modal.setBackgroundTab("commands")
+      expect([view().count, view().empty]).toEqual([0, "Could not read the commands: the store is busy"])
       dispose()
     })
   })
@@ -447,8 +462,7 @@ describe("useBackgroundModal", () => {
     createRoot((dispose) => {
       const { modal, setState, setStreamingToolText, press } = createModal({ streamingToolText: { "tool-a": { content: "one\ntwo\n" } } })
       const commandAt = (index: number) => ROWS[index]!
-      modal.openBackgroundModal()
-      press("a")
+      modal.openBackgroundModal({ tab: "commands" })
       press("space")
       // The runtime takes the live text away first, and the row ends after.
       setStreamingToolText({})
@@ -466,19 +480,50 @@ describe("useBackgroundModal", () => {
     })
   })
 
+  it("follows the subagent that runs a command while its output is open, reads that subagent's text, and keeps its last lines", () => {
+    createRoot((dispose) => {
+      const nested = (id: string) => row({ id, status: "running", startedAtMs: 500, parentRowId: "member", cardToolUseId: "toolu_member", target: { kind: "session", sessionId: "member" } })
+      const { modal, press, surfaces, setSubagentText, setSubagentStatus, setState } = createModal({ rows: [nested("a"), nested("b")], streamingToolText: { a: { content: "parent text" } } })
+      modal.openBackgroundModal({ tab: "commands" })
+      expect(surfaces).toEqual([])
+      setSubagentStatus({ kind: "loading" })
+      press("space")
+      expect(modal.backgroundModalTail("a")).toEqual(["Reading output…"])
+      setSubagentStatus({ kind: "recovery-failed", message: "the store is busy", updatedAt: 1 })
+      expect(modal.backgroundModalTail("a")).toEqual(["Could not read the output: the store is busy"])
+      setSubagentStatus({ kind: "complete" })
+      expect(modal.backgroundModalTail("a")).toEqual([])
+      setSubagentText({ member: { a: { content: "child text\n" }, b: { content: "other text" } } })
+      expect(modal.backgroundModalTail("a")).toEqual(["child text"])
+      press("down")
+      press("space")
+      expect([modal.backgroundModalTail("b"), surfaces]).toEqual([["other text"], ["member"]])
+      press("space")
+      expect(surfaces).toEqual(["member"])
+      setState({ status: "ready", rows: [{ ...nested("a"), status: "completed" }, nested("b")] })
+      expect([modal.backgroundModalTail("a"), surfaces]).toEqual([["child text"], []])
+      press("space")
+      expect(surfaces).toEqual(["member"])
+      press("escape")
+      expect(surfaces).toEqual([])
+      dispose()
+    })
+  })
+
   it("expands the live tail of a running command with Space, never of a child, and resets on reopen", () => {
     createRoot((dispose) => {
       const { modal, dispatch, navigateToProcess, setStreamingToolText, press } = createModal()
-      modal.openBackgroundModal()
+      modal.openBackgroundModal({ tab: "commands" })
 
       setStreamingToolText({ "tool-a": { content: "one\ntwo\nthree\n" } })
       expect(modal.backgroundModalTail("tool-a")).toBeUndefined()
       press("space")
       expect(modal.backgroundModalTail("tool-a")).toEqual(["one", "two", "three"])
 
-      press("down")
+      press("tab")
       press("space")
       expect(modal.backgroundModalTail("workflow")).toBeUndefined()
+      press("tab")
       press("down")
       press("space")
       expect(modal.backgroundModalTail("tool-b")).toEqual([])

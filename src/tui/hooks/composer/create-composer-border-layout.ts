@@ -76,13 +76,10 @@ export function createDismissibleUpdateStatus(update: Accessor<UpdateStatusView 
 export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): ComposerBorderLayoutController {
   const { signals } = deps
   const updateStatus = createDismissibleUpdateStatus(signals.updateStatus)
-  const watch = createMemo(() => {
-    const unread = signals.outputTranscript().unreadWatch?.()
-    return unread ? { lines: unread.newLines, processes: signals.activeBackgroundCommands().length } : undefined
-  })
   const layout = createMemo(() => computeComposerBorderLayout({
     terminalWidth: deps.terminalWidth(),
-    watch: watch(),
+    runningCommands: signals.runningCommands(),
+    unreadWatchLines: signals.outputTranscript().unreadWatch?.()?.newLines ?? 0,
     modelLabel: signals.activeModelLabel(),
     update: updateStatus.current(),
     composerStatus: deps.composerStatus?.() ?? [],

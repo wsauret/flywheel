@@ -23,7 +23,9 @@ export function needsYouCountLabel(count: number): string | undefined {
 
 export interface ComposerBorderLayoutInput {
   terminalWidth: number
-  watch?: { readonly lines: number; readonly processes: number } | undefined
+  /** How many commands run, and how many lines of a watch are unread. The status names both. */
+  runningCommands?: number
+  unreadWatchLines?: number
   modelLabel: string | undefined
   update: ComposerBorderUpdate | undefined
   composerStatus?: readonly ModuleComposerStatus[]
@@ -62,7 +64,8 @@ export interface ComposerBorderUpdate {
 
 /** The bar stays one line (PI-INTERACTION-192). Close tab never
  *  shortens to Close (PI-INTERACTION-021).
- *  The hints leave room for the status word, so they drop before it does.
+ *  The hints leave room for the status word and the controls beside it, so they
+ *  drop before those do.
  *  Removal hierarchy on width pressure (first dropped → last dropped):
  *    Tab switch → new/close tab verbs → ctrl+s sessions → ctrl+r resume →
  *    primary hints.
@@ -108,7 +111,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
 
   // The left and right labels need two corners, two rule cells and the
   // right label's two padding cells. The left width includes its padding.
-  const hintWidth = Math.max(0, input.terminalWidth - reservedStatusWidth(input.watch) - 6)
+  const hintWidth = Math.max(0, input.terminalWidth - reservedStatusWidth(input.runningCommands ?? 0, input.unreadWatchLines ?? 0) - 6)
   for (const level of levels) {
     const hints: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
     if (level.resume && resumeHint) hints.push(resumeHint)

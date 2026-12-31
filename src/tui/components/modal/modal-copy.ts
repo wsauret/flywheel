@@ -39,17 +39,21 @@ export const SUBSCRIPTION_SPEND_CONSENT_COPY = {
  *  modal names it in these words, so one action has one glyph. */
 const MODAL_BACK_HINT = "← back"
 
-/** The selected row contributes only the actions its target and live output support. */
-export function backgroundFooter(open: boolean, output: boolean, stop?: "Stop" | "Cancel"): string {
-  const hints = []
-  if (open) hints.push("enter open")
-  if (output) hints.push("space output")
-  if (stop) hints.push(`x ${stop.toLowerCase()}`)
-  return [...hints, "g agents", "a all", "↑↓ navigate", "esc close"].join(" · ")
+/** The keys of the Agents tab. The highlighted row contributes only what it admits. */
+export function agentsFooter(row?: { readonly stops: boolean } | { readonly more: string }): string {
+  const hints = row === undefined ? [] : "more" in row ? [`enter ${row.more.toLowerCase()}`]
+    : ["enter open", ...(row.stops ? ["x cancel"] : []), "c show in conversation"]
+  return [...hints, "tab commands", "↑↓ move", "esc close"].join(" · ")
+}
+
+/** The keys of the Commands tab, as {@link agentsFooter} states those of the other. */
+export function commandsFooter(row?: { readonly stops: boolean; readonly output: boolean }): string {
+  const hints = row === undefined ? [] : ["enter show in conversation", ...(row.output ? ["space output"] : []), ...(row.stops ? ["x stop"] : [])]
+  return [...hints, "tab agents", "↑↓ move", "esc close"].join(" · ")
 }
 
 export const MODAL_CONTROL_COPY = {
-  background: [backgroundFooter(true, true, "Stop"), "g agents · a all · esc close"],
+  background: [agentsFooter({ stops: true }), commandsFooter({ stops: true, output: true })],
   commands: ["enter select · ↑↓ navigate · type to filter · esc close", "type to filter · esc close"],
   header: {
     reading: "space add/remove · ←→ move · ↑↓ select · esc close",

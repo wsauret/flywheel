@@ -14,6 +14,7 @@ import { workflowRunReader } from "../../../../src/orchestration/module-contract
 import { workflowProtocol } from "./app-service-doubles.js"
 import { NO_MODULE_SERVICES } from "../../../../src/infra/definitions/modules/module-service.js"
 import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
+import { createStartedAgentStates } from "../../../../src/orchestration/workflow-host/started-agent-states.js"
 import { createWorkflowsProtocol, workflowProtocolServices } from "../../../../src/orchestration/modules/workflows/protocol/protocol.js"
 import { EventReaderService } from "../../../../src/infra/substrate/store/event-store-effect.js"
 
@@ -278,6 +279,7 @@ async function deleteWorkflow(ctx: SupervisorTestContext, { reader, writer, cont
     onStored: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
     modules: workflowProtocolServices({
       modules: NO_MODULE_SERVICES, projectRoot: ctx.baseDir, controller, supervisor, bus, deletion: ctx.manager, hosts: ctx.workflowHosts,
+      startedAgents: createStartedAgentStates({ reader, onStored: () => () => {} }),
       auth: { snapshot: unused, select: unused, list: unused, resident: unused }, authStatus: { view: refuse },
     }),
   })

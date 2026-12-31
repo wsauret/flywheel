@@ -58,6 +58,7 @@ import { createAuthRuntime, type AuthRuntime } from "../../auth/auth-runtime.js"
 import type { HeadlessAuthSelection } from "../../auth/headless/headless-profile-runtime.js"
 import { createLazyWorkflowController } from "./lazy-workflow-controller.js"
 import { composeModuleProtocolRuntimes } from "../../module-protocol-host.js"
+import { createStartedAgentStates } from "../../../workflow-host/started-agent-states.js"
 import { composeBackgroundIndex } from "../../background/background-index-publisher.js"
 import { createRuntimeSupervisor } from "../../supervisor/runtime-supervisor.js"
 import { createChatRunnerLoader } from "../../supervisor/chat-runner-loader.js"
@@ -316,7 +317,10 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   const capacityWaits = scope.own("capacity-waits", registerCapacityWaits(eventReader, { reader: projectionReader, writer: eventWriter, ...(options.recordCapacityWake ? { recordWake: options.recordCapacityWake } : {}) }), (ledger) => { ledger.dispose() })
   const commandHandover = composeExecutorCommandHandover({ reader: eventReader, projectionReader, writer: eventWriter, launcher: options.launcher, userDataRoot, stateDir, keeper })
   const streamingEditValidation = scope.own("streaming-edit-validation", createStreamingEditValidationService(), (service) => service.dispose())
-  const backgroundIndex = scope.own("background-index", composeBackgroundIndex({ reader: projectionReader, readSession: manager.read, onStored: eventStore.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition, sessionStore, onKeptChange: keeper.onChange }), (index) => { index.dispose() })
+  // It subscribes before each of its readers, so a commit marks its started
+  // set before any of them reads it again.
+  const startedAgents = scope.own("started-agent-states", createStartedAgentStates({ reader: projectionReader, onStored: eventStore.onStored }), (states) => { states.dispose() })
+  const backgroundIndex = scope.own("background-index", composeBackgroundIndex({ reader: projectionReader, startedAgents, readSession: manager.read, onStored: eventStore.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition, sessionStore, onKeptChange: keeper.onChange }), (index) => { index.dispose() })
   // One service per enabled module, once per process, before any producer
   // can raise: the notify seam reads the live selection, so a module turned
   // off hears nothing and no kernel producer names one (ARCH-RUNTIME-048, ARCH-STRUCTURE-034).
@@ -590,7 +594,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     openCommandHost: async (sessionId) => await runtimeSupervisor.activateSession(sessionId, { forCommand: true }) ? sessionStore.get(sessionId)?.runner ?? undefined : undefined,
     background: backgroundLane.moduleSnapshot,
     backgroundQuery: backgroundLane.moduleQuery,
-    modules: workflowRunOwner().protocolServices({ modules: moduleServices.services, projectRoot, controller: workflows, auth: authRuntime.workflowAuth, authStatus: authRuntime.authStatusProjection, supervisor: runtimeSupervisor, deletion: manager, bus, hosts: workflowHosts }),
+    modules: workflowRunOwner().protocolServices({ modules: moduleServices.services, projectRoot, controller: workflows, auth: authRuntime.workflowAuth, authStatus: authRuntime.authStatusProjection, supervisor: runtimeSupervisor, deletion: manager, bus, hosts: workflowHosts, startedAgents }),
   }, () => moduleSelection().enabledModuleIds, options.notify !== undefined), (owned) => { owned.dispose() })
   startupTrace("runtime frontend projection created")
   endModules()

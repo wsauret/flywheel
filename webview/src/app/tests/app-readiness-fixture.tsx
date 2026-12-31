@@ -16,6 +16,7 @@ import type { ClientCommand } from "../../../../src/protocol/client/host/host-co
 import { createClientActions } from "../../client/actions.js"
 import { createReadingPlaces } from "../../client/reading/reading-place.js"
 import type { AccountHostCapability, AccountTarget, PushHostCapability, RemoteHostSnapshot, RemoteHostCapability } from "../../host.js"
+import type { BackgroundWorkRow } from "../../../../src/protocol/session/background-index-protocol-types.js"
 import type { WebModule } from "../../web-module.js"
 import type { HistoryEntryState } from "../screens/screen-stack.js"
 import { App, type AppProps } from "../app.js"
@@ -35,13 +36,14 @@ interface HeldProject {
   modules: Partial<ReturnType<typeof fakeViewState>["modules"]>
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly notices?: AppProps["session"]["notices"]; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; readonly chatSearch?: QueryAnswer<"chatSearch">; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly notices?: AppProps["session"]["notices"]; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; readonly chatSearch?: QueryAnswer<"chatSearch">; /** The rows of the agents list. */ readonly background?: readonly BackgroundWorkRow[]; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
   const themeBackgrounds: (string | undefined)[] = []
   const needsYou: number[] = []
   const newChats: string[] = []
+  const landings: (readonly [string, string])[] = []
   let reconnects = 0
   let appearances = 0
   const remoteChanges = new Set<(snapshot: RemoteHostSnapshot) => void>()
@@ -83,6 +85,8 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   const session = fakeSessionView({
     get sessionId() { return selectedSession }, rootSessionId: options.chat || options.child ? "chat" : undefined,
     ...(options.notices ? { notices: options.notices } : {}),
+    ...(options.background ? { backgroundIndex: { status: "ready" as const, rows: options.background } } : {}),
+    openAround: async (sessionId, target) => { landings.push([sessionId, target]); return undefined },
     get providerSetup() { return held.providerSetup },
     get localSubmissions() { return held.localSubmissions },
     get modules() { return { ...idle.modules, ...(options.phone ? { remote: { relayUrl: "wss://example.invalid", connection: "connected" as const, devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : {}), ...held.modules } },
@@ -139,6 +143,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     themeBackgrounds,
     needsYou,
     newChats,
+    landings,
     theme(name: string | undefined) {
       theme = name
       settingsRead = true

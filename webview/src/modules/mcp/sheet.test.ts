@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { actionOwner } from "../../app/action-owner-fixture.js"
+import { actionOwner } from "../../app/tests/action-owner-fixture.js"
 import { createMcpMutation } from "./mutation.js"
 import { mcpEnabledAction, type McpStatusRow } from "../../../../src/protocol/modules/mcp.js"
 import type { ConfirmRequest, PromptRequest } from "../../app/client-context.js"

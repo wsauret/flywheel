@@ -26,6 +26,8 @@ const fixture: typeof import("./command-panel-controls-fixture.js") =
 
 const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 0) })
 
+const DONE_COMMAND = { id: "done", kind: "command", title: "sleep", startedAtMs: 0, cardToolUseId: "done", status: "completed" } as const
+
 test("a running child's panel offers Interrupt and Cancel, and no Pause", async () => {
   const mounted = await fixture.mountChildCommandPanel()
   try {
@@ -129,7 +131,7 @@ test("the catalog footer counts the commands the Commands sheet lists on this ho
 })
 
 test("a bare slash keeps in-place settings in shortcut order between the top and chat commands, and offers an unpositioned command only to typing", async () => {
-  const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, settings: true, background: 1 })
+  const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, settings: true, background: [DONE_COMMAND] })
   try {
     const outline = mounted.outline()
     assert.deepEqual(outline.map((section) => section.section), ["Common", "Settings", "Session", "More"])
@@ -248,8 +250,8 @@ test("Settings cannot supply a missing profile command and slash search offers A
   } finally { missing.dispose() }
 })
 
-test("the panel lists Background work only while background work runs, and no command a host cannot open", async () => {
-  const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, background: 0 })
+test("the panel lists the agents list while the session has agents or commands, and no command a host cannot open", async () => {
+  const mounted = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, background: [] })
   try {
     const labels = mounted.labels()
     assert.ok(labels.includes("/auth"), labels.join(", "))
@@ -261,4 +263,18 @@ test("the panel lists Background work only while background work runs, and no co
     await mounted.pick("/shortcuts")
     assert.deepEqual(mounted.sheets, ["providers", "shortcuts"])
   } finally { mounted.dispose() }
+  const running = { ...DONE_COMMAND, id: "run", status: "running" as const }
+  const cases = [
+    { rows: [DONE_COMMAND], value: undefined },
+    { rows: [DONE_COMMAND, running], value: "1 running" },
+    { rows: [running, { ...running, id: "child", kind: "subagent" as const }], value: "1 working" },
+  ]
+  for (const { rows, value } of cases) {
+    const listed = await fixture.mountChildCommandPanel({ builtInCommands: fixture.PUBLISHED_COMMANDS, background: rows })
+    try {
+      assert.equal(listed.control("/bg").value, value)
+      await listed.pick("/bg")
+      assert.deepEqual(listed.sheets, ["background"])
+    } finally { listed.dispose() }
+  }
 })

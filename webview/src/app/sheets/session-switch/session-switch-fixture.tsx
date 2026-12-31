@@ -246,7 +246,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         first?.run()
         await settle()
       },
-      /** Reads the background work of the shown chat again. */
+      /** Reads the agents and commands of the shown chat again. */
       rereadBackground: async () => { session.rereadBackground(); await settle() },
       /** The run of the workflow sheet moves to the profile of the chat `id`. */
       publishRun: async (id: string) => { runOf = id; publishRun(id); await settle() },

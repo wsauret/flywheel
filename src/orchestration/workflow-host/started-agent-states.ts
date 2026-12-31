@@ -5,16 +5,23 @@ import type { WorkflowAgentLive } from "../../protocol/session/workflow-view-pro
 import type { StartedAgent } from "../../workflows/vm/host/host-commit-controller.js"
 import { readChatTurnEndEvidence, readStartedWorkflowAgents, workflowAgentTurnEnd, type WorkflowAgentTurnEnd } from "../session/control/chat-session-run-evidence.js"
 import { entryLink } from "../session/conversation/conversation-entry-admission.js"
-import { holdsForPerson } from "../session/conversation/turn-end-record.js"
+import { holdsForPerson, isAutomaticCut } from "../session/conversation/turn-end-record.js"
 import { admitTreeFact, CHAT_TOPOLOGY_FACT_TYPES, newConversationTopology, type ConversationTopology, type ConversationTreeProjectionState } from "../session/conversation/conversation-projection.js"
 import { onReplyWaitsChanged } from "../session/control/messaging/reply-waits.js"
 
 /** The durable live state of one started workflow agent: when an interrupt
- *  parked it, and the operations its conversation holds. Both derive only
- *  from the facts of `conversation:<conversationId>`. Operations are absent
- *  when the read left them out because a running attempt counts them on its
- *  live entry. Its newest call and its tail exist only while it runs. */
-export type ConversationLive = Pick<WorkflowAgentLive, "interruptedAt"> & { readonly operations?: number }
+ *  parked it, whether it is held, and the operations its conversation holds.
+ *  All derive only from the facts of `conversation:<conversationId>` and the
+ *  reply waits that decide its turn end. Operations are absent when the read
+ *  left them out because a running attempt counts them on its live entry. Its
+ *  newest call and its tail exist only while it runs. */
+export type ConversationLive = Pick<WorkflowAgentLive, "interruptedAt"> & {
+  readonly operations?: number
+  /** Set while the agent does not work until a person or its parent continues
+   *  it: an interrupt holds it, or an unexpected exit that no runtime
+   *  continues by itself. */
+  readonly held?: true
+}
 
 /** The started agents of a workflow, and the durable live state of the
  *  conversations of some of them. */
@@ -86,9 +93,11 @@ async function readToolUses(reader: AsyncEventStateReadSurface, conversationId: 
  *  person, as its workflow card reads; an unexpected exit is not an
  *  interrupt. */
 function liveOf(evidence: TurnEndEvidence, operations: number | undefined): ConversationLive {
+  const holds = evidence !== undefined && holdsForPerson(evidence.turnEnd)
   return {
     ...(operations === undefined ? {} : { operations }),
-    ...(evidence?.turnEnd.end.reason === "paused" && holdsForPerson(evidence.turnEnd) && evidence.timestamp !== undefined ? { interruptedAt: evidence.timestamp } : {}),
+    ...(holds && evidence.turnEnd.end.reason === "paused" && evidence.timestamp !== undefined ? { interruptedAt: evidence.timestamp } : {}),
+    ...(holds && !isAutomaticCut(evidence.turnEnd.end) ? { held: true } : {}),
   }
 }
 
@@ -161,8 +170,9 @@ interface HeldWorkflow {
 }
 
 /** The one owner of the durable state of each read workflow's unfinished
- *  started agents. The held workflow detail reads their turn ends and the
- *  live view reads their parks and operations from it.
+ *  started agents, one for each project. The held workflow detail reads their
+ *  turn ends, the live view reads their parks and operations, and the
+ *  background index reads which of them are held.
  *
  *  A read costs only what changed since the last read: a commit of
  *  `workflow:<id>` reads the started set again from the held queue, which

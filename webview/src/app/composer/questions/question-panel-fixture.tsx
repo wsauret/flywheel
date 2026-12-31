@@ -4,7 +4,7 @@ import type { FrontendQuestionBlock } from "../../../client/questions/question-a
 import type { QuestionImageQuery, QuestionImageResult } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { createQuestionInteractions, QuestionPanel } from "./question-panel.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
-import { actionOwner } from "../../action-owner-fixture.js"
+import { actionOwner } from "../../tests/action-owner-fixture.js"
 import { fakeClient, fakeClientActions } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { installFrameHost } from "../../../test-support/undo-history-fixture.js"

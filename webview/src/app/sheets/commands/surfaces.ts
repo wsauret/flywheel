@@ -2,6 +2,7 @@ import { shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import type { BuiltInCommandDescriptor, CommandReading as CommandReadingKind, CommandSurfaceTarget, KernelSurface, SurfacePlace, TerminalSurface } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { SurfaceOpening } from "../../../../../src/protocol/client/commands/surface-presentation.js"
 import { commandMenuGroups } from "../../../../../src/protocol/client/commands/command-menu.js"
+import { agentsHeader, backgroundRows, runningCommandCount } from "../../../../../src/protocol/client/work/background-index.js"
 import { contextGaugeCopy } from "../../../../../src/protocol/client/chat/context-compaction.js"
 import { isClientSheetId, type ClientSheetId } from "../../../../../src/protocol/client/host/host-contract.js"
 import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime/copy/update-status-copy.js"
@@ -40,7 +41,13 @@ const SETTINGS_PLACES = { authentication: "providers" } as const satisfies { rea
 function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
   const sheet = (id: ClientSheetId): WebSurface => ({ open: () => client.openSheet(id) })
   const newChat: WebSurface = { action: true, open: () => client.actions.newSession() }
-  const running = () => client.state().processStatus?.activeBackgroundCommands.length ?? 0
+  /** The agents that work, else the commands that run. */
+  const underway = () => {
+    const { backgroundIndex } = client.state()
+    const working = agentsHeader(backgroundIndex)?.working ?? 0
+    const running = runningCommandCount(backgroundIndex)
+    return working > 0 ? `${working} working` : running > 0 ? `${running} running` : undefined
+  }
   const closeRefusal = () => {
     const state = client.state()
     if (state.sessionId === undefined) return "No session is open"
@@ -48,9 +55,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     return kind === "subagent" || kind === "workflow-agent" ? chatOnlyCommandNotice("close", kind) : undefined
   }
   return {
-    // The work of the chat in front, listed only while some of it runs, as
-    // the terminal's prompt bar counts it.
-    background: { open: () => client.openSheet("background"), listed: () => running() > 0, value: () => `${running()} running` },
+    background: { open: () => client.openSheet("background"), listed: () => backgroundRows(client.state().backgroundIndex).length > 0, value: underway },
     models: {
       open: (opening) => client.openSheet(opening?.target?.kind === "transcript-in-view" ? "model" : "models"),
       value: (target) => (target?.kind === "transcript-in-view" ? shownOf(client.state().seat)?.seatEffort : undefined),

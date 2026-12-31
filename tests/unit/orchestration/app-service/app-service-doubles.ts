@@ -17,6 +17,7 @@ import { NO_MODULE_SERVICES } from "../../../../src/infra/definitions/modules/mo
 import { createMemoryStore } from "../../workflows/vm/host-test-support.js"
 import { workflowsModule } from "../../../../src/orchestration/modules/workflows.js"
 import { workflowProtocolServices } from "../../../../src/orchestration/modules/workflows/protocol/protocol.js"
+import { createStartedAgentStates } from "../../../../src/orchestration/workflow-host/started-agent-states.js"
 import { composeModuleProtocolRuntimes } from "../../../../src/orchestration/app-service/module-protocol-host.js"
 import { createRuntimeUiBus } from "../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
 import { repoDefinitions } from "../../../helpers/project-definitions.js"
@@ -210,6 +211,7 @@ export function workflowProtocol(options: {
       authStatus: projections.authStatusProjection, supervisor: options.supervisor ?? runtimeSupervisor(), bus,
       deletion: options.manager ?? fakeManager(),
       hosts: options.hosts ?? { isRunning: () => false, onChange: () => () => {}, abort: async () => false },
+      startedAgents: createStartedAgentStates({ reader, onStored: () => () => {} }),
     }),
   }, () => ["workflows"])
 }

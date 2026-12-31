@@ -2,6 +2,7 @@ import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 import { createComponent, createRoot, createSignal } from "solid-js"
 
+import type { BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import type { ChildSessionRow, SessionCatalogRow, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
@@ -68,15 +69,15 @@ function childConnection(dispatched: unknown[], childStatus: ChildStatus, kind: 
  *  rows dispatch, every sheet it opens, every notice it reports, and every
  *  question it asks, which waits in `confirmations` for its answer.
  *  `builtInCommands` the runtime's published commands, which the footer
- *  counts, `settings` whether the settings were read, `background` how many
- *  background commands run, and `query` the text typed after the slash. */
+ *  counts, `settings` whether the settings were read, `background` the rows
+ *  of the agents list, and `query` the text typed after the slash. */
 export async function mountChildCommandPanel(options: {
   readonly status?: ChildStatus
   readonly builtInCommands?: readonly BuiltInCommandDescriptor[]
   readonly kind?: ChildKind
   readonly query?: string
   readonly settings?: boolean
-  readonly background?: number
+  readonly background?: readonly BackgroundWorkRow[]
   readonly chat?: boolean
 } = {}) {
   const { status = { activity: "generating", waitingOnBackgroundWork: false, replyWaits: [] }, kind = "subagent", query = "" } = options
@@ -118,12 +119,7 @@ export async function mountChildCommandPanel(options: {
           authStatus: currentHeld({ snapshotPosition: 1, auth: { ...authView([]), profile: { id: "personal", displayName: "Personal", source: "default" as const, availableProfiles: [{ id: "personal", displayName: "Personal" }] } } }),
           update: { revision: 1, autoInstall: { persisted: true, forcedOff: false, effective: true }, status: { kind: "installed", version: "1.0.0" } },
         } : {}),
-        ...(options.background === undefined ? {} : {
-          processStatus: {
-            activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], ...view.processStatus,
-            activeBackgroundCommands: Array.from({ length: options.background }, (_, index) => ({ id: `bg-${index}`, description: "sleep", toolUseId: `bg-${index}`, startedAtMs: 0 })),
-          },
-        }),
+        ...(options.background === undefined ? {} : { backgroundIndex: { status: "ready" as const, rows: options.background } }),
       }
     },
     // The clipboard lets the panel offer Copy session ID.
@@ -232,7 +228,7 @@ export const PUBLISHED_COMMANDS: readonly BuiltInCommandDescriptor[] = [
   { id: "shortcuts", title: "Keyboard shortcuts", description: "Chords", aliases: [], opens: "keyboard-shortcuts", menu: { group: "top", rank: 900 } },
   { id: "new", title: "New session", description: "Start a session", aliases: [], opens: "new-chat", menu: { group: "chat", rank: 100 } },
   { id: "usage", title: "Usage", description: "Usage", aliases: [], opens: "usage", menu: { group: "top", rank: 100 } },
-  { id: "bg", title: "Background work", description: "Background", aliases: [], opens: "background", menu: { group: "top", rank: 500 } },
+  { id: "bg", title: "Agents and commands", description: "Agents", aliases: [], opens: "background", menu: { group: "top", rank: 500 } },
   { id: "help", title: "Commands", description: "Every command", aliases: [], opens: "commands", menu: { group: "more", rank: 10 } },
   { id: "auth", title: "Authentication", description: "Sign in", aliases: ["login"], opens: "settings", target: { kind: "place", place: "authentication" }, menu: { group: "top", rank: 300 } },
   { id: "compact", title: "Compact session", description: "Compact", aliases: [], menu: { group: "chat", rank: 200 } },

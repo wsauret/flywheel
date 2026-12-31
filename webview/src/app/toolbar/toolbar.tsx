@@ -5,6 +5,8 @@ import { sessionLocationOf, sessionMark, summaryOf } from "../../client/session/
 import { actionKey } from "../../client/action-key.js"
 import { useClient } from "../client-context.js"
 import { useClientExtensions } from "../client-extensions.js"
+import { agentsHeader, type AgentsHeader } from "../../../../src/protocol/client/work/background-index.js"
+import { WorkMark } from "../work/work-mark.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { SessionMark } from "./session-mark.js"
 import { ComposerStatus } from "./composer-status.js"
@@ -89,6 +91,11 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
     const account = client.account
     return sessionMark({ session: chat, stopped: row?.kind === "stopped" ? row.stopped : undefined }, account?.pinned(account.host.projectId, chat.id))
   })
+  // The index keeps its identity between frames, so a frame of streamed text counts nothing.
+  const backgroundIndex = createMemo(() => state().backgroundIndex)
+  const counted = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(backgroundIndex(), shown))
+  /** The agents of the shown session. An agent that has no session yet has none. */
+  const agents = () => modulePlace()?.sessionless ? undefined : counted()
   const nested = () => props.nested || place() !== undefined
   /** The way back that leads somewhere other than up the phone's screens. */
   const wayBack = (): HeaderPlace["back"] | undefined => {
@@ -204,6 +211,16 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
       <Show when={!props.wide && otherCount() > 0}>
         <button class="toolbar-needs" title={needsYouLabel(otherCount())} aria-label={needsYouLabel(otherCount())} aria-haspopup="dialog" onClick={() => client.openSheet("sessions")}>{otherCount()} ?</button>
       </Show>
+      {/* Not one of the readings that the person arranges: it always shows (PI-INTERACTION-314). */}
+      <Show when={agents()}>{(shown) => (
+        <button class="toolbar-agents" classList={{ "reading-muted": shown().updating }} title="Open the agents list"
+          aria-label={shown().working > 0 ? `${shown().label}, open the agents list` : "Agents, open the agents list"} aria-haspopup="dialog"
+          onClick={() => { client.agentsTab.choose("agents"); client.openSheet("background") }}>
+          <WorkMark mark={shown().working > 0 ? "running" : "idle"} />
+          <span>{shown().working > 0 ? shown().working : ""}</span>
+          <span class="toolbar-agents-word">{shown().working > 0 ? "working" : shown().label}</span>
+        </button>
+      )}</Show>
     </header>
   )
 }

@@ -37,6 +37,8 @@ export interface SheetBackdrop {
  *  inside it, and the body scrolls on its own so the header never leaves. */
 export function Sheet(props: {
   readonly title: JSX.Element
+  /** Controls that take the title's place, such as tabs. The title then only names the sheet. */
+  readonly heading?: JSX.Element
   /** What the sheet's settings apply to, after the title, when that is not every project. */
   readonly mark?: string | undefined
   readonly onClose: () => void
@@ -51,8 +53,6 @@ export function Sheet(props: {
   /** Keep search visible when focus or selection scrolls the results. */
   readonly search?: JSX.Element
   readonly children: JSX.Element
-  /** Gives an imperative row-order owner the existing content parent, without another wrapper. */
-  readonly contentRef?: (element: HTMLDivElement) => void
   /** Actions pinned under the body, for sheets that commit. */
   readonly footer?: JSX.Element
   /** Takes the wider frame where the container allows one, for a body made of
@@ -123,7 +123,8 @@ export function Sheet(props: {
         }}
       >
         <header class="sheet-header">
-          <h2 class="sheet-title" id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
+          <h2 class="sheet-title" classList={{ "visually-hidden": props.heading !== undefined }} id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
+          {props.heading}
           <SheetUpdating marks={marks()} />
           <Show when={origin || props.onBack || props.tools}>
             <div class="sheet-tools">
@@ -138,7 +139,7 @@ export function Sheet(props: {
           </button>
         </header>
         <Show when={props.search}>{search => <div class="sheet-filter">{search()}</div>}</Show>
-        <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div ref={element => props.contentRef?.(element)}><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
+        <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
         <SheetNotUpdated marks={marks()} />
         <Show when={props.footer}>{(footer) => <footer class="sheet-footer">{footer()}</footer>}</Show>
       </section>
@@ -164,9 +165,6 @@ export function SheetRow(props: {
   /** A row that discloses controls below it shows the fold mark. */
   readonly expanded?: boolean
   readonly onClick?: () => void
-  /** What Enter on the focused row does when it differs from a tap, such as
-   *  opening what the row names while a tap shows where it is. */
-  readonly onEnter?: () => void
   /** Suppresses activation and exposes aria-disabled while the row remains mounted and focusable. */
   readonly disabled?: boolean
   /** True while the row's action waits on the runtime. The row stays active:
@@ -191,8 +189,7 @@ export function SheetRow(props: {
     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return
     event.preventDefault()
     if (props.disabled) return
-    if (event.key === "Enter" && props.onEnter) props.onEnter()
-    else props.onClick?.()
+    props.onClick?.()
   }
   return (
     <Show when={props.onClick} fallback={<div class="sheet-row">{body}</div>}>

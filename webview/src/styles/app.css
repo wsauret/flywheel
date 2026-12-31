@@ -353,6 +353,36 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* How many agents of the session work. A finger gets its size without a higher header. */
+.toolbar-agents {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fw-s1);
+  min-height: var(--fw-s6);
+  padding: 0 var(--fw-s3) 0 var(--fw-s2);
+  background: var(--fw-bg-raised);
+  color: var(--fw-fg);
+  font-size: var(--fw-text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.toolbar-agents:hover { background: var(--fw-bg-raised-strong); }
+.toolbar-agents > span:empty { display: none; }
+@media (pointer: coarse) { .toolbar-agents { min-width: 44px; min-height: 44px; margin-block: calc((var(--toolbar-control-height) - 44px) / 2); justify-content: center; } }
+
+/* The mark of an agent's or a command's state, on one 16px grid. */
+.work-mark { flex: none; position: relative; display: block; width: var(--fw-s4); line-height: 0; color: var(--fw-fg-muted); }
+.work-mark[data-mark="done"] { color: var(--fw-success); }
+.work-mark[data-mark="failed"] { color: var(--fw-error); }
+/* The arc goes round by its dash offset. A turned node would be a layer of its own, and a phone rebuilds each one as the
+   list scrolls it in. */
+.work-mark[data-mark="running"] { color: var(--fw-info); }
+.work-mark[data-mark="running"] .icon { border-radius: var(--fw-radius-pill); background: radial-gradient(circle closest-side, transparent 59%, color-mix(in srgb, var(--fw-fg) 22%, transparent) 61%, color-mix(in srgb, var(--fw-fg) 22%, transparent) 76%, transparent 78%); }
+.work-mark[data-mark="running"] path { stroke-dasharray: 9 25.56; animation: work-mark 1.2s linear infinite; }
+.work-mark[data-mark="waiting"] path { stroke-dasharray: 1.3 3.02; }
+@keyframes work-mark { to { stroke-dashoffset: -34.56; } }
+@media (prefers-reduced-motion: reduce) { .work-mark[data-mark="running"] path { animation: none; } }
 .toolbar-project { display: none; }
 /* A narrow pane has no room beside the title, so the project goes under it. */
 @container pane (max-width: 40rem) {
@@ -365,6 +395,8 @@
   }
   .toolbar-name { --name-title: 0px; }
   .toolbar-fit:has(.toolbar-sessions) { --name-controls: var(--fw-s6); }
+  .toolbar-agents { padding: 0 var(--fw-s2); }
+  .toolbar-agents-word { display: none; }
   .toolbar-more-list { max-height: calc(100cqh - 100% - 2 * var(--fw-s3)); overflow-y: auto; }
   .toolbar-more-list > * { flex-shrink: 0; }
   .toolbar-name, .toolbar-name > .toolbar-heading { display: contents; }

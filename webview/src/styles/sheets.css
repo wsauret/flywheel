@@ -464,15 +464,63 @@
 .sheet-bar.warn .sheet-bar-fill { background: var(--fw-warning); }
 .sheet-bar.hot .sheet-bar-fill { background: var(--fw-error); }
 
-/* Background work: the row, then the last lines of its output. A nested
-   child indents under the child that started it, and finished work reads
-   as dimmed. */
-.background-row { display: flex; flex-direction: column; padding-left: calc(var(--fw-s3) * var(--background-depth, 0)); }
-.background-row-done .sheet-row-label { color: var(--fw-fg-muted); font-weight: 400; }
-.background-filter { display: flex; gap: var(--fw-s1); }
-.background-filter button[aria-pressed="true"] { color: var(--fw-accent); }
-.background-tail {
-  margin: 0 var(--fw-s2) var(--fw-s2) var(--fw-s4);
+/* The agents list (PI-INTERACTION-092). Its tabs stand in the header's title place. */
+.agents-tabs { flex: 1 1 auto; display: flex; gap: var(--fw-s1); min-width: 0; margin-inline-start: calc(-1 * var(--fw-s2)); }
+.agents-tab { padding: 5px var(--fw-s3); background: transparent; color: var(--fw-fg-muted); font-size: var(--fw-text); white-space: nowrap; }
+.agents-tab:hover { color: var(--fw-fg); }
+.agents-tab[aria-selected="true"] { background: var(--fw-bg-raised-strong); color: var(--fw-fg-strong); font-weight: 600; }
+.agents-tab-count { margin-inline-start: var(--fw-s1); color: var(--fw-fg-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.agents-heading { margin: 0; padding: var(--fw-s4) var(--fw-s2) var(--fw-s1); color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-weight: 400; }
+.agents-heading:first-child { padding-top: var(--fw-s2); }
+.agents-heading-count { margin-inline-start: var(--fw-s1); color: var(--fw-fg); font-variant-numeric: tabular-nums; }
+.agents-more { margin-inline-start: calc(var(--fw-s4) + var(--fw-s2)); }
+
+/* One row of either tab: its mark, its words, and what ends it. Rows touch, so the line from a parent reaches its
+   child. A step of the line is as wide as the mark and its gap, and turns at the middle of the first text line. */
+.agent-row, .command-row {
+  --agent-step: calc(var(--fw-s4) + var(--fw-s3));
+  --agent-title: var(--fw-text);
+  --agent-turn: calc(var(--fw-s2) + var(--agent-title) * var(--fw-leading-tight) / 2);
+  position: relative;
+}
+.agent-row-head { display: flex; align-items: center; min-width: 0; padding-inline-start: var(--fw-s2); border-radius: var(--fw-radius); -webkit-touch-callout: none; user-select: none; }
+.agent-row-open { flex: 1 1 auto; align-self: stretch; display: flex; gap: var(--fw-s3); min-width: 0; padding: 0; background: transparent; color: var(--fw-fg); text-align: start; border: 0; }
+.agent-row-open[aria-disabled="true"] { cursor: default; }
+.agent-row-open > .work-mark { align-self: stretch; padding-top: calc(var(--agent-turn) - var(--fw-s2)); }
+.agent-row-text { flex: 1 1 auto; min-width: 0; padding-block: var(--fw-s2); }
+.agent-row-title, .agent-row-detail { display: block; line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }
+.agent-row-title { color: var(--fw-fg-strong); font-size: var(--agent-title); font-weight: 500; }
+.agent-row-detail { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
+.agent-row-bar { display: flex; gap: 3px; margin-top: var(--fw-s1); }
+.agent-row-bar > span { flex: 0 1 26px; min-width: 0; height: 4px; border-radius: var(--fw-radius-pill); background: color-mix(in srgb, var(--fw-fg) 18%, transparent); }
+.agent-row-bar > [data-part="done"] { background: var(--fw-success); }
+.agent-row-bar > [data-part="failed"] { background: var(--fw-error); }
+.agent-row-bar > [data-part="running"] { background: var(--fw-info); }
+.agent-rail { flex: none; align-self: stretch; position: relative; width: var(--agent-step); }
+.agent-rail::before, .agent-rail::after, .agent-row-open[data-opens] > .work-mark::after { content: ""; position: absolute; left: calc(var(--fw-s2) - 0.5px); border: 0 solid var(--fw-hairline); pointer-events: none; }
+.agent-rail:is([data-rail="tee"], [data-rail="elbow"])::before { top: 0; right: var(--fw-s1); height: var(--agent-turn); border-width: 0 0 1px 1px; border-end-start-radius: var(--fw-radius); }
+/* The line that passes is drawn whole, so a turn from it adds only its own part. */
+.agent-rail[data-rail="tee"]::before { border-inline-start-width: 0; border-radius: 0; }
+.agent-rail:is([data-rail="tee"], [data-rail="pass"])::after { top: 0; bottom: 0; border-inline-start-width: 1px; }
+.agent-row-open[data-opens] > .work-mark::after { top: calc(var(--agent-turn) + var(--fw-s3)); bottom: 0; border-inline-start-width: 1px; }
+.agent-row-end { flex: none; display: grid; place-items: center; width: var(--fw-s6); height: var(--fw-s6); padding: 0; background: transparent; color: var(--fw-fg-muted); }
+.command-row-action { flex: none; margin-inline-start: var(--fw-s1); padding: 5px var(--fw-s2); background: var(--fw-secondary); color: var(--fw-secondary-fg); font-size: var(--fw-text-xs); }
+.command-row-action[aria-disabled="true"], .agent-row-end[aria-disabled="true"] { cursor: default; opacity: 0.4; }
+.agent-row > .card-action-menu { margin-top: 0; }
+@media (hover: hover) {
+  .agent-row-head:hover { background: var(--fw-list-hover); }
+  .agent-row-end:hover { color: var(--fw-fg); }
+  .command-row-action:hover:not([aria-disabled="true"]) { background: var(--fw-secondary-hover); }
+}
+@media (pointer: coarse) {
+  .agent-row, .command-row { --agent-title: var(--fw-text-lg); }
+  .agents-tab, .agents-more, .agent-row-head, .command-row-action { min-height: 44px; }
+  .agents-tab { font-size: var(--fw-text-lg); }
+  .agent-row-end, .sheet-header:has(.agents-tabs) > .ghost { width: 44px; height: 44px; }
+  .command-row-action { min-width: 44px; padding-inline: var(--fw-s3); font-size: var(--fw-text-sm); }
+}
+.command-row-output {
+  margin: 0 var(--fw-s2) var(--fw-s2) calc(var(--agent-step) + var(--fw-s2));
   padding: var(--fw-s1) var(--fw-s2);
   overflow-x: auto;
   color: var(--fw-fg-muted);

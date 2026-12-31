@@ -168,6 +168,7 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
   ["background commands", (ids, acted, modal) => {
     const hook = useBackgroundModal({
       modal, renderModal: () => null, showToast: () => {}, navigateToProcess: () => {}, openTarget: () => {},
+      createSessionSurface: () => { throw new Error("no subagent runs a command here") },
       signals: {
         foregroundId: () => "chat", streamingToolText: () => ({}), roleView: () => undefined, ensureRoleViews: () => {},
         backgroundIndex: {
@@ -177,8 +178,8 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
       },
       appService: { dispatch: runtimeDispatch({ "background.terminate": async ({ toolUseId }) => { acted(toolUseId); return { ok: true } } }) },
     })
-    hook.openBackgroundModal()
-    return { highlighted: () => ids()[hook.backgroundModalCursor()], act: () => { modal.input({ name: "x" }) }, press: (id) => hook.stopBackgroundRow(ids().indexOf(id)) }
+    hook.openBackgroundModal({ tab: "commands" })
+    return { highlighted: () => ids()[hook.backgroundModalView("commands").cursor], act: () => { modal.input({ name: "x" }) }, press: (id) => hook.stopBackgroundRow(ids().indexOf(id)) }
   }],
   ["MCP servers", (ids, acted, modal) => {
     const list = createMcpList({

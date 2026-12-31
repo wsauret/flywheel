@@ -23,6 +23,9 @@ const BackgroundWorkProgressSchema = Schema.Struct({
   done: Count,
   total: Count,
   failed: Count,
+  /** Units that both `done` and `failed` count: failed agents of a list, whose join counts them as finished.
+   *  Absent when there are none. */
+  doneFailed: Schema.optionalKey(Count),
   /** Agents that run now. */
   running: Count,
   /** The distinct names of the agents that run now, in plan order. */
@@ -49,14 +52,16 @@ export const BackgroundWorkRowSchema = Schema.Struct({
   /** The typed place Open displays. A workflow aggregate is never a session. */
   target: Schema.optionalKey(BackgroundWorkTargetSchema),
   status: Schema.Literals(BACKGROUND_WORK_STATUSES),
+  /** The model of a subagent: the one its newest run started with, or the
+   *  one that serves it while it runs. Absent for a run that recorded none. */
   model: Schema.optionalKey(Schema.String),
   effort: Schema.optionalKey(Schema.String),
   roleSessionId: Schema.optionalKey(Schema.String),
   /** Where a workflow is in its plan, which its row states in place of a
    *  row for each agent. */
   progress: Schema.optionalKey(BackgroundWorkProgressSchema),
-  /** The `background.terminate` that stops an active row. Absent when the
-   *  runtime admits no Stop for the row. */
+  /** The `background.terminate` that stops a command or cancels a child.
+   *  Absent when the runtime admits neither, as on a final child. */
   stop: Schema.optionalKey(Schema.Struct({ sessionId: Schema.NonEmptyString, toolUseId: Schema.NonEmptyString })),
   /** Set on the row of a command that runs as a watch (ARCH-TOOLS-059). */
   watch: Schema.optionalKey(Schema.Literal(true)),
@@ -66,7 +71,7 @@ export type BackgroundWorkRow = typeof BackgroundWorkRowSchema.Type
 export interface SessionBackgroundWorkResult {
   /** The position of the last row patch the rows include, so each later patch applies over them. */
   readonly snapshotPosition: RuntimePosition
-  /** Every row of the index, in no stated order: a client orders them (`orderBackgroundRows`). */
+  /** Every row of the index, in no stated order: a client orders them (`agentsList`, `commandsList`). */
   readonly rows: readonly BackgroundWorkRow[]
 }
 export const SessionBackgroundWorkResultSchema: Schema.Codec<SessionBackgroundWorkResult> = Schema.Struct({

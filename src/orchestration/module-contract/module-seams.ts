@@ -70,6 +70,8 @@ export interface ModuleWorkflowRuns {
     readonly deletion: Pick<SessionManager, "admitDeletion" | "finalizeDeletionTarget">
     readonly bus: import("../app-service/projections/runtime-ui-bus.js").RuntimeUiBus
     readonly hosts: Pick<import("../workflow-host/host-collection.js").WorkflowHosts, "isRunning" | "onChange" | "abort">
+    /** The project's one owner, which the background index reads too. Its composer disposes it. */
+    readonly startedAgents: import("../workflow-host/started-agent-states.js").StartedAgentStates
   }): ModuleServices
   cut(workflowId: string, cut: WorkflowRunCut | null): EventStoreAppend
   deleted(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean>
@@ -621,6 +623,14 @@ interface ResumeCommitPoint {
   readonly commit?: () => void
 }
 
+export interface ChildSessionWork {
+  /** The runs as `readRuns` reads them. */
+  readonly runs: readonly ChildSessionRun[]
+  /** The active time that the child's session recorded over all of its runs,
+   *  without the time it rested between them. Zero when none is recorded. */
+  readonly activeMs: number
+}
+
 /** The runs of one child to read: the ones that new facts of the child name, and the ones named by id. */
 export interface ChildRunSelection {
   readonly facts: readonly StoredFact[]
@@ -635,9 +645,9 @@ export interface ModuleChildSessionHistory {
   readAgentType(reader: AsyncEventStateReadSurface, sessionId: string): Promise<string | undefined>
   loadRuns(events: readonly StoredFact[]): readonly ChildSessionRun[]
   readRuns(reader: AsyncEventStateReadSurface, sessionId: string): Promise<readonly ChildSessionRun[]>
-  /** The runs of each named child, as `readRuns` reads them, from one read of
+  /** The runs and the active time of each named child, from one read of
    *  every child. Unreadable history rejects only its own child's outcome. */
-  readRunsOfEach(reader: AsyncEventStateReadSurface, sessionIds: readonly string[]): Promise<ReadonlyMap<string, PromiseSettledResult<readonly ChildSessionRun[]>>>
+  readWorkOfEach(reader: AsyncEventStateReadSurface, sessionIds: readonly string[]): Promise<ReadonlyMap<string, PromiseSettledResult<ChildSessionWork>>>
   /** Records a resumable stop of the child's latest created run. */
   preparePaused(sessionId: string, childRunId: string, by: PausedBy): EventStoreAppend
   /** The runs of each named child of `parentSessionId`, from one held fold

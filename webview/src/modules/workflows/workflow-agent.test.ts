@@ -122,6 +122,23 @@ test("a question in the chat under its full-size card reveals the chat in a new 
   } finally { mounted.dispose() }
 })
 
+test("a chat covered by an agent that has no session yet is revealed in a new entry, and Back returns to the agent", () => {
+  const mounted = mount()
+  try {
+    mounted.navigation.openAgent("run", "chat", { agentNodeId: "review-node", follow: false }, "chat")
+    assert.equal(mounted.selected(), "chat")
+    mounted.navigation.reveal("chat")
+    assert.equal(mounted.navigation.place(), undefined)
+    mounted.history.port.back()
+    assert.equal(mounted.navigation.place()?.kind, "agent")
+    // The conversation of an agent that has one is not covered.
+    mounted.setReading({ detail: undefined, plan: currentHeld(view(true)), live: [] })
+    assert.equal(mounted.selected(), "member-review")
+    mounted.navigation.reveal("member-review")
+    assert.equal(mounted.navigation.place()?.kind, "agent")
+  } finally { mounted.dispose() }
+})
+
 test("a following agent that the person left keeps the selection and the entry where they went", () => {
   const mounted = mount()
   try {

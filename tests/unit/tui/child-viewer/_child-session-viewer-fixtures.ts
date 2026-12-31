@@ -35,7 +35,7 @@ export function viewerSurface(kind: "subagent" | "workflow-agent", overrides: Pa
     status: () => undefined, budget: () => undefined,
     pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
     agentState: () => "idle", interruptible: () => false, activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
-    activeBackgroundCommands: () => [], sessionKind: () => kind, sessionState: () => "active",
+    sessionKind: () => kind, sessionState: () => "active",
     elapsed: () => 0, pageOutput: () => {},
     ...overrides,
   }
@@ -49,7 +49,7 @@ export function childBodyProps(): ChildSessionViewProps {
       branchName: () => undefined, branchUpdating: () => false, modelLabel: () => undefined, profileName: () => undefined,
       fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] },
     showThinking: () => false, diffColors: () => "theme", roleView: () => undefined, childStatus: () => ({ waitingOn: undefined }), ensureChildViews: () => {},
-    modelLabel: () => undefined, onOpenModel: () => {}, transcriptInView: { show: () => {} }, onOpenBackground: () => {}, followBackground: () => () => {},
+    modelLabel: () => undefined, onOpenModel: () => {}, transcriptInView: { show: () => {} }, onOpenBackground: () => {}, followBackground: () => () => {}, backgroundIndex: () => ({ status: "loading" }),
   }
 }
 

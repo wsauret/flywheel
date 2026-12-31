@@ -1441,8 +1441,8 @@
       },
       {
         "id": "bg",
-        "title": "Background work",
-        "description": "Show what this session runs in the background",
+        "title": "Agents and commands",
+        "description": "Show this session's agents and work in the background",
         "aliases": [
           "tasks"
         ],

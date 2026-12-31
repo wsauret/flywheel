@@ -9,7 +9,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/attach` |  |  | Add files or photos to your message |
 | `/auth` | `/login` |  | Sign in, add an API key, or allow paid use |
 | `/available` |  |  | Choose which models Flywheel can use |
-| `/bg` | `/tasks` |  | Show what this session runs in the background |
+| `/bg` | `/tasks` |  | Show this session's agents and work in the background |
 | `/btw` |  |  | Ask something on the side without interrupting |
 | `/clear` | `/reset` |  | Open a new session and keep this one |
 | `/close` |  |  | Stop this session's work and close it |

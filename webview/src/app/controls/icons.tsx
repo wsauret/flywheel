@@ -43,9 +43,13 @@ export const ICONS = {
   chevronLeft: "M10 4L6 8l4 4",
   trash: "M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.5 8h5l.5-8",
   bell: "M8 2.5a3.5 3.5 0 0 0-3.5 3.5v2.2L3.2 10.5h9.6L11.5 8.2V6A3.5 3.5 0 0 0 8 2.5zM6.6 12.5a1.4 1.4 0 0 0 2.8 0",
+  /** Opens a menu of actions. */
+  more: "M3.5 7.4a.6.6 0 1 0 0 1.2a.6.6 0 1 0 0-1.2zM8 7.4a.6.6 0 1 0 0 1.2a.6.6 0 1 0 0-1.2zM12.5 7.4a.6.6 0 1 0 0 1.2a.6.6 0 1 0 0-1.2z",
   search: "M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.3 10.3L13.5 13.5",
   copy: "M5.5 5.5h7v7h-7zM3.5 10.5h-1v-7h7v1",
   list: "M3 4.5h10M3 8h10M3 11.5h10",
+  /** A list of agents: the ring of an agent's mark before each line. */
+  agents: "M4.25 2.75a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5zM8.75 4.5h5M4.25 9.75a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5zM8.75 11.5h5",
   terminal: "M3 4l4 4-4 4M9 12h4",
   check: "M3.5 8.5l2.8 2.8L12.5 5",
   unread: "M8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",

@@ -28,7 +28,7 @@ import { StatusSheet } from "../../app/sheets/workspace/status-sheet.js"
 import type { PanelSeat, PanelSettings } from "../../client/session-settings.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { createElement, insert, nodes, textContent, withPointer } from "../../test-support/render-ownership-host-fixture.js"
-import { actionOwner } from "../../app/action-owner-fixture.js"
+import { actionOwner } from "../../app/tests/action-owner-fixture.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 
 const tick = async (): Promise<void> => {

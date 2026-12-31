@@ -2,7 +2,10 @@ import { createEffect, createMemo, mapArray, on, Index, Match, Show, Switch, typ
 import { Key } from "@solid-primitives/keyed"
 
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
-import type { WorkflowControl } from "../../../../src/protocol/client/work/session-controls.js"
+import { workflowResumeBesideTitle, type WorkflowCardControls, type WorkflowControl } from "../../../../src/protocol/client/work/session-controls.js"
+import { CARD_ACTION_COPY, type CardAction } from "../../app/work/card-action-header.js"
+import { controlActionKey } from "../../client/action-key.js"
+import type { WorkflowsClient } from "./context.js"
 import { CHIT_SLOTS, workflowChits, type WorkflowUnitCounts } from "../../../../src/protocol/client/work/workflow/workflow-chits.js"
 import { workflowCardLines, workflowCardSettled, workflowCardTime, workflowPhaseCount, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowAgentGlyph, workflowPhaseTitle, workflowResultCount, type WorkflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
@@ -41,6 +44,16 @@ export const WORKFLOW_CONTROL_TITLES = {
   restart: "Run this workflow again from its recorded request.",
   stop: "Cancel this workflow for good. It cannot resume.",
 } satisfies { readonly [Control in WorkflowControl | "stop"]: string }
+
+/** The admitted controls of a whole workflow except Cancel, on its card and in the agents list. */
+export function workflowControls(client: Pick<WorkflowsClient, "control">, workflowId: string, { primary, resumeBeside }: Omit<WorkflowCardControls, "stop">): readonly CardAction[] {
+  const control = (kind: NonNullable<WorkflowCardControls["primary"]>, title: string): CardAction =>
+    ({ kind, ...CARD_ACTION_COPY[kind], title, busyKey: controlActionKey(kind, workflowId), run: () => client.control(workflowId, kind) })
+  return [
+    ...(primary === undefined ? [] : [control(primary, WORKFLOW_CONTROL_TITLES[primary])]),
+    ...(resumeBeside === undefined ? [] : [control("resume", workflowResumeBesideTitle(resumeBeside))]),
+  ]
+}
 
 /** What a selection of a card line does: open an agent's view, expand or
  *  fold a phase, or list every agent of a phase in place. */

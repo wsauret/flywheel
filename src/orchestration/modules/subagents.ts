@@ -26,7 +26,7 @@ import type { SubagentRunEntry } from "./subagents/history/subagent-run-types.js
 import { settleDeletedSubagent } from "./subagents/execution/control/direct-child-control.js"
 import { subagentChildSession } from "./subagents/execution/control/child-session.js"
 import { buildSubagentCompleted, buildSubagentPaused } from "./subagents/history/subagent-run-fact-writers.js"
-import { loadSubagentRunsFromEvents, readSubagentRuns, readSubagentRunsOfEach, SUBAGENT_RUN_FACT_TYPES } from "./subagents/history/subagent-run-projection.js"
+import { loadSubagentRunsFromEvents, readSubagentRuns, readSubagentWorkOfEach, SUBAGENT_RUN_FACT_TYPES } from "./subagents/history/subagent-run-projection.js"
 import { openChildRunCandidates } from "./subagents/history/open-run-candidates.js"
 import { prepareSessionFactAppend } from "../session/persistence/session-fact-writer.js"
 import type { ToolDeclaration } from "../module-contract/module-seams.js"
@@ -307,8 +307,8 @@ export const subagentsModule = {
     factTypes: SUBAGENT_RUN_FACT_TYPES,
     loadRuns: (events) => loadSubagentRunsFromEvents(events).map(childSessionRun),
     readRuns: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).map(childSessionRun),
-    readRunsOfEach: async (reader, sessionIds) => new Map([...await readSubagentRunsOfEach(reader, sessionIds)].map(([sessionId, outcome]) =>
-      [sessionId, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: outcome.value.map(childSessionRun) }])),
+    readWorkOfEach: async (reader, sessionIds) => new Map([...await readSubagentWorkOfEach(reader, sessionIds)].map(([sessionId, outcome]) =>
+      [sessionId, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: { ...outcome.value, runs: outcome.value.runs.map(childSessionRun) } }])),
     preparePaused: (sessionId, childRunId, by) => prepareSessionFactAppend(sessionId, buildSubagentPaused({
       childRunId, pausedBy: by === "agent" ? "person" : by,
     })),

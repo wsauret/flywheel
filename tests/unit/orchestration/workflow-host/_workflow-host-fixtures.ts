@@ -32,6 +32,8 @@ export async function publishWorkerAttempt(input: {
   siblings?: readonly { readonly attemptId: string; readonly conversationId: string }[];
   /** How often a sibling's failed handoff tries again. */
   retry?: { readonly max: number; readonly stuck: boolean };
+  /** False leaves the last sibling ready, with its attempt not started. */
+  startsLast?: false;
 }) {
   const manager = createSessionManager({ ...projectFolders(input.projectRoot), executionCwd: input.projectRoot, projectionReader: input.reader, writer: input.writer })
   const workflow = loadedWorkflow({
@@ -62,7 +64,7 @@ export async function publishWorkerAttempt(input: {
   // Each start transitions the control the previous commit proposed, so a
   // wide fan-out does not recover the whole aggregate once for each agent.
   let committed = await commitWorkflowEvent(deps, input.workflowId, workflow, { type: "START" })
-  for (const binding of bindings) committed = await commitWorkflowEvent(deps, input.workflowId, workflow, { type: "ATTEMPT_STARTED", attemptId: binding.attemptId, conversationId: binding.conversationId }, committed)
+  for (const binding of input.startsLast === false ? bindings.slice(0, -1) : bindings) committed = await commitWorkflowEvent(deps, input.workflowId, workflow, { type: "ATTEMPT_STARTED", attemptId: binding.attemptId, conversationId: binding.conversationId }, committed)
   const member = await workflowMembershipReader(input.reader).attempt(input.workflowId, input.attemptId)
   if (!member) throw new Error("Expected committed workflow member")
   return { manager, member, workflow }

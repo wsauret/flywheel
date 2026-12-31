@@ -1,4 +1,4 @@
-import { CARD_HOLD_MS, cardPressMoved } from "../../screens/card-press.js"
+import { CARD_HOLD_MS, cardPressMoved } from "../../work/card-press.js"
 import { swipeAbandoned, swipeRecognized } from "../../screens/screen-swipe.js"
 
 /** The arithmetic of a swipe that slides a session row aside to show the

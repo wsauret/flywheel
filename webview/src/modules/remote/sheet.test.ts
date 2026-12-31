@@ -7,7 +7,7 @@ import { loadSemanticRowsFixture } from "../../test-support/rows/semantic-rows-l
 import type { RemoteHostSnapshot } from "../../host.js"
 import type { RuntimeRemoteView } from "../../../../src/protocol/modules/remote.js"
 import { mutationTypeExposure } from "../../../../src/protocol/client/host/editor-protocol-coverage.js"
-import { actionOwner } from "../../app/action-owner-fixture.js"
+import { actionOwner } from "../../app/tests/action-owner-fixture.js"
 import { fakePanelSettings } from "../../app/client-context-fixture.js"
 import { createRemoteMutation } from "./mutation.js"
 import { pressKey } from "../../test-support/render-ownership-host-fixture.js"

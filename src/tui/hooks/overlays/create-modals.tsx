@@ -23,7 +23,7 @@ import type { RuntimeConfigCache } from "../state/runtime/create-runtime-config-
 import type { AuthModalHook } from "./modals/auth/auth-modal-types.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentNeedsReview } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import { PAID_USE_SETTINGS_LOAD_FAILURE } from "../../../protocol/client/auth/provider-account-copy.js"
-import type { BackgroundModalTarget, useBackgroundModal } from "./modals/use-background-modal.js"
+import type { BackgroundModalHook, useBackgroundModal } from "./modals/use-background-modal.js"
 import type { ModelModalHook } from "./modals/model/use-model-modal.js"
 import type { WorkflowModelsTarget } from "./modals/model/model-readings.js"
 import { createSettingsTree } from "./modals/settings/settings-tree.js"
@@ -307,18 +307,14 @@ export function createModalModals(deps: ModalsDeps) {
       modal,
       renderModal: () => (
         <LazyBackgroundModal
-          result={backgroundModal.backgroundModalResult()}
-          cursor={backgroundModal.backgroundModalCursor()}
-          navigationRevision={backgroundModal.backgroundModalNavigationRevision()}
-          hasWork={backgroundModal.backgroundModalHasWork()}
-          filter={backgroundModal.backgroundModalFilter()}
-          empty={backgroundModal.backgroundModalEmpty()}
+          tab={backgroundModal.backgroundModalTab()}
+          view={backgroundModal.backgroundModalView}
           tail={backgroundModal.backgroundModalTail}
           togglesOutput={backgroundModal.backgroundModalTogglesOutput}
           onClose={() => modal.clear()}
-          onRowClick={backgroundModal.landBackgroundRow}
+          onRowClick={backgroundModal.pressBackgroundRow}
           onStopClick={backgroundModal.stopBackgroundRow}
-          onFilter={backgroundModal.setBackgroundFilter}
+          onTab={backgroundModal.setBackgroundTab}
           cancelQuestion={backgroundModal.backgroundModalCancelQuestion()}
           onCancelAnswer={backgroundModal.answerBackgroundCancel}
         />
@@ -328,6 +324,7 @@ export function createModalModals(deps: ModalsDeps) {
       showToast: services.showToast,
       navigateToProcess: deps.navigateToProcess,
       openTarget: deps.openTarget,
+      createSessionSurface: services.createSessionSurface,
     })
     return backgroundModal
   })
@@ -533,7 +530,7 @@ export function createModalModals(deps: ModalsDeps) {
       void auth.open((controller) => controller.openLoginQuestion(questionId, onUndelivered)).then((opened) => { if (opened !== true) onUndelivered() })
       return true
     },
-    openBackgroundModal: (target?: BackgroundModalTarget) => background.open((controller) => controller.openBackgroundModal(target)),
+    openBackgroundModal: (options?: Parameters<BackgroundModalHook["openBackgroundModal"]>[0]) => background.open((controller) => controller.openBackgroundModal(options)),
     openSettingsDestination, openSubscriptionSpendReview, reviewCachedActiveProfile,
     /** Whether a kernel modal waits for its controller to open; automatic
      *  questions treat the screen as occupied meanwhile. */

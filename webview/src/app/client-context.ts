@@ -1,5 +1,6 @@
 import { createContext, useContext, type Accessor, type Component } from "solid-js"
 
+import type { AgentsTab } from "../client/reading/agents-tab.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ClientActions } from "../client/actions.js"
 import type { FileLink } from "./files/linked-file.js"
@@ -82,6 +83,8 @@ export interface ClientContextValue {
   readonly report: (severity: "info" | "warning", message: string, replaceKey?: string) => void
   readonly openSheet: (sheet: ClientSheetId, focus?: WebSheetFocus) => void
   readonly closeSheet: () => void
+  /** The tab of the agents list, which the header and the commands choose too. */
+  readonly agentsTab: AgentsTab
   /** The header readings, one owner for the chat header and its editor. */
   readonly header: HeaderRows
   /** Lets an account login question whose answer never reached the runtime be asked again. */

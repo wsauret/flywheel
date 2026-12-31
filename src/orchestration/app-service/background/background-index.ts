@@ -6,8 +6,8 @@
  * so it is one row that states its progress and its agents have no rows. The rows come from durable facts, so the index is complete after
  * a restart and on a session whose transcript loads lazily. Only what facts
  * cannot know comes from this process: whether a command recorded as running
- * still runs, the model of a running child, and whether a running child waits
- * on its parent for a reply.
+ * still runs, a model change of a running child, and whether a running child
+ * waits on its parent for a reply.
  *
  * A tree builds the index of one root once, and then each update reads only
  * the rows of the part it names, so an owner that holds the tree advances it
@@ -28,16 +28,20 @@ import { endWasSeen, type BackgroundCommandRecord } from "../../../infra/substra
 import type { BackgroundWorkProgress, BackgroundWorkRow, BackgroundWorkStatus } from "../../../protocol/session/background-index-protocol-types.js"
 import type { StoppedBy } from "../../../protocol/runtime/app-service-types.js"
 import type { ActiveBackgroundCommandView, ReplyWaitView } from "../../../protocol/session/status-protocol-types.js"
-import { workflowProgress } from "../../../protocol/client/work/workflow/workflow-progress.js"
+import { workflowProgress, workflowTreeUnits } from "../../../protocol/client/work/workflow/workflow-progress.js"
+import { interruptsRun } from "../../../workflows/run/run-facts.js"
+import type { WorkflowView } from "../../../workflows/view/types.js"
 import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/workflow-view.js"
 import { readWorkflowStatees } from "../../../workflows/view/view-store.js"
 import { isBackgroundScript } from "../../session/control/background-work/background-scripts.js"
 import { readBackgroundCommands, readBackgroundCommandsOfEach } from "../../session/runtime-facts/background-index-projection.js"
 import { childCallOf } from "../../session/control/chat-session-run-evidence.js"
-import { awaitsContinuation } from "../../session/control/owed-work.js"
+import { awaitsContinuation, startsNextAgent } from "../../session/control/owed-work.js"
+import { subagentSessionActions } from "../../session/control/messaging/child-session-run-evidence.js"
 import { keptCommandsOf, keptCommandsOfEach } from "../../session/command-handover.js"
 import { installedChildSessionHistory } from "../../session/control/module-session-operations.js"
-import type { ChildSessionRun } from "../../module-contract/module-seams.js"
+import type { StartedAgentsLive } from "../../workflow-host/started-agent-states.js"
+import type { ChildSessionRun, ChildSessionWork } from "../../module-contract/module-seams.js"
 import type { Session } from "../../session/metadata/schemas.js"
 import { decodeSessionMetadataFactForReplay } from "../../session/metadata/session-metadata-facts.js"
 import { readToolExecutions } from "../../session/runtime-facts/tool-execution-projection.js"
@@ -57,10 +61,14 @@ const CHILDREN_PER_READ = 32
 /** The workflows whose progress is read at once. Each reads its own queue, so
  *  this bounds the requests that another reader waits behind. */
 const WORKFLOWS_AT_ONCE = 8
+/** The agents of one workflow whose conversations are read at once, for the same reason. */
+const AGENTS_AT_ONCE = 8
 
 export interface BackgroundIndexDeps {
   /** The project store, which holds the facts every row comes from. */
   readonly reader: AsyncEventStateReadSurface
+  /** The started agents of a workflow, and which of them are held. */
+  readonly startedAgents: StartedAgentsLive
   readonly readSession: (sessionId: string) => Promise<Session | null | undefined>
   /** The running background work of a session that a runner here holds. */
   readonly liveCommands: (sessionId: string) => readonly ActiveBackgroundCommandView[]
@@ -81,6 +89,9 @@ export type BackgroundIndexPart =
   | { readonly kind: "children"; readonly sessionId: string }
   /** The row of a workflow of the root. */
   | { readonly kind: "workflow"; readonly workflowId: string }
+  /** The same row, once one of the agents that the conversations name became
+   *  held or works again. */
+  | { readonly kind: "agents"; readonly workflowId: string; readonly conversationIds: ReadonlySet<string> }
   /** Which workflows the root launched. */
   | { readonly kind: "launches" }
 
@@ -116,7 +127,13 @@ type ChildPlace = SessionPlace & { readonly parentId: string; readonly card: str
 interface Launch {
   readonly toolUseId: string
   stoppedBy: StoppedBy | undefined
+  /** The started agents that the row was read with. Only a workflow whose control executes reads them. */
+  agents: StartedAgentHolds
 }
+
+/** Whether each started agent of a workflow is held, by its conversation. */
+type StartedAgentHolds = ReadonlyMap<string, { readonly agentId: string; readonly held: boolean }>
+const NO_AGENTS: StartedAgentHolds = new Map()
 
 interface LaunchedWorkflow {
   readonly workflowId: string
@@ -156,12 +173,14 @@ const ACTIVE: ReadonlySet<BackgroundWorkStatus> = new Set(["running", "waiting_o
 const FINISHED: ReadonlySet<BackgroundWorkStatus> = new Set(["completed", "partial", "failed", "stopped", "cancelled"])
 
 type SubagentSession = Extract<Session, { kind: "subagent" }>
-/** The runs of one child, or why its run history does not read. */
-type ChildRuns = PromiseSettledResult<readonly ChildSessionRun[]>
+/** The runs and the active time of one child, or why its history does not read. */
+type ChildWork = PromiseSettledResult<ChildSessionWork>
 
 /** The status of a child, and how long it ran once it finished. */
 interface ChildOutcome {
   readonly status: BackgroundWorkStatus
+  /** Whether the child admits Cancel, by the rule of its session's row (PI-INTERACTION-095). */
+  readonly cancels: boolean
   readonly durationMs?: number
 }
 
@@ -170,39 +189,89 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
   // A child's unreadable run history does not hide its row or the chat's other work.
   const childReads = containSessionReads(log, "background index child read")
 
-  async function childOutcome(childId: string, child: SubagentSession, parentId: string, runs: ChildRuns): Promise<ChildOutcome> {
-    const outcome = await subagentOutcome(childId, child.lifecycleState, runs)
-    return outcome.status === "running" && (await deps.replyWaits(childId)).some((wait) => wait.sessionId === parentId) ? { status: "waiting_on_parent" } : outcome
+  async function childOutcome(childId: string, child: SubagentSession, parentId: string, work: ChildWork): Promise<ChildOutcome> {
+    const outcome = await subagentOutcome(childId, child.lifecycleState, work)
+    return outcome.status === "running" && (await deps.replyWaits(childId)).some((wait) => wait.sessionId === parentId) ? { ...outcome, status: "waiting_on_parent" } : outcome
   }
 
-  /** A finished subagent also states how long it ran: the time of each of
-   *  its runs added together, as its card in the transcript counts it, so
-   *  the wait between a run and its resume is not counted. */
-  async function subagentOutcome(childId: string, lifecycleState: SessionLifecycleState, runs: ChildRuns): Promise<ChildOutcome> {
+  /** A finished subagent also states how long it worked: the active time that
+   *  its session recorded over all of its runs, which its card in the
+   *  transcript states too (`settledCardDuration`). A child without a record
+   *  states the time that its runs recorded, as the card does. */
+  async function subagentOutcome(childId: string, lifecycleState: SessionLifecycleState, work: ChildWork): Promise<ChildOutcome> {
     return await childReads.read(childId, async () => {
-      if (runs.status === "rejected") throw runs.reason
-      const newest = runs.value.at(-1)?.status
-      const status = finishedStatus(newest) ?? unfinishedStatus(lifecycleState, newest, await awaitsContinuation(deps.reader, childId))
-      if (!FINISHED.has(status)) return { status }
-      const durations = runs.value.flatMap((run) => run.durationMs === undefined ? [] : [run.durationMs])
-      return durations.length === 0 ? { status } : { status, durationMs: Math.round(durations.reduce((total, duration) => total + duration, 0)) }
-    }, { status: unfinishedStatus(lifecycleState, undefined, false) })
+      if (work.status === "rejected") throw work.reason
+      const { runs, activeMs } = work.value
+      const run = runs.at(-1)
+      const ended = finishedStatus(run?.status)
+      const continues = ended === undefined && await awaitsContinuation(deps.reader, childId)
+      const status = ended ?? unfinishedStatus(lifecycleState, run?.status, continues)
+      const cancels = ACTIVE.has(status) || subagentSessionActions(lifecycleState, run === undefined ? undefined : { run }, continues).includes("background.terminate")
+      if (!FINISHED.has(status)) return { status, cancels }
+      const durationMs = activeMs || Math.round(runs.reduce((total, each) => total + (each.durationMs ?? 0), 0))
+      return { status, cancels, ...(durationMs === 0 ? {} : { durationMs }) }
+    }, unread(lifecycleState))
   }
 
-  /** The runs of each named child, from one read. */
-  function childRuns(childIds: readonly string[]): Promise<ReadonlyMap<string, ChildRuns>> {
-    return installedChildSessionHistory().readRunsOfEach(deps.reader, childIds)
+  /** The runs and the active time of each named child, from one read. */
+  function childWork(childIds: readonly string[]): Promise<ReadonlyMap<string, ChildWork>> {
+    return installedChildSessionHistory().readWorkOfEach(deps.reader, childIds)
+  }
+
+  /** A workflow's started agents. One whose queue is unreadable names none. */
+  async function startedAgentsOf(workflowId: string): Promise<StartedAgentHolds> {
+    return await childReads.read(workflowId, async () => {
+      const holds = new Map<string, { readonly agentId: string; readonly held: boolean }>()
+      for (const group of inGroups(await deps.startedAgents.started(workflowId), AGENTS_AT_ONCE)) {
+        const states = await heldStates(workflowId, group.map(({ conversationId }) => conversationId))
+        for (const { conversationId, agent } of group) holds.set(conversationId, { agentId: agent.id, held: states(conversationId) })
+      }
+      return holds
+    }, NO_AGENTS)
+  }
+
+  async function heldStates(workflowId: string, conversationIds: readonly string[]): Promise<(conversationId: string) => boolean> {
+    const states = await deps.startedAgents.conversations(workflowId, conversationIds, () => false)
+    return (conversationId) => states.get(conversationId)?.held === true
+  }
+
+  /** The status of a workflow. A Stop of its parent's call ends it whatever
+   *  its own control says, as every reader of a stopped child reads it. */
+  async function workflowStatus(workflowId: string, state: WorkflowView["status"] | undefined, { stoppedBy, agents }: Pick<Launch, "stoppedBy" | "agents">): Promise<BackgroundWorkStatus> {
+    if (stoppedBy !== undefined) return stoppedBy === "person" ? "stopped" : "cancelled"
+    switch (state) {
+      case "completed": case "failed": return state
+      case "running": case "idle": return await isHeld(workflowId, agents) ? "interrupted" : "running"
+      // The runtime's own stop pauses the control of a run that its next start continues.
+      case "paused": return await awaitsContinuation(deps.reader, workflowId) ? "running" : "interrupted"
+      case undefined: return "interrupted"
+    }
+  }
+
+  /** Whether a run whose control executes rests until a person or its parent
+   *  continues it. An interrupt of the whole run records only the run's cut,
+   *  and an interrupt of one agent only that agent's turn end. So a run also
+   *  rests while each of its started agents is held and no other starts. */
+  async function isHeld(workflowId: string, agents: StartedAgentHolds): Promise<boolean> {
+    const cut = await workflowRuns.readCut(workflowId)
+    if (interruptsRun(cut)) return true
+    return agents.size > 0 && agents.values().every(({ held }) => held) && !await startsNextAgent(deps.reader, workflowId, cut !== null)
   }
 
   /** A workflow's progress from its queue, which its held projection keeps.
-   *  A workflow whose queue is unreadable keeps its row without progress. */
-  async function progressOf(workflowId: string): Promise<{ readonly progress?: BackgroundWorkProgress }> {
+   *  The queue counts a held agent as running, because only its conversation
+   *  records the interrupt. A workflow whose queue is unreadable keeps its
+   *  row without progress. */
+  async function progressOf(workflowId: string, agents: StartedAgentHolds): Promise<{ readonly progress?: BackgroundWorkProgress }> {
     return await childReads.read(workflowId, async () => {
       const queue = await loadQueueSnapshotFromReader(deps.reader, workflowId)
       if (queue === null) return {}
-      const { done, total, failed, running } = workflowProgress({ attempts: [], tree: queue.tree })
-      const active = [...new Set(queue.tree.nodes.flatMap((node) => node.kind === "agent" && node.disposition === "running" ? [node.label] : []))]
-      return { progress: { done, total, failed, running, active } }
+      const { done, total, failed } = workflowProgress({ attempts: [], tree: queue.tree })
+      const held = new Set(agents.values().flatMap((agent) => agent.held ? [agent.agentId] : []))
+      const working = queue.tree.nodes.filter((node) => node.kind === "agent" && node.disposition === "running" && !held.has(node.id))
+      const active = [...new Set(working.map(({ label }) => label))]
+      const doneFailed = workflowTreeUnits(queue.tree).filter((unit) => unit.done && unit.disposition === "failed").length
+      return { progress: { done, total, failed, ...(doneFailed > 0 ? { doneFailed } : {}), running: working.length, active } }
     }, {})
   }
 
@@ -290,10 +359,12 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       }
     }
 
-    async function childRow(childId: string, child: SubagentSession, place: ChildPlace, runs: ChildRuns): Promise<BackgroundWorkRow> {
-      const { status, durationMs } = await childOutcome(childId, child, place.parentId, runs)
+    async function childRow(childId: string, child: SubagentSession, place: ChildPlace, work: ChildWork): Promise<BackgroundWorkRow> {
+      const { status, cancels, durationMs } = await childOutcome(childId, child, place.parentId, work)
       const toolUseId = place.toolUseId
       const live = toolUseId === undefined ? undefined : deps.liveCommands(place.parentId).find((command) => command.toolUseId === toolUseId)
+      // The newest run names the model it started with, so the row keeps one after the child ends and after a restart.
+      const served = live?.model !== undefined ? live : work.status === "fulfilled" ? work.value.runs.at(-1) : undefined
       return {
         id: childId,
         kind: child.kind,
@@ -304,10 +375,9 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         target: { kind: "session", sessionId: childId },
         status,
         ...(durationMs === undefined ? {} : { durationMs }),
-        ...(live?.model === undefined ? {} : { model: live.model }),
-        ...(live?.effort === undefined ? {} : { effort: live.effort }),
+        ...(served?.model === undefined ? {} : { model: served.model, ...(served.effort === undefined ? {} : { effort: served.effort }) }),
         ...(live?.roleSessionId === undefined ? {} : { roleSessionId: live.roleSessionId }),
-        ...(ACTIVE.has(status) && toolUseId !== undefined ? { stop: { sessionId: place.parentId, toolUseId } } : {}),
+        ...(cancels && toolUseId !== undefined ? { stop: { sessionId: place.parentId, toolUseId } } : {}),
       }
     }
 
@@ -346,10 +416,10 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         placed.push({ childId, child, place })
       }))
       const childIds = placed.map(({ childId }) => childId)
-      const runs = await childRuns(childIds)
+      const work = await childWork(childIds)
       await Promise.all(placed.map(async ({ childId, child, place }) => {
         // SAFETY: the read answers each child that it names.
-        put(await childRow(childId, child, place, runs.get(childId)!))
+        put(await childRow(childId, child, place, work.get(childId)!))
       }))
       await commandsOfEach(childIds)
       for (const { childId, child } of placed) await addChildren(childId, child.childSessionIds ?? [])
@@ -384,8 +454,8 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       const session = await deps.readSession(sessionId)
       if (session?.kind !== "subagent" || places.get(sessionId) !== place) return
       // SAFETY: the read answers each child that it names.
-      const runs = (await childRuns([sessionId])).get(sessionId)!
-      put(await childRow(sessionId, session, { ...place, parentId: place.parentId, card: place.card }, runs))
+      const work = (await childWork([sessionId])).get(sessionId)!
+      put(await childRow(sessionId, session, { ...place, parentId: place.parentId, card: place.card }, work))
     }
 
     /** Who stopped the launching call of each workflow in `launched` that
@@ -393,22 +463,22 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
      *  workflow the tree holds keeps the stop its root's results stated, so
      *  a workflow's own progress never reads the root's history. */
     async function launchesOf(launched: readonly LaunchedWorkflow[]): Promise<readonly (LaunchedWorkflow & { readonly launch: Launch })[]> {
-      const unread = launched.filter(({ workflowId }) => !launches.has(workflowId)).map(({ run }) => run.launchedFrom.toolUseId)
-      for (const toolUseId of unread) callReads.set(toolUseId, undefined)
+      const missing = launched.filter(({ workflowId }) => !launches.has(workflowId)).map(({ run }) => run.launchedFrom.toolUseId)
+      for (const toolUseId of missing) callReads.set(toolUseId, undefined)
       try {
-        const calls = unread.length === 0 ? undefined : await readToolExecutions(deps.reader, rootId, unread)
+        const calls = missing.length === 0 ? undefined : await readToolExecutions(deps.reader, rootId, missing)
         return launched.map((item) => {
           const known = launches.get(item.workflowId)
           if (known !== undefined) return { ...item, launch: known }
           const toolUseId = item.run.launchedFrom.toolUseId
           const seen = callReads.get(toolUseId)
-          const launch: Launch = { toolUseId, stoppedBy: seen === undefined ? childCallOf(calls?.get(toolUseId)).stoppedBy : seen.stoppedBy }
+          const launch: Launch = { toolUseId, stoppedBy: seen === undefined ? childCallOf(calls?.get(toolUseId)).stoppedBy : seen.stoppedBy, agents: NO_AGENTS }
           launches.set(item.workflowId, launch)
           launchedByCall.set(toolUseId, item.workflowId)
           return { ...item, launch }
         })
       } finally {
-        for (const toolUseId of unread) callReads.delete(toolUseId)
+        for (const toolUseId of missing) callReads.delete(toolUseId)
       }
     }
 
@@ -421,13 +491,16 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       ])
       for (const group of inGroups(held, WORKFLOWS_AT_ONCE)) await Promise.all(group.map(async ({ workflowId, run, launch }) => {
         const toolUseId = launch.toolUseId
-        const status = workflowStatus({ state: states.statuses.get(workflowId), stoppedBy: launch.stoppedBy })
+        const state = states.statuses.get(workflowId)
+        launch.agents = launch.stoppedBy === undefined && (state === "running" || state === "idle") ? await startedAgentsOf(workflowId) : NO_AGENTS
+        const status = await workflowStatus(workflowId, state, launch)
         put({
           id: workflowId, kind: "workflow", title: run.shortLabel ?? run.label,
           startedAtMs: startedAt(run), cardToolUseId: toolUseId,
           target: { kind: "workflow", workflowId }, status,
-          ...await progressOf(workflowId),
-          ...(ACTIVE.has(status) ? { stop: { sessionId: rootId, toolUseId } } : {}),
+          ...await progressOf(workflowId, launch.agents),
+          // A workflow that is not final admits Cancel in every state (PI-INTERACTION-169).
+          ...(status === "completed" || launch.stoppedBy !== undefined ? {} : { stop: { sessionId: rootId, toolUseId } }),
         })
       }))
     }
@@ -452,6 +525,14 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       const run = await workflowRuns.read(workflowId)
       if (run?.launchedFrom.parentSessionId !== rootId) removeWorkflow(workflowId)
       else await putWorkflows([{ workflowId, run }])
+    }
+
+    async function workflowAgents(workflowId: string, conversationIds: ReadonlySet<string>): Promise<void> {
+      const known = launches.get(workflowId)?.agents ?? NO_AGENTS
+      const named = [...conversationIds].filter((conversationId) => known.has(conversationId))
+      if (named.length === 0) return
+      const states = await heldStates(workflowId, named)
+      if (named.some((conversationId) => states(conversationId) !== known.get(conversationId)?.held)) await workflow(workflowId)
     }
 
     return {
@@ -487,6 +568,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
           case "child": return await updateChild(part.sessionId)
           case "children": return await children(part.sessionId)
           case "workflow": return await workflow(part.workflowId)
+          case "agents": return await workflowAgents(part.workflowId, part.conversationIds)
           case "launches": return await readLaunched()
         }
       },
@@ -517,6 +599,12 @@ function commandRow(sessionId: string, record: BackgroundCommandRecord, held: bo
   }
 }
 
+/** What a child reads as while its run history does not read. */
+function unread(lifecycleState: SessionLifecycleState): ChildOutcome {
+  const status = unfinishedStatus(lifecycleState, undefined, false)
+  return { status, cancels: ACTIVE.has(status) }
+}
+
 /** The status of a subagent whose newest run ended, which no continuation
  *  changes, so a reader asks for one only without it. */
 function finishedStatus(newest: ChildSessionRun["status"] | undefined): BackgroundWorkStatus | undefined {
@@ -539,15 +627,6 @@ function unfinishedStatus(lifecycleState: SessionLifecycleState, newest: ChildSe
  *  @yields {readonly T[]} Each group. */
 function* inGroups<T>(items: readonly T[], size: number): Generator<readonly T[]> {
   for (let start = 0; start < items.length; start += size) yield items.slice(start, start + size)
-}
-
-/** The status of a workflow. A Stop of its parent's call ends it whatever
- *  its own control says, as every reader of a stopped child reads it. */
-function workflowStatus(input: { readonly state: string | undefined; readonly stoppedBy: StoppedBy | undefined }): BackgroundWorkStatus {
-  if (input.stoppedBy !== undefined) return input.stoppedBy === "person" ? "stopped" : "cancelled"
-  if (input.state === "completed" || input.state === "failed") return input.state
-  if (input.state === "paused") return "interrupted"
-  return input.state === "running" || input.state === "idle" ? "running" : "interrupted"
 }
 
 function startedAt(session: { readonly createdAt?: string }): number {

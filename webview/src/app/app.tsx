@@ -46,6 +46,7 @@ import { keepRowFocus } from "./controls/row-focus.js"
 import { createPaintedFrame } from "../client/reading/painted-frame.js"
 import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
+import { createAgentsTab } from "../client/reading/agents-tab.js"
 import { BackgroundSheet } from "./sheets/workspace/background-sheet.js"
 import { CapabilitiesSheet } from "./sheets/settings/capabilities-sheet.js"
 import { CommandsSheet } from "./sheets/commands/commands-sheet.js"
@@ -396,6 +397,7 @@ export function App(props: AppProps) {
     openSheet,
     openLocalSheet,
     closeSheet,
+    agentsTab: createAgentsTab(),
     header: createHeaderRows({ state, actions: props.actions }),
     retryLoginQuestion: (questionId) => { loginQuestions.release(questionId) },
     sheetFocus: () => undefined,

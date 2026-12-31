@@ -16,7 +16,7 @@ import { ProfilesSheet } from "./profiles-sheet.js"
 import type { RuntimeAuthProfileDeletionPreview, RuntimeAuthProfileMutationResult } from "../../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import type { SubscriptionSpendConsentMutationResult, SubscriptionSpendConsentView } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import { createElement, insert, nodes, textContent, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
-import { actionOwner } from "../../action-owner-fixture.js"
+import { actionOwner } from "../../tests/action-owner-fixture.js"
 import { BROWSER_LOGIN_COPY } from "../../../../../src/protocol/client/auth/provider-account-copy.js"
 
 const provider: AuthProviderStatus = {

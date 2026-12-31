@@ -7,7 +7,7 @@ import type { ToolStreamingText } from "../../../infra/substrate/events/output-b
 import type { OutputView } from "../../../protocol/transcript/output-protocol-types.js"
 import type { OutputTranscriptCache, OutputTranscriptView } from "../../transcript/transcript-store/output-transcript-cache-types.js"
 import type { RuntimeAuthView } from "../../../protocol/auth/auth-status-protocol-types.js"
-import { shownOf, type Held } from "../../../protocol/runtime/reading.js"
+import { keepEqual, shownOf, type Held } from "../../../protocol/runtime/reading.js"
 import type { BudgetView } from "../../../protocol/session/budget-protocol-types.js"
 import { waitingSessionsCursor, type PendingQuestionView, type WaitingSessionsView } from "../../../protocol/session/question-protocol-types.js"
 import { foldUnreadChatsPatch, unreadChatsCursor, type UnreadChatsView } from "../../../protocol/session/unread-protocol-types.js"
@@ -17,7 +17,7 @@ import { noticeText, selectPrimarySessionNotice, sessionNoticeChannel, type Sess
 import { createToastPresenter } from "../../context/toast-presenter.js"
 import type { RuntimeChatDefault, SessionCatalogError, SessionCatalogRow, SessionInputMode, SessionRow, AttachedRuntimeClient, RuntimeClient, RuntimeHealth, RuntimeStartupStatus } from "../../../protocol/runtime/app-service-types.js"
 import type { RoleAssignmentView } from "../../../protocol/auth/role-protocol-types.js"
-import type { ActiveBackgroundCommandView, StatusView } from "../../../protocol/session/status-protocol-types.js"
+import type { StatusView } from "../../../protocol/session/status-protocol-types.js"
 import type { UpdateStatusView } from "../../../protocol/runtime/update-protocol-types.js"
 import type { RuntimeModulesView } from "../../../protocol/runtime/module-protocol-types.js"
 import type { RuntimeConfigValues } from "../../../protocol/settings/runtime-config-protocol-types.js"
@@ -32,6 +32,7 @@ import type { RuntimeDomainIntakeBindings } from "../../../protocol/rpc/runtime-
 import { createHeldView } from "../../../protocol/client/runtime/held-view.js"
 import { selectNeedsYou, type NeedsYou } from "../../../protocol/client/session/needs-you.js"
 import { chatMarks, type ChatMark } from "../../components/notices/chat-marks.js"
+import { agentsHeader, runningCommandCount, type AgentsHeader } from "../../../protocol/client/work/background-index.js"
 import { childCardStatus, type ChildCardStatus } from "../../../protocol/client/work/session-controls.js"
 import { runtimeHealth as deriveRuntimeHealth } from "../../../protocol/client/runtime/runtime-health.js"
 import { createOutputTranscriptCache } from "../../transcript/transcript-store/create-output-transcript-cache.js"
@@ -101,7 +102,10 @@ export interface ShellSignals {
    *  Drives the same prompt-bar "Waiting" status as active subagents. */
   waitingOnBackgroundWork: Accessor<boolean>
   /** Active background commands projected for the foreground session. */
-  activeBackgroundCommands: Accessor<readonly ActiveBackgroundCommandView[]>
+  /** How many commands of the foreground session's agents list run. */
+  runningCommands: Accessor<number>
+  /** What the header says of the foreground session's agents, or undefined while it has none. */
+  agentsHeader: Accessor<AgentsHeader | undefined>
   /** The single foreground transcript read surface OutputWindow renders. Live
    *  deltas and derived-history range reads both write into this one transcript store. */
   outputTranscript: Accessor<OutputTranscriptView>
@@ -669,7 +673,9 @@ export function createShellState(deps: {
   const agentState = foregroundSurface.agentState
   const activeSubagentCount = foregroundSurface.activeSubagentCount
   const waitingOnBackgroundWork = foregroundSurface.waitingOnBackgroundWork
-  const activeBackgroundCommands = foregroundSurface.activeBackgroundCommands
+  const foregroundIndex = () => { const id = foregroundId(); return id === undefined ? undefined : intake.background.state(id) }
+  const runningCommands = createMemo(() => runningCommandCount(foregroundIndex()))
+  const foregroundAgents = createMemo<AgentsHeader | undefined>((shown) => keepEqual(shown, agentsHeader(foregroundIndex(), shown)))
   const builtInCommands = commandCatalog.builtInCommands
 
   // Empty string means absent: the tab consumer falls back through `||`, so it
@@ -689,6 +695,7 @@ export function createShellState(deps: {
     status: foregroundStatus,
     streamingOutputChars: foregroundSurface.streamingOutputChars,
     unreadWatchLines: () => foregroundSurface.transcript.unreadWatch?.()?.newLines ?? 0,
+    runningCommands,
     agentState,
     waitingOnBackgroundWork,
     parentSessionId: () => foregroundSummary()?.parentSessionId,
@@ -702,7 +709,8 @@ export function createShellState(deps: {
     interruptible: foregroundSurface.interruptible,
     activeSubagentCount,
     waitingOnBackgroundWork,
-    activeBackgroundCommands,
+    runningCommands,
+    agentsHeader: foregroundAgents,
     outputTranscript,
     outputView: transcriptCache.view,
     statusView: statusCache.view,

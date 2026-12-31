@@ -75,7 +75,7 @@ export interface SessionMemory {
 export interface ResidentSession {
   readonly transcript: TranscriptStore
   /** The session's background index, followed from its first show
-   *  (ARCH-PROTOCOL-069), so the background sheet opens on held rows. */
+   *  (ARCH-PROTOCOL-069), so the agents list opens on held rows. */
   readonly background: BackgroundIndexState
   /** Reads the index again now, without the wait of a failed read, as for Retry. */
   rereadBackground(): void
@@ -135,16 +135,13 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
     options.evidenceChanged?.()
     changed()
   })
-  let background: HeldBackgroundIndex | undefined
+  // Keyed by session, because the family asks it about every session whose
+  // patches the runtime broadcasts.
+  const backgrounds = new Map<string, HeldBackgroundIndex>()
   const backgroundReadings = createBackgroundIndexReadings({
     client: connection,
     admits: (id) => id === sessionId,
-    views: {
-      get: () => background,
-      set: (_id, view) => { background = view },
-      delete: () => { background = undefined },
-      keys: () => background === undefined ? [] : [sessionId],
-    },
+    views: backgrounds,
     changed,
   })
   backgroundReadings.ensure([sessionId])
@@ -159,7 +156,7 @@ export function createResidentSession(options: ResidentSessionOptions): Resident
   })
   return {
     transcript,
-    get background() { return backgroundIndexState(background) },
+    get background() { return backgroundIndexState(backgrounds.get(sessionId)) },
     rereadBackground() {
       // A new read of the session would wait out the backoff of the one that failed.
       backgroundReadings.retire(sessionId)

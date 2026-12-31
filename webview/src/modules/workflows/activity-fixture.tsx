@@ -1,3 +1,4 @@
+import type { BackgroundWorkRow } from "../../../../src/protocol/session/background-index-protocol-types.js"
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { mountAgentGroup } from "../../app/transcript/render-ownership-fixture.js"
 import { fakeClient, fakeClientActions, fakeSessionView, fakeWebModuleHost } from "../../app/client-context-fixture.js"
@@ -123,6 +124,13 @@ export function mountWorkflowPlaces(connection: RuntimeConnection) {
             click()
           },
         }
+      },
+      /** The actions that the agents list offers on `row`, which reads nothing until `want(true)`. */
+      listActions(initial: BackgroundWorkRow) {
+        const [row, setRow] = createSignal(initial)
+        const [wanted, want] = createSignal(false)
+        const read = runWithOwner(owner, () => client.rowActions?.(row, wanted))
+        return { setRow: (next: BackgroundWorkRow) => { setRow(next) }, want: (open: boolean) => { want(open) }, read: () => read?.() }
       },
       /** Draws the whole pane as the page composes it, with the real composer and the real actions. */
       drawPane() {

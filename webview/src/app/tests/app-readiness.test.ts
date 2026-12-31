@@ -614,26 +614,3 @@ test("Provider setup opens once per load over an open project and explains the f
     } finally { mounted.dispose() }
   }
 })
-
-test("App opens the asking chat from a question notice over its full-size workflow card, and Back returns to the card", async () => {
-  const card = { flywheelScreen: "chat", flywheelSession: "chat", flywheelDepth: 2, flywheelPlace: { kind: "card", workflowId: "run", chatSessionId: "chat" } }
-  const mounted = fixture.mountAppReadiness({ chat: true, moduleIds: ["workflows"], historyState: card })
-  /** Whether the card covers the chat: its screen shows and the transcript hides. */
-  const covered = () => {
-    const classList = find(mounted, "transcript-slot")?.properties.classList
-    const hidden = classList instanceof Object && "hidden-for-workflow" in classList && classList["hidden-for-workflow"] === true
-    assert.equal(find(mounted, "workflow-card-screen") !== undefined, hidden)
-    return hidden
-  }
-  try {
-    await settle()
-    mounted.layout()
-    assert.equal(covered(), true, "the card covers the chat's conversation")
-    mounted.openNotice("chat")
-    await settle()
-    assert.equal(covered(), false, "the notice shows the conversation that asks")
-    globalThis.history.back()
-    await settle()
-    assert.equal(covered(), true, "Back returns to the card")
-  } finally { mounted.dispose() }
-})

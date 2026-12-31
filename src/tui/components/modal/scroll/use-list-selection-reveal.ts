@@ -8,6 +8,8 @@ interface ElementList {
   readonly elements: (viewport: ScrollBoxRenderable) => readonly Renderable[]
   /** The element that names the selected row. It shows whole, or from its start when it is taller than the viewport. */
   readonly selected: (viewport: ScrollBoxRenderable) => Renderable | undefined
+  /** The heading right above the selected row. It shows with the row when both fit. */
+  readonly heading?: (viewport: ScrollBoxRenderable) => Renderable | undefined
 }
 
 /** A list that knows its lines and scrolls to them itself. */
@@ -55,7 +57,7 @@ export function useListSelectionReveal(deps: {
   const reveal = (viewport: ScrollBoxRenderable): boolean => {
     if ("reveal" in deps) return deps.reveal(viewport)
     const element = deps.selected(viewport)
-    if (element) scroll.scrollIntoView(element)
+    if (element) scroll.scrollIntoView(element, { heading: deps.heading?.(viewport) })
     return element !== undefined
   }
   const complete = (): void => untrack(() => {

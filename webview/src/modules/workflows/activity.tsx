@@ -1,20 +1,20 @@
 import { createEffect, createMemo, createSignal, Index, on, onCleanup, Show, untrack } from "solid-js"
 import { parseWorkflowLink } from "../../../../src/protocol/client/session/session-links.js"
 import { workflowCard, workflowCardChoice, workflowCardCut, workflowCardHeaderParts, workflowCardNotice, workflowCardSettled, workflowPlanAbsence, workflowRunConfigurable } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
-import { childCardFinal, workflowCardControls, workflowResumeBesideTitle } from "../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, workflowCardControls } from "../../../../src/protocol/client/work/session-controls.js"
 import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowAgentOpenTarget } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import { workflowAgentRecord } from "../../../../src/protocol/client/work/workflow/workflow-model-settings.js"
 import type { BlockProps } from "../../app/transcript/blocks/blocks.js"
 import { WORKFLOW_TEXT_GLYPH } from "../../app/controls/icons.js"
 import { RowTime } from "../../app/transcript/reading/row-time.js"
-import { actionKey, controlActionKey } from "../../client/action-key.js"
-import { WORKFLOW_CONTROL_TITLES, WorkflowCard } from "./card.js"
+import { actionKey } from "../../client/action-key.js"
+import { WORKFLOW_CONTROL_TITLES, WorkflowCard, workflowControls } from "./card.js"
 import { useWorkflows } from "./context.js"
 import { NO_READING, planOf, type WorkflowReading } from "./inspection.js"
 import { workflowSurfaceReads } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
 import { agentGroupInFlight } from "../../../../src/protocol/client/work/agent-group-summary.js"
-import { CARD_ACTION_COPY, CardActionHeader, type CardAction } from "../../app/transcript/blocks/agents/card-action-header.js"
+import { CARD_ACTION_COPY, CardActionHeader, type CardAction } from "../../app/work/card-action-header.js"
 import { childCancelRequest } from "../../app/controls/child-cancel.js"
 
 /** Workflow cards read passive run cursors, never a session detail or transcript. */
@@ -70,14 +70,8 @@ export function WorkflowActivity(props: BlockProps) {
   const parts = () => { const current = block(); return current ? workflowCardHeaderParts(current, now()) : [] }
   const actions = (): readonly CardAction[] => {
     const admitted = controls()
-    const result: CardAction[] = []
-    if (admitted.primary) {
-      const kind = admitted.primary
-      result.push({ kind, ...CARD_ACTION_COPY[kind], title: WORKFLOW_CONTROL_TITLES[kind],
-        busyKey: controlActionKey(kind, workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, kind) } })
-    }
-    if (admitted.resumeBeside) result.push({ kind: "resume", ...CARD_ACTION_COPY.resume, title: workflowResumeBesideTitle(admitted.resumeBeside),
-      busyKey: controlActionKey("resume", workflowId() ?? ""), run: () => { const id = workflowId(); if (id) client.control(id, "resume") } })
+    const id = workflowId()
+    const result: CardAction[] = id === undefined ? [] : [...workflowControls(client, id, admitted)]
     if (admitted.stop) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: WORKFLOW_CONTROL_TITLES.stop,
       busyKey: actionKey("stop-tool", block()?.toolUseId ?? ""), run: () => {
         // Another chat can open before the person answers.

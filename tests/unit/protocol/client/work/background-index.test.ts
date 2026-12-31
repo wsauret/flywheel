@@ -3,12 +3,14 @@ import { Schema } from "effect"
 import type { AttachedRuntimeClient, FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { backgroundCursor, SessionBackgroundWorkResultSchema, type BackgroundPatchPayload, type BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import {
-  backgroundIndexEntries,
+  agentRowWords,
+  agentsHeader,
+  agentsList,
   backgroundIndexState,
-  backgroundRowDetail,
-  canStopBackgroundRow,
+  commandRowWords,
+  commandsList,
   createBackgroundIndexReadings,
-  servedBackgroundRow,
+  runningCommandCount,
   stopBackgroundRow,
   type HeldBackgroundIndex,
 } from "../../../../../src/protocol/client/work/background-index.js"
@@ -41,86 +43,121 @@ describe("background index rows", () => {
     expect(result.rows[1]?.target).toEqual({ kind: "session", sessionId: "reviewer" })
     expect(result.rows.every(entry => !("sessionId" in entry))).toBe(true)
   })
-  test("Active keeps active rows and the parent row of each active nested row, dimmed when it finished; All keeps every row with its depth, from rows in any order", () => {
-    expect(backgroundIndexEntries(SHUFFLED, "active").map((entry) => [entry.row.id, entry.depth, entry.dimmed])).toEqual([
-      ["workflow", 0, true],
-      ["reviewer", 1, false],
-      ["server", 0, false],
-    ])
-    expect(backgroundIndexEntries(SHUFFLED, "all").map((entry) => [entry.row.id, entry.depth, entry.dimmed])).toEqual([
-      ["workflow", 0, true],
-      ["reviewer", 1, false],
-      ["explorer", 2, true],
-      ["server", 0, false],
-      ["test", 0, true],
-    ])
-  })
+  /** The Agents tab as each group with its count and rows, a row as its rails and its id. */
+  const groups = (rows: readonly BackgroundWorkRow[], showAll = false) => agentsList(rows, showAll).groups
+    .map((group) => [`${group.label} ${group.count}`, ...group.entries.map(({ row: { id }, rails }) => [...rails, id].join(" "))])
+  const agent = (id: string, status: BackgroundWorkRow["status"], startedAtMs: number, fields: Partial<BackgroundWorkRow> = {}) =>
+    row({ id, kind: "subagent", status, startedAtMs, ...fields })
 
-  test("Agents keeps active subagents and workflows with their parent rows, dimmed when they do not run, and no command at any depth", () => {
-    const rows = [
-      row({ id: "server", status: "running", startedAtMs: 100 }),
-      row({ id: "reviewer", kind: "subagent", status: "running", startedAtMs: 200 }),
-      row({ id: "build", status: "running", startedAtMs: 250, parentRowId: "reviewer" }),
-      row({ id: "plan", kind: "workflow", status: "completed", startedAtMs: 300 }),
-      row({ id: "implementer", kind: "subagent", status: "running", startedAtMs: 350, parentRowId: "plan" }),
-      row({ id: "explorer", kind: "subagent", status: "completed", startedAtMs: 400 }),
+  const header = (rows: readonly BackgroundWorkRow[]) => agentsHeader({ status: "ready", rows })
+
+  test("each state has its group, empty groups are hidden, and commands are in the Commands tab alone", () => {
+    const states = [
+      agent("runs", "running", 1), agent("waits", "waiting_on_parent", 2), agent("broke", "failed", 3), agent("cut", "interrupted", 4), agent("half", "partial", 5),
+      agent("ready", "completed", 6), agent("person", "stopped", 7), agent("parent", "cancelled", 8), row({ id: "server", status: "running" }),
     ]
-    expect(backgroundIndexEntries(rows, "agents").map((entry) => [entry.row.id, entry.depth, entry.dimmed])).toEqual([
-      ["reviewer", 0, false],
-      ["plan", 0, true],
-      ["implementer", 1, false],
+    expect(groups(states)).toEqual([
+      ["Working 2", "runs", "waits"], ["Failed 1", "broke"], ["Unfinished 2", "cut", "half"], ["Finished 3", "parent", "person", "ready"],
     ])
+    expect(agentsList(states, false).count).toBe(8)
+    expect(groups([states[2]!, states[8]!])).toEqual([["Failed 1", "broke"]])
+    expect(agentsList([states[8]!], false)).toEqual({ groups: [], count: 0 })
   })
 
-  test("rows that start together order by id, and a row whose parent row is missing is a top-level row", () => {
+  test("a family stands whole in the first group of its members, whose counts take only rows in that state, and the header counts what Working counts", () => {
+    // The finished workflow of ROWS holds a waiting child, and that child a failed one.
+    expect(groups(SHUFFLED)).toEqual([["Working 1", "workflow", "elbow reviewer", "none elbow explorer"]])
+    expect(header(SHUFFLED)).toEqual({ working: 1, label: "1 working" })
     const rows = [
-      row({ id: "b", status: "running", startedAtMs: 10 }),
-      row({ id: "orphan", status: "running", startedAtMs: 5, parentRowId: "gone" }),
-      row({ id: "a", status: "running", startedAtMs: 10 }),
+      agent("done-parent", "completed", 1), agent("failed-child", "failed", 2, { parentRowId: "done-parent" }),
+      agent("cut", "interrupted", 3), agent("deep-root", "running", 4), agent("first", "completed", 5, { parentRowId: "deep-root" }),
+      agent("nested", "running", 6, { parentRowId: "first" }), agent("last", "completed", 7, { parentRowId: "deep-root" }),
     ]
-    expect(backgroundIndexEntries(rows, "all").map((entry) => [entry.row.id, entry.depth])).toEqual([["orphan", 0], ["a", 0], ["b", 0]])
+    expect(groups(rows)).toEqual([
+      ["Working 2", "deep-root", "tee first", "pass elbow nested", "elbow last"], ["Failed 1", "done-parent", "elbow failed-child"], ["Unfinished 1", "cut"],
+    ])
+    expect(agentsList(rows, false).groups[0]!.entries.map(({ opens }) => opens)).toEqual([true, true, false, false])
+    expect(header(rows)?.working).toBe(2)
+    expect(header([rows[0]!, ROWS[3]!])).toEqual({ working: 0, label: "Agents" })
+    expect(header([ROWS[3]!])).toBeUndefined()
+    // The count of the session before stays, marked, until the index of the next one is read.
+    expect(agentsHeader({ status: "loading" }, header(rows))).toEqual({ working: 2, label: "2 working", updating: true })
+    expect(agentsHeader({ status: "loading" })).toBeUndefined()
+    expect(agentsHeader({ status: "error", error: "busy", rows }, { working: 9, label: "9 working" })?.working).toBe(2)
   })
 
-  test("a row states its status, a finished command its exit code and duration, a stopped command no exit code", () => {
-    expect(ROWS.map(backgroundRowDetail)).toEqual(["Completed", "Waiting on parent", "Failed", "Running", "Failed · exit 2 · 1.5s"])
+  test("Finished shows its newest families first and folds a long group, which one control shows whole", () => {
+    const rows = [...Array.from({ length: 7 }, (_, index) => agent(`done-${index}`, "completed", index)), agent("child", "completed", 20, { parentRowId: "done-6" })]
+    expect(groups(rows)).toEqual([["Finished 8", "done-6", "elbow child", "done-5", "done-4", "done-3", "done-2"]])
+    expect(agentsList(rows, false).groups[0]?.more).toEqual({ label: "Show all 8", shown: false })
+    expect(groups(rows, true)[0]).toHaveLength(9)
+    expect(agentsList(rows, true).groups[0]?.more).toEqual({ label: "Show fewer", shown: true })
+    expect(agentsList(rows.slice(0, 5), false).groups[0]?.more).toBeUndefined()
+  })
+
+  test("rows that start together order by id, a row whose parent row is missing is a root, and Commands keeps start order at every depth", () => {
+    expect(groups([agent("b", "running", 10), agent("orphan", "running", 5, { parentRowId: "gone" }), agent("a", "running", 10)])).toEqual([["Working 3", "orphan", "a", "b"]])
+    const commands = commandsList([row({ id: "late", status: "running", startedAtMs: 900, parentRowId: "reviewer" }), ...SHUFFLED])
+    expect(commands.map(({ id }) => id)).toEqual(["server", "test", "late"])
+    expect(runningCommandCount({ status: "ready", rows: commands })).toBe(2)
+    expect(runningCommandCount({ status: "error", error: "late", rows: ROWS })).toBe(1)
+  })
+
+  test("a command states its status, its exit code and its duration, and a stopped one no exit code", () => {
+    expect([ROWS[3]!, ROWS[4]!].map((command) => commandRowWords(command).detail)).toEqual(["Running", "Failed · exit 2 · 1.5s"])
     // A command that traps the stop signal still exits with a code, and Windows termination always exits 1: neither is the command's outcome.
-    expect(backgroundRowDetail(row({ id: "dev", status: "stopped", exitCode: 1, durationMs: 195_000 }))).toBe("Stopped · 3m 15s")
-    expect(backgroundRowDetail(row({ id: "build", status: "cancelled", exitCode: 143, durationMs: 1_500 }))).toBe("Canceled · 1.5s")
+    expect(commandRowWords(row({ id: "dev", status: "stopped", exitCode: 1, durationMs: 195_000 })).detail).toBe("Stopped · 3m 15s")
+    expect(commandRowWords(row({ id: "build", status: "cancelled", exitCode: 143, durationMs: 1_500 })).detail).toBe("Canceled · 1.5s")
+    expect(commandRowWords(row({ id: "watch", status: "completed", exitCode: 0, durationMs: 1_500, watch: true })).detail).toBe("Completed · watch · exit 0 · 1.5s")
+    expect(commandRowWords(row({ id: "lost", status: "ended" })).detail).toBe("Ended")
+  })
+
+  test("a subagent states its state in words, or how long it worked in the whole seconds of its card once it completed, and its model", () => {
+    const words = (status: BackgroundWorkRow["status"], fields: Partial<BackgroundWorkRow> = {}) => agentRowWords(agent("reviewer", status, 0, fields))
+    expect(words("running", { model: "gpt-6", effort: "high" })).toEqual({ mark: "running", kind: "Subagent", state: "Running", plain: true, model: "gpt-6 high" })
+    expect(words("waiting_on_parent")).toEqual({ mark: "waiting", kind: "Subagent", state: "Waiting on parent", plain: false })
+    expect(words("completed", { durationMs: 451_000 }).state).toBe("7m 31s")
     // A person stops a command but cancels a child, whose run ends for its parent.
-    expect(backgroundRowDetail(row({ id: "reviewer", kind: "subagent", status: "stopped" }))).toBe("Canceled")
-    expect(backgroundRowDetail(row({ id: "plan", kind: "workflow", status: "cancelled" }))).toBe("Canceled by the parent")
-    expect(backgroundRowDetail(row({ id: "watch", status: "completed", exitCode: 0, durationMs: 1_500, watch: true }))).toBe("Completed · watch · exit 0 · 1.5s")
+    expect((["completed", "failed", "partial", "interrupted", "stopped", "cancelled"] as const).map((status) => words(status, status === "completed" || status === "interrupted" ? {} : { durationMs: 1_500 }).state))
+      .toEqual(["Completed", "Failed · 1s", "Partial · 1s", "Interrupted", "Canceled · 1s", "Canceled by the parent · 1s"])
   })
 
   test("a running child names the model that serves it now, and fast only while it runs fast", () => {
     const child = row({ id: "reviewer", kind: "subagent", status: "running", model: "launch-model", effort: "low" })
     const reading = (selection: RuntimeRoleAssignmentEntry) => ({ assignments: {}, serving: { slot: { kind: "role" as const, roleId: "chat" }, selection } })
-    expect(backgroundRowDetail(servedBackgroundRow(child, undefined))).toBe("Running · launch-model · low")
-    expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "gpt-6", effort: "high", speed: "fast", runsFast: true })))).toBe("Running · gpt-6 · high fast")
+    const model = (roles: Parameters<typeof agentRowWords>[1]) => agentRowWords(child, roles).model
+    expect(model(undefined)).toBe("launch-model low")
+    expect(model(reading({ model: "gpt-6", effort: "high", speed: "fast", runsFast: true }))).toBe("gpt-6 high fast")
     // A saved Fast that the serving route does not offer never shows.
-    expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "gpt-6", effort: "high", speed: "fast" })))).toBe("Running · gpt-6 · high")
+    expect(model(reading({ model: "gpt-6", effort: "high", speed: "fast" }))).toBe("gpt-6 high")
     // The effort that the child was launched with never shows beside a model that takes none.
-    expect(backgroundRowDetail(servedBackgroundRow(child, reading({ model: "plain" })))).toBe("Running · plain")
+    expect(model(reading({ model: "plain" }))).toBe("plain")
   })
 
-  test("a workflow row states its progress, names its running agents only while it runs, and counts names past three", () => {
-    const workflow = (status: BackgroundWorkRow["status"], active: readonly string[]) => row({
-      id: "workflow", kind: "workflow", status, progress: { done: 3, total: 12, failed: 1, running: active.length === 1 ? 4 : active.length, active },
-    })
-    expect(backgroundRowDetail(workflow("running", ["Choose columns"]))).toBe("Running · 3/12 done, 1 failed, 4 running · Choose columns")
-    expect(backgroundRowDetail(workflow("running", ["Plan", "Review", "Test", "Ship", "Notify"]))).toBe("Running · 3/12 done, 1 failed, 5 running · Plan, Review, Test +2 more")
+  test("a workflow states its progress and failures, names its running agents only while it runs, and counts names past three", () => {
+    const progress = (active: readonly string[]) => ({ done: 3, total: 12, failed: 1, running: active.length, active })
+    const workflow = (status: BackgroundWorkRow["status"], active: readonly string[] = []) => row({ id: "workflow", kind: "workflow", status, progress: progress(active) })
+    expect(agentRowWords(workflow("running", ["Rows", "Header"]))).toEqual({ mark: "running", kind: "Workflow", state: "3 of 12 done", plain: false, failed: "1 failed", active: "Rows, Header running", parts: ["done", "done", "done", "failed", "running", "running", "waiting", "waiting", "waiting", "waiting", "waiting", "waiting"] })
+    expect(agentRowWords(workflow("running", ["Plan", "Review", "Test", "Ship", "Notify"])).active).toBe("Plan, Review, Test +2 more running")
     // An interrupt holds the agents it cut: an interrupted workflow names none as running.
-    expect(backgroundRowDetail(workflow("interrupted", ["Choose columns"]))).toBe("Interrupted · 3/12 done, 1 failed")
-    expect(Schema.decodeUnknownSync(SessionBackgroundWorkResultSchema, { onExcessProperty: "error" })({ snapshotPosition: 1, rows: [workflow("running", ["Choose columns"])] }).rows[0]?.progress?.active).toEqual(["Choose columns"])
+    expect(agentRowWords(workflow("interrupted", ["Rows"]))).toEqual({ mark: "held", kind: "Workflow", state: "Interrupted · 3 of 12 done", plain: false, failed: "1 failed" })
+    expect(agentRowWords(workflow("failed")).state).toBe("3 of 12 done")
+    expect(agentRowWords(row({ id: "w", kind: "workflow", status: "failed", progress: { ...progress([]), failed: 0 } })).state).toBe("Failed · 3 of 12 done")
+    expect(agentRowWords(row({ id: "w", kind: "workflow", status: "cancelled" })).state).toBe("Canceled by the parent")
+    expect(Schema.decodeUnknownSync(SessionBackgroundWorkResultSchema, { onExcessProperty: "error" })({ snapshotPosition: 1, rows: [workflow("running", ["Rows"])] }).rows[0]?.progress?.active).toEqual(["Rows"])
   })
 
-  test("Stop is admitted only on an active row, and ends the row's launching call", async () => {
+  test("a running workflow has one part for each unit, also when a failed agent of a list counts as done", () => {
+    const bar = (done: number, failed: number, running: number, doneFailed?: number) => agentRowWords(row({ id: "w", kind: "workflow", status: "running", progress: { done, total: 5, failed, running, active: [], ...(doneFailed === undefined ? {} : { doneFailed }) } })).parts?.map((part) => part[0]).join("")
+    // One listed failure beside pending work, one failure outside a list, both at once, and a list that ended.
+    expect([bar(2, 1, 1, 1), bar(2, 1, 1), bar(2, 2, 0, 1), bar(5, 2, 0, 2), bar(0, 0, 0)]).toEqual(["dfrww", "ddfrw", "dffww", "dddff", "wwwww"])
+  })
+
+  test("Stop asks nothing of a row that admits none, and ends the row's launching call", async () => {
     const sent: unknown[] = []
     const client: Pick<AttachedRuntimeClient, "dispatch"> = { dispatch: runtimeDispatch({ "background.terminate": async (mutation) => { sent.push(mutation); return { ok: true } } }) }
 
-    expect(ROWS.map(canStopBackgroundRow)).toEqual([false, true, false, true, false])
     expect(await stopBackgroundRow(client, ROWS[4]!)).toBe(false)
-    expect(await stopBackgroundRow(client, { ...ROWS[3]!, status: "ended" })).toBe(false)
     expect(await stopBackgroundRow(client, ROWS[1]!)).toBe(true)
     expect(sent).toEqual([{ type: "background.terminate", sessionId: "workflow", toolUseId: "toolu_reviewer" }])
     const refusing: Pick<AttachedRuntimeClient, "dispatch"> = { dispatch: runtimeDispatch({ "background.terminate": async () => ({ ok: false, error: "Cancellation was not confirmed." }) }) }

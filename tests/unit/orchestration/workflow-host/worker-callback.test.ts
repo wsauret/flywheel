@@ -31,6 +31,7 @@ import type { ProviderStreamEvent } from "../../../../src/orchestration/agent-ru
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log"
 import { countStateRequests } from "../../../helpers/state-requests"
 import { capabilityAccessHolding } from "../agent-runtime/tools/_fixtures"
+import { readStartedAgentsLive } from "../../../../src/orchestration/workflow-host/started-agent-states"
 import { createWorkflowRunCut } from "../../../../src/orchestration/workflow-host/execution/run-cut"
 import { registerCapacityWaits } from "../../../../src/orchestration/session/control/capacity-wait"
 import { liveSessionControl } from "../../../../src/orchestration/session/control/live-session-control"
@@ -64,6 +65,7 @@ describe("a step's command handover", () => {
     let live: readonly ActiveBackgroundCommandDescriptor[] = []
     const index = createBackgroundIndex({
       reader: authority.projectionReader,
+      startedAgents: readStartedAgentsLive(authority.projectionReader),
       readSession: async (id) => await manager.read(id) ?? undefined,
       liveCommands: () => live,
       replyWaits: async () => [],

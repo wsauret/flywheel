@@ -17,6 +17,7 @@ import type { ClientHost } from "../host.js"
 import type { WebModuleClientHost } from "../web-module-client.js"
 import type { ClientContextValue } from "./client-context.js"
 import { createWebSurfaces } from "./sheets/commands/surfaces.js"
+import { createAgentsTab } from "../client/reading/agents-tab.js"
 import { createHeaderRows, type HeaderRows } from "./toolbar/readings/header-rows.js"
 
 /** Typed fakes of everything a client component reaches, for render and
@@ -116,6 +117,7 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     report: noop,
     openSheet: noop,
     closeSheet: noop,
+    agentsTab: createAgentsTab(),
     // The real owner over this fake's own members. It follows the root that
     // made the fake, and a test that never shows a header does not make it.
     get header() {

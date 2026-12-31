@@ -25,6 +25,7 @@ import type { AccountProjects } from "../../../protocol/client/projects/account-
 import type { BackgroundWorkTarget } from "../../../protocol/session/background-index-protocol-types.js"
 import { ErrorComponent } from "../../components/error-boundary.js"
 import { createProjectLayers } from "../../components/modal-stack.js"
+import { agentsCountColumns } from "../../components/chrome/agents-count.js"
 import { StartupViewport } from "../../components/startup/startup-viewport.js"
 import type { TerminalTab } from "../../hooks/create-tabs.js"
 import { samePlace } from "../../terminal/terminal-places.js"
@@ -218,7 +219,7 @@ function ProjectLayout(props: ProjectShellProps) {
   const dispatchCommand = createLateBinding<[text: string], Promise<boolean>>("command dispatch")
   const composer = createShellComposer({ appService, promptHistoryPath, handed: handed.place })
   const places = createShellPlaces({ appService, project: project.id, place, tabs: host.tabs, navigation: terminal, composer, firstFrame: host.drawn, ready })
-  const header = createHeaderDisplay({ signals, settings: services.settings, columns: () => Math.max(0, dimensions().width - 2 * HEADER_MARGIN), openTabs: host.openTabs, showToast: services.showToast })
+  const header = createHeaderDisplay({ signals, settings: services.settings, columns: () => Math.max(0, dimensions().width - 2 * HEADER_MARGIN - agentsCountColumns(signals.agentsHeader())), openTabs: host.openTabs, showToast: services.showToast })
   const desktopOnly = createMemo(() => {
     const selection = signals.moduleSelection()
     if (!selection) return undefined
@@ -318,7 +319,7 @@ function ProjectLayout(props: ProjectShellProps) {
     tabs: places.tabs,
     unsettled: composer.unsettled,
     tabsColumns: () => header.layout().tabsColumns,
-    Readings: () => <Scope><ShellReadings header={header} chat={composer.chat} activate={overlays.activateModuleRow} openLink={openLink} /></Scope>,
+    Readings: () => <Scope><ShellReadings header={header} chat={composer.chat} activate={overlays.activateModuleRow} openLink={openLink} onOpenAgents={() => { void overlays.modals.openBackgroundModal({ tab: "agents" }) }} /></Scope>,
     Overlays: () => <Scope><OverlayHost clipboard={clipboard} /></Scope>,
     keys: commands.keys,
     pasteIntoFind: findBar.paste,

@@ -28,7 +28,7 @@ import { accountFeed, ALPHA, chatLine, handed, NO_PROVIDER, NOTIFICATIONS, termi
  *    (modals/auth/auth-modal-model-ordering.test.ts).
  *  - The workflow card and the agent and child viewers follow live domains through their own navigation
  *    (components/workflow-agent-viewer.test.tsx, child-viewer/child-session-viewer.test.tsx).
- *  - Doctor, Reclaim storage, Background work, Context and the module views each read one scope while they are open. */
+ *  - Doctor, Reclaim storage, Agents and commands, Context and the module views each read one scope while they are open. */
 
 const terminal = terminals()
 const CHATS = ["a", "b", "work"] as const

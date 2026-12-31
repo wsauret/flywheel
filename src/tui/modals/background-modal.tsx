@@ -2,46 +2,61 @@
 
 import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import type { ScrollBoxRenderable } from "@opentui/core"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import type { RGBA, ScrollBoxRenderable } from "@opentui/core"
+import { createMemo, createSignal, For, Match, Show, Switch, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { useListSelectionReveal } from "../components/modal/scroll/use-list-selection-reveal.js"
-import { backgroundStopWord, canStopBackgroundRow, type BackgroundIndexEntry, type BackgroundIndexFilter } from "../../protocol/client/work/background-index.js"
+import { BACKGROUND_TABS, type AgentRail, type BackgroundMark, type BackgroundTab } from "../../protocol/client/work/background-index.js"
 import type { BackgroundWorkRow } from "../../protocol/session/background-index-protocol-types.js"
-import type { FilteredResult } from "../components/modal/select/modal-select-types.js"
-import { Button } from "../components/controls/button.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../components/modal/modal-frame.js"
 import { displayWidth, useWrappedLineCount } from "../terminal/text.js"
-import { backgroundFooter, MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../components/modal/modal-copy.js"
+import { agentsFooter, commandsFooter, MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../components/modal/modal-copy.js"
 import { ModalFooter } from "../components/modal/modal-footer.js"
 import { useHoverHighlight } from "../components/controls/use-hover-highlight.js"
 import { KERNEL_COMMAND_NAMES } from "../../protocol/commands/command-names.js"
-import { childCancelConfirmation, type ChildCancelOptions } from "../../protocol/client/work/session-controls.js"
+import { childCancelConfirmation } from "../../protocol/client/work/session-controls.js"
+import type { BackgroundListRow, BackgroundTabView, CancelQuestion } from "./background-list.js"
 import { ChildCancelQuestion } from "./child-cancel-confirmation.js"
 import { BOLD } from "../terminal/text-attributes.js"
+import type { TuiTheme } from "../context/theme/tui-theme.js"
 
 interface BackgroundModalProps {
-  result: FilteredResult<BackgroundIndexEntry>
-  cursor: number
-  navigationRevision: number
-  hasWork: boolean
-  filter: BackgroundIndexFilter
-  /** What the list says when it shows no row. */
-  empty: string
+  tab: BackgroundTab
+  view: (tab: BackgroundTab) => BackgroundTabView
+  /** Undefined while collapsed; an empty tail means that no output came yet. */
   tail: (rowId: string) => readonly string[] | undefined
   /** Whether Space shows or hides the output of `row`. */
   togglesOutput: (row: BackgroundWorkRow) => boolean
   onClose: () => void
   onRowClick: (rowIndex: number) => void
   onStopClick: (rowIndex: number) => void
-  onFilter: (filter: BackgroundIndexFilter) => void
+  onTab: (tab: BackgroundTab) => void
   /** The child whose Cancel the list asks about, by name. The question
    *  takes the place of the footer, so the list stays as it was. */
-  cancelQuestion?: (ChildCancelOptions & { readonly name: string }) | undefined
+  cancelQuestion?: CancelQuestion | undefined
   onCancelAnswer: (confirmed: boolean) => void
 }
 
-function ProcessStopControl(props: { label: "Stop" | "Cancel"; onPress: () => void }) {
+/** The rows of the frame, the blank line under its title, and the one above its footer. */
+const RESERVED_ROWS = 7
+/** From this content width, the state stands in a column of its own. */
+const WIDE_CONTENT = 72
+const STATE_COLUMN_SHARE = 0.43
+/** The columns of the highlight mark, and of a state mark with its space. */
+const MARK_WIDTH = 2
+
+const MARKS = { running: "●", waiting: "○", done: "✓", failed: "✗", held: "‖", ended: "–" } as const satisfies { readonly [M in BackgroundMark]: string }
+function markColor(mark: BackgroundMark, theme: Pick<TuiTheme, "primary" | "success" | "error" | "textMuted">): RGBA {
+  return mark === "running" ? theme.primary : mark === "done" ? theme.success : mark === "failed" ? theme.error : theme.textMuted
+}
+
+/** The line to a nested row, on the first line of the row and on each line after it. */
+const RAILS = {
+  pass: ["│  ", "│  "], tee: ["├─ ", "│  "], elbow: ["└─ ", "   "], none: ["   ", "   "],
+} as const satisfies { readonly [R in AgentRail]: readonly [string, string] }
+const RAIL_WIDTH = 3
+
+function StopControl(props: { label: "Stop" | "Cancel"; onPress: () => void }) {
   const { theme } = useTheme()
   const hover = useHoverHighlight()
   return (
@@ -63,24 +78,33 @@ function ProcessStopControl(props: { label: "Stop" | "Cancel"; onPress: () => vo
   )
 }
 
-/** The Active, Agents, or All choice: the shown one reads as the primary control. */
-function FilterToggle(props: { filter: BackgroundIndexFilter; onFilter: (filter: BackgroundIndexFilter) => void }) {
+/** The tabs stand where the title of another modal does. */
+function Tabs(props: { tab: BackgroundTab; count: (tab: BackgroundTab) => number; onTab: (tab: BackgroundTab) => void }) {
+  const { theme } = useTheme()
   return (
-    <box flexDirection="row" gap={1} flexShrink={0}>
-      <Button label="Active" muted={props.filter !== "active"} onPress={() => props.onFilter("active")} />
-      <Button label="Agents" hotkey="g" muted={props.filter !== "agents"} onPress={() => props.onFilter("agents")} />
-      <Button label="All" hotkey="a" muted={props.filter !== "all"} onPress={() => props.onFilter("all")} />
+    <box flexDirection="row" gap={4}>
+      <For each={BACKGROUND_TABS}>{({ id: tab, label }) => (
+        <box flexDirection="row" gap={1} flexShrink={0} selectable={false} onMouseDown={() => props.onTab(tab)}>
+          <text selectable={false} fg={props.tab === tab ? theme.primary : theme.textMuted} attributes={props.tab === tab ? BOLD : undefined}>{label}</text>
+          <text selectable={false} fg={theme.textMuted}>{String(props.count(tab))}</text>
+        </box>
+      )}</For>
     </box>
   )
 }
 
 export function BackgroundModal(props: BackgroundModalProps) {
   const { theme } = useTheme()
-  const { modalWidth, listMaxHeight, footerLines } = useModalDimensions(MODAL_FRAME_WIDTHS.background, { footerRows: () => [MODAL_CONTROL_COPY.background[0]] })
+  const { modalWidth, listMaxHeight, footerLines } = useModalDimensions(MODAL_FRAME_WIDTHS.background, {
+    reservedRows: RESERVED_ROWS, footerVariants: () => MODAL_CONTROL_COPY.background.map((row) => [row]),
+  })
+  const contentWidth = () => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET
   const footer = createMemo(() => {
-    const selected = props.result.rows[props.cursor]
-    const row = selected?.kind === "option" ? selected.option.value.row : undefined
-    return backgroundFooter(row !== undefined, row !== undefined && props.togglesOutput(row), row && canStopBackgroundRow(row) ? backgroundStopWord(row) : undefined)
+    const view = props.view(props.tab)
+    const item = view.rows[view.cursor]
+    if (props.tab === "agents") return agentsFooter(item?.kind === "agent" ? { stops: item.entry.row.stop !== undefined } : item?.kind === "more" ? { more: item.label } : undefined)
+    if (item?.kind === "more") return `enter ${item.label.toLowerCase()} · ${commandsFooter()}`
+    return commandsFooter(item?.kind === "command" ? { stops: item.row.stop !== undefined, output: props.togglesOutput(item.row) } : undefined)
   })
   const wrappedLineCount = useWrappedLineCount()
   // A Cancel question takes the footer's place with its title, its detail,
@@ -91,111 +115,131 @@ export function BackgroundModal(props: BackgroundModalProps) {
     const question = props.cancelQuestion
     if (question === undefined) return listMaxHeight()
     const copy = childCancelConfirmation(question.name, question)
-    const width = modalWidth() - MODAL_FRAME_HORIZONTAL_INSET
+    const width = contentWidth()
     const buttons = displayWidth(` ${copy.confirmLabel} y   ${copy.keepLabel} esc `) > width ? 2 : 1
     const questionLines = wrappedLineCount(copy.title, width) + wrappedLineCount(copy.detail, width) + 2 + buttons
     return Math.max(1, listMaxHeight() - (questionLines - footerLines()))
   }
-  const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
-  useListSelectionReveal({
-    viewport,
-    revision: () => props.navigationRevision,
-    layout: () => [props.result, props.result.rows.map((row) => row.kind === "option" ? props.tail(row.option.id) : undefined), modalWidth(), listMaxHeight()],
-    elements: (scroll) => props.result.rows.flatMap((row) => { const element = scroll.content.findDescendantById(row.id); return element ? [element] : [] }),
-    selected: (scroll) => {
-      const row = props.result.rows[props.cursor]
-      return row?.kind === "option" ? scroll.content.findDescendantById(`${row.option.id}:header`) : undefined
-    },
-  })
 
-  return (
-    <ModalFrame title={KERNEL_COMMAND_NAMES.bg} width={modalWidth()} onClose={() => props.onClose()}>
-      <box height={1} />
-      <Show when={props.hasWork}>
-        <FilterToggle filter={props.filter} onFilter={props.onFilter} />
-        <box height={1} />
-      </Show>
-      <Show
-        when={props.result.rows.length > 0}
-        fallback={
-          <box flexDirection="column">
-            <box paddingLeft={2}>
-              <text fg={theme.textMuted}>{props.empty}</text>
+  /** An agent: its title and its facts beside the line that joins it to its parent. */
+  function Agent(row: { readonly item: Extract<BackgroundListRow, { kind: "agent" }>; readonly selected: boolean }) {
+    const wide = () => contentWidth() >= WIDE_CONTENT
+    const stateWidth = () => wide() ? Math.floor(contentWidth() * STATE_COLUMN_SHARE) : 0
+    const titleWidth = () => Math.max(1, contentWidth() - stateWidth() - RAIL_WIDTH * row.item.entry.rails.length - 2 * MARK_WIDTH - 1)
+    const facts = createMemo((): readonly string[] => {
+      const { kind, state, failed, active, model } = row.item.words
+      const lines = wide() ? [[kind, failed, active, model]] : [[kind, state, failed], [active, model]]
+      return lines.map((parts) => parts.filter((part) => part !== undefined).join(" · ")).filter(Boolean)
+    })
+    const height = createMemo(() => [row.item.entry.row.title, ...facts()].reduce((lines, text) => lines + wrappedLineCount(text, titleWidth()), 0))
+    const rails = () => Array.from({ length: height() }, (_, line) => row.item.entry.rails.map((rail) => RAILS[rail][line === 0 ? 0 : 1]).join("")).join("\n")
+    const mark = () => row.item.words.mark
+    return <>
+      <Show when={row.item.entry.rails.length > 0}><text selectable={false} flexShrink={0} width={RAIL_WIDTH * row.item.entry.rails.length} fg={theme.textMuted} wrapMode="none">{rails()}</text></Show>
+      <box flexDirection="column" flexShrink={0} width={MARK_WIDTH}>
+        <text selectable={false} fg={markColor(mark(), theme)}>{MARKS[mark()]}</text>
+        <Show when={row.item.entry.opens}><text selectable={false} fg={theme.textMuted}>{Array.from({ length: height() - 1 }, () => "│").join("\n")}</text></Show>
+      </box>
+      <box flexDirection="column" flexShrink={0} width={titleWidth()}>
+        <text selectable={false} fg={theme.text} attributes={row.selected ? BOLD : undefined} wrapMode="word">{row.item.entry.row.title}</text>
+        <For each={facts()}>{(line) => <text selectable={false} fg={theme.textMuted} wrapMode="word">{line}</text>}</For>
+      </box>
+      <Show when={wide()}><text selectable={false} fg={theme.textMuted} width={stateWidth()} flexShrink={0} wrapMode="word">{row.item.words.state}</text></Show>
+    </>
+  }
+
+  function Command(row: { readonly item: Extract<BackgroundListRow, { kind: "command" }>; readonly selected: boolean; readonly open: boolean; readonly onStop: () => void }) {
+    const mark = () => row.item.mark
+    return <>
+      <text selectable={false} width={MARK_WIDTH} flexShrink={0} fg={theme.textMuted}>{props.togglesOutput(row.item.row) ? row.open ? "▾" : "▸" : " "}</text>
+      <text selectable={false} width={MARK_WIDTH} flexShrink={0} fg={markColor(mark(), theme)}>{MARKS[mark()]}</text>
+      <box flexDirection="column" flexGrow={1} flexShrink={1}>
+        <text selectable={false} fg={theme.text} attributes={row.selected ? BOLD : undefined} wrapMode="word">{row.item.row.title}</text>
+        <text selectable={false} fg={theme.textMuted} wrapMode="word">{row.item.detail}</text>
+      </box>
+      <Show when={row.item.row.stop !== undefined}><StopControl label={"Stop"} onPress={row.onStop} /></Show>
+    </>
+  }
+
+  /** The rows of one tab. A tab that the person left stays mounted, so it comes back as it was. */
+  function List(list: { readonly tab: BackgroundTab }) {
+    const view = createMemo(() => props.view(list.tab))
+    const shown = () => props.tab === list.tab
+    const [viewport, setViewport] = createSignal<ScrollBoxRenderable>()
+    useListSelectionReveal({
+      viewport,
+      revision: () => view().revision,
+      layout: () => [view().rows, view().rows.map((row) => props.tail(row.id)), modalWidth(), listMaxHeight()],
+      elements: (scroll) => view().rows.flatMap((row) => { const element = scroll.content.findDescendantById(row.id); return element ? [element] : [] }),
+      selected: (scroll) => {
+        const row = view().rows[view().cursor]
+        return row === undefined ? undefined : scroll.content.findDescendantById(`${row.id}:header`)
+      },
+      heading: (scroll) => {
+        const above = view().rows[view().cursor - 1]
+        return above?.kind === "heading" ? scroll.content.findDescendantById(above.id) : undefined
+      },
+    })
+    const Item = (at: { readonly item: Accessor<BackgroundListRow>; readonly index: Accessor<number> }) => {
+      const selected = () => view().cursor === at.index()
+      const tail = createMemo(() => props.tail(at.item().id))
+      const agent = () => { const item = at.item(); return item.kind === "agent" ? item : undefined }
+      const command = () => { const item = at.item(); return item.kind === "command" ? item : undefined }
+      const more = () => { const item = at.item(); return item.kind === "more" ? item : undefined }
+      const label = () => { const item = at.item(); return item.kind === "heading" ? `${item.label} ${item.count}` : undefined }
+      return (
+        <box id={at.item().id} flexDirection="column" flexShrink={0} paddingBottom={list.tab === "commands" ? 1 : 0}>
+          <Show when={label()} fallback={
+            <box
+              id={`${at.item().id}:header`}
+              flexDirection="row"
+              flexShrink={0}
+              paddingRight={1}
+              backgroundColor={selected() ? theme.backgroundElement : undefined}
+              onMouseDown={() => props.onRowClick(at.index())}
+            >
+              {/* Text is selectable by default, and OpenTUI starts a selection on press
+                  before this row's handler runs; the click then closes the modal and
+                  scrolls the transcript under that live selection. */}
+              <text selectable={false} width={MARK_WIDTH} flexShrink={0} fg={theme.primary}>{selected() ? ">" : " "}</text>
+              <Switch>
+                <Match when={agent()}>{(item) => <Agent item={item()} selected={selected()} />}</Match>
+                <Match when={command()}>{(item) => <Command item={item()} selected={selected()} open={tail() !== undefined} onStop={() => props.onStopClick(at.index())} />}</Match>
+                <Match when={more()}>{(item) => <text selectable={false} fg={theme.textMuted} attributes={selected() ? BOLD : undefined}>{`  ${item().label}`}</text>}</Match>
+              </Switch>
             </box>
-            <Show when={props.cancelQuestion === undefined}>
-              <box paddingTop={1}>
-                <ModalFooter rows={[props.hasWork ? MODAL_CONTROL_COPY.background[1] : "esc close"]} />
-              </box>
-            </Show>
-          </box>
-        }
-      >
-        <scrollbox
-          ref={setViewport}
-          maxHeight={listHeight()}
-          scrollbarOptions={{ visible: false }}
-        >
+          }>{(text) => <text selectable={false} fg={theme.textMuted} paddingTop={at.index() > 0 ? 1 : 0}>{text()}</text>}</Show>
+          <Show when={tail()}>
+            <box flexDirection="column" flexShrink={0} paddingLeft={3 * MARK_WIDTH} paddingRight={1} paddingTop={1}>
+              <text fg={theme.textSubtle}>Recent output</text>
+              <For each={tail()} fallback={<text fg={theme.textMuted}>No output yet</text>}>
+                {(line) => <text fg={theme.textMuted} wrapMode="word">{line || " "}</text>}
+              </For>
+            </box>
+          </Show>
+        </box>
+      )
+    }
+    return (
+      <box visible={shown()} flexDirection="column">
+        <Show when={view().rows.length === 0}><box paddingLeft={MARK_WIDTH}><text fg={theme.textMuted}>{view().empty}</text></box></Show>
+        <scrollbox ref={setViewport} visible={view().rows.length > 0} maxHeight={listHeight()} scrollbarOptions={{ visible: false }}>
           <box flexDirection="column" flexShrink={0}>
-            <Key each={props.result.rows.filter((row) => row.kind === "option")} by="id">
-              {(row) => {
-                const entry = () => row().option.value
-                const tail = createMemo(() => props.tail(row().option.id))
-                const selected = () => props.cursor === row().rowIndex
-                return (
-                  <box
-                    id={row().option.id}
-                    flexDirection="column"
-                    flexShrink={0}
-                    paddingBottom={1}
-                  >
-                    <box
-                      id={`${row().option.id}:header`}
-                      flexDirection="row"
-                      flexShrink={0}
-                      paddingLeft={2 * entry().depth}
-                      paddingRight={1}
-                      backgroundColor={selected() ? theme.backgroundElement : undefined}
-                      onMouseDown={() => props.onRowClick(row().rowIndex)}
-                    >
-                      {/* Text is selectable by default, and OpenTUI starts a selection on press
-                          before this row's handler runs; the click then closes the modal and
-                          scrolls the transcript under that live selection. */}
-                      <text selectable={false} width={2} flexShrink={0} fg={theme.primary}>{selected() ? ">" : " "}</text>
-                      <text selectable={false} width={2} flexShrink={0} fg={theme.textMuted}>{props.togglesOutput(entry().row) ? tail() === undefined ? "▸" : "▾" : " "}</text>
-                      <box flexDirection="column" flexGrow={1} flexShrink={1}>
-                        <text selectable={false} fg={entry().dimmed ? theme.textMuted : theme.text} attributes={selected() ? BOLD : undefined} wrapMode="word">{row().option.title}</text>
-                        {/* The status line is muted in every row; the title alone carries the
-                            dimming. No text slot is dimmer than `textMuted` in every theme:
-                            `textSubtle` defaults to the midpoint of `text` and `textMuted`. */}
-                        <Show when={row().option.rightDetail}>
-                          <text selectable={false} fg={theme.textMuted} wrapMode="word">{row().option.rightDetail}</text>
-                        </Show>
-                      </box>
-                      <Show when={canStopBackgroundRow(entry().row)}>
-                        <ProcessStopControl label={backgroundStopWord(entry().row)} onPress={() => props.onStopClick(row().rowIndex)} />
-                      </Show>
-                    </box>
-                    <Show when={tail()}>
-                      <box flexDirection="column" flexShrink={0} paddingLeft={4 + 2 * entry().depth} paddingRight={1} paddingTop={1}>
-                        <text fg={theme.textSubtle}>Recent output</text>
-                        <For each={tail()} fallback={<text fg={theme.textMuted}>No output yet</text>}>
-                          {(line) => <text fg={theme.textMuted} wrapMode="word">{line || " "}</text>}
-                        </For>
-                      </box>
-                    </Show>
-                  </box>
-                )
-              }}
-            </Key>
+            <Key each={view().rows} by="id">{(item, index) => <Item item={item} index={index} />}</Key>
           </box>
         </scrollbox>
-        <Show when={props.cancelQuestion === undefined}>
-          <box paddingTop={1}>
-            <ModalFooter rows={[footer()]} lines={footerLines()} />
-          </box>
-        </Show>
-      </Show>
-      <Show when={props.cancelQuestion}>{(question) => (
+      </box>
+    )
+  }
+  // A tab builds its rows when it first shows.
+  const visited = createMemo<ReadonlySet<BackgroundTab>>((before) => before.has(props.tab) ? before : new Set([...before, props.tab]), new Set<BackgroundTab>())
+
+  return (
+    <ModalFrame title={KERNEL_COMMAND_NAMES.bg} width={modalWidth()} onClose={() => props.onClose()}
+      titleContent={<Tabs tab={props.tab} count={(tab) => props.view(tab).count} onTab={props.onTab} />}>
+      <box height={1} />
+      <For each={BACKGROUND_TABS}>{({ id: tab }) => <Show when={visited().has(tab)}><List tab={tab} /></Show>}</For>
+      <Show when={props.cancelQuestion} fallback={<box paddingTop={1}><ModalFooter rows={[footer()]} lines={footerLines()} /></box>}>{(question) => (
         <box flexDirection="column" paddingTop={1} gap={1}>
           <text fg={theme.warning} wrapMode="word">{childCancelConfirmation(question().name, question()).title}</text>
           <ChildCancelQuestion name={question().name} options={question()} onAnswer={(confirmed) => props.onCancelAnswer(confirmed)} />

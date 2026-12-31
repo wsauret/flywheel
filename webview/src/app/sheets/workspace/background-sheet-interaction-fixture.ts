@@ -1,35 +1,50 @@
 import { createComponent, createRoot, createSignal } from "solid-js"
-import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendEvent, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { backgroundCursor, type BackgroundPatchPayload, type BackgroundWorkRow, type BackgroundWorkTarget } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import { backgroundIndexState, createBackgroundIndexReadings, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
 import { ClientExtensionsProvider } from "../../client-extensions.js"
 import type { WebModuleClient } from "../../../web-module-client.js"
 import type { RoleAssignmentView, RuntimeRoleAssignmentEntry } from "../../../../../src/protocol/auth/role-protocol-types.js"
 
-import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, MemoryElement, nodes, textContent, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
 import { BackgroundSheet } from "./background-sheet.js"
-import { fakeClient, fakeClientActions, fakeViewState } from "../../client-context-fixture.js"
+import { fakeClient, fakeSessionView, fakeClientActions, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { fakeLanes } from "../../../../../tests/helpers/fake-lanes.js"
+import { tailWindow } from "../../../../../tests/helpers/runtime-views.js"
+import { outputCursor } from "../../../../../src/protocol/transcript/output-protocol-types.js"
 
 const tick = async (): Promise<void> => {
   for (let turn = 0; turn < 8; turn += 1) await Promise.resolve()
 }
 
-/** Mounts the real background sheet over a chat whose transcript has loaded
+/** Mounts the real agents list over a chat whose transcript has loaded
  *  no block, so every card the rows name is outside the loaded window. The
  *  chat's background index is followed and read before the sheet mounts, as
  *  the web client follows it from the chat's selection. */
-export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], stored: { [key: string]: string } = {}) {
+export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], stored: { [key: string]: string } = {}, moduleActions?: WebModuleClient["rowActions"]) {
   const queries: unknown[] = []
   const mutations: unknown[] = []
   const listeners = new Set<(event: FrontendEvent) => void>()
   const lanes = fakeLanes()
+  /** The live output that each subagent's own session streams, and the sessions that no read answers. */
+  const subagentText = new Map<string, { [id: string]: { content: string } }>()
+  const unreadable = new Set<string>()
+  let outputPosition = 1
   const connection = fakeRuntimeConnection({
     onQuery: (request) => { queries.push(request) },
     onDispatch: (mutation) => { mutations.push(mutation) },
-    queries: { sessionBackgroundWork: () => ({ snapshotPosition: 1, rows }) },
-    mutations: { "background.terminate": () => ({ ok: true }), "background.release": () => ({ ok: true }) },
+    queries: {
+      sessionBackgroundWork: () => ({ snapshotPosition: 1, rows }),
+      outputWindow: async ({ sessionId }) => {
+        const window = tailWindow([], { snapshotPosition: 1 })
+        if (window.range.kind !== "ok") throw new Error("The tail window holds no range")
+        if (!unreadable.has(sessionId)) return { ...window, range: { ...window.range, streamingToolText: subagentText.get(sessionId) ?? {} } }
+        const { anchor, window: place } = window.range
+        return { ...window, range: { kind: "unavailable", consistencyToken: null, anchor, window: place, unavailable: { title: "Unavailable", message: "the session is gone", diagnostic: "gone" } } }
+      },
+    },
+    mutations: { "background.terminate": () => ({ ok: true }), "background.release": () => ({ ok: true }), "subagent.interrupt": () => ({ ok: true }), "subagent.resume": () => ({ ok: true }) },
   }, {
     ...lanes.client,
     subscribe(listener) {
@@ -42,12 +57,16 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
   let shown: string | undefined = "chat"
   const others = new Map<string, HeldBackgroundIndex>()
   const streamingToolText: { [id: string]: { content: string } } = {}
+  let liveReads = 0
   const roleListeners = new Map<string, (view: RoleAssignmentView | undefined) => void>()
   const viewState = () => fakeViewState({
     roleAssignments: () => undefined,
     subscribeRoleAssignments: (id, listener) => { roleListeners.set(id, listener); return () => { roleListeners.delete(id) } },
-    sessionId: shown, backgroundIndex: backgroundIndexState(shown === "chat" ? held : others.get(shown ?? "")), streamingToolText: { ...streamingToolText } })
+    sessionId: shown, backgroundIndex: backgroundIndexState(shown === "chat" ? held : others.get(shown ?? "")), 
+    streamingToolText: new Proxy({ ...streamingToolText }, { get: (text, id) => { liveReads += 1; return typeof id === "string" ? text[id] : undefined } }) })
   const [state, setState] = createSignal(viewState())
+  /** The sessions whose admission an open menu follows. */
+  const admissions = new Map<string, (row: SessionRow | undefined) => void>()
   const readings = createBackgroundIndexReadings({
     client: connection,
     admits: (sessionId) => sessionId === "chat",
@@ -70,7 +89,10 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
     const selected: Array<readonly [string, unknown]> = []
     const openedTargets: BackgroundWorkTarget[] = []
     const confirmations: Array<(confirmed: boolean) => void> = []
+    const questions: string[] = []
     let closed = 0
+    const element = Object.getOwnPropertyDescriptor(globalThis, "Element")
+    Object.defineProperty(globalThis, "Element", { configurable: true, value: MemoryElement })
     Reflect.set(globalThis, "localStorage", {
       getItem: (key: string) => stored[key] ?? null,
       setItem: (key: string, value: string) => { stored[key] = value },
@@ -82,13 +104,15 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         selectSession(sessionId, link) { selected.push([sessionId, link]) },
       }),
       connection,
+      session: fakeSessionView({ workspace: { subscribeSessionDetail: (id, listener) => { admissions.set(id, listener); return () => { admissions.delete(id) } } } }),
       markBlock(blockId) { marked.push(blockId) },
       closeSheet() { closed += 1 },
-      confirm() { return new Promise((resolve) => { confirmations.push(resolve) }) },
+      confirm(request) { questions.push(`${request.title} ${request.detail}`); return new Promise((resolve) => { confirmations.push(resolve) }) },
     })
     Reflect.set(globalThis, "__flywheelBackgroundSheetTestClient", client)
     const extension: WebModuleClient = {
       provide: render => render(), header: () => undefined, surface: () => undefined, input: () => undefined, coversConversation: () => false, openUri: () => false, move: () => false, back: () => false,
+      ...(moduleActions === undefined ? {} : { rowActions: moduleActions }),
       openTarget: target => { openedTargets.push(target); return true },
     }
     insert(root, createComponent(ClientExtensionsProvider, {
@@ -96,22 +120,33 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       get children() { return createComponent(BackgroundSheet, {}) },
     }))
 
+    const hasClass = (node: ReturnType<typeof createElement>, name: string) => String(node.properties.class).split(" ").includes(name)
+    const allRows = () => nodes(root).filter((node) => hasClass(node, "agent-row") || hasClass(node, "command-row"))
+    const titleOf = (row: ReturnType<typeof createElement>) => textContent(nodes(row).find((node) => hasClass(node, "agent-row-title")) ?? row)
     const rowOf = (label: string) => {
-      const row = nodes(root).find((node) => typeof node.properties.class === "string" && node.properties.class.includes("sheet-row-button") && textContent(node).includes(label))
+      const row = allRows().find((node) => titleOf(node) === label)
       if (!row) throw new Error(`Missing row: ${label}`)
       return row
     }
-    const handler = (node: ReturnType<typeof rowOf>, name: string) => {
-      const run = node.properties[name]
-      if (typeof run !== "function") throw new TypeError(`Node has no ${name} handler`)
-      return run
+    const buttonOf = (scope: ReturnType<typeof createElement>, matches: (words: string) => boolean, name: string) => {
+      const button = nodes(scope).find((node) => node.tag === "button" && (matches(textContent(node).trim()) || matches(String(node.properties["aria-label"]))))
+      if (!button) throw new Error(`Missing button: ${name}`)
+      return button
     }
+    const partOf = (label: string, name: string) => {
+      const part = nodes(rowOf(label)).find((node) => hasClass(node, name))
+      if (!part) throw new Error(`No ${name} in ${label}`)
+      return part
+    }
+    const shownPanel = () => nodes(root).find((node) => node.properties.role === "tabpanel" && node.properties.hidden !== true) ?? root
     return {
       dispose(): void {
         disposeRoot()
         readings.dispose()
         Reflect.deleteProperty(globalThis, "__flywheelBackgroundSheetTestClient")
         Reflect.deleteProperty(globalThis, "localStorage")
+        if (element) Object.defineProperty(globalThis, "Element", element)
+        else Reflect.deleteProperty(globalThis, "Element")
       },
       ready: tick,
       row: rowOf,
@@ -119,6 +154,18 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         streamingToolText[id] = { content }
         setState(viewState())
       },
+      /** A subagent's session streams the output of its command `id`, which reaches a client that watches it. */
+      streamOf(sessionId: string, id: string, content: string) {
+        subagentText.set(sessionId, { ...subagentText.get(sessionId), [id]: { content } })
+        if (!lanes.watching(sessionId)) return
+        outputPosition += 1
+        for (const listener of listeners) listener({ type: "patch", patch: { cursor: outputCursor(sessionId), position: outputPosition, prevPosition: outputPosition - 1, payload: { kind: "output.delta", delta: { blocks: [], streamingToolTextOps: [{ kind: "set", toolUseId: id, entry: { content } }] } } } })
+      },
+      watching: lanes.watching,
+      /** Whether a read of the session's transcript answers that it is unavailable. */
+      unreadable,
+      /** How often a row reads the output of the shown chat. */
+      liveReads: () => liveReads,
       elements: () => nodes(root),
       /** Publishes the model that serves a child's session now. */
       serve(sessionId: string, selection: RuntimeRoleAssignmentEntry): void {
@@ -129,7 +176,42 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         position += 1
         for (const listener of listeners) listener({ type: "patch", patch: { cursor: backgroundCursor("chat"), position, prevPosition: position - 1, payload } })
       },
+      /** The connection comes back on a new lane, and the page reads the index again. */
+      reconnect: () => { lanes.open() },
       text: () => textContent(root),
+      /** The tab in front as it reads top to bottom: a heading with its count, a control, or a row under the rails that lead to it. */
+      outline: () => shownPanel().children.map((line) => hasClass(line, "agent-row") || hasClass(line, "command-row")
+        ? [...nodes(line).filter((node) => hasClass(node, "agent-rail")).map((node) => String(node.properties["data-rail"])), titleOf(line)].join(" > ")
+        : `[${textContent(line)}]`),
+      detail: (label: string) => textContent(partOf(label, "agent-row-detail")),
+      mark: (label: string) => partOf(label, "work-mark").properties["data-mark"],
+      part: partOf,
+      tab: (label: string) => { buttonOf(root, (words) => words.startsWith(label), label).click() },
+      tabs: () => nodes(root).filter((node) => node.properties.role === "tab").map((node) => `${textContent(node)}${node.properties["aria-selected"] === true ? " (shown)" : ""}`),
+      body: () => {
+        const body = nodes(root).find((node) => hasClass(node, "sheet-body"))
+        if (!body) throw new Error("No body")
+        return body
+      },
+      /** The person scrolls the tab in front. */
+      scroll(top: number) {
+        const body = nodes(root).find((node) => hasClass(node, "sheet-body"))
+        const heard = body?.properties.onScroll
+        if (body === undefined || typeof heard !== "function") throw new Error("Nothing scrolls")
+        body.scrollTop = top
+        heard()
+      },
+      questions: () => questions,
+      admitted: () => [...admissions.keys()],
+      /** The runtime says what it admits on a child whose menu is open. */
+      admit(id: string, admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[]) {
+        // SAFETY: the menu reads only the kind and the admitted actions of a row.
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: a partial row stands in for the runtime's
+        admissions.get(id)?.({ id, kind: "subagent", admittedActions } as SessionRow)
+      },
+      /** The words of the open menu, with those that wait on the runtime marked. */
+      menu: () => nodes(root).filter((node) => node.properties.role === "menuitem").map((node) => `${String(node.properties["aria-label"])}${node.properties["aria-disabled"] === true ? " (waits)" : ""}`),
+      pressRow(label: string, type: string, event: FixtureEvent = {}) { partOf(label, "agent-row-head").dispatch(type, { target: partOf(label, "agent-row-open"), preventDefault() {}, ...event }) },
       /** The reads made before the sheet mounted, when the chat was followed. */
       queriesBeforeMount: () => queries.slice(0, readBeforeMount),
       /** The reads made since the sheet mounted. */
@@ -144,18 +226,10 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       /** Another chat comes to the front, whose index no read has answered yet. */
       show(sessionId: string | undefined) { shown = sessionId; setState(viewState()) },
       answer(sessionId: string, answered: readonly BackgroundWorkRow[]) { others.set(sessionId, { status: "ready", rows: answered }); setState(viewState()) },
-      tap(label: string): void { handler(rowOf(label), "onClick")() },
-      enter(label: string): void {
-        const row = rowOf(label)
-        handler(row, "onKeyDown")({ key: "Enter", target: row, currentTarget: row, preventDefault() {} })
-      },
+      open(label: string): void { partOf(label, "agent-row-open").click() },
+      end: (label: string) => partOf(label, "agent-row-end"),
       click(label: string, within?: string): void {
-        const scope = within === undefined ? root : rowOf(within)
-        const button = nodes(scope).find((node) => node.tag === "button" && textContent(node) === label)
-        if (!button) throw new Error(`Missing button: ${label}`)
-        let stopped = false
-        handler(button, "onClick")({ stopPropagation() { stopped = true } })
-        if (!stopped && within !== undefined) handler(scope, "onClick")()
+        buttonOf(within === undefined ? root : rowOf(within), (words) => words === label, label).click()
       },
       settleConfirmation(confirmed: boolean): void {
         const settle = confirmations.shift()

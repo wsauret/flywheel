@@ -50,6 +50,7 @@ describe("createOutputTranscriptCache streamed character count", () => {
       }
       const source: SpinnerStatusSource = {
         status: () => status,
+        runningCommands: () => 0,
         streamingOutputChars: () => cache.streamingOutputChars("s1"),
         sessionId: () => "s1",
         agentState: () => "active",

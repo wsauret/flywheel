@@ -66,8 +66,9 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
       if (slot !== undefined) void openActiveModelPicker({ sessionId, slot, label: agentName })
     },
     transcriptInView: deps.overlays.transcriptInView,
-    onOpenBackground: (target) => openBackgroundModal(target),
+    onOpenBackground: (target, tab) => openBackgroundModal({ target, tab }),
     followBackground: signals.backgroundIndex.follow,
+    backgroundIndex: signals.backgroundIndex.state,
     readingsOf: deps.header.readingsOf,
     roleView: signals.roleView,
     childStatus: signals.childStatus,

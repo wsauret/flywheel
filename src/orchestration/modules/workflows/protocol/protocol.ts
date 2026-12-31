@@ -14,7 +14,6 @@ import { WHOLE_WORKFLOW } from "../../../session/conversation/addressed-workflow
 import { EARLIER_AGENT_SESSION_REFUSAL, resolveWorkflowDeliveryAddress, type WorkflowTargets } from "../../../session/control/messaging/workflow-addressing.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
 import { composeWorkflowDetail, createWorkflowDetailPartsReader, createWorkflowDetailReader, WORKFLOW_DETAIL_INPUTS, type WorkflowDetailInput, type WorkflowDetailParts } from "./detail.js"
-import { createStartedAgentStates } from "../../../workflow-host/started-agent-states.js"
 import { createWorkflowRunReader } from "../runs/run-record.js"
 import { advanceWorkflowMemberTotals } from "../../../workflow-host/member-totals.js"
 import { BUDGET_FACT_TYPES } from "../../../session/runtime-facts/budget-projection.js"
@@ -29,6 +28,7 @@ const workflowProtocolService = moduleServiceHandle<{
   readonly controller: WorkflowProtocolInputs["controller"]
   readonly auth: WorkflowProtocolInputs["auth"]
   readonly authStatus: WorkflowProtocolInputs["authStatus"]
+  readonly startedAgents: WorkflowProtocolInputs["startedAgents"]
   readonly isRunning: (workflowId: string) => boolean
   readonly onHostChanged: (listener: (workflowId: string) => void) => () => void
   readonly onAuthChanged: (listener: () => void) => () => void
@@ -42,7 +42,7 @@ const workflowProtocolService = moduleServiceHandle<{
 export const workflowProtocolServices: ModuleWorkflowRuns["protocolServices"] = (input) => {
   const control = {
     isRunning: input.hosts.isRunning, onHostChanged: input.hosts.onChange,
-    projectRoot: input.projectRoot, controller: input.controller, auth: input.auth, authStatus: input.authStatus,
+    projectRoot: input.projectRoot, controller: input.controller, auth: input.auth, authStatus: input.authStatus, startedAgents: input.startedAgents,
     onAuthChanged(listener: () => void) {
       const observe = (event: import("../../../../protocol/runtime/app-service-types.js").FrontendEvent) => {
         if (event.type === "patch" && event.patch.payload.kind === "auth.changed") listener()
@@ -69,9 +69,7 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
 }): ModuleProtocolRuntime<typeof workflowsProtocol> {
   const port = services.modules.get(workflowProtocolService)
   if (!port) throw new Error("Workflow protocol controls are not composed")
-  // The agent owner subscribes before the detail and the live view, so a
-  // commit marks its started set before either reads it again.
-  const agents = createStartedAgentStates({ reader: services.projectionReader, onStored: services.onStored })
+  const agents = port.startedAgents
   const viewProjection = createWorkflowViewProtocolProjection({ reader: services.projectionReader, onStored: services.onStored, publish: services.publish })
   const liveProjection = createWorkflowLiveProtocolProjection({ reader: services.projectionReader, onStored: services.onStored, sessionStore: services.sessionStore, agents, publish: services.publish })
   const read = createWorkflowDetailPartsReader({
@@ -296,7 +294,7 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
         return member.ok ? resume(window, member.workflowId, member.targets) : member
       }),
     },
-    dispose() { disposed = true; offFacts(); offAgents(); offAuth(); offHosts(); held.clear(); heldByParent.clear(); viewProjection.dispose(); liveProjection.dispose(); agents.dispose() },
+    dispose() { disposed = true; offFacts(); offAgents(); offAuth(); offHosts(); held.clear(); heldByParent.clear(); viewProjection.dispose(); liveProjection.dispose() },
   }
 }
 

@@ -99,7 +99,13 @@ async function workflowNeedsHost(reader: AsyncEventStateReadSurface, workflowId:
   const waiting = new Set((await readCapacityWaits(reader, [...sessionOf.values()])).map(({ sessionId }) => sessionId))
   const needs = await Promise.all(agents.map(async ({ conversationId }) =>
     !waiting.has(sessionOf.get(conversationId) ?? "") && await readAttemptNeedsHost(reader, conversationId)))
-  if (needs.some(Boolean)) return true
+  return needs.some(Boolean) || await startsNextAgent(reader, workflowId, held)
+}
+
+/** Whether a run starts a ready agent by itself, whatever its started agents
+ *  wait for. While an interrupt still holds the agents that have not started
+ *  (`held`), only an agent that ran before starts. */
+export async function startsNextAgent(reader: AsyncEventStateReadSurface, workflowId: string, held: boolean): Promise<boolean> {
   const control = (await readWorkflowControls(reader, [workflowId])).get(workflowId)?.control
   return control?.status === "executing" && admitsAnotherAttempt(control) && Boolean(readyAttempt(control, undefined, held))
 }

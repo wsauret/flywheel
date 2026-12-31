@@ -8,7 +8,7 @@ import { createMemo, createRoot } from "solid-js"
 import type { MutationEvidenceReader } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { recordedQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
 import { createWorkspace } from "../client-workspace.js"
-import { BODY_BYTES, blockIds, evidenceFiles, evidenceManifest, residentConnection, text } from "./resident-connection-fixture.js"
+import { agentRow, BODY_BYTES, blockIds, evidenceFiles, evidenceManifest, residentConnection, text } from "./resident-connection-fixture.js"
 
 /** A page keeps its recently shown sessions resident: a return shows what
  *  it kept at once and reads nothing, and the page holds the root chat of
@@ -86,6 +86,32 @@ test("a return to a resident whose recovery failed keeps its window and memory o
     assert.equal(transcript.status, "ready")
     assert.deepEqual(blockIds(session), ["chat-0-1"])
   } finally { jest.useRealTimers(); session.workspace.dispose() }
+})
+
+test("a session's agents list takes its own row patches and none of another followed session", async () => {
+  const fake = residentConnection(1)
+  const session = createWorkspace({ connection: fake.connection }).openView()
+  const rows = [agentRow("working", "running"), agentRow("done", "completed")]
+  try {
+    await settle()
+    assert.deepEqual(session.backgroundIndex, { status: "ready", rows })
+    const from = fake.reads.length
+
+    // Another client follows the subagent, and the runtime broadcasts its index.
+    fake.backgroundPatched("child", 1, { kind: "background.row.updated", row: agentRow("working", "interrupted") })
+    fake.backgroundPatched("child", 2, { kind: "background.row.removed", rowId: "done" })
+    await settle()
+    assert.deepEqual(session.backgroundIndex, { status: "ready", rows })
+    fake.backgroundPatched("child", 3, { kind: "runtime.invalidate", reason: "overflow" })
+    await settle()
+    assert.deepEqual(session.backgroundIndex, { status: "ready", rows })
+    assert.deepEqual(fake.readsSince(from), [])
+
+    fake.backgroundPatched("chat-0", 11, { kind: "background.row.updated", row: agentRow("working", "failed") })
+    await settle()
+    assert.deepEqual(session.backgroundIndex, { status: "ready", rows: [agentRow("working", "failed"), agentRow("done", "completed")] })
+    assert.deepEqual(fake.readsSince(from), [])
+  } finally { session.workspace.dispose() }
 })
 
 test("a resident counts live watch lines until its own header shows them", async () => {

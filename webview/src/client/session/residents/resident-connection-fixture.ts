@@ -2,6 +2,7 @@ import type { ChildSessionRow, FrontendEvent, FrontendOutputBlock, RuntimeQuery,
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import type { MutationEvidenceReader, MutationFilesView } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
+import { backgroundCursor, type BackgroundPatchPayload, type BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import { statusCursor, type StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { outputCursor } from "../../../../../src/protocol/transcript/output-protocol-types.js"
 import { fakeLanes, LANE_BREAK } from "../../../../../tests/helpers/fake-lanes.js"
@@ -29,6 +30,8 @@ const chatRow = (id: string, lifecycleState: "active" | "inactive" = "active"): 
 })
 
 export const text = (id: string): FrontendOutputBlock => ({ kind: "text", id, content: id, timestamp: 0 })
+
+export const agentRow = (id: string, status: BackgroundWorkRow["status"]): BackgroundWorkRow => ({ id, kind: "subagent", title: id, startedAtMs: 0, cardToolUseId: id, status })
 
 interface Read { readonly type: string; readonly sessionId?: string }
 
@@ -90,6 +93,7 @@ export function residentConnection(count: number, bodyBytes = BODY_BYTES, histor
     modelAssignments: async () => [{ slot: { kind: "role", roleId: "chat" }, label: "Main agent", model: "model-a", effort: "high", modelSource: "default", matchesInheritedPair: true, configured: { kind: "absent" } }],
     roleSnapshot: async (request) => ({ snapshotPosition: 0, views: request.sessionIds.map((id) => ({ sessionId: id, view: { assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "model-a", effort: "high" } } } })) }),
     effortOptions: async () => [],
+    sessionBackgroundWork: async () => ({ snapshotPosition: 10, rows: [agentRow("working", "running"), agentRow("done", "completed")] }),
     commandCatalog: async () => ({ revision: 1, builtInCommands: [], offCommands: [], snapshotPosition: 0 }),
     statusSnapshot: views, budgetSnapshot: views, questionSnapshot: views,
   }, base.query)
@@ -139,6 +143,10 @@ export function residentConnection(count: number, bodyBytes = BODY_BYTES, histor
       const position = (statusPositions.get(sessionId) ?? 0) + 1
       statusPositions.set(sessionId, position)
       emit({ type: "patch", patch: { cursor: statusCursor(sessionId), position, prevPosition: position - 1, payload: { kind: "status.updated", status } } })
+    },
+    /** The runtime publishes a patch of one session's background index. */
+    backgroundPatched(sessionId: string, at: number, payload: BackgroundPatchPayload | { readonly kind: "runtime.invalidate"; readonly reason: "overflow" }) {
+      emit({ type: "patch", patch: { cursor: backgroundCursor(sessionId), position: at, prevPosition: at - 1, payload } })
     },
     /** The runtime pauses the chat, as a recovery or another client's close
      *  does: its catalog row turns inactive. */

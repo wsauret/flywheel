@@ -1,9 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 
-import { createEffect, createRenderEffect, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js"
 import type { TextareaRenderable } from "@opentui/core"
 import { selectPrimarySessionNotice, sessionNoticeChannel } from "../../infra/substrate/events/session-notice.js"
 import type { Held } from "../../protocol/runtime/reading.js"
+import { agentsHeader, runningCommandCount, type AgentsHeader, type BackgroundIndexState, type BackgroundTab } from "../../protocol/client/work/background-index.js"
+import { AgentsCount } from "../components/chrome/agents-count.js"
 import { subagentOutcomeNotice } from "../../protocol/client/work/session-controls.js"
 import type { OutputWindowCommand, OutputWindowCommandType } from "../transcript/output-window/output-window.js"
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"
@@ -77,10 +79,12 @@ export interface ChildSessionBodyProps extends ChildTranscriptOptions {
   /** Where this view registers as a transcript the person may see, so Model
    *  and effort reaches this agent while its view is in front. */
   readonly transcriptInView: Pick<TranscriptInView, "show">
-  readonly onOpenBackground: (target: BackgroundModalTarget) => void
+  readonly onOpenBackground: (target: BackgroundModalTarget, tab: BackgroundTab) => void
   /** Follows the background index of the shown session while this view is
-   *  open, so its background list opens on held rows. Returns the end. */
+   *  open, so its agents list opens on held rows. Returns the end. */
   readonly followBackground: (sessionId: string) => () => void
+  /** The held index of a followed session. */
+  readonly backgroundIndex: (sessionId: string) => BackgroundIndexState
   /** Follows `sessionId`. */
   readonly surface: SessionSurface
   readonly height: number
@@ -97,7 +101,7 @@ export interface ChildSessionBodyProps extends ChildTranscriptOptions {
 
 /** What the client supplies to show one child session, whichever view shows it. */
 export type ChildSessionViewProps = Pick<ChildTranscriptSource, "layoutSlot" | "sessionIntro">
-  & Pick<ChildSessionBodyProps, "createProcessControls" | "showThinking" | "diffColors" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "followBackground" | "roleView" | "childStatus" | "ensureChildViews">
+  & Pick<ChildSessionBodyProps, "createProcessControls" | "showThinking" | "diffColors" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "followBackground" | "backgroundIndex" | "roleView" | "childStatus" | "ensureChildViews">
 
 /** Ordinary child conversation, independent of modal or workflow chrome. It
  * stays mounted while its caller moves it to another session: the composer
@@ -129,6 +133,12 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
     })
     onCleanup(props.followBackground(sessionId))
   }))
+  const index = () => props.sessionId === undefined ? undefined : props.backgroundIndex(props.sessionId)
+  const runningCommands = createMemo(() => runningCommandCount(index()))
+  const agents = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(index(), shown))
+  const openBackground = (tab: BackgroundTab): void => {
+    if (props.sessionId !== undefined) props.onOpenBackground({ sessionId: props.sessionId, streamingToolText: surface.streamingToolText, navigateToProcess }, tab)
+  }
   const notices = () => surface.summary()?.notices ?? []
   const statusNotice = () => selectPrimarySessionNotice(notices().filter((notice) => sessionNoticeChannel(notice) === "status"))
   const spinnerSource = {
@@ -136,6 +146,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
     status: surface.status,
     streamingOutputChars: surface.streamingOutputChars,
     unreadWatchLines: () => surface.transcript.unreadWatch?.()?.newLines ?? 0,
+    runningCommands,
     agentState: surface.agentState,
     waitingOnBackgroundWork: surface.waitingOnBackgroundWork,
     parentSessionId: () => surface.summary()?.parentSessionId,
@@ -151,7 +162,10 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
     lineWidth: () => props.width, status: () => props.active() ? spinnerStatus() : null,
   })
   return <box flexDirection="column" width={props.width} height={props.height} gap={1}>
-    {props.header}
+    <box flexDirection="row" flexShrink={0}>
+      <box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">{props.header}</box>
+      <Show when={agents()}>{(header) => <AgentsCount header={header()} onOpen={() => openBackground("agents")} />}</Show>
+    </box>
     <box flexGrow={1} minHeight={0} flexShrink={1} flexDirection="column" gap={1}>
       <box flexGrow={1} minHeight={0} flexShrink={1} flexDirection="column">
         <ReadingView of={props.transcript} what="the transcript" idle={props.withoutTranscript} retry={{ hotkey: READING_RETRY_HOTKEY, run: props.onRetry }}>{(shown) =>
@@ -174,9 +188,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
               const watch = surface.transcript.unreadWatch?.()
               if (watch) navigateToProcess(watch.toolUseId)
             },
-            background: () => {
-              if (props.sessionId !== undefined) props.onOpenBackground({ sessionId: props.sessionId, streamingToolText: surface.streamingToolText, navigateToProcess })
-            },
+            background: () => openBackground("commands"),
           }}>
           <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>
             <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}

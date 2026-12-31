@@ -64,7 +64,7 @@ async function renderViewer(surface: SessionSurface, input: ReturnType<typeof cr
         fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] }}
       showThinking={() => false} diffColors={() => "theme"} onClose={() => {}} showToast={() => {}}
       roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} ensureChildViews={() => {}}
-      modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={() => {}} followBackground={() => () => {}} readingsOf={createRoot(() => headerDisplay({ signals: { display: { compactionThreshold: 40_000 } } })).readingsOf} {...props} />
+      modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={() => {}} followBackground={() => () => {}} backgroundIndex={() => ({ status: "loading" })} readingsOf={createRoot(() => headerDisplay({ signals: { display: { compactionThreshold: 40_000 } } })).readingsOf} {...props} />
   </TickPoolProvider></ThemeProvider>, size)
   renders.push(render)
   await render.renderOnce()
@@ -195,7 +195,7 @@ describe("child session viewer", () => {
       status: () => undefined, budget,
       pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
       agentState: () => "idle", interruptible: () => false, activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
-      activeBackgroundCommands: () => [], sessionKind: () => "subagent", sessionState: () => "active",
+      sessionKind: () => "subagent", sessionState: () => "active",
       elapsed: () => 65_000, pageOutput: () => {}, retry: () => {},
     }
     const onOpenModel = mock((_agentName: string) => {})
@@ -449,7 +449,6 @@ describe("child session viewer", () => {
       interruptible: () => activity() !== "idle",
       activeSubagentCount: () => 0,
       waitingOnBackgroundWork: () => false,
-      activeBackgroundCommands: () => [],
       sessionKind: () => "subagent",
       sessionState: () => "active",
       elapsed: () => 0,
@@ -511,7 +510,7 @@ describe("child session viewer", () => {
       status: () => undefined, budget: () => undefined,
       pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
       agentState, interruptible: () => agentState() === "active", activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
-      activeBackgroundCommands: () => [], sessionKind: () => kind, sessionState: () => "active",
+      sessionKind: () => kind, sessionState: () => "active",
       elapsed: () => 0, pageOutput: () => {}, retry: () => {},
     }
     // A running child animates its status, so its frames never go idle.

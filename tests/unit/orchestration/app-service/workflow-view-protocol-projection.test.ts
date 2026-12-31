@@ -20,6 +20,7 @@ import { composeModuleServices } from "../../../../src/infra/definitions/modules
 import type { WorkflowDetail } from "../../../../src/protocol/modules/workflows.js"
 import { countStateRequests } from "../../../helpers/state-requests.js"
 import { Log } from "../../../../src/infra/diagnostics/log.js"
+import { createStartedAgentStates } from "../../../../src/orchestration/workflow-host/started-agent-states.js"
 import { publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures.js"
 import { recordRuntimeEvent } from "../session/_budget-store-fixtures.js"
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership.js"
@@ -62,7 +63,7 @@ describe("workflow-scoped view projection", () => {
       projectionReader: counter.reader, eventStore: f.reader, eventWriter: asAsyncEventWriter(f.store), manager: f.manager,
       sessionStore: { onChange: () => () => {}, get: () => undefined, remove: async () => {} },
       modules: composeModuleServices([["workflows", {
-        projectRoot: f.root, onAuthChanged: () => () => {}, onHostChanged: (listener: (id: string) => void) => { hostChanged = listener; return () => {} }, isRunning: () => false,
+        projectRoot: f.root, startedAgents: createStartedAgentStates({ reader: counter.reader, onStored: f.store.onStored }), onAuthChanged: () => () => {}, onHostChanged: (listener: (id: string) => void) => { hostChanged = listener; return () => {} }, isRunning: () => false,
         auth: { snapshot: async (id: string) => { detailReads.push(id); return {} } }, authStatus: { view: () => null },
       }]]),
       onStored: f.store.onStored, snapshotPosition: sequencer.snapshotPosition,
@@ -149,7 +150,7 @@ describe("workflow-scoped view projection", () => {
         projectionReader: counter.reader, eventStore: counter.reader, eventWriter: writer, manager: f.manager,
         sessionStore: { onChange: () => () => {}, get: () => undefined, remove: async () => {} },
         modules: composeModuleServices([["workflows", {
-          projectRoot: f.root, onAuthChanged: () => () => {}, onHostChanged: () => () => {}, isRunning: () => false,
+          projectRoot: f.root, startedAgents: createStartedAgentStates({ reader: counter.reader, onStored: f.store.onStored }), onAuthChanged: () => () => {}, onHostChanged: () => () => {}, isRunning: () => false,
           auth: { snapshot: async () => ({}) }, authStatus: { view: () => null },
         }]]),
         onStored: f.store.onStored, snapshotPosition: sequencer.snapshotPosition,
@@ -195,7 +196,7 @@ describe("workflow-scoped view projection", () => {
       projectionReader: f.reader, eventStore: f.reader, eventWriter: asAsyncEventWriter(f.store), manager: f.manager,
       sessionStore: { onChange: () => () => {}, get: () => undefined, remove: async () => {} },
       modules: composeModuleServices([["workflows", {
-        projectRoot: f.root, isRunning: () => false,
+        projectRoot: f.root, startedAgents: createStartedAgentStates({ reader: f.reader, onStored: f.store.onStored }), isRunning: () => false,
         onAuthChanged: (listener: () => void) => { authChanged = listener; return () => {} },
         onHostChanged: (listener: (id: string) => void) => { hostChanged = listener; return () => {} },
         auth: { snapshot: async () => { if (failAuth) { failAuth = false; throw new Error("The auth store is not readable.") } return { authRevision } } },
@@ -238,7 +239,7 @@ describe("workflow-scoped view projection", () => {
       projectionReader: f.reader, eventStore: f.reader, eventWriter: writer, manager: f.manager,
       sessionStore: { onChange: () => () => {}, get: () => undefined, remove: async () => {} },
       modules: composeModuleServices([["workflows", {
-        projectRoot: f.root, onAuthChanged: () => () => {}, onHostChanged: () => () => {}, isRunning: () => false,
+        projectRoot: f.root, startedAgents: createStartedAgentStates({ reader: f.reader, onStored: f.store.onStored }), onAuthChanged: () => () => {}, onHostChanged: () => () => {}, isRunning: () => false,
         auth: { snapshot: async () => {
           if (holdAuth) {
             holdAuth = false

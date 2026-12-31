@@ -31,23 +31,21 @@ interface SegmentInputs {
   completedThinkingMs: number | null
 }
 
-function backgroundProcessSegments(count: number, lines = 0): MetadataSegment[] {
+function commandSegments(count: number, lines = 0): MetadataSegment[] {
   const segments: MetadataSegment[] = []
   if (lines > 0) segments.push({ text: `Watch · ${lines} new ${lines === 1 ? "line" : "lines"}`, colored: false, action: "watch" })
-  if (count > 0) segments.push({ text: `${count} background process${count === 1 ? "" : "es"}`, colored: false, action: "background" })
+  if (count > 0) segments.push({ text: `${count} ${count === 1 ? "command" : "commands"} running`, colored: false, action: "background" })
   return segments
 }
 
-/** The columns that the key hints leave to the status: the spinner with the
- *  verb and both controls of an unread watch, or else with the longest
- *  one-word verb. The width is the same at rest, so no hint moves when a turn
- *  starts. */
-export function reservedStatusWidth(watch: { readonly lines: number; readonly processes: number } | undefined): number {
-  const parts = statusLineParts(watch ? {
-    verb: activityLabel(null), segments: backgroundProcessSegments(watch.processes, watch.lines),
-    indicator: "circle", intensity: 0, colorMode: "normal",
-  } : DISCONNECTED)
-  return 2 + parts.reduce((width, part) => width + part.text.length, 0)
+/** The columns that the key hints leave to the status: the spinner with a
+ *  verb and the controls of an unread watch and of the running commands, or
+ *  with the longest one-word verb when that is wider. The width is the same at
+ *  rest, so no hint moves when a turn starts. */
+export function reservedStatusWidth(runningCommands: number, unreadWatchLines: number): number {
+  const width = (status: SpinnerStatus) => 2 + statusLineParts(status).reduce((sum, part) => sum + part.text.length, 0)
+  const controls = width({ verb: activityLabel(null), segments: commandSegments(runningCommands, unreadWatchLines), indicator: "circle", intensity: 0, colorMode: "normal" })
+  return Math.max(width(DISCONNECTED), controls)
 }
 
 function buildSegments(s: SegmentInputs): MetadataSegment[] {
@@ -81,7 +79,7 @@ function connectionStatus(state: ConnectionState): SpinnerStatus | null {
 interface BuildStatusInputs {
   terminalWidth: number
   compacting: boolean
-  activeBackgroundProcessCount: number
+  runningCommands: number
   unreadWatchLines?: number
   /** What a parked session waits on ("Waiting on parent"), which replaces
    *  the bare Waiting while the session waits on a reply. */
@@ -160,15 +158,15 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
     return { verb: "Compacting", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" }
   }
 
-  const processSegments = backgroundProcessSegments(live.activeBackgroundProcessCount, live.unreadWatchLines)
+  const runningSegments = commandSegments(live.runningCommands, live.unreadWatchLines)
   if (state.backgroundWaitActive) {
     const verb = live.waitingOn ?? "Waiting"
-    return { verb, segments: composeSegments(verb, processSegments, live.terminalWidth), colorMode: "normal", intensity: 0, indicator: "spinner" }
+    return { verb, segments: composeSegments(verb, runningSegments, live.terminalWidth), colorMode: "normal", intensity: 0, indicator: "spinner" }
   }
   if (!state.agentActive) {
-    if (processSegments.length === 0) return null
+    if (runningSegments.length === 0) return null
     const verb = activityLabel(null)
-    return { verb, segments: composeSegments(verb, processSegments, live.terminalWidth), colorMode: "normal", intensity: 0, indicator: "circle" }
+    return { verb, segments: composeSegments(verb, runningSegments, live.terminalWidth), colorMode: "normal", intensity: 0, indicator: "circle" }
   }
 
   const activity = state.displayActivity ?? state.activity
@@ -178,7 +176,7 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
 
   if (state.timeSinceLastToken >= STALL_THRESHOLD_MS) {
     const stalledSegments = [
-      ...processSegments,
+      ...runningSegments,
       ...buildSegments({
         activity,
         streamedChars: state.displayedChars,
@@ -192,7 +190,7 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
 
   const thinkingElapsedMs = state.thinkingStartedAt !== null ? state.lastSampledAt - state.thinkingStartedAt : null
   const allSegments = [
-    ...processSegments,
+    ...runningSegments,
     ...buildSegments({
       activity,
       streamedChars: state.displayedChars,

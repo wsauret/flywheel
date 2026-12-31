@@ -21,7 +21,7 @@ import { testCommandContext } from "../../helpers/command-context.js"
 import { recordedDispatch, runtimeDispatch } from "../../helpers/runtime-dispatch.js"
 import { chat, frontMoves, onePlace, PROJECT, terminalTabs } from "../../helpers/terminal-places.js"
 
-const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"], opens: "background" } as const
+const BG_COMMAND = { id: "bg", title: "Agents and commands", description: "See agents and commands", aliases: ["tasks"], opens: "background" } as const
 const FORK_COMMAND = { id: "fork", title: "Fork session", description: "Copy this session into a new one", aliases: [] } as const
 const REFLECT_COMMAND = { id: "learn", title: "Learn", description: "Run review", aliases: [] } as const
 interface HarnessOverrides {

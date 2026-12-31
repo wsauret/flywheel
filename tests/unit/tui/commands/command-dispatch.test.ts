@@ -12,7 +12,7 @@ import { runtimeDispatch, type DispatchAnswers } from "../../../helpers/runtime-
 import { publishedCommands } from "../../../helpers/command-catalog.js"
 import type { ShellServices, ShellSignals } from "../../../../src/tui/hooks/state/shell-state.js"
 
-const BG_COMMAND = { id: "bg", title: "Background work", description: "Manage background commands", aliases: ["tasks"] } as const
+const BG_COMMAND = { id: "bg", title: "Agents and commands", description: "See agents and commands", aliases: ["tasks"] } as const
 const REFLECT_COMMAND = { id: "learn", title: "Reflect", description: "Run review", aliases: [] } as const
 const NEW_COMMAND = { id: "new", title: "New chat", description: "Start a new session", aliases: [], opens: "new-chat" } as const
 

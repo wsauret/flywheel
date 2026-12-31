@@ -22,6 +22,8 @@ export interface SpinnerStatusSource {
    *  transcript; undefined while the count is not known yet. */
   streamingOutputChars: Accessor<number | undefined>
   unreadWatchLines?: Accessor<number>
+  /** How many commands of the session's agents list run (PI-INTERACTION-314). */
+  runningCommands: Accessor<number>
   agentState: Accessor<"idle" | "active">
   waitingOnBackgroundWork: Accessor<boolean>
   /** The session that started this one, which a wait names "parent". */
@@ -64,7 +66,6 @@ export function createSpinnerStatus(deps: SpinnerStatusDeps) {
   // own is parallel work, not a park - the foreground runner keeps owning the
   // status line while it thinks and generates.
   const liveBackgroundWait = source.waitingOnBackgroundWork
-  const liveBackgroundProcessCount = () => liveStatus()?.activeBackgroundCommands.length ?? 0
 
   // A folded advance over current live inputs, not the bare initial state: the
   // first synchronous status() read (the footer's first render frame) must
@@ -146,7 +147,7 @@ export function createSpinnerStatus(deps: SpinnerStatusDeps) {
         compacting: source.compactionStartedAt() !== null,
         notice: liveNotice(),
         nowMs: Date.now(),
-        activeBackgroundProcessCount: liveBackgroundProcessCount(),
+        runningCommands: source.runningCommands(),
         unreadWatchLines: source.unreadWatchLines?.() ?? 0,
         waitingOn: replyWaitLabel({ waitingOnBackgroundWork: liveBackgroundWait(), replyWaits: liveStatus()?.replyWaits ?? [] }, source.parentSessionId()),
       }),

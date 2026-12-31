@@ -167,6 +167,8 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         setCurrent((value) => ({ ...value, needsYou: { rows, unread: new Set(), count: rows.length } }))
       },
       needs: () => withClass(root, "toolbar-needs"),
+      agents: () => withClass(root, "toolbar-agents"),
+      agentsTab: () => context.agentsTab.shown(),
       setLocation(executionCwd: string | undefined, git: ClientViewState["git"]) { setCurrent((value) => ({ ...value, executionCwd, git })) },
       mark: () => withClass(root, "session-mark"),
       titleText: () => withClass(root, "toolbar-title-text"),

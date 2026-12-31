@@ -98,7 +98,7 @@ export interface ClientViewState extends ShownReadings {
    *  projection, absent when none waits. The dock shows it. */
   readonly pendingQuestion?: PendingQuestionView
   /** The background index of the open session, held from its selection, so
-   *  the background sheet opens on rows. Absent while no session is open. */
+   *  the agents list opens on rows. Absent while no session is open. */
   readonly backgroundIndex?: BackgroundIndexState
   /** Children this client has opened, never listed; `summaryOf` reads them
    *  after the catalog. */

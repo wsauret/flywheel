@@ -172,7 +172,8 @@ export function createWorkflowNavigation(options: {
         return
       }
       case "reveal":
-        if (at?.place.kind === "card" && at.place.chatSessionId === event.chatSessionId) commit(undefined, event.chatSessionId, "push")
+        // The entry of a card, and of an agent without a session, names the session that the place covers.
+        if (at?.named === event.chatSessionId && (at.place.kind === "card" || sessionId() === undefined)) commit(undefined, event.chatSessionId, "push")
         return
       // A place lasts while the selection is the session its entry names. A
       // selection that moves anywhere else, such as a sidebar click or New
@@ -237,8 +238,9 @@ export function createWorkflowNavigation(options: {
       port.back()
       return true
     },
-    /** Leaves a card over `chatSessionId` for the chat itself, in a new
-     *  entry, so Back returns to the card. */
+    /** Leaves a place that covers the conversation of `chatSessionId`, a card
+     *  or an agent without a session, for that conversation, in a new entry,
+     *  so Back returns to the place. */
     reveal(chatSessionId: string) { transition({ kind: "reveal", chatSessionId }) },
   }
 }

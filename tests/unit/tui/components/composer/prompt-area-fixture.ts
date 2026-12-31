@@ -54,6 +54,7 @@ export function idleSpinnerSource(overrides: Partial<SpinnerStatusSource> = {}):
     sessionId: () => "session-a",
     status: () => undefined,
     streamingOutputChars: () => 0,
+    runningCommands: () => 0,
     agentState: () => "idle",
     waitingOnBackgroundWork: () => false,
     parentSessionId: () => undefined,

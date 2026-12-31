@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"
 
+import type { BackgroundWorkRow } from "../../../../src/protocol/session/background-index-protocol-types.js"
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 
 const fixture: typeof import("./toolbar-fixture.js") = await buildMemoryHostFixture(new URL("toolbar-fixture.tsx", import.meta.url))
@@ -495,4 +496,39 @@ test("the header counts other sessions with questions only when the list is not 
     beside.setNeedsYou("session-b", "session-c")
     assert.equal(beside.needs(), undefined)
   } finally { beside.dispose() }
+})
+
+test("the header counts the working agents of its session on every layout, and opens the list on Agents", () => {
+  const row = (id: string, status: "running" | "waiting_on_parent" | "completed", kind: "subagent" | "command" = "subagent") =>
+    ({ id, kind, title: id, startedAtMs: 0, cardToolUseId: id, status })
+  const index = (...rows: BackgroundWorkRow[]) => ({ backgroundIndex: { status: "ready" as const, rows } })
+  for (const layout of ["wide", "folded", "phone", "narrow"] as const) {
+    const mounted = fixture.mountToolbarBudget(layout)
+    try {
+      mounted.setFrame(index(row("server", "running", "command")))
+      assert.equal(mounted.agents(), undefined, "commands alone show no count")
+      mounted.setFrame(index(row("server", "running", "command"), row("a", "running"), { ...row("b", "waiting_on_parent"), parentRowId: "a" }, row("c", "completed")))
+      const control = mounted.agents()
+      const word = control?.children.find((node) => node.properties.class === "toolbar-agents-word")
+      assert.equal(control?.textContent, "2working")
+      assert.equal(word?.textContent, "working", "a narrow pane leaves out the word alone")
+      const drawn = () => control?.children[0]?.children[0]?.children[0]?.properties.d
+      const ring = drawn()
+      assert.equal(typeof ring, "string")
+      assert.equal(mounted.controls().at(-1), control)
+      mounted.click(control)
+      assert.deepEqual([mounted.opened, mounted.agentsTab()], [["background"], "agents"])
+      mounted.setSession("session-b")
+      mounted.setFrame({ backgroundIndex: { status: "loading" } })
+      assert.equal(mounted.agents(), control)
+      assert.equal(control?.textContent, "2working", "the count stays until the next session's is read")
+      mounted.setFrame(index(row("c", "completed")))
+      assert.equal(mounted.agents(), control)
+      assert.equal(control?.textContent, "Agents")
+      assert.equal(control?.properties["aria-label"], "Agents, open the agents list")
+      assert.notEqual(drawn(), ring, "without a number the control draws a list, not the ring of a working agent")
+      mounted.setFrame(index())
+      assert.equal(mounted.agents(), undefined)
+    } finally { mounted.dispose() }
+  }
 })

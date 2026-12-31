@@ -88,7 +88,7 @@ interface ManagedCommandInput {
   /** The command text, as the notification states it. */
   readonly description: string;
   /** What the command is for, as its agent wrote it (PI-AGENT-158). The
-   *  background list and a watch's rows name the command by it. */
+   *  agents list and a watch's rows name the command by it. */
   readonly summary?: string;
   readonly logPath: string;
   readonly startedAtMs: number;

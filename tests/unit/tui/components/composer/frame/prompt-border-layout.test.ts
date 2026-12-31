@@ -151,13 +151,13 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
-  it.each([false, true])("keeps Watch and Background in place and clickable at 80 columns (active: %s)", async (agentActive) => {
-    const layout = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, primaryHints: [], watch: { lines: 3, processes: 1 } })
+  it.each([false, true])("keeps Watch and the running commands in place and clickable at 80 columns (active: %s)", async (agentActive) => {
+    const layout = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, primaryHints: [], unreadWatchLines: 3, runningCommands: 1 })
     const clicks: string[] = []
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme, width: 80, modelLabel: "model", hints: layout.hints,
       status: buildStatus({ ...initialAnimationState(0, 0), agentActive, activity: agentActive ? "tool_executing" : null }, {
-        terminalWidth: 80, compacting: false, activeBackgroundProcessCount: 1, unreadWatchLines: 3,
+        terminalWidth: 80, compacting: false, runningCommands: 1, unreadWatchLines: 3,
       }),
       onRevealWatch: () => clicks.push("watch"),
       onOpenBackground: () => clicks.push("background"),
@@ -166,11 +166,11 @@ describe("computeComposerBorderLayout", () => {
       await result.renderOnce()
       const line = result.captureCharFrame().split("\n")[2]!
       expect(line).toContain("Watch · 3 new lines")
-      expect(line).toContain("1 background process")
+      expect(line).toContain("1 command running")
       expect(line.indexOf("Watch")).toBe(19)
       expect(line).toContain(agentActive ? "Executing" : "◌ Idle")
       await result.mockMouse.click(line.indexOf("new lines"), 2)
-      await result.mockMouse.click(line.indexOf("background"), 2)
+      await result.mockMouse.click(line.indexOf("command running"), 2)
       expect(clicks).toEqual(["watch", "background"])
     } finally { result.renderer.destroy() }
   })
@@ -179,7 +179,7 @@ describe("computeComposerBorderLayout", () => {
     const counts = { sessions: 0, resume: 0, new: 0, close: 0, switch: 0, background: 0, parent: 0 }
     const status: SpinnerStatus = {
       verb: "Executing ",
-      segments: [{ text: "2 background processes", colored: false, action: "background" }],
+      segments: [{ text: "2 commands running", colored: false, action: "background" }],
       colorMode: "normal",
       indicator: "spinner",
       intensity: 0,
@@ -208,16 +208,16 @@ describe("computeComposerBorderLayout", () => {
     try {
       await result.renderOnce()
       const original = result.captureCharFrame().split("\n")[2]!
-      expect(original).toContain(" Executing ─── 2 background processes ")
+      expect(original).toContain(" Executing ─── 2 commands running ")
       expect(original).toContain("ctrl+r resume ── ctrl+n new ── ctrl+w close tab ── tab switch ── ctrl+s sessions")
       const originalSpans = result.captureSpans()
-      const backgroundColumn = original.indexOf("2 background processes")
+      const backgroundColumn = original.indexOf("2 commands running")
       await result.mockMouse.moveTo(backgroundColumn, 2)
       await result.renderOnce()
       expect(result.captureCharFrame().split("\n")[2]).toBe(original)
       expect(sameColor(
-        spanColor(result.captureSpans(), "2 background processes")!,
-        spanColor(originalSpans, "2 background processes")!,
+        spanColor(result.captureSpans(), "2 commands running")!,
+        spanColor(originalSpans, "2 commands running")!,
       )).toBe(true)
 
       const targets = [
@@ -226,7 +226,7 @@ describe("computeComposerBorderLayout", () => {
         ["ctrl+w close tab", "close"],
         ["tab switch", "switch"],
         ["ctrl+s sessions", "sessions"],
-        ["2 background processes", "background"],
+        ["2 commands running", "background"],
       ] as const
       for (const [text, action] of targets) {
         const column = original.indexOf(text)
@@ -435,11 +435,23 @@ describe("computeComposerBorderLayout", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it.each([120, 60])("keeps the running commands of a resting session with several tabs and Resume at %s columns, and drops hints for them", async (width) => {
+    const status = buildStatus(initialAnimationState(0, 0), { terminalWidth: width, compacting: false, runningCommands: 2 })
+    const { hints } = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: width, runningCommands: 2, resumeHint: { key: "ctrl+r", label: "resume" } })
+    const result = await renderPromptLabelsFrame({ theme: resolvedTheme, width, modelLabel: "model", hints, status })
+    try {
+      await result.renderOnce()
+      const line = result.captureCharFrame().split("\n")[2]!
+      expect(line).toContain("2 commands running")
+      expect(line).toContain("ctrl+r resume")
+    } finally { result.renderer.destroy() }
+  })
+
   it("keeps the status word beside the hints of two tabs", async () => {
     const statuses = [
-      buildStatus({ ...initialAnimationState(0, 0), agentActive: true, activity: "tool_executing" }, { terminalWidth: 80, compacting: false, activeBackgroundProcessCount: 0 }),
-      buildStatus(initialAnimationState(0, 0), { terminalWidth: 80, compacting: true, activeBackgroundProcessCount: 0 }),
-      buildStatus({ ...initialAnimationState(0, 0), connectionState: "down" }, { terminalWidth: 80, compacting: false, activeBackgroundProcessCount: 0 }),
+      buildStatus({ ...initialAnimationState(0, 0), agentActive: true, activity: "tool_executing" }, { terminalWidth: 80, compacting: false, runningCommands: 0 }),
+      buildStatus(initialAnimationState(0, 0), { terminalWidth: 80, compacting: true, runningCommands: 0 }),
+      buildStatus({ ...initialAnimationState(0, 0), connectionState: "down" }, { terminalWidth: 80, compacting: false, runningCommands: 0 }),
     ]
     for (const width of [40, 57, 70, 80, 85]) {
       const { hints } = computeComposerBorderLayout({ ...baseInput, primaryHints: [], activeSessionCount: 2, terminalWidth: width })

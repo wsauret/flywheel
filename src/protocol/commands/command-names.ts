@@ -12,7 +12,7 @@ export const KERNEL_COMMAND_NAMES = {
   available: "Available models",
   auth: "Authentication",
   settings: "Settings",
-  bg: "Background work",
+  bg: "Agents and commands",
   status: "Status",
   profile: "Active profile",
   doctor: "Doctor",

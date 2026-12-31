@@ -1,6 +1,6 @@
 import { createMemo, createSignal, Show, useContext } from "solid-js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../../../src/protocol/client/work/agent-group-summary.js"
-import { childCardFinal, childCardStatus, dispatchInterrupt, resumeMutation, resumeNotice, subagentCardControls } from "../../../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, childCardStatus, subagentCardControls } from "../../../../../../src/protocol/client/work/session-controls.js"
 import { subagentCard } from "../../../../../../src/protocol/client/work/subagent-line.js"
 import { parseSessionLink } from "../../../../../../src/protocol/client/session/session-links.js"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
@@ -17,8 +17,9 @@ import { AgentLineCells } from "./agent-line.js"
 import { SubagentHeader } from "./subagent-header.js"
 import { ClientContext } from "../../../client-context.js"
 import { childCancelRequest } from "../../../controls/child-cancel.js"
-import { actionKey, controlActionKey } from "../../../../client/action-key.js"
-import { CARD_ACTION_COPY, CardActionHeader, type CardAction } from "./card-action-header.js"
+import { subagentControl } from "../../../work/subagent-control.js"
+import { actionKey } from "../../../../client/action-key.js"
+import { CARD_ACTION_COPY, CardActionHeader, type CardAction } from "../../../work/card-action-header.js"
 import "../../../../styles/workflow-card.css"
 
 type AgentGroupBlock = Extract<FrontendOutputBlock, { kind: "agentGroup" }>
@@ -64,31 +65,12 @@ export function AgentGroup(props: {
     subscribe: (id, listener) => client?.session.workspace.subscribeSessionDetail(id, listener) ?? (() => {}),
   })
   const controls = () => subagentCardControls(row(), active())
-  const control = (kind: "interrupt" | "resume") => {
-    const target = row()
-    if (client === undefined || target === undefined) return
-    void client.actions.run(controlActionKey(kind, target.id), async () => {
-      if (kind === "interrupt") {
-        const refusal = await dispatchInterrupt(client.connection, target)
-        if (refusal) throw new Error(refusal.reason)
-      } else {
-        const result = await client.connection.dispatch(resumeMutation(target))
-        if (!result.ok) throw new Error(result.error)
-        const notice = resumeNotice(result)
-        if (notice) client.report("info", notice)
-      }
-    })
-  }
   const actions = (): readonly CardAction[] => {
     if (initializing()) return []
     const admitted = controls()
     const result: CardAction[] = []
-    if (admitted.primary) {
-      const kind = admitted.primary
-      result.push({ kind, ...CARD_ACTION_COPY[kind],
-        title: kind === "interrupt" ? "Interrupt this subagent. Resume continues it." : "Continue this subagent with no new message.",
-        busyKey: controlActionKey(kind, linkedSession() ?? ""), run: () => control(kind) })
-    }
+    const id = linkedSession()
+    if (admitted.primary && client !== undefined && id !== undefined) result.push(subagentControl(client, admitted.primary, id))
     if (admitted.stop && client !== undefined) result.push({ kind: "stop", ...CARD_ACTION_COPY.stop, title: "Cancel this subagent for good. It cannot resume.",
       busyKey: actionKey("stop-tool", props.block.toolUseId), run: () => {
         // Another chat can open before the person answers.

@@ -59,7 +59,7 @@ export interface PanelRow {
   /** Hidden from the bare panel; present once the user types. */
   readonly filterOnly?: boolean
   /** Words a search matches besides the label and description, such as a
-   *  command's slash token, so "/bg" finds Background work. */
+   *  command's slash token, so "/bg" finds Agents and commands. */
   readonly keywords?: readonly string[]
   /** The slash tokens that name this row exactly. A query equal to one ranks
    *  this row first, so "/model" picks Models, never a row whose name merely

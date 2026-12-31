@@ -531,3 +531,44 @@ test("a cold failed transcript card reads detail and offers Resume without openi
     release()
   } finally { inspections.dispose() }
 })
+
+test("a workflow's row in the agents list reads its run only while its menu is open, and offers what the run admits", async () => {
+  const { mountWorkflowPlaces } = await loadActivityFixture()
+  const reads: string[] = []
+  const sent: unknown[] = []
+  const failedPlan = (): LoadedWorkflowView => {
+    const attempts = [{ id: "draft", definitionId: "draft", briefId: "draft", name: "draft", status: "failed" as const }]
+    return { attemptsStatus: "loaded", state: "running", attempts, tree: plainAgentTree(attempts) }
+  }
+  let admittedActions: WorkflowDetail["admittedActions"] = ["workflow.interrupt", "workflow.resume"]
+  const { connection } = navigationConnection({})
+  const places = mountWorkflowPlaces({
+    ...connection,
+    query: runtimeQuery({
+      workflowDetail: () => { reads.push("detail"); return { snapshotPosition: 1, view: { ...detail, workflowState: "running", admittedActions } } },
+      workflowViewSnapshot: () => { reads.push("view"); return { snapshotPosition: 1, view: failedPlan() } },
+      workflowLiveSnapshot: () => ({ snapshotPosition: 1, view: { agents: [] } }),
+    }, connection.query),
+    dispatch: async (mutation) => { sent.push(mutation); return await connection.dispatch(mutation) },
+  })
+  const row = { id: "run", kind: "workflow", title: "Review", startedAtMs: 0, cardToolUseId: "call", target: { kind: "workflow", workflowId: "run" }, status: "running" } as const
+  try {
+    const actions = places.listActions(row)
+    await settle()
+    expect([actions.read(), reads]).toEqual([undefined, []])
+    actions.want(true)
+    expect(actions.read()).toBeUndefined()
+    await settle()
+    // A failed agent beside running ones can run again, which only the plan says.
+    expect(actions.read()?.map(({ word }) => word)).toEqual(["Interrupt", "Resume"])
+    actions.read()?.[0]?.run()
+    expect(sent).toContainEqual({ type: "workflow.interrupt", workflowId: "run" })
+    actions.want(false)
+    expect(actions.read()).toBeUndefined()
+    admittedActions = ["workflow.resume"]
+    actions.setRow({ ...row, status: "interrupted" })
+    actions.want(true)
+    await settle()
+    expect(actions.read()?.map(({ word }) => word)).toEqual(["Resume"])
+  } finally { places.dispose() }
+})

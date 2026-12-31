@@ -29,7 +29,7 @@ const KERNEL_COMMANDS: readonly KernelCommand[] = [
   {
     id: "bg",
     title: KERNEL_COMMAND_NAMES.bg,
-    description: "Show what this session runs in the background",
+    description: "Show this session's agents and work in the background",
     aliases: ["tasks"],
     menu: top(70),
     providers: (modules) => modules.backgroundWorkProducerIds,
