@@ -70,7 +70,7 @@ describe("surface-specific release evidence", () => {
     },
     {
       hash: "shared",
-      message: "fix(runtime): agents use Bash timeouts only for required deadlines\n\nThe model-visible Bash guidance now reserves deadlines for commands that must stop.\n\nCo-Authored-By: Example Person <person@example.com>",
+      message: "fix(runtime): agents use Bash timeouts only for required deadlines\n\nThe model-visible Bash guidance now reserves deadlines for commands that must stop.\n\nDecide: nothing\nCo-Authored-By: Example Person <person@example.com>",
       files: ["src/orchestration/agent-runtime/tools/bash/bash-guidance.ts"],
     },
   ] as const;
@@ -111,6 +111,7 @@ describe("surface-specific release evidence", () => {
     expect(evidence).toContain("The model-visible Bash guidance now reserves deadlines");
     expect(evidence).toContain("src/orchestration/agent-runtime/tools/bash/bash-guidance.ts");
     expect(evidence).not.toContain("Co-Authored-By");
+    expect(evidence).not.toContain("Decide:");
   });
 });
 

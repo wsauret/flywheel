@@ -153,7 +153,7 @@ function commitDetails(message: string): string {
   const details = message
     .split("\n")
     .slice(1)
-    .filter((line) => !/^(?:Changelog|Claude-Session|Co-Authored-By|Signed-off-by|Reviewed-by):/i.test(line.trim()))
+    .filter((line) => !/^(?:Changelog|Claude-Session|Decide|Co-Authored-By|Signed-off-by|Reviewed-by):/i.test(line.trim()))
     .join("\n")
     .trim();
   return details || "No additional commit context.";
