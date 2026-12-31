@@ -1,0 +1,16 @@
+src/orchestration/modules/workflows/definitions/skills/workflow-authoring/SKILL.md
+  h_4b47e9e4a8b456 206-210
+tests/unit/workflows/workflow-authoring-skill.test.ts
+  h_4b47e9e4a8b456 335-336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "362088690f0f9a1ae929aa26b5ed7426491d08e3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
