@@ -1,5 +1,6 @@
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js";
 import { Log } from "../../infra/diagnostics/log.js";
+import { quoteAgentText } from "../../infra/providers/llm/conversation/quoted-tags.js";
 import type { ResolvedAgent } from "../definitions/agent-resolution.js";
 import type { SkillRegistryRevision } from "../skills/skill-schema.js";
 import { renderSkillClosure } from "../skills/skill-render.js";
@@ -40,7 +41,7 @@ function buildTask(
   const parts: string[] = [];
 
   parts.push(...renderSkillClosure(agent.dependencies, skills, `Agent "${agent.definitionId}"`, capabilities));
-  if (agent.body) parts.push(`## Your Brief\n\n${agent.body}`);
+  if (agent.body) parts.push(`## Your Brief\n\n${quoteAgentText(agent.body)}`);
   parts.push(agent.output.instructions(capabilities("bash")));
 
   return parts.join("\n\n");
@@ -48,7 +49,7 @@ function buildTask(
 
 /** The one rendering rule for the item of an agent of a repeat over items. */
 function renderItem(item: unknown): string {
-  return `## Item\n\n${JSON.stringify(item, null, 2)}`;
+  return `## Item\n\n${quoteAgentText(JSON.stringify(item, null, 2))}`;
 }
 
 /** The one rendering rule for the vote of an agent of a list with votes, so
@@ -63,8 +64,8 @@ function renderEarlierAttempt({ checkpoint, fileEvidence }: NonNullable<Assemble
   return [
     "## Your Earlier Attempt",
     "An earlier attempt of this agent outgrew its context window. You continue its work in a new conversation. Its latest checkpoint and the file edits that it recorded follow. Do not repeat the work that it finished.",
-    ...(checkpoint === null ? [] : [checkpoint]),
-    ...(fileEvidence === null ? [] : [fileEvidence]),
+    ...(checkpoint === null ? [] : [quoteAgentText(checkpoint)]),
+    ...(fileEvidence === null ? [] : [quoteAgentText(fileEvidence)]),
   ].join("\n\n");
 }
 
@@ -74,7 +75,7 @@ function buildUserPrompt(
   { attempt, contextBundle, vote, earlierAttempt }: Omit<AssembleWorkerPromptInput, "skills" | "capabilities">,
 ): string {
   const parts: string[] = [];
-  if (attempt.description) parts.push(`## This Attempt\n\n${attempt.description}`);
+  if (attempt.description) parts.push(`## This Attempt\n\n${quoteAgentText(attempt.description)}`);
   if (attempt.item !== undefined) parts.push(renderItem(attempt.item));
   if (vote !== undefined) parts.push(renderVote(vote));
   if (contextBundle) parts.push(contextBundle);

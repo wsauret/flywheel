@@ -251,7 +251,7 @@ Because: tools come first in a cached request, and external servers connect afte
 
 ## ARCH-CONTEXT-053: Only Flywheel's reminder tag reaches the model unchanged
 
-Every request writes each recorded runtime reminder in one plain tag form that every provider route delivers unchanged. The shared lowering of provider history marks the same tag as quoted in any other user-role text, and stored history stays as it was. The shared agent guidelines tell every agent what the tag and the mark mean. Tool results keep their bytes, because their own role already marks them as data.
+Every request writes each recorded runtime reminder in one plain tag form that every provider route delivers unchanged. The shared lowering of provider history marks the same tag as quoted in any other user-role text, and stored history stays as it was. In text that another agent wrote, the tags that name a sender or mark the person's words also read as quoted. The shared agent guidelines tell every agent what the tag and the mark mean. Tool results keep their bytes, because their own role already marks them as data.
 Because: A model that is told to trust the tag also obeys a copy of it in pasted text.
 Not: Explaining the tag to the model without marking its copies.
 

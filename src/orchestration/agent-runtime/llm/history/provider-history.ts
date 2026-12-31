@@ -96,7 +96,8 @@ function ownText(message: UserMessage): UserMessage["content"] {
     if (body !== undefined) return `${notice}<system-reminder>${quoteReminderTags(body)}</system-reminder>${end}`;
     if (framing === "tool-notice") return content;
   }
-  return withTexts(content, quoteReminderTags);
+  // A notice of background work repeats what other agents wrote.
+  return withTexts(content, message.backgroundNotificationIds?.length ? quoteAgentText : quoteReminderTags);
 }
 
 /** Only an agent with its own standing selection calls this, on the system opening.

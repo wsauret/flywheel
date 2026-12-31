@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js";
 import { openContainedDirectory } from "../../infra/platform/files/descriptor-directory.js";
 import { directoryComponents } from "../../infra/platform/files/write-file-under.js";
+import { quoteAgentText } from "../../infra/providers/llm/conversation/quoted-tags.js";
 import { redactSecrets } from "../../infra/redact-secrets.js";
 
 /** A context section larger than this many bytes of rendered text reaches an
@@ -37,7 +38,9 @@ export type ContextSectionName =
  *  directions (`lead` before the body, `trail` after it) always stay in the
  *  brief; only the body can move to a file. The body is recorded output, which
  *  is data to its reader, unless `binding` marks it as text that the reader
- *  follows as `lead` says. */
+ *  follows as `lead` says. Recorded output in the brief has the tags that only
+ *  Flywheel writes quoted; a binding body quotes what it wraps itself, and a
+ *  file keeps the exact bytes. */
 export interface ContextSection {
   readonly heading: string;
   readonly lead?: readonly string[];
@@ -51,8 +54,8 @@ export interface ContextSection {
  *  file. */
 export type ShowSection = (name: ContextSectionName, section: ContextSection) => string;
 
-function inlineText({ heading, lead = [], body, trail = [] }: ContextSection): string {
-  return [heading, ...lead, body, ...trail].join("\n\n");
+function inlineText({ heading, lead = [], body, trail = [], binding }: ContextSection): string {
+  return [heading, ...lead, binding ? body : quoteAgentText(body), ...trail].join("\n\n");
 }
 
 /** Every section stays in the brief as it is. */

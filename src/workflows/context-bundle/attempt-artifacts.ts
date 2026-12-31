@@ -1,6 +1,7 @@
 import type { ResolvedAgent } from "../definitions/agent-resolution.js";
 import type { AccumulatedContext } from "./context.js";
 import type { FieldMap } from "../output-contract/grammar.js";
+import { quoteAgentText } from "../../infra/providers/llm/conversation/quoted-tags.js";
 import { renderAgentOutput } from "../output-contract/render.js";
 import { renderWorkflowRequestSection } from "./workflow-request.js";
 import type { ContextSection, ShowSection } from "./context-files.js";
@@ -145,7 +146,7 @@ export async function buildAttemptContextBundle(
   // The current files read the working tree, which can change between runs
   // of the attempt, so they never reach the agent as a file.
   const currentFiles = evidence?.currentFiles;
-  if (currentFiles) sections.push(() => currentFiles);
+  if (currentFiles) sections.push(() => quoteAgentText(currentFiles));
 
   return (show) => sections.map((section) => section(show)).join("\n\n");
 }
