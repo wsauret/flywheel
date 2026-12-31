@@ -1,0 +1,58 @@
+AGENTS.md
+  h_4b47e9e4a8b456 180-181
+src/protocol/client/runtime/connection.ts
+  h_4b47e9e4a8b456 115-117,855
+src/protocol/client/session/session-search.ts
+  h_4b47e9e4a8b456 1,3-4,46-48,50-51,54,72-95,111,116,119-136,139,144-152,154,178,183
+src/tui/hooks/overlays/modals/session/create-message-search.ts
+  h_4b47e9e4a8b456 4,8,45
+src/tui/hooks/overlays/modals/session/create-session-search.ts
+  h_4b47e9e4a8b456 6,21
+tests/helpers/fake-clock.ts
+  h_4b47e9e4a8b456 9-19,21,23,28,48-51,53-76,79-99
+tests/helpers/reading-orders.ts
+  h_4b47e9e4a8b456 1-272
+tests/unit/orchestration/app-service/projections/output/transcript-find.test.ts
+  h_4b47e9e4a8b456 9,25-50
+tests/unit/protocol/client/chat/transcript/transcript-store-held-body.test.ts
+  h_4b47e9e4a8b456 10,35-74,86
+tests/unit/protocol/client/runtime/connection-lane.test.ts
+  h_4b47e9e4a8b456 208,217,223
+tests/unit/tui/hooks/overlays/modals/profile/profile-modal.test.ts
+  h_4b47e9e4a8b456 11-12,105-128,130-133
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-content-search.test.ts
+  h_4b47e9e4a8b456 2-4,6-17,20-43,45-48,54-159
+tests/unit/tui/hooks/state/domains/create-workflow-domain-intake.test.ts
+  h_4b47e9e4a8b456 2,4,12,51-68,70-72
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 36-37
+webview/src/app/sessions/rows/account-held-rows.test.ts
+  h_4b47e9e4a8b456 66
+webview/src/app/sessions/rows/session-rows.ts
+  h_4b47e9e4a8b456 4,27-28
+webview/src/app/sessions/session-actions.ts
+  h_4b47e9e4a8b456 97
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 277-304
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 93,131-132,139,145,153
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 11,38,115
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 6
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 1
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 6-7,13,254-255,262-271,281,285-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "42cb49085340b7dac43679b0c0b749d3b6136470",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
