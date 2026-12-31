@@ -1,0 +1,58 @@
+src/orchestration/app-service/account/installation/account-service-registration.ts
+  h_4b47e9e4a8b456 215-218
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 434,438-445
+src/protocol/client/runtime/copy/service-restart-copy.ts
+  h_4b47e9e4a8b456 8-9
+src/infra/update/active-build.ts
+  h_4b47e9e4a8b456 55-57
+src/orchestration/update/install-engine.ts
+  h_4b47e9e4a8b456 62,66,618-622,631-633
+src/cli/account-service/serve-contract.ts
+  h_4b47e9e4a8b456 22-25
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 8,29,612
+tests/integration/local/bootstrap-archive-fixture.ts
+  h_4b47e9e4a8b456 1,6-7,117-159
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 45,133-135,262,528,568-572,653-654
+tests/unit/cli/account-service/serve-successor.test.ts
+  h_4b47e9e4a8b456 7-8,27,49,61-73,78,83,88-91,93
+src/cli/commands/sessions.ts
+  h_4b47e9e4a8b456 15-16
+src/cli/account-service/serve-launch.ts
+  h_4b47e9e4a8b456 1-31
+src/cli/commands/update.ts
+  h_4b47e9e4a8b456 36-38,59
+tests/integration/local/dev-source-snapshot.test.ts
+  h_4b47e9e4a8b456 9-10
+tests/integration/local/binary-installer-layout.test.ts
+  h_4b47e9e4a8b456 96-111,114,143-161,163,196-197,204,454,456,458-460
+  h_4b47e9e4a8b456 162,164-165
+tests/integration/local/bootstrap-installers.test.ts
+  h_4b47e9e4a8b456 24,59-60,65,69,514-531,533
+  h_4b47e9e4a8b456 532,534-537
+install.sh
+  h_4b47e9e4a8b456 113-114,116
+tests/unit/cli/commands/update.test.ts
+  h_4b47e9e4a8b456 53,86,88
+tests/unit/orchestration/update/install-engine.test.ts
+  h_4b47e9e4a8b456 3-4,18,41-44,51-52,108-124
+  h_4b47e9e4a8b456 125-126
+src/orchestration/app-service/account/installation/account-service-installation.ts
+  h_4b47e9e4a8b456 640
+src/cli/account-service/serve-next-service.ts
+  h_4b47e9e4a8b456 9,12,27-30,33-35,39-41,48-53,56,72,76,90-101
+  h_4b47e9e4a8b456 102-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a24eec1054afe0a1795812e6de195bd0573ece3c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
