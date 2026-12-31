@@ -1,0 +1,40 @@
+src/tui/components/modal/help/modal-help-shortcuts.ts
+  h_4b47e9e4a8b456 80-91,97,100,147
+src/tui/hooks/overlays/modals/auth/use-auth-modal.ts
+  h_4b47e9e4a8b456 414
+src/tui/modals/auth/auth-modal.tsx
+  h_4b47e9e4a8b456 329
+src/tui/modals/session-picker/session-reading-pane.tsx
+  h_4b47e9e4a8b456 259
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 153,157,406-407,411-415,418
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 79-80
+tests/unit/tui/components/modal/help/modal-help-shortcuts.test.ts
+  h_4b47e9e4a8b456 9-25
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 76-77
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 257
+tests/unit/tui/modals/auth/auth-modal.test.ts
+  h_4b47e9e4a8b456 371,378
+tests/unit/tui/modals/session-picker/session-preview-pane.test.tsx
+  h_4b47e9e4a8b456 519-520,532-533,538-541,557
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 106-144,354-355
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 73,79,211
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b2e3740aac11fd975d83f75e9a987d8f5c6b60a9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
