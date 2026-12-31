@@ -1,0 +1,440 @@
+{
+  "upstream": {
+    "path": "inspiration/claude-code/claude-code-v2.1.322/pretty/module_468_unknown.js",
+    "version": "2.1.322",
+    "sha256": "c9e34628fd2330e7b8be7f7a08b3c3d84cacef3616d4963c305b405afb1fcb42",
+    "binarySha256": "a9d237949db816a0b7afd88a9a8e1df36b3a597a30f5a41d1c0539eb180a3450",
+    "terms": "https://code.claude.com/docs/en/legal-and-compliance"
+  },
+  "slices": {
+    "intro": {
+      "startMarker": "Start a background monitor that streams events from a long-running script.",
+      "endMarker": "even if one lands while you're waiting for the user to answer a question.",
+      "sha256": "809578e79211b71eeedc4ceb12e39955c4bf072a2115efef153e4ef7e4693244",
+      "text": "Start a background monitor that streams events from a long-running script. Each stdout line is an event \u2014 you keep working and notifications arrive in the chat. Events arrive on their own schedule and are not replies from the user, even if one lands while you're waiting for the user to answer a question."
+    },
+    "pickHeading": {
+      "startMarker": "Pick by how many notifications you need:",
+      "endMarker": "Pick by how many notifications you need:",
+      "sha256": "64c01b8efe7a63572d3c60a73223c3b0194644d7b87d619913c15e9dfe68be15",
+      "text": "Pick by how many notifications you need:"
+    },
+    "oneBulletPrefix": {
+      "startMarker": "- **One** (\"tell me when the server is ready",
+      "endMarker": "the build finishes\") \\u2192 ",
+      "sha256": "a52497b24019979524ebee3567b487cf93ffe1b5abd46003af2a957573141693",
+      "text": "- **One** (\"tell me when the server is ready / the build finishes\") \u2192 "
+    },
+    "oneBulletBackground": {
+      "startMarker": "use **Bash with `run_in_background`**",
+      "endMarker": "single completion notification when it exits.",
+      "sha256": "d735ed636c8e488ce82c2e84950298c819dcf4319bd2f285152e3e98f2805ec9",
+      "text": "use **Bash with `run_in_background`** and a command that exits when the condition is true, e.g. `until grep -q \"Ready in\" dev.log; do sleep 0.5; done`. You get a single completion notification when it exits."
+    },
+    "occurrenceUnboundedPrefix": {
+      "startMarker": "- **One per occurrence, ",
+      "endMarker": "- **One per occurrence, ",
+      "sha256": "686444389399dfc666745cbedbfa4c8044dd0694b5a92d5e0fbd69baad05fbbf",
+      "text": "- **One per occurrence, "
+    },
+    "untilExpiresLabel": {
+      "startMarker": "until the monitor expires (re-arm to continue)",
+      "endMarker": "until the monitor expires (re-arm to continue)",
+      "sha256": "49bcd74ef2998a5d9efa932f48ff34d624ef06cb21efc5f48ba9f3c6cbe1d71e",
+      "text": "until the monitor expires (re-arm to continue)"
+    },
+    "occurrenceUnboundedBody": {
+      "startMarker": "** (\"tell me every time an ERROR line appears\")",
+      "endMarker": "\\`while true\\`).",
+      "sha256": "9012b809dfa7d050a6e98d0f4f9dadfd3581023bf3ef598b4e95a8c322ca278f",
+      "text": "** (\"tell me every time an ERROR line appears\") \u2192 Monitor with an unbounded command (`tail -f`, `inotifywait -m`, `while true`)."
+    },
+    "occurrenceUntilEnd": {
+      "startMarker": "- **One per occurrence, until a known end** (\"emit each CI step result",
+      "endMarker": "Monitor with a command that emits lines and then exits.",
+      "sha256": "3dab4bf931acbbe48e469846ebcf908598ee78a7645cc078ccff77e7096c3093",
+      "text": "- **One per occurrence, until a known end** (\"emit each CI step result, stop when the run completes\") \u2192 Monitor with a command that emits lines and then exits."
+    },
+    "streamAndExit": {
+      "startMarker": "Your script's stdout is the event stream.",
+      "endMarker": "Exit ends the watch.",
+      "sha256": "1c13989a12ddca397f77ae375cd6e91fbf1bf0f51ca82526cdffad03e398e4eb",
+      "text": "Your script's stdout is the event stream. Each line becomes a notification. Exit ends the watch."
+    },
+    "exampleTail": {
+      "startMarker": "  # Each matching log line is an event",
+      "endMarker": "tail -f /var/log/app.log | grep --line-buffered \"ERROR\"",
+      "sha256": "f91aea3bbddb7a7fb9c37ca21c27ae81a5372400c45342d84b8556b932c51555",
+      "text": "  # Each matching log line is an event\n  tail -f /var/log/app.log | grep --line-buffered \"ERROR\""
+    },
+    "examplePoll": {
+      "startMarker": "  # Poll GitHub for new PR comments and emit one line per new comment",
+      "endMarker": "last=$now; sleep 30\n  done",
+      "sha256": "f5a47368881babe01ba5d957ef4794701e182fd88c371638bb20d98eabce4e91",
+      "text": "  # Poll GitHub for new PR comments and emit one line per new comment\n  last=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n  while true; do\n    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n    gh api \"repos/owner/repo/issues/123/comments?since=$last\" --jq '.[] | \"\\(.user.login): \\(.body)\"'\n    last=$now; sleep 30\n  done"
+    },
+    "scriptQualityRules": {
+      "startMarker": "**Script quality:**",
+      "endMarker": "(\"errors in deploy.log\" not \"watching logs\").",
+      "sha256": "2ed5560583511e49386f764617bd93217b2968fa189c3e2d6f1186535ea3dc6c",
+      "text": "**Script quality:**\n- Every pipe stage must flush per line or matches sit in its buffer unseen: `grep` needs `--line-buffered`, `awk` needs `fflush()`. `head` cannot flush at all \u2014 `| head -N` delivers nothing until N matches accumulate, then ends the stream.\n- In poll loops, handle transient failures (`curl ... || true`) \u2014 one failed request shouldn't kill the monitor.\n- Poll intervals: 30s+ for remote APIs (rate limits), 0.5-1s for local checks.\n- Write a specific `description` \u2014 it appears in every notification (\"errors in deploy.log\" not \"watching logs\")."
+    },
+    "stderrBullet": {
+      "startMarker": "- Only stdout is the event stream.",
+      "endMarker": "only contains what its writer redirected.)",
+      "sha256": "aac390fec3b7babbc48cb509097b0a94f1eadc4f32ff2e1953ba0f5a9684591c",
+      "text": "- Only stdout is the event stream. Stderr goes to the output file (readable via Read) but does not trigger notifications \u2014 for a command you run directly (e.g. `python train.py 2>&1 | grep --line-buffered ...`), merge stderr with `2>&1` so its failures reach your filter. (No effect on `tail -f` of an existing log \u2014 that file only contains what its writer redirected.)"
+    },
+    "coverageLead": {
+      "startMarker": "**Coverage \\u2014 silence is not success.**",
+      "endMarker": "If not, widen it.",
+      "sha256": "e2df8bc22608f0c82f3000a001204ade34c91543e03dd5911b540138e58396ef",
+      "text": "**Coverage \u2014 silence is not success.** When watching a job or process for an outcome, your filter must match every terminal state, not just the happy path. A monitor that greps only for the success marker stays silent through a crashloop, a hung process, or an unexpected exit \u2014 and silence looks identical to \"still running.\" Before arming, ask: *if this process crashed right now, would my filter emit anything?* If not, widen it."
+    },
+    "coverageExamples": {
+      "startMarker": "  # Wrong \\u2014 silent on crash",
+      "endMarker": "grep -E --line-buffered \"elapsed_steps=|Traceback|Error|FAILED|assert|Killed|OOM\"",
+      "sha256": "9cb783d41c0eb2a89a55d2e77df5a213f37ebc92559c9806149127bbe3b9513a",
+      "text": "  # Wrong \u2014 silent on crash, hang, or any non-success exit\n  tail -f run.log | grep --line-buffered \"elapsed_steps=\"\n\n  # Right \u2014 one alternation covering progress + the failure signatures you'd act on\n  tail -f run.log | grep -E --line-buffered \"elapsed_steps=|Traceback|Error|FAILED|assert|Killed|OOM\""
+    },
+    "outputVolume": {
+      "startMarker": "**Output volume**: Every stdout line",
+      "endMarker": "restart with a tighter filter if this happens.",
+      "sha256": "d8a09bd2622a17bf928b1eb3b2a1634962a14eec3ade24d9d694f327f1ffa46b",
+      "text": "**Output volume**: Every stdout line is a conversation message, so the filter should be selective \u2014 but selective means \"the lines you'd act on,\" not \"only good news.\" Never pipe raw logs; filter to exactly the success and failure signals you care about. Monitors that produce too many events are automatically stopped; restart with a tighter filter if this happens."
+    },
+    "batching": {
+      "startMarker": "Stdout lines within 200ms",
+      "endMarker": "groups naturally.",
+      "sha256": "00e9b67750c9282c81b9ef8cd9774b9d65cea4a2fcb364e61cced49ea486cdb3",
+      "text": "Stdout lines within 200ms are batched into a single notification, so multiline output from a single event groups naturally."
+    },
+    "expiryLead": {
+      "startMarker": "Every monitor expires after \\`timeout_ms\\` (default ",
+      "endMarker": "Every monitor expires after \\`timeout_ms\\` (default ",
+      "sha256": "78834ecfdb516e14967e03f7659ced3d72e3bd268987a4f672f4a67621d1004f",
+      "text": "Every monitor expires after `timeout_ms` (default "
+    },
+    "expiryBody": {
+      "startMarker": "): it is killed and you get one notice with the event count. Re-arm it ",
+      "endMarker": "was unexpected.",
+      "sha256": "36380941aa01255e613872a0de1e43b7d88ba7fc3dd52e48bd331b07b8757658",
+      "text": "): it is killed and you get one notice with the event count. Re-arm it if you still need the watch; for a long watch (PR monitoring, log tails) set `timeout_ms` to the maximum and re-arm on each expiry, and widen the filter if an expiry with no events was unexpected."
+    }
+  },
+  "copies": [
+    {
+      "label": "watch field pre-call guidance",
+      "target": "src/orchestration/agent-runtime/tools/bash/bash-guidance.ts",
+      "segments": [
+        {
+          "slice": "intro",
+          "edits": [
+            {
+              "from": "Start a background monitor",
+              "to": "Start a background watch",
+              "reason": "Flywheel names the feature a watch (PI-AGENT-136)."
+            },
+            {
+              "from": "Each stdout line is an event",
+              "to": "Each line of stdout and stderr is an event",
+              "reason": "Flywheel's background script redirects stdout and stderr into one log, so both become watch events (ARCH-TOOLS-059)."
+            },
+            {
+              "from": ", even if one lands while you're waiting for the user to answer a question",
+              "to": "",
+              "reason": "Flywheel holds watch lines while the session waits on the person (PI-AGENT-136); WATCH_RUNNING_RULES states that holding where the agent waits."
+            }
+          ]
+        },
+        {
+          "literal": " ",
+          "reason": "Space joining the upstream intro to the upstream exit sentence."
+        },
+        {
+          "slice": "streamAndExit",
+          "edits": [
+            {
+              "from": "Your script's stdout is the event stream. Each line becomes a notification. ",
+              "to": "",
+              "reason": "Keeps Exit ends the watch. and drops the repeated statement of the event-stream rule already stated in the intro (ARCH-CONTEXT-035)."
+            }
+          ]
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Paragraph break before the notification-count bullets as in upstream Xbs()."
+        },
+        {
+          "slice": "pickHeading"
+        },
+        {
+          "literal": "\n",
+          "reason": "Newline before the first bullet as in upstream Xbs()."
+        },
+        {
+          "slice": "oneBulletPrefix"
+        },
+        {
+          "slice": "oneBulletBackground",
+          "edits": [
+            {
+              "from": "**Bash with `run_in_background`**",
+              "to": "`bash` with `background: true` without `watch`",
+              "reason": "Flywheel's one-notification background run is bash with background: true and no watch (ARCH-TOOLS-031)."
+            }
+          ]
+        },
+        {
+          "literal": "\n",
+          "reason": "Newline between bullets as in upstream Xbs()."
+        },
+        {
+          "slice": "occurrenceUnboundedPrefix"
+        },
+        {
+          "slice": "untilExpiresLabel",
+          "edits": [
+            {
+              "from": "the monitor expires (re-arm to continue)",
+              "to": "the watch expires (start it again to continue)",
+              "reason": "Flywheel watches expire at their deadline and continue by starting them again (PI-AGENT-136)."
+            }
+          ]
+        },
+        {
+          "slice": "occurrenceUnboundedBody",
+          "edits": [
+            {
+              "from": "Monitor with an unbounded command",
+              "to": "`bash` with `watch: true` and an unbounded command",
+              "reason": "Flywheel starts a watch with bash watch: true rather than a separate Monitor tool."
+            }
+          ]
+        },
+        {
+          "literal": "\n",
+          "reason": "Newline between bullets as in upstream Xbs()."
+        },
+        {
+          "slice": "occurrenceUntilEnd",
+          "edits": [
+            {
+              "from": "Monitor with a command",
+              "to": "`bash` with `watch: true` and a command",
+              "reason": "Flywheel starts a watch with bash watch: true rather than a separate Monitor tool."
+            }
+          ]
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Blank line after the bullet list before examples as in upstream Xbs()."
+        },
+        {
+          "slice": "exampleTail"
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Blank line between examples as in upstream Xbs()."
+        },
+        {
+          "slice": "examplePoll"
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Blank line before Script quality as in upstream Xbs()."
+        },
+        {
+          "slice": "scriptQualityRules",
+          "edits": [
+            {
+              "from": "kill the monitor",
+              "to": "kill the watch",
+              "reason": "Flywheel names the feature a watch."
+            },
+            {
+              "from": "Write a specific `description`",
+              "to": "Write a specific `summary` of what the watch follows",
+              "reason": "Flywheel's field is summary, which names the watch in the transcript and notices (PI-AGENT-159)."
+            },
+            {
+              "from": "(\"errors in deploy.log\" not \"watching logs\")",
+              "to": "(\"Follow errors in deploy.log\" not \"Watch logs\")",
+              "reason": "summary starts with a verb (PI-AGENT-158, SUMMARY_GUIDANCE), keeping upstream's specific-versus-vague contrast."
+            }
+          ]
+        },
+        {
+          "literal": "\n",
+          "reason": "Newline between Script quality bullets as in upstream Xbs()."
+        },
+        {
+          "slice": "stderrBullet",
+          "edits": [
+            {
+              "from": "Only stdout is the event stream. Stderr goes to the output file (readable via Read) but does not trigger notifications \u2014 for a command you run directly (e.g. `python train.py 2>&1 | grep --line-buffered ...`), merge stderr with `2>&1` so its failures reach your filter. (No effect on `tail -f` of an existing log \u2014 that file only contains what its writer redirected.)",
+              "to": "Stderr also triggers notifications: redirect an unneeded stream to a file (e.g. `2>stderr.log`) so it does not reach you, or merge stderr into a filter with `2>&1` (e.g. `python train.py 2>&1 | grep --line-buffered ...`) so its failures are filtered too.",
+              "reason": "Flywheel watches one combined stdout+stderr log, so stderr triggers events; the agent redirects an unneeded stream or filters both streams together."
+            }
+          ]
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Blank line before Coverage as in upstream Xbs()."
+        },
+        {
+          "slice": "coverageLead",
+          "edits": [
+            {
+              "from": "A monitor that greps",
+              "to": "A watch that greps",
+              "reason": "Flywheel names the feature a watch."
+            },
+            {
+              "from": "Before arming, ask:",
+              "to": "Before starting, ask:",
+              "reason": "Uses Flywheel's start wording for starting a watch."
+            }
+          ]
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Blank line before the Coverage examples as in upstream Xbs()."
+        },
+        {
+          "slice": "coverageExamples"
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Blank line before Output volume; omits the intervening poll-loop restatement of Coverage (ARCH-CONTEXT-035)."
+        },
+        {
+          "slice": "outputVolume",
+          "edits": [
+            {
+              "from": "Every stdout line is a conversation message",
+              "to": "Every output line is a conversation message",
+              "reason": "Both stdout and stderr form the event stream in Flywheel."
+            },
+            {
+              "from": "Monitors that produce",
+              "to": "Watches that produce",
+              "reason": "Flywheel names the feature a watch."
+            }
+          ]
+        },
+        {
+          "literal": "\n\n",
+          "reason": "Paragraph break before the expiry rule from upstream c()."
+        },
+        {
+          "slice": "expiryLead",
+          "edits": [
+            {
+              "from": "Every monitor expires after `timeout_ms`",
+              "to": "Every watch expires after `timeout`",
+              "reason": "Flywheel's deadline field is timeout in seconds on bash."
+            }
+          ]
+        },
+        {
+          "literal": "{{defaultSec}} seconds, at most {{maxSec}} seconds",
+          "reason": "Replaces upstream ${zmt(SJe)} and ${zmt(eHe())} minute strings (5 minutes, 10 or 30 minutes) with Flywheel's default and maximum watch timeout in seconds (PI-AGENT-136, WATCH_DEFAULT_DEADLINE_SEC, MAX_TIMEOUT_SEC=3600)."
+        },
+        {
+          "slice": "expiryBody",
+          "edits": [
+            {
+              "from": "it is killed",
+              "to": "it is stopped",
+              "reason": "Flywheel's deadline notice states the watch was stopped (watchSummary in managed-command.ts)."
+            },
+            {
+              "from": "`timeout_ms`",
+              "to": "`timeout`",
+              "reason": "Flywheel's timeout field is in seconds, not milliseconds."
+            },
+            {
+              "from": "Re-arm it if you still need the watch",
+              "to": "Start it again if you still need the watch",
+              "reason": "Matches Flywheel's watch_ended handling text (formatWatchEnded)."
+            },
+            {
+              "from": "and re-arm on each expiry",
+              "to": "and start it again on each expiry",
+              "reason": "Uses Flywheel's start-again wording consistently."
+            }
+          ]
+        }
+      ],
+      "edits": [
+        {
+          "from": " \u2014 ",
+          "to": " - ",
+          "all": true,
+          "reason": "AGENTS.md section 6 forbids em-dashes."
+        }
+      ]
+    },
+    {
+      "label": "WATCH_RUNNING_RULES post-launch rules",
+      "target": "src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts",
+      "segments": [
+        {
+          "slice": "batching",
+          "edits": [
+            {
+              "from": "Stdout lines",
+              "to": "Output lines",
+              "reason": "Both stdout and stderr lines batch together in Flywheel."
+            },
+            {
+              "from": "within 200ms are batched into a single notification",
+              "to": "within {{batchMs}} ms are batched into one event",
+              "reason": "Interpolates WATCH_LIMITS.batchMs and names Flywheel's watch event unit."
+            }
+          ]
+        },
+        {
+          "literal": " A line is cut at {{lineChars}} characters and an event at {{eventChars}}. After a burst of {{burst}} events, one event passes every {{refillSeconds}} seconds, and the next delivered event counts the dropped ones; a command that writes too fast for more than {{stopAfterSeconds}} seconds is stopped. While you wait for events, call process with action wait and a soft_timeout of the time left until the deadline. Never poll the log or sleep. While the session is interrupted or waits on the person or on capacity, the watch holds its lines and delivers them afterwards.",
+          "reason": "Flywheel's WATCH_LIMITS line/event caps and rate limit, the process-tool wait rule (WATCH-9), and held delivery while the session cannot take a turn (PI-AGENT-136, ARCH-TOOLS-059); upstream states none of these on its Monitor field."
+        }
+      ],
+      "edits": []
+    }
+  ],
+  "omissions": [
+    {
+      "part": "ws source (Jbs)",
+      "reason": "Flywheel's bash watch runs a shell command only and has no WebSocket ws source field."
+    },
+    {
+      "part": "session-lifetime caveats u and h and the q()/xh() remote branches",
+      "reason": "Flywheel watches are owed tracked background commands that keep the session working until they end or are stopped (ARCH-TOOLS-031, ARCH-TOOLS-059); they do not stop merely because the agent replied."
+    },
+    {
+      "part": "non-expiring Zue() === false branch and persistent: true branch of c()",
+      "reason": "Every Flywheel watch has a hard deadline (default 300s, at most 3600s, PI-AGENT-136); Flywheel has no persistent watch mode (persist_after_exit is not for watches)."
+    },
+    {
+      "part": "foreground-until branch of t and o (e === true) and o itself with the line 119 single-notification paragraph",
+      "reason": "Foreground lifetime is stated on bash description; line 119 repeats bullet one's background: true / until rule and bullet two's timeout expiry (ARCH-CONTEXT-035) and is omitted to keep per-request field text compact."
+    },
+    {
+      "part": "inotifywait example, node watch-for-events.js example, and CI gh pr checks example",
+      "reason": "Kept the tail/grep and GitHub poll examples; omitted the Linux-only inotifywait example and redundant extra examples to keep per-request field text compact."
+    },
+    {
+      "part": "line 136 poll-loop terminal-status paragraph",
+      "reason": "Restates coverageLead's every-terminal-state rule and Output volume's filter guidance (ARCH-CONTEXT-035)."
+    },
+    {
+      "part": "Exit ends the watch (exit code is reported), The script runs in the same shell environment as Bash, and Use TaskStop to cancel early from line 142",
+      "reason": "Exit ending the watch is already stated once from line 89; TaskStop maps to process action stop which the watch launch result and every watch_event handling text already state with the process_id (ARCH-CONTEXT-035)."
+    },
+    {
+      "part": "push-to-user hint Ybs(), timeout message variants l and Eho(), UBi() persistent option logic, and $Bi TaskStop tool text",
+      "reason": "Not part of Monitor's command-writing guidance: Flywheel watch ending notices and handling text are owned by managed-command.ts and background-work-notifications.ts, and Flywheel has no push-notification tool on this surface."
+    }
+  ]
+}

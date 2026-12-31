@@ -390,32 +390,44 @@ describe("watch guidance", () => {
   it("states the rules for writing a watch on its field and the rules of a running watch in the result that starts one", async () => {
     const surface = bashToolSurface();
     const watchGuidance = asRecord(asRecord(surface.inputSchema.properties)?.watch)?.description;
-    const guidance = [surface.description, ...(surface.promptGuidelines ?? []), typeof watchGuidance === "string" ? watchGuidance : ""].join("\n");
+    if (typeof watchGuidance !== "string") throw new TypeError("watch field has no description");
+    expect(surface.description).not.toContain("Each line of stdout and stderr is an event");
+    const guidance = [surface.description, ...(surface.promptGuidelines ?? []), watchGuidance].join("\n");
+    // The cross-tool output-preservation exception lives in promptGuidelines (ARCH-CONTEXT-035).
+    expect(surface.promptGuidelines?.join("\n")).toMatch(/A watch is the exception: its redirects and filtering pipes choose its events/);
     const beforeTheCall = [
-      // Every output line is an event, and the agent filters a noisy stream itself.
-      /Each line of stdout and stderr is an event: filter in the command, and redirect an unneeded stream to a file/,
-      /A watch is the exception: its redirects and filtering pipes choose its events/,
-      // One notice means an ordinary background run; many mean a watch.
-      /Use it to hear of each occurrence, .* for one notice, use background without watch/,
+      // Stdout and stderr both form the event stream, and stderr redirects or merges into a filter.
+      /Each line of stdout and stderr is an event/,
+      /Stderr also triggers notifications: redirect an unneeded stream to a file/,
+      // One notice means an ordinary background run (background: true without watch); per-occurrence means watch: true.
+      /`bash` with `background: true` without `watch` and a command that exits/,
+      /`bash` with `watch: true` and an unbounded command/,
+      /`bash` with `watch: true` and a command that emits lines and then exits/,
       // The person sees a watch by its summary, which says what the watch follows (PI-AGENT-159).
-      /Say in the summary what the watch follows/,
+      /`summary` of what the watch follows/,
       // Flush each pipe stage per line.
-      /Make each pipe stage line-buffered \(sed -u, stdbuf -oL, python3 -u\), or you hear nothing/,
-      // Match failure states, not only success.
-      /Match failure states as well as success/,
-      // Emit only new items in a poll loop.
-      /In a polling loop, print only the new items/,
-      /timeout is the deadline: default 300 seconds, at most 3600/,
+      /flush per line/, /--line-buffered/, /fflush\(\)/,
+      // Match failure states and terminal states, not only success.
+      /silence is not success/, /every terminal state/, /elapsed_steps=\|Traceback\|Error\|FAILED/,
+      // Emit only new items in a poll loop, handle transient failures, and poll remote APIs slowly.
+      /emit one line per new comment/, /since=\$last/, /curl \.\.\. \|\| true/, /Poll intervals: 30s\+ for remote APIs/,
+      // The timeout field in seconds holds the deadline, and an unexpected empty expiry widens the filter.
+      /`timeout` \(default 300 seconds, at most 3600 seconds\)/,
+      /widen the filter if an expiry with no events was unexpected/,
     ];
     const onceItRuns = [
       /a watch_ended notification says how it ended and how many events it delivered; start it again to continue/,
-      // The limits are behavior.
-      /within 200 ms arrive as one event\. A line is cut at 500 characters and an event at 3,000\. After a burst of 10 events, one event passes every 2 seconds/,
+      // Batching, caps, and rate limits are behavior stated once the watch runs.
+      /within 200 ms .* into one event/,
+      /cut at 500 characters and an event at 3,000/,
+      /burst of 10 events, one event passes every 2 seconds/,
+      /counts the dropped ones/,
       /more than 30 seconds is stopped/,
       // Wait until the deadline with the process tool; never poll or sleep.
       /call process with action wait and a soft_timeout of the time left until the deadline\. Never poll the log or sleep\./,
+      /holds its lines and delivers them afterwards/,
     ];
-    for (const rule of beforeTheCall) expect(guidance).toMatch(rule);
+    for (const rule of beforeTheCall) expect(watchGuidance).toMatch(rule);
     for (const rule of onceItRuns) expect(guidance).not.toMatch(rule);
 
     const watch = await launchWatch();

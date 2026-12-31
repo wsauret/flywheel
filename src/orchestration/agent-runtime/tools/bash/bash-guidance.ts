@@ -1,6 +1,5 @@
 import type { CapabilityCheck } from "../../../../infra/definitions/capability-text.js";
 import type { RuntimePlatform } from "./bash-script.js";
-import { WATCH_DEFAULT_DEADLINE_SEC } from "./execution/watch-stream.js";
 import { SEARCH_CPU_LIMIT_SECONDS, SHELL_SEARCH_PROGRAMS, SHELL_SEARCH_RULES, type ShellSearchProgram } from "../search/search-rules.js";
 import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
 import type { RuntimeTool } from "../types.js";
@@ -26,15 +25,46 @@ const SUMMARY_GUIDANCE = "Say first what this command is for, in a short phrase 
 /** What a watch is and the rules for writing its command (PI-AGENT-136), on the one field that starts one. The
  *  person sees a watch by its summary (PI-AGENT-159). Few shell calls start a watch and every request carries this
  *  text, so it holds only what an agent must know before the call; the result that starts a watch states what
- *  matters once it runs (`WATCH_RUNNING_RULES`). */
-const WATCH_GUIDANCE = "Run this command in the background as a watch: each line it writes reaches you as an event while it runs and wakes you. "
-  + "Use it to hear of each occurrence, such as each failing test file; for one notice, use background without watch. "
-  + "Say in the summary what the watch follows. "
-  + "Each line of stdout and stderr is an event: filter in the command, and redirect an unneeded stream to a file. "
-  + "Make each pipe stage line-buffered (sed -u, stdbuf -oL, python3 -u), or you hear nothing. "
-  + "Match failure states as well as success, or a failure looks like work in progress. "
-  + "In a polling loop, print only the new items. "
-  + `timeout is the deadline: default ${WATCH_DEFAULT_DEADLINE_SEC} seconds, at most 3600.`;
+ *  matters once it runs (`WATCH_RUNNING_RULES`). Copied from the upstream monitor description and changed only as
+ *  `watch-upstream-ledger.json` records; credited in THIRD-PARTY-NOTICES.md and checked by `watch-upstream-drift.test.ts`. */
+const WATCH_GUIDANCE = [
+  "Start a background watch that streams events from a long-running script. Each line of stdout and stderr is an event - you keep working and notifications arrive in the chat. Events arrive on their own schedule and are not replies from the user. Exit ends the watch.",
+  "",
+  "Pick by how many notifications you need:",
+  "- **One** (\"tell me when the server is ready / the build finishes\") \u2192 use `bash` with `background: true` without `watch` and a command that exits when the condition is true, e.g. `until grep -q \"Ready in\" dev.log; do sleep 0.5; done`. You get a single completion notification when it exits.",
+  "- **One per occurrence, until the watch expires (start it again to continue)** (\"tell me every time an ERROR line appears\") \u2192 `bash` with `watch: true` and an unbounded command (`tail -f`, `inotifywait -m`, `while true`).",
+  "- **One per occurrence, until a known end** (\"emit each CI step result, stop when the run completes\") \u2192 `bash` with `watch: true` and a command that emits lines and then exits.",
+  "",
+  "  # Each matching log line is an event",
+  "  tail -f /var/log/app.log | grep --line-buffered \"ERROR\"",
+  "",
+  "  # Poll GitHub for new PR comments and emit one line per new comment",
+  "  last=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "  while true; do",
+  "    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "    gh api \"repos/owner/repo/issues/123/comments?since=$last\" --jq '.[] | \"\\(.user.login): \\(.body)\"'",
+  "    last=$now; sleep 30",
+  "  done",
+  "",
+  "**Script quality:**",
+  "- Every pipe stage must flush per line or matches sit in its buffer unseen: `grep` needs `--line-buffered`, `awk` needs `fflush()`. `head` cannot flush at all - `| head -N` delivers nothing until N matches accumulate, then ends the stream.",
+  "- In poll loops, handle transient failures (`curl ... || true`) - one failed request shouldn't kill the watch.",
+  "- Poll intervals: 30s+ for remote APIs (rate limits), 0.5-1s for local checks.",
+  "- Write a specific `summary` of what the watch follows - it appears in every notification (\"Follow errors in deploy.log\" not \"Watch logs\").",
+  "- Stderr also triggers notifications: redirect an unneeded stream to a file (e.g. `2>stderr.log`) so it does not reach you, or merge stderr into a filter with `2>&1` (e.g. `python train.py 2>&1 | grep --line-buffered ...`) so its failures are filtered too.",
+  "",
+  "**Coverage - silence is not success.** When watching a job or process for an outcome, your filter must match every terminal state, not just the happy path. A watch that greps only for the success marker stays silent through a crashloop, a hung process, or an unexpected exit - and silence looks identical to \"still running.\" Before starting, ask: *if this process crashed right now, would my filter emit anything?* If not, widen it.",
+  "",
+  "  # Wrong - silent on crash, hang, or any non-success exit",
+  "  tail -f run.log | grep --line-buffered \"elapsed_steps=\"",
+  "",
+  "  # Right - one alternation covering progress + the failure signatures you'd act on",
+  "  tail -f run.log | grep -E --line-buffered \"elapsed_steps=|Traceback|Error|FAILED|assert|Killed|OOM\"",
+  "",
+  "**Output volume**: Every output line is a conversation message, so the filter should be selective - but selective means \"the lines you'd act on,\" not \"only good news.\" Never pipe raw logs; filter to exactly the success and failure signals you care about. Watches that produce too many events are automatically stopped; restart with a tighter filter if this happens.",
+  "",
+  "Every watch expires after `timeout` (default 300 seconds, at most 3600 seconds): it is stopped and you get one notice with the event count. Start it again if you still need the watch; for a long watch (PR monitoring, log tails) set `timeout` to the maximum and start it again on each expiry, and widen the filter if an expiry with no events was unexpected.",
+].join("\n");
 
 /** The fields of a bash schema after `mutates`, in order. Timeout and
  *  persistence rules live on their fields. */

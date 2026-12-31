@@ -162,6 +162,7 @@ describe("the sections of the built-in instructions", () => {
   /** Sentences of tools that use such a word for what the tool itself does. */
   const ABOUT_THE_TOOL: readonly (readonly [tool: string, sentence: RegExp])[] = [
     ["bash", /^Keep writes inside the project, Flywheel's own folders, and registered worktrees,/],
+    ["bash", /^Each line of stdout and stderr is an event - you keep working and notifications arrive in the chat\.$/],
     ["change_directory", /\ba worktree that you (?:created|work in)\b/],
     ["log_experiment", /\bcommit\b/],
     ["message_session", /^Peers are not your workers:/],
