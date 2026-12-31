@@ -1,0 +1,64 @@
+src/orchestration/config/custom-providers.ts
+  h_4b47e9e4a8b456 65,78,88-90
+src/tui/hooks/overlays/modals/settings/settings-diagnostic-projection.ts
+  h_4b47e9e4a8b456 3
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 145-146,158
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 625
+tests/unit/orchestration/config/custom-providers-config.test.ts
+  h_4b47e9e4a8b456 81-92
+tests/unit/orchestration/config/runtime-config-owner.test.ts
+  h_4b47e9e4a8b456 208,247,251,257-268
+  h_4b47e9e4a8b456 269-270
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 575-576
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 14,203-205,207-218
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 8,120,123-126,141,151-152
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 178-179
+src/protocol/settings/config-problem-copy.ts
+  h_4b47e9e4a8b456 1-6
+tests/unit/protocol/module-rows.test.ts
+  h_4b47e9e4a8b456 34-41
+src/protocol/modules/project-notifications.ts
+  h_4b47e9e4a8b456 146
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 15,337-381
+  h_4b47e9e4a8b456 382-383
+tests/unit/orchestration/app-service/projections/module-projection.test.ts
+  h_4b47e9e4a8b456 77,89,115-119
+  h_4b47e9e4a8b456 120-124
+src/orchestration/app-service/definitions/commands/module-health.ts
+  h_4b47e9e4a8b456 4,18-19,22-28,30-32,41
+  h_4b47e9e4a8b456 29
+src/orchestration/app-service/app-service.ts
+  h_4b47e9e4a8b456 164
+src/orchestration/config/runtime-config-owner.ts
+  h_4b47e9e4a8b456 8-9,29,527,539,541,558
+webview/src/client/session-settings.ts
+  h_4b47e9e4a8b456 3,252
+tests/unit/orchestration/app-service/projections/runtime-config-header.test.ts
+  h_4b47e9e4a8b456 73,75,155,158
+src/orchestration/app-service/projections/module-projection.ts
+  h_4b47e9e4a8b456 84-85
+tests/unit/orchestration/app-service/module-health.test.ts
+  h_4b47e9e4a8b456 2-3,7-8,10,27,38-59
+  h_4b47e9e4a8b456 9,60
+webview/src/client/session-settings.test.ts
+  h_4b47e9e4a8b456 10,49-56
+  h_4b47e9e4a8b456 57-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "328710e3b7fa4def4ba21c67dd8f291045e88499",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
