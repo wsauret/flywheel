@@ -1,0 +1,29 @@
+src/orchestration/app-service/projections/frontend-projections.ts
+  h_4b47e9e4a8b456 89
+tests/unit/orchestration/app-service/projections/catalog/budget-protocol-projection.test.ts
+  h_4b47e9e4a8b456 70-88
+src/orchestration/app-service/projections/catalog/question-protocol-projection.ts
+  h_4b47e9e4a8b456 29-33,46,48-50,52-59,63-64,69
+src/orchestration/app-service/projections/catalog/budget-protocol-projection.ts
+  h_4b47e9e4a8b456 69-71
+tests/unit/orchestration/app-service/projections/catalog/question-protocol-projection.test.ts
+  h_4b47e9e4a8b456 11,48,64,69-71,78,85-113,117-119,131-135,137,139-160,177
+  h_4b47e9e4a8b456 114-116
+tests/unit/orchestration/app-service/project-control-session-holds.test.ts
+  h_4b47e9e4a8b456 487-515
+tests/unit/tui/hooks/state/shell-state-harness.ts
+  h_4b47e9e4a8b456 218
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 10,729-735
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2cb0489acef4b84a98d28ca43cca8cd2cd524ef8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
