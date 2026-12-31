@@ -78,10 +78,12 @@ interface ExecutionOwnership {
 }
 
 /** What an agent must know once its watch runs (PI-AGENT-136): how events batch, cut, and drop, and how to wait for
- *  them. The result that starts a watch states it; the `watch` field holds the rules for writing the command. */
-const WATCH_RUNNING_RULES = `Lines written within ${WATCH_LIMITS.batchMs} ms arrive as one event. A line is cut at ${WATCH_LIMITS.lineChars} characters and an event at ${WATCH_LIMITS.eventChars.toLocaleString("en-US")}. `
+ *  them. The result that starts a watch states it; the `watch` field holds the rules for writing the command. The
+ *  batching sentence adapts the upstream monitor description and the Flywheel limits are recorded in
+ *  ../watch-upstream-ledger.json as WATCH_GUIDANCE, checked by watch-upstream-drift.test.ts. */
+const WATCH_RUNNING_RULES = `Output lines within ${WATCH_LIMITS.batchMs} ms are batched into one event, so multiline output from a single event groups naturally. A line is cut at ${WATCH_LIMITS.lineChars} characters and an event at ${WATCH_LIMITS.eventChars.toLocaleString("en-US")}. `
   + `After a burst of ${WATCH_LIMITS.burst} events, one event passes every ${WATCH_LIMITS.refillMs / 1000} seconds, and the next delivered event counts the dropped ones; a command that writes too fast for more than ${WATCH_LIMITS.stopAfterMs / 1000} seconds is stopped. `
-  + "While you wait for events, call process with action wait and a soft_timeout of the time left until the deadline. Never poll the log or sleep.";
+  + "While you wait for events, call process with action wait and a soft_timeout of the time left until the deadline. Never poll the log or sleep. While the session is interrupted or waits on the person or on capacity, the watch holds its lines and delivers them afterwards.";
 
 /** Why a held command left its tool call while it still runs, as the model reads it. */
 const TRANSFER_REASONS = {
