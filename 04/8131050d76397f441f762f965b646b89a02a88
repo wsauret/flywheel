@@ -1,0 +1,36 @@
+src/protocol/client/runtime/copy/runtime-fault-copy.ts
+  h_4b47e9e4a8b456 47-49,313
+src/protocol/modules/remote/machine-picker.ts
+  h_4b47e9e4a8b456 24-27,124-128,143-145,149,155-160,164,171
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 9,231,240,242,289-297,397-401
+  h_4b47e9e4a8b456 402
+tests/unit/protocol/modules/remote/relay-client-wake.test.ts
+  h_4b47e9e4a8b456 2-3,333-369
+  h_4b47e9e4a8b456 370-371
+webview/src/modules/remote/runtimes.tsx
+  h_4b47e9e4a8b456 7,40,277-286,288-290,299-307,331,346,353
+src/protocol/modules/remote/project-controls.ts
+  h_4b47e9e4a8b456 3,21,27-28,44
+tests/unit/protocol/client/runtime/copy/runtime-fault-copy.test.ts
+  h_4b47e9e4a8b456 191-198
+src/orchestration/modules/remote/terminal/terminal-remote.ts
+  h_4b47e9e4a8b456 97,165
+src/protocol/modules/remote/relay-client.ts
+  h_4b47e9e4a8b456 123-124,180,197-199,204-222,275-278,367-368,371,411-418,420,426-427,430,455-456,460,473-476,516
+tests/unit/protocol/modules/remote/relay-client.test.ts
+  h_4b47e9e4a8b456 192,196-219,223-245,350,361
+src/protocol/modules/remote/project-creation.ts
+  h_4b47e9e4a8b456 133-135,272-275
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "048131050d76397f441f762f965b646b89a02a88",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
