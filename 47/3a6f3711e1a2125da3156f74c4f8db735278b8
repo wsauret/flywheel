@@ -1,0 +1,40 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 912-915
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 6,253,255,507-508
+webview/src/app/composer/composer-undo.test.ts
+  h_4b47e9e4a8b456 1-26
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 36,106-109,331
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 10,24,54,61
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 68,70,80
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 7,174,178-180
+webview/src/client/input/undo-history.ts
+  h_4b47e9e4a8b456 1-14
+webview/src/modules/side-question/sheet-fixture.ts
+  h_4b47e9e4a8b456 5,19,64,91
+webview/src/modules/side-question/sheet.test.ts
+  h_4b47e9e4a8b456 77,80
+webview/src/modules/side-question/sheet.tsx
+  h_4b47e9e4a8b456 4,115
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 18,37
+webview/src/modules/workflows/screen/agent-header-fixture.tsx
+  h_4b47e9e4a8b456 17,57
+webview/src/test-support/undo-history-fixture.ts
+  h_4b47e9e4a8b456 1-22
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "473a6f3711e1a2125da3156f74c4f8db735278b8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
