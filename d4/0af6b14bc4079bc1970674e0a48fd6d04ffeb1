@@ -1,0 +1,28 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 254
+src/orchestration/agent-runtime/llm/history/provider-history.ts
+  h_4b47e9e4a8b456 99-100
+src/workflows/context-bundle/attempt-artifacts.ts
+  h_4b47e9e4a8b456 4,149
+src/workflows/context-bundle/context-files.ts
+  h_4b47e9e4a8b456 6,41-43,57-58
+src/workflows/context-bundle/prompt-assembly.ts
+  h_4b47e9e4a8b456 3,44,52,67-68,78
+tests/unit/orchestration/agent-runtime/llm/history/provider-history.test.ts
+  h_4b47e9e4a8b456 228-235
+tests/unit/workflows/definitions/prompt-assembly.test.ts
+  h_4b47e9e4a8b456 69-85
+tests/unit/workflows/queue/attempt-artifacts.test.ts
+  h_4b47e9e4a8b456 114-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d40af6b14bc4079bc1970674e0a48fd6d04ffeb1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
