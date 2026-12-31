@@ -15,7 +15,6 @@ import { REGISTERED_REDUCERS } from "../../../src/workflows/reducers/registry.js
 import { offeredSkillResources, readSkillResource } from "../../../src/workflows/skills/skill-context.js"
 import { resolveWorkflowAgents } from "../../../src/workflows/definitions/agent-resolution.js"
 import { authoredGuardrailLimits, compileWorkflowControl } from "../../../src/workflows/vm/compile/compile.js"
-import { decodeWorkflowFile } from "../../../src/workflows/vm/admission/workflow-file.js"
 import {
   MAX_ATTEMPTS_CEILING, WorkflowFileSchema, agentRecords,
   type AgentRecordKeys, type RepeatLoop,
@@ -333,15 +332,9 @@ describe("the workflow-authoring reference", () => {
     }
   })
 
-  it("lists every shipped element kind with exactly its keys, and lists the plan element as gated", () => {
-    const rows = tableRows(grammar, "### Element keys")
-    const shipped = rows.filter(([, status]) => status === "shipped")
-    const gated = rows.filter(([, status]) => status !== "shipped")
-    expect(Object.fromEntries(shipped.map(([element, , keys]) => [codeSpans(element)[0], codeSpans(keys).sort()])))
+  it("lists every shipped element kind with exactly its keys", () => {
+    expect(Object.fromEntries(tableRows(grammar, "### Element keys").map(([element, keys]) => [codeSpans(element)[0], codeSpans(keys).sort()])))
       .toEqual(Object.fromEntries(Object.entries(ELEMENT_KEYS).map(([kind, keys]) => [kind, Object.keys(keys).sort()])))
-    expect(gated.map(([element, status]) => [codeSpans(element)[0], status])).toEqual([["plan", "gated by Gate A"]])
-    const planned = decodeWorkflowFile({ file: "plan.workflow.yaml", content: "id: planned\nname: Planned\nphases:\n  - plan: next\n" })
-    expect(planned.ok).toBe(false)
   })
 
   // The cloud-agents module explains `needs_this_computer`, and only while the project's agents run on cloud machines

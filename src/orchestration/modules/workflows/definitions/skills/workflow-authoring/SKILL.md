@@ -203,12 +203,11 @@ Phases run in order. Only streams overlap.
 
 ### Element keys
 
-| Element | Status | Keys | Meaning |
-|---|---|---|---|
-| `phase` | shipped | `phase`, `if`, `over`, `label`, `votes`, `join`, `agents`, and the record keys of section 5 | One agent, each named agent of `agents` at the same time, or one agent for each item of `over`, never two of these. |
-| `section` | shipped | `section`, `phases` | Group 2+ related top-level phases for display, not repeats or a whole workflow. Unique lowercase labels, 32 characters max. |
-| `repeat` | shipped | `repeat`, `phases` | A block that runs its own `phases` in rounds: `{ while, max, stuck }` while a field is not empty, or `{ each, reassess }` once for each item of a list. A repeat has no agent of its own and holds no repeat. |
-| `plan` | gated by Gate A | none yet | A proposed subtree that the run admits and verifies before it commits it. Strict decoding refuses it like any unknown key. |
+| Element | Keys | Meaning |
+|---|---|---|
+| `phase` | `phase`, `if`, `over`, `label`, `votes`, `join`, `agents`, and the record keys of section 5 | One agent, each named agent of `agents` at the same time, or one agent for each item of `over`, never two of these. |
+| `section` | `section`, `phases` | Group 2+ related top-level phases for display, not repeats or a whole workflow. Unique lowercase labels, 32 characters max. |
+| `repeat` | `repeat`, `phases` | A block that runs its own `phases` in rounds: `{ while, max, stuck }` while a field is not empty, or `{ each, reassess }` once for each item of a list. A repeat has no agent of its own and holds no repeat. |
 
 An agent outside a list that fails after its `retry` fails its phase once its other agents end, and the run fails. A join names a failed item: add no filter.
 
