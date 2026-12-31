@@ -7,6 +7,7 @@ import { createElement, insert, nodes, textContent } from "../../../test-support
 import { actionOwner } from "../../action-owner-fixture.js"
 import { fakeClient, fakeClientActions } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
+import { installFrameHost } from "../../../test-support/undo-history-fixture.js"
 
 type MemoryNode = ReturnType<typeof createElement>
 
@@ -20,6 +21,7 @@ const settle = async (): Promise<void> => {
 export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"], questionImage?: (query: QuestionImageQuery) => Promise<QuestionImageResult>) {
   return createRoot((disposeRoot) => {
     const root = createElement("root")
+    const frames = installFrameHost()
     const [block, setBlock] = createSignal<FrontendQuestionBlock>({ kind: "question", toolUseId: "question", timestamp: 1, questions })
     const [expand, setExpand] = createSignal<number>()
     const answers: unknown[] = []
@@ -49,12 +51,14 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
     return {
       dispose() {
         disposeRoot()
+        frames.restore()
         Reflect.deleteProperty(globalThis, "__flywheelQuestionPanelTestClient")
         if (resizeObserver) Object.defineProperty(globalThis, "ResizeObserver", resizeObserver)
         else Reflect.deleteProperty(globalThis, "ResizeObserver")
       },
       answers,
       cancels,
+      undoCleared: frames.cleared,
       /** The open image viewer: its label and the image it shows, with its dialog. */
       viewer() {
         const dialog = nodes(root).find((node) => node.tag === "dialog" && node.properties.modal === true)

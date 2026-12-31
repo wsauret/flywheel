@@ -14,6 +14,7 @@ import { Composer } from "../../../app/composer/composer.js"
 import { PersistentPane } from "../../../app/screens/persistent-pane.js"
 import { UserMessage } from "../../../app/transcript/blocks/message/message.js"
 import { createBlockDisclosure } from "../../../app/transcript/blocks/block-disclosure.js"
+import { frameHost } from "../../../test-support/undo-history-fixture.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
 /** Mounts module chrome with the ordinary composer and ordinary initial-message renderer. */
@@ -53,7 +54,7 @@ export function mountAgentView(view: LoadedWorkflowView, initialLeaf: string, bl
     const agent = createWorkflowAgentDescription({ host, place, reading, model })
     const input = () => agentInput(reading(), place(), model(), row(), () => {})
     const root = createElement("root")
-    const shims = { document: { addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }), MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} } }
+    const shims = { document: { ...frameHost().page, addEventListener() {}, removeEventListener() {} }, matchMedia: () => ({ matches: false }), MutationObserver: class { observe() {} disconnect() {} }, ResizeObserver: class { observe() {} disconnect() {} } }
     const originals = Object.keys(shims).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
     for (const [key, value] of Object.entries(shims)) Object.defineProperty(globalThis, key, { configurable: true, value })
     const moves: (1 | -1)[] = []

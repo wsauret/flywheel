@@ -74,8 +74,10 @@ test("side question: an empty sheet with unknown selection submits a trimmed ask
     mounted.ask("   ")
     await mounted.ready()
     assert.deepEqual(mounted.mutations, [])
+    assert.equal(mounted.undoCleared(), 0)
     mounted.ask("  Now?  ")
     await mounted.ready()
+    assert.equal(mounted.undoCleared(), 1, "a sent question leaves nothing to undo (PI-INTERACTION-310)")
     const ask = { type: "side-question.ask", sessionId: "parent", question: "Now?" }
     assert.deepEqual(mounted.mutations, [ask])
     mounted.publish({ ...running, exchanges: [], current: { ...running.current!, answer: "" } })

@@ -909,6 +909,10 @@ The web prompt is one rounded card with text above a persistent row of controls,
 
 On a touch device, the web prompt lets the keyboard correct messages by default. The Autocorrect button shows and changes that choice without moving the cursor or closing the keyboard. The browser remembers the choice across sessions and visits when it can. Shell and slash commands pause autocorrect without changing the choice for messages.
 
+## PI-INTERACTION-310: Sent text leaves nothing to undo
+
+On a phone, a shake never offers to undo text that the person already sent, whether it was a message, a command, an answer to a question, or a side question. The focus and the open keyboard stay as they are. Text that the person typed and did not send can still be undone.
+
 ## PI-INTERACTION-059: The system terminal theme follows the terminal
 
 When the user selects the system terminal theme, Flywheel uses the terminal's reported colors and adjusts text colors for readability on their surfaces. Without reported colors, Flywheel still starts with a usable theme. The choice does not change the independent write syntax palette.

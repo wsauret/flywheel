@@ -33,6 +33,7 @@ import { ModelButton } from "../sheets/models/model-button.js"
 import { ReadingNotUpdated } from "../sheets/sheet.js"
 import "../../styles/composer.css"
 import { ComposerCheckpointSchema, type ComposerCheckpointSource } from "../../client/input/input-reload-checkpoint.js"
+import { forgetUndoHistory } from "../../client/input/undo-history.js"
 import { Schema } from "effect"
 import { createComposerSessionDrafts } from "./drafts/composer-session-drafts.js"
 import { atHistoryEdge, browseHistory, createProjectHistory, draftOf, focusRecalled, historyRows, sentMessages, type ComposerText } from "./composer-history.js"
@@ -102,7 +103,10 @@ export function Composer(props: {
   const [box, setBox] = createSignal<ComposerText>({ kind: "live", text: "" })
   const draft = createMemo(() => box().text)
   /** Shows a draft that moved here from another place, which is not an edit. */
-  const showDraft = (text: string): void => { setBox({ kind: "live", text }) }
+  const showDraft = (text: string): void => {
+    setBox({ kind: "live", text })
+    forgetUndoHistory()
+  }
   /** Every other write of the text, except history navigation, is the person's edit, so it is live. */
   const setDraft = (next: string | ((current: string) => string)): void => {
     drafts.edited()
@@ -324,6 +328,7 @@ export function Composer(props: {
 
   const clear = () => {
     setDraft("")
+    forgetUndoHistory()
     if (composer) composer.style.height = "auto"
   }
 

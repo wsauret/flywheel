@@ -3,6 +3,7 @@ import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { batch, createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
+import { frameHost } from "../../test-support/undo-history-fixture.js"
 import { createClientActions } from "../../client/actions.js"
 import type { QueuedRecall } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { DraftKeptRefusal } from "../../client/session/session-input.js"
@@ -249,7 +250,9 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
   type CapturedKey = { key: string; shiftKey: boolean; preventDefault(): void; stopPropagation(): void }
   const captures = new Set<(event: CapturedKey) => void>()
+  const frames = frameHost()
   Object.defineProperty(globalThis, "document", { configurable: true, value: {
+    ...frames.page,
     addEventListener(type: string, listener: (event: CapturedKey) => void, capture?: boolean) { if (type === "keydown" && capture) captures.add(listener) },
     removeEventListener(type: string, listener: (event: CapturedKey) => void) { if (type === "keydown") captures.delete(listener) },
   } })
@@ -501,6 +504,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
         },
       })),
       text: () => field().properties.value,
+      /** How many times the page emptied the browser's undo history. */
+      undoCleared: frames.cleared,
       disabled: () => sendButton().properties.disabled,
       editable: () => !field().properties.disabled,
       attachmentCount: () => nodes(root).filter((node) => node.properties.class === "attachment-chip").length,
