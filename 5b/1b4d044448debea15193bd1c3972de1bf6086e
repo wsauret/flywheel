@@ -1,0 +1,117 @@
+webview/src/app/composer/questions/composer-question.ts
+  h_4b47e9e4a8b456 1-4,5,6-11,12,13-22,23,24,25,26-55,57-124,125-130,131-133
+  h_4b47e9e4a8b456 56
+tests/unit/tui/shell/question/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 97,117-118,127-129,134-135,188
+webview/src/app/composer/questions/composer-question.test.ts
+  h_4b47e9e4a8b456 1-406
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 22,65-66,129,134,254-257,366,400
+tests/unit/tui/shell/question/question-dock-collapse.test.ts
+  h_4b47e9e4a8b456 27,38,51,80,84,241,247,267-268
+webview/src/styles/command-panel.css
+  h_4b47e9e4a8b456 110-136,140-177,184,186-187,193,196-199,205,211,216-217,219,222,224-225,227,230-233,238,241-242,244-245,247-249,253-254,260-265,269,274-275,277-284,288-316,318-319,325-326
+webview/src/app/composer/composer-claim.ts
+  h_4b47e9e4a8b456 26
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 1,25,28-29,34,37,44-54,105-125,127-133,135-141,142,143,152,161,165,227,289,291,320,354-358,420,433,434,454,474-475,479,499-512,514,517,536,544,545,546-547,549,557,563,565-566,567,575,592
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 5-6,13-15,38,40,44-48,56,96,101,106-107,110
+tests/unit/tui/shell/question/question-dock.test.tsx
+  h_4b47e9e4a8b456 64,93,100,111,135,144,152,160-161,167-168,179,182-188,196,199,205-211,213,215-228,230-232,247-248,322,344,517,541
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 6,23-24,30,38-39,47-49,173,204-205,208,214,253,258,263,324,346,352,387,447-452,455-468,476-477,527
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 1,5-7,10,13,14,17-18,36-39,41-42,47-96,98-101,103-111,114,118-119,120-121,122-123,128-129,132-134,138-141,144,150-153,154,155-157,169,173-178,180-182,184,186-188,195-196,198-201,204,206-207,210,212-220,222-224,226,230-241,242-243,244,245,246,247,248-274,275,276-289,291-342,345,346,348-350,358-361,367-371,374-384,389-390,391-409,414-415,420-432
+src/protocol/client/chat/questions/question-choices.ts
+  h_4b47e9e4a8b456 1-27
+src/tui/components/composer/question-dock-form.ts
+  h_4b47e9e4a8b456 4,375
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 251-254,256-259,275,335,922
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 31,43-44,47,49,51,53,59,62-65,67,69,75-77,79,94,97-99,104,108,115-116,176,189,193,199-246,306
+webview/src/app/transcript/tests/render-continuity.test.ts
+  h_4b47e9e4a8b456 118,144,231,235,240-242
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 15-16,218
+src/tui/shell/question/question-dock.tsx
+  h_4b47e9e4a8b456 9,15,58-60,62-63,78,91-95,215-217,224-229,231-240,242-243,246,248-250,253-254,260,262-263,277-279,291-292,295,320,372-373,378,382,414-416,418-445,452,458
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 248
+tests/unit/webview/local-route.test.ts
+  h_4b47e9e4a8b456 27,30,155
+vscode/src/webview/chat-view.test.ts
+  h_4b47e9e4a8b456 30,196
+webview/phone/project-departure.test.ts
+  h_4b47e9e4a8b456 24,46-48,50-54,65,82,95-97,99,142,144,168,183
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 70,127-129,153,157,205,250,418-421,423-424,472-474,641
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 99-101
+webview/src/app/composer/attachments/attachments.ts
+  h_4b47e9e4a8b456 1,5-6,8,19,27,41-46,50-56,59-82,85,89-91,97,100,103-107,111,114,117
+webview/src/app/composer/composer-page-fixture.ts
+  h_4b47e9e4a8b456 1-63
+webview/src/app/composer/composer-pair-fixture.tsx
+  h_4b47e9e4a8b456 1-121
+webview/src/app/composer/composer-submission-loader-fixture.ts
+  h_4b47e9e4a8b456 19
+webview/src/app/composer/drafts/composer-session-drafts.test.ts
+  h_4b47e9e4a8b456 3,5-6,9,11-21,269-385
+webview/src/app/composer/drafts/composer-session-drafts.ts
+  h_4b47e9e4a8b456 1-2,4-10,12-13,15,21,24,26-27,31,33-43,49,51
+webview/src/app/composer/prompt-owner.ts
+  h_4b47e9e4a8b456 1-55
+webview/src/app/composer/tests/composer-claim.test.ts
+  h_4b47e9e4a8b456 5,45-101
+webview/src/app/composer/tests/composer-submission.test.ts
+  h_4b47e9e4a8b456 170,313,326
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 22,122
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 710
+webview/src/client/input/input-focus-key.ts
+  h_4b47e9e4a8b456 1-9
+webview/src/client/input/input-reload-checkpoint.ts
+  h_4b47e9e4a8b456 16
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 1,188,191-194,197,199,206,208,240-243,314-318,320,322
+webview/src/client/questions/question-interactions.ts
+  h_4b47e9e4a8b456 1-103
+webview/src/client/session/client-workspace.ts
+  h_4b47e9e4a8b456 30,35,51-52,157,163,175,380,402-403
+webview/src/client/session/navigation/session-navigation-fixture.ts
+  h_4b47e9e4a8b456 71,92,100,172-182
+webview/src/client/session/navigation/session-selection.test.ts
+  h_4b47e9e4a8b456 226-228,231-232,234,236,241,245-246
+webview/src/client/session/navigation/unused-session.test.ts
+  h_4b47e9e4a8b456 9,11,25-35,37-38,41,64-65,119,123-124,129,132-133,140-141,146,150-152,159,171,207,211
+webview/src/client/session/residents/session-holds.ts
+  h_4b47e9e4a8b456 7,23-24,61-62,115,120,138,144
+webview/src/client/session/residents/session-residency.test.ts
+  h_4b47e9e4a8b456 238,248-249,259
+webview/src/client/session/residents/unused-sessions.ts
+  h_4b47e9e4a8b456 1-2,8,38,47
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 28,134,170-171,205-206
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 215
+webview/src/client/session/workspace/session-drafts.ts
+  h_4b47e9e4a8b456 1,3-6,8-13,16-85,88-127,129-132,134-145,147-150,152-155,157-169,171-173,175-183,185-190,192-196,198
+webview/src/index.ts
+  h_4b47e9e4a8b456 17,132-136,160,169-170,210,230,263,267,269,278,298-299,324
+webview/src/session-host-loader-fixture.ts
+  h_4b47e9e4a8b456 51,81-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5b1b4d044448debea15193bd1c3972de1bf6086e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
