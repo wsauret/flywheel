@@ -1,0 +1,36 @@
+src/infra/providers/llm/access/model-listing-rows.ts
+  h_4b47e9e4a8b456 56,144,155-159
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 193
+src/infra/providers/llm/catalog/model-catalog-resolution.ts
+  h_4b47e9e4a8b456 155-157
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.ts
+  h_4b47e9e4a8b456 20,23,170-182,367-368,400-401,438-440,451,456-476,495-497
+src/orchestration/modules/provider-opencode-go/catalog.ts
+  h_4b47e9e4a8b456 1-72
+src/orchestration/modules/provider-opencode-go/module.ts
+  h_4b47e9e4a8b456 3,11,13,32-34,41-47,84
+src/orchestration/modules/provider-openrouter/module.ts
+  h_4b47e9e4a8b456 4-5,22-52,68,77
+tests/unit/infra/providers/llm/catalog/openrouter-model-support.test.ts
+  h_4b47e9e4a8b456 2-4,21-55
+tests/unit/orchestration/agent-runtime/llm/adapters/chat-completions/openrouter-request-shape.test.ts
+  h_4b47e9e4a8b456 13,27,566-650
+tests/unit/orchestration/config/model-cost-warning.test.ts
+  h_4b47e9e4a8b456 96,101,149-150
+tests/unit/orchestration/config/provider-model-catalog-contracts.test.ts
+  h_4b47e9e4a8b456 417
+tests/unit/orchestration/modules/provider-opencode-go/catalog.test.ts
+  h_4b47e9e4a8b456 61-130
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8310a5259b229d7e63f8625230092545032b7f33",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
