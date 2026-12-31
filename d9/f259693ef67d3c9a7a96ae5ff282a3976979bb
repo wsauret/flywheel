@@ -1,0 +1,18 @@
+AGENTS.md
+  h_4b47e9e4a8b456 31-32
+scripts/commit-contract.ts
+  h_4b47e9e4a8b456 156
+tests/unit/scripts/commit-contract.test.ts
+  h_4b47e9e4a8b456 73,114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d9f259693ef67d3c9a7a96ae5ff282a3976979bb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
