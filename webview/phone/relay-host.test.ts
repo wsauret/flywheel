@@ -83,7 +83,7 @@ describe("phone relay host", () => {
         mounts.push(mount)
         targets.push(target)
         opened.push(id)
-        return { command() {}, dispose() { disposed.push(mount.inputScope()) } }
+        return { command() {}, leaveProject: async commit => { commit() }, dispose() { disposed.push(mount.inputScope()) } }
       }, { navigation, shownChat: () => "remembered" })
       const first = { runtimeId: "machine", placementId: "project" }
       const second = { runtimeId: "machine", placementId: "second" }
@@ -174,7 +174,7 @@ describe("phone relay host", () => {
     const page = mountPerPlacement(fresh, (_id, _notification, select, target) => {
       mounted = fresh.placement(select)
       targets.push(target)
-      return { command() {}, dispose() {} }
+      return { command() {}, leaveProject: async commit => { commit() }, dispose() {} }
     }, { navigation: memoryNavigation().navigation, shownChat: () => "remembered" })
     try {
       const publish = watches.at(-1)![3]
@@ -228,7 +228,7 @@ describe("phone relay host", () => {
     const page = mountPerPlacement(host, (id, _notification, select, target) => {
       mounts.push(host.placement(select))
       arrivals.push([id, target])
-      return { command() {}, dispose() {} }
+      return { command() {}, leaveProject: async commit => { commit() }, dispose() {} }
     }, { navigation: memoryNavigation().navigation, shownChat: () => "remembered" })
     try {
       const machine = { ...live, id: "machine", protocolVersion: 133 }

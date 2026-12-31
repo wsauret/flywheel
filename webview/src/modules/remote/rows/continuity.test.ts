@@ -110,3 +110,44 @@ test("the repository form survives a machine that leaves, waits to clone, and ke
     } finally { mounted.dispose() }
   }
 })
+
+test("a machine that unpairs this device says so in the row it already has, without wake advice", () => {
+  const snapshot = (presence: "offline" | "unpaired"): RemoteHostSnapshot => ({ deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [{ runtimeId: "machine", label: "Machine", relay: "", presence, placements: [] }] })
+  const mounted = mountSemanticRows("machines", {}, { snapshot: snapshot("offline") })
+  try {
+    const note = mounted.elements().find(node => node.properties.class === "runtime-note")
+    assert.ok(note)
+    assert.match(mounted.text(), /asleep.*Wake the machine/)
+    mounted.publishSnapshot(snapshot("unpaired"))
+    assert.ok(mounted.elements().includes(note))
+    assert.match(mounted.text(), /This machine unpaired this device\. Pair again from the machine\./)
+    assert.doesNotMatch(mounted.text(), /asleep|Wake the machine/)
+  } finally { mounted.dispose() }
+})
+
+test("another project is chosen once this project's input is saved, and the attached one at once", async () => {
+  const placements = ["here", "first", "second"].map(id => ({ id, projectLabel: id, state: "live", version: "1", protocolVersion: 1 }) as const)
+  const snapshot: RemoteHostSnapshot = { deviceLabel: "Phone", selected: { runtimeId: "machine", placementId: "here" }, pairing: { status: "idle" }, runtimes: [{ runtimeId: "machine", label: "Machine", relay: "", presence: "online", placements }] }
+  const leaving: { commit: () => void; cancelled: AbortSignal | undefined; done: () => void }[] = []
+  const mounted = mountSemanticRows("machines", { modules: {} }, { snapshot, leaveProject: (commit, cancelled) => new Promise(done => { leaving.push({ commit, cancelled, done }) }) })
+  const busy = () => placements.map(({ id }) => mounted.button(id)?.properties["aria-busy"] === true)
+  try {
+    mounted.calls().splice(0)
+    clickButton(mounted.button("here"))
+    await mounted.settle()
+    assert.deepEqual(mounted.calls().splice(0), [snapshot.selected])
+    clickButton(mounted.button("first"))
+    await mounted.settle()
+    assert.deepEqual(busy(), [false, true, false])
+    clickButton(mounted.button("second"))
+    await mounted.settle()
+    assert.deepEqual(leaving.map(({ cancelled }) => cancelled?.aborted), [true, false])
+    leaving[0]!.done()
+    await mounted.settle()
+    assert.deepEqual([mounted.calls(), busy()], [[], [false, false, true]])
+    leaving[1]!.commit()
+    leaving[1]!.done()
+    await mounted.settle()
+    assert.deepEqual([mounted.calls(), busy()], [[{ runtimeId: "machine", placementId: "second" }], [false, false, false]])
+  } finally { mounted.dispose() }
+})

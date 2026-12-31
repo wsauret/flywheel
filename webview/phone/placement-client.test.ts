@@ -3,7 +3,9 @@ import { expect, test } from "bun:test"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import { createRoot, createSignal } from "solid-js"
 import { mountPerPlacement } from "./placement-client.js"
-import type { AccountTarget } from "../src/host.js"
+import type { AccountTarget, ClientHandle } from "../src/host.js"
+import type { MachinePickerSnapshot } from "../../src/protocol/modules/remote/machine-picker.js"
+import type { RemoteSelection } from "../../src/protocol/modules/remote/relay-device.js"
 import type { SelectTarget } from "./relay-host.js"
 import { inputScopeOf } from "./selection-state.js"
 import { createScreenStack, type HistoryEntryState, type ScreenStack } from "../src/app/screens/screen-stack.js"
@@ -13,6 +15,9 @@ import { decodeInputReloadCheckpoint } from "../src/client/input/input-reload-ch
 import { readShownChat, writeShownChat } from "../src/client/reading/shown-chat.js"
 import { memoryStorage, refusingStorage } from "../src/test-support/browser-storage-fixture.js"
 import type { NotificationAddress } from "../../src/protocol/modules/remote/notification-address.js"
+
+const leaveProject: ClientHandle["leaveProject"] = async (commit) => { commit() }
+const snapshot = (selected?: RemoteSelection): MachinePickerSnapshot => ({ deviceLabel: "Phone", selected, runtimes: [], pairing: { status: "idle" } })
 
 test("input checkpoints belong to the selected runtime and placement, not the phone page or bundle", () => {
   const selected = { runtimeId: "machine", placementId: "windows" }
@@ -30,11 +35,11 @@ test("a client replacement delivers an unfinished action once, only to the origi
     const targets: (AccountTarget | undefined)[] = []
     for (let load = 0; load < 2; load++) {
       const placement = mountPerPlacement({
-        capability: { select() {} }, onSelectionChange: () => () => {},
+        capability: { select() {}, snapshot }, onSelectionChange: () => () => {},
       }, (session, _notification, _select, initial) => {
         expect(session).toBeUndefined()
         targets.push(initial)
-        return { command() {}, dispose() {} }
+        return { command() {}, leaveProject, dispose() {} }
       }, { navigation, shownChat: () => "other", inputScope: () => scope })
       placement.handle.dispose()
     }
@@ -48,22 +53,23 @@ const OPEN_CHAT = { flywheelScreen: "chat", flywheelSession: "kept" }
 function harness({ address, entry, shown }: { readonly address?: NotificationAddress; readonly entry?: HistoryEntryState; readonly shown?: () => string | undefined } = {}) {
   let choose: (placementChanged: boolean) => void = () => {}
   const mounts: { readonly commands: ClientCommand[]; disposed: boolean; readonly initialSessionId?: string; readonly notification?: NotificationAddress }[] = []
-  const selected: unknown[] = []
+  const selected: RemoteSelection[] = []
   let selectedKey = ""
+  let leaves = 0
   const { navigation } = memoryNavigation()
   if (entry !== undefined) navigation.replaceState(entry)
   const placement = mountPerPlacement(
-    { capability: { select: (selection) => { selected.push(selection); const key = `${selection.runtimeId}:${selection.placementId}`; const changed = key !== selectedKey; selectedKey = key; choose(changed) } }, onSelectionChange(listener) { choose = listener; return () => {} } },
+    { capability: { select: (selection) => { selected.push(selection); const key = `${selection.runtimeId}:${selection.placementId}`; const changed = key !== selectedKey; selectedKey = key; choose(changed) }, snapshot: () => snapshot(selected.at(-1)) }, onSelectionChange(listener) { choose = listener; return () => {} } },
     (sessionId, notification) => {
       const commands: ClientCommand[] = []
       const mount = { commands, disposed: false, ...(sessionId === undefined ? {} : { initialSessionId: sessionId }), ...(notification === undefined ? {} : { notification }) }
       mounts.push(mount)
-      return { command: (command) => { mount.commands.push(command) }, dispose() { mount.disposed = true } }
+      return { command: (command) => { mount.commands.push(command) }, async leaveProject(commit) { leaves++; commit() }, dispose() { mount.disposed = true } }
     },
     { navigation, shownChat: shown ?? (() => undefined) },
     address,
   )
-  return { placement, mounts, selected, choose: (placementChanged: boolean) => choose(placementChanged) }
+  return { placement, mounts, selected, leaves: () => leaves, choose: (placementChanged: boolean) => choose(placementChanged) }
 }
 
 test("switching projects drops the notification session and reselecting keeps the new client and lane", () => {
@@ -94,6 +100,9 @@ test("an open app selects the notification project before delivering attention, 
   expect(h.mounts[1]?.commands).toEqual([{ type: "ensureConnected" }, { type: "attendQuestion", sessionId: "chat" }])
   h.placement.openAddress({ ...address, attention: false })
   expect(h.mounts[1]?.commands.at(-1)).toEqual({ type: "selectSession", sessionId: "chat", atNewest: true })
+  expect(h.leaves()).toBe(0)
+  h.placement.openAddress({ ...address, selection: { runtimeId: "studio", placementId: "other" } })
+  expect([h.leaves(), h.mounts.length]).toEqual([1, 3])
 })
 
 test("a page opens on its notification's chat, else what its history entry names, else the chat last on screen", () => {
@@ -123,7 +132,7 @@ test("another project, or a notification, opens its own chat over the list, what
     const address = { sessionId: "addressed", selection: opens === "page" ? first : second, attention: false }
     let chooseTarget: SelectTarget | undefined
     const placement = mountPerPlacement(
-      { capability: { select: (selection) => { const changed = selection !== selected; selected = selection; choose(changed) } }, onSelectionChange(listener) { choose = listener; return () => {} } },
+      { capability: { select: (selection) => { const changed = selection !== selected; selected = selection; choose(changed) }, snapshot: () => snapshot(selected) }, onSelectionChange(listener) { choose = listener; return () => {} } },
       (addressed, _notification, select) => createRoot((dispose) => {
         chooseTarget = select
         const scope = selected
@@ -132,7 +141,7 @@ test("another project, or a notification, opens its own chat over the list, what
           addressed, selectedSessionId, selectSession, parentSessionId: () => undefined,
           shown: (sessionId) => { shown.set(scope, sessionId) },
         }, history.navigation))
-        return { command() {}, dispose }
+        return { command() {}, leaveProject, dispose }
       }),
       { navigation: history.navigation, shownChat: () => shown.get(selected) },
       opens === "page" ? address : undefined,
@@ -171,14 +180,14 @@ test("Forward after switching projects for message search cannot open the previo
   let stack: ScreenStack
   const selected: string[] = []
   const page = mountPerPlacement({
-    capability: { select(selection) { current = selection; changed(true) } },
+    capability: { select(selection) { current = selection; changed(true) }, snapshot: () => snapshot(current) },
     onSelectionChange(listener) { changed = listener; return () => {} },
   }, (_, _notification, select) => createRoot(dispose => {
     open = select
     stack = createScreenStack(() => undefined, {
       selectedSessionId: () => undefined, selectSession: id => selected.push(id), parentSessionId: () => undefined,
     }, memory.navigation)
-    return { command() {}, dispose }
+    return { command() {}, leaveProject, dispose }
   }), { navigation: memory.navigation, shownChat: () => undefined, inputScope: () => inputScopeOf(current) })
   try {
     stack!.openChat("same")
@@ -212,9 +221,9 @@ test("a reload restores only a chat entry of this exact placement", () => {
   for (const scope of ["here", "away"]) {
     const { navigation } = memoryNavigation()
     navigation.replaceState({ ...OPEN_CHAT, flywheelAccountScope: "here", flywheelPlace: { level: 1 } })
-    mountPerPlacement({ capability: { select() {} }, onSelectionChange: () => () => {} }, id => {
+    mountPerPlacement({ capability: { select() {}, snapshot }, onSelectionChange: () => () => {} }, id => {
       expect(id).toBe(scope === "here" ? "kept" : undefined)
-      return { command() {}, dispose() {} }
+      return { command() {}, leaveProject, dispose() {} }
     }, { navigation, shownChat: () => undefined, inputScope: () => scope })
   }
 })

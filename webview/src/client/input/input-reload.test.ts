@@ -11,6 +11,7 @@ import { createComposerDrafts } from "../../app/composer/drafts/composer-drafts.
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { createInputFocus } from "./input-reload-dom.js"
+import { exitDocument, waitUntil } from "./exit-document-fixture.js"
 
 test("semantic focus survives an involuntary blur and follows explicit focus changes", () => {
   class Field extends EventTarget {
@@ -143,33 +144,6 @@ test("a message the runtime has not answered when the page is replaced goes to t
   }
 })
 
-function exitDocument() {
-  const names = ["document", "HTMLElement"] as const
-  const previous = names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
-  class Element extends EventTarget {
-    textContent = ""
-    parent: Element | undefined
-    removed = false
-    append(...children: unknown[]) { for (const child of children) if (child instanceof Element) child.parent = this }
-    remove() { this.removed = true }
-    get shown(): boolean { return !this.removed && this.parent?.shown !== false }
-    setAttribute() {}
-    focus() {}
-  }
-  const elements: Element[] = []
-  const doc = Object.assign(new EventTarget(), {
-    createElement() { const node = new Element(); elements.push(node); return node },
-  })
-  Object.defineProperty(globalThis, "document", { configurable: true, value: doc })
-  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: Element })
-  return { elements, restore() {
-    for (const [name, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else Reflect.deleteProperty(globalThis, name)
-    }
-  } }
-}
-
 test("Exit refuses a first send while its chat is opening and keeps its files", async () => {
   const { elements, restore } = exitDocument()
   const gate = Promise.withResolvers<void>()
@@ -184,6 +158,7 @@ test("Exit refuses a first send while its chat is opening and keeps its files", 
     const file = { marker: "[File #1 a.txt]", name: "a.txt", mediaType: "text/plain", data: "YQ==" }
     const send = session.send(file.marker, [file])
     await waitUntil(() => runtime.dispatched.some(command => command.type === "chat.open"))
+    await headlessClient.leaveProject(() => assert.fail("another project replaced the client"))
     headlessClient.exit()
     await waitUntil(() => elements.some(node => node.textContent.length > 0))
     assert.ok(elements.some(node => node.textContent.includes("could not exit")))
@@ -438,10 +413,6 @@ test("the store holds nothing once nothing waits", async () => {
   }
 })
 
-async function waitUntil(condition: () => boolean): Promise<void> {
-  for (let turn = 0; turn < 200 && !condition(); turn++) await Bun.sleep(1)
-  assert.ok(condition(), "the condition never held")
-}
 
 test("unknown or malformed stored input remains opaque and saved until successful adoption", async () => {
   let state: unknown

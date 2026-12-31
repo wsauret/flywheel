@@ -2,7 +2,7 @@ import { createRoot, createSignal } from "solid-js"
 import { mountSemanticComponent, type SemanticPublication } from "../../../test-support/rows/semantic-rows-fixture.js"
 import type { FakeConnectionScript } from "../../../test-support/runtime-connection-fixture.js"
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../../host.js"
-import { useClient } from "../../../app/client-context.js"
+import { useClient, type ClientContextValue } from "../../../app/client-context.js"
 import { RemoteSheet } from "../sheet.js"
 import { RuntimesSheet, RuntimesStage } from "../runtimes.js"
 
@@ -10,7 +10,7 @@ import { RuntimesSheet, RuntimesStage } from "../runtimes.js"
 const UNPAIRED: RemoteHostSnapshot = { deviceLabel: "Phone", selected: undefined, pairing: { status: "idle" }, runtimes: [] }
 
 /** Mounts remote surfaces with immutable client and host publications. */
-export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial: SemanticPublication, options: { add?: Pick<RemoteHostCapability, "offersOn" | "openAddedProject">; snapshot?: RemoteHostSnapshot; transfers?: Pick<NonNullable<RemoteHostCapability["projects"]>, "refreshTransfers" | "openInOtherLane">; setLabel?: (label: string) => Promise<void>; pair?: (code: string) => Promise<void>; connection?: FakeConnectionScript } = {}) {
+export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial: SemanticPublication, options: { add?: Pick<RemoteHostCapability, "offersOn" | "openAddedProject">; snapshot?: RemoteHostSnapshot; transfers?: Pick<NonNullable<RemoteHostCapability["projects"]>, "refreshTransfers" | "openInOtherLane">; setLabel?: (label: string) => Promise<void>; pair?: (code: string) => Promise<void>; connection?: FakeConnectionScript; leaveProject?: ClientContextValue["leaveProject"] } = {}) {
   return createRoot(dispose => {
     const [snapshot, setSnapshot] = createSignal(options.snapshot ?? UNPAIRED)
     const listeners = new Set<(value: RemoteHostSnapshot) => void>()
@@ -35,7 +35,7 @@ export function mountSemanticRows(kind: "remote" | "machines" | "stage", initial
     const client = useClient()
     const confirm = client.confirm
     const titles: string[] = []
-    Object.assign(client, { confirm(...args: Parameters<typeof confirm>) {
+    Object.assign(client, { leaveProject: options.leaveProject, confirm(...args: Parameters<typeof confirm>) {
       titles.push(args[0].title)
       return confirm(...args)
     } })

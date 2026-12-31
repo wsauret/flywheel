@@ -1,7 +1,7 @@
 import type { ChatSearchRequest, ChatSearchResult, ProjectFilesRequest, ProjectFilesResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
-import { isActiveActivity, type FrontendActivity, type FrontendEvent, type FrontendMutation, type RuntimeTransportHealth, type SessionCatalogRow, type SessionRow, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
+import { isActiveActivity, type FrontendActivity, type FrontendEvent, type FrontendMutation, type ProtocolChatInputObject, type RuntimeTransportHealth, type SessionCatalogRow, type SessionRow, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
 import { createWorkspaceStatusViews, WORKSPACE_STATUS_DOMAINS } from "./workspace/workspace-status-views.js"
 import { holdGitDirectories, type HeldGitView } from "../../../../src/protocol/git/held-git-directories.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
@@ -94,8 +94,9 @@ export interface RuntimeSession extends SessionState, SessionInput {
    *  next page however this one goes away. A message that itself starts a
    *  new chat stays out: it never goes out again by itself. */
   unsent(): readonly UnsentChatSubmission[]
-  /** True until a first message has a destination or the person takes it back. */
-  readonly hasNewChatInput: boolean
+  /** The first messages, in order, that no chat has taken and the person has not taken back.
+   *  The runtime has received none of them, so each can become a draft again. */
+  readonly newChatInput: readonly ProtocolChatInputObject[]
   /** Moves to a new session at once and creates it behind the move, or joins
    *  the creation that runs. An unused session in front is the new session
    *  already, so the pane stays on it (PI-INTERACTION-012). A failure shows in the pending destination; it
@@ -470,9 +471,10 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
 
   /** Creates an empty chat, through any number of lost connections. The
    *  messages sent to the new chat while the runtime created it move to it,
-   *  so they show there and retire there. */
+   *  so they show there and retire there. The chat takes over a draft whose
+   *  session is gone, so the drafts settle beside the creation. */
   async function createChat(): Promise<string> {
-    const created = await openChat(connection)
+    const [created] = await Promise.all([openChat(connection), holds.settleDrafts()])
     submissions.move(NEW_CHAT_ENTRIES, created)
     return created
   }
@@ -684,7 +686,7 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
     ...input,
     get localSubmissions() { return submissions.pending(sessionId ?? NEW_CHAT_ENTRIES) },
     get recalledSubmissions() { return submissions.recalled() },
-    get hasNewChatInput() { return submissions.pending(NEW_CHAT_ENTRIES).length > 0 },
+    get newChatInput() { return submissions.pending(NEW_CHAT_ENTRIES).map((entry) => entry.input) },
     unsent: () => submissions.unsent().filter((entry) => entry.sessionId !== NEW_CHAT_ENTRIES),
     openNew: navigation.openNew,
     newChat: navigation.newChat,

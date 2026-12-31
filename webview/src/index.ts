@@ -17,6 +17,7 @@ import type { ClientHandle, ClientHost } from "./host.js"
 import type { ComposerHandle } from "./app/composer/composer.js"
 import type { InputReloadCheckpoint, InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
 import { browserInputReloadStorage } from "./client/input/input-reload-storage.js"
+import { returnToNewChat } from "./app/composer/drafts/composer-drafts.js"
 import { createInputReload, NewChatInputPending } from "./client/input/input-reload.js"
 import { createInputAdmission, createInputFocus } from "./client/input/input-reload-dom.js"
 import { prepareDocumentReplacement } from "./client/input/prepare-document-replacement.js"
@@ -56,6 +57,8 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
         reopen()
         mounted?.command(command)
       },
+      // Exit has saved the input already.
+      async leaveProject(commit) { commit() },
       dispose() {
         button.removeEventListener("click", reopen)
         root.replaceChildren()
@@ -83,6 +86,11 @@ export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
       if (mounted) mounted.command(command)
       else commands.push(command)
     },
+    async leaveProject(commit) {
+      if (disposed) return
+      if (mounted) await mounted.leaveProject(commit)
+      else commit()
+    },
     dispose() {
       disposed = true
       removeEventListener("pagehide", onPageHide)
@@ -99,7 +107,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   if (host.hostContract !== undefined && !(host.hostContract >= HOST_CONTRACT_VERSION)) {
     root.textContent = "This host is older than the client Flywheel serves. Update the host to continue."
     diagnostic(`the host offers contract ${host.hostContract}; this client needs ${HOST_CONTRACT_VERSION}`)
-    return { command() {}, dispose() { root.textContent = "" } }
+    return { command() {}, async leaveProject(commit) { commit() }, dispose() { root.textContent = "" } }
   }
   // A runtime that refuses this build is answered by loading the client again
   // through the host, and the next mount opens on the same place, so the
@@ -148,14 +156,15 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     visible: () => document.visibilityState !== "hidden",
     prepare: replacement.prepare,
     settled: async () => { await composer?.settled(); await admission.settled() },
-    capture: () => {
-      if (session.hasNewChatInput) throw new NewChatInputPending()
+    capture: (exiting) => {
+      const waiting = session.newChatInput
+      if (waiting.length > 0 && (!exiting || connection.state === "connected")) throw new NewChatInputPending()
       const outbox = session.unsent()
       const shown = shownSession()
       const openedFrom = session.sessionId === undefined ? checkpoint?.openedFrom : session.destination.openedFrom
       return {
         version: 1, scope: scope(),
-        composer: composer?.capture() ?? pendingComposer,
+        composer: returnToNewChat(composer?.capture() ?? pendingComposer, waiting),
         ...(openedFrom === undefined ? {} : { openedFrom }),
         reading: shown === undefined ? undefined : readingPlaces.of(shown) ?? { sessionId: shown, following: true, open: [] },
         focus: focus.capture(),
@@ -166,6 +175,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     hold: admission.hold,
     commit: replacement.commit,
     report: reportReplacement,
+    // A first message that the saved checkpoint keeps as a draft can still go out from this page.
+    stayed: () => { stored = undefined; keepOutbox() },
     recovered: () => {
       replacementFailure?.stack.remove()
       replacementFailure = undefined
@@ -262,10 +273,16 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       else diagnostic("the input could not be saved for the next page", cause)
     })
   }
+  const leaveProject = (commit: () => void, cancelled?: AbortSignal): Promise<void> => reload.replace(() => {
+    // The page can outlive a navigation that `commit` starts. A connection that
+    // returns meanwhile must not send a message that is now saved as a draft.
+    if (session.newChatInput.length > 0) void connection.close()
+    commit()
+  }, cancelled)
   const unmount = render(() => App({
     host,
     exit: () => { void reload.replace(exit) },
-    leaveProject: (commit, cancelled) => reload.replace(commit, cancelled),
+    leaveProject,
     modules: WEB_MODULES,
     session,
     connection,
@@ -294,13 +311,14 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   // Browser navigation bypasses leaveProject. Start the write before the
   // document goes away: IndexedDB can drop a transaction begun at pagehide.
   // Keep pagehide as the last chance for hosts that skip beforeunload.
-  const keepDraft = (event: Event): void => {
+  const keepDraft = (event?: Event): void => {
     if (!composer || reload.replacing) return
-    if (!departing || event.type === "beforeunload") stored = undefined
+    if (!departing || event?.type === "beforeunload") stored = undefined
     departing = true
     keepOutbox()
   }
-  if (host.surface !== undefined && host.surface !== "editor") {
+  const keepsDraft = host.surface !== undefined && host.surface !== "editor"
+  if (keepsDraft) {
     addEventListener("beforeunload", keepDraft)
     addEventListener("pagehide", keepDraft, true)
   }
@@ -325,7 +343,16 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       focus.dispose()
       for (const listener of commandListeners) listener(command)
     },
+    leaveProject,
     dispose() {
+      // No choice of the person announces some ends of a project: its machine
+      // stops tracking it, or is forgotten or paired again. The draft is then
+      // saved as it stands. A host that releases at pagehide has just saved.
+      // Any other can have been hidden and shown again since its last save.
+      if (keepsDraft && host.capabilities.releaseOnPageHide !== true) {
+        departing = false
+        keepDraft()
+      }
       replacementLifetime.abort()
       removeEventListener("beforeunload", keepDraft)
       removeEventListener("pagehide", keepDraft, true)

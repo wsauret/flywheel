@@ -132,6 +132,53 @@ test("a draft in an unused session that another client removes waits for the nex
   }
 })
 
+test("a restored draft whose session went while the page was away waits for the next new session, however the person returns", async () => {
+  for (const back of ["row", "New session"]) {
+    const { session } = await page()
+    const drafts = createComposerDrafts(session.drafts.inactive, "chat", session.drafts.orphaned)
+    const none: ComposerCheckpoint["active"] = { text: "", attachments: [] }
+    // No catalog lists a subagent, so an unlisted session can still be there.
+    drafts.adopt({ sessionId: "removed", active: { text: "typed before it slept", attachments: [] }, drafts: { child: { text: "to the agent", attachments: [] } }, questions: {} })
+    let shown = session.sessionId
+    let box = none
+    session.onChange(() => {
+      if (session.sessionId === shown) return
+      shown = session.sessionId
+      box = drafts.move(shown, box, session.destination.created === true) ?? none
+    })
+    try {
+      if (back === "row") {
+        await session.select("other")
+        await settle()
+        assert.equal(box.text, "")
+      }
+      await session.openNew()
+      await settle()
+      assert.deepEqual([session.sessionId, box.text], ["new-1", "typed before it slept"])
+      assert.deepEqual([...session.drafts.inactive.keys()], ["child"])
+    } finally { session.dispose() }
+  }
+})
+
+test("each unseen draft is asked about once, and only a failed read asks again", async () => {
+  const unreadable = ["child"]
+  const { runtime, session } = await page({ unreadable })
+  session.drafts.inactive.set("child", { text: "to the agent", attachments: [] })
+  const openAnother = async () => {
+    await session.openNew()
+    await session.select("other")
+    await settle()
+  }
+  try {
+    await openAnother()
+    unreadable.length = 0
+    for (let turn = 0; turn < 3; turn++) await openAnother()
+    assert.deepEqual(runtime.opened, ["new-1", "new-2", "new-3", "new-4"])
+    assert.deepEqual(runtime.detailQueries, ["child", "child"])
+    assert.deepEqual([...session.drafts.inactive.keys()], ["child"])
+  } finally { session.dispose() }
+})
+
 test("a new session that another client shows stays listed and opens again", async () => {
   const { session, listed } = await page({ shownElsewhere: ["new-1"] })
   try {

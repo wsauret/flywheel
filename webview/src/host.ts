@@ -229,5 +229,10 @@ export interface ClientHost {
 
 export interface ClientHandle {
   command(command: ClientCommand): void
+  /** Saves the person's input, then calls `commit`, which mounts another
+   *  project's client. Input that is still being prepared is waited for. When
+   *  the input cannot be saved, the client stays, says why, and never calls
+   *  `commit`. A newer request takes the place of one that still saves. */
+  leaveProject(commit: () => void): Promise<void>
   dispose(): void
 }

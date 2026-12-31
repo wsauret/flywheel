@@ -181,3 +181,23 @@ test("a failed Exit is not tried again, and a page let go stops its retries", as
     expect(state.prepares).toBe(1)
   } finally { lifetime.abort(); jest.useRealTimers() }
 })
+
+test("the latest request to leave takes the place of one that still saves, and a cancelled one leaves nothing held", async () => {
+  const saved = Promise.withResolvers<void>()
+  const { state, reload, lifetime } = drivenReload({ save: () => saved.promise })
+  const left: string[] = []
+  const first = new AbortController()
+  try {
+    const leaving = [reload.replace(() => { left.push("first") }, first.signal)]
+    await settle()
+    first.abort()
+    leaving.push(reload.replace(() => { left.push("second") }))
+    saved.resolve()
+    await Promise.all(leaving)
+    expect(left).toEqual(["second"])
+    const other = drivenReload({ save: () => saved.promise })
+    await other.reload.replace(() => { left.push("cancelled") }, first.signal)
+    expect([left, other.state.held, other.reload.replacing]).toEqual([["second"], false, false])
+    expect(state.held).toBe(true)
+  } finally { lifetime.abort() }
+})

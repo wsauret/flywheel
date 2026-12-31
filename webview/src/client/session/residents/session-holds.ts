@@ -52,6 +52,13 @@ export interface ResidentHolds {
   evictGone(): void
   /** Records that the runtime no longer has `sessionId`, which this page never saw listed, so its draft is kept. */
   missing(sessionId: string): void
+  /** Asks the runtime about each session that holds a draft and that this
+   *  page never saw, and records the ones that it no longer has. A page
+   *  restores such a draft, and its project can remove the empty session while
+   *  no client shows it. The catalog cannot tell, because it never lists a
+   *  subagent or a workflow agent. It asks once for each session. A read that
+   *  fails leaves its draft held, and the next call asks again. */
+  settleDrafts(): Promise<void>
   dispose(): void
 }
 
@@ -61,7 +68,7 @@ function reconcileHolds(served: Set<string>, roots: ReadonlySet<string>, keeper:
 }
 
 export function createResidentHolds(deps: {
-  readonly connection: Pick<RuntimeConnection, "dispatch" | "subscribe" | "onLane">
+  readonly connection: Pick<RuntimeConnection, "query" | "dispatch" | "subscribe" | "onLane">
   readonly residents: Pick<Residency<unknown>, "ids" | "awake" | "onAwakeChange" | "evict">
   readonly children: Pick<HeldSessionDetails, "root" | "lost" | "retainChains">
   /** The listed or held row of a session. */
@@ -126,6 +133,22 @@ export function createResidentHolds(deps: {
     }
   }
 
+  const missing = (id: string): void => { listedOnce.set(id, true) }
+
+  /** The question about each unseen session with a draft, unless it failed. */
+  const asked = new Map<string, Promise<void>>()
+  const ask = (sessionId: string): Promise<void> => {
+    const answer = asked.get(sessionId) ?? deps.connection.query({ type: "sessionDetail", sessionId }).then(({ view }) => {
+      if (view === null) missing(sessionId)
+    }, () => { asked.delete(sessionId) })
+    asked.set(sessionId, answer)
+    return answer
+  }
+
+  async function settleDrafts(): Promise<void> {
+    await Promise.all([...drafts.inactive.keys()].filter((id) => !listedOnce.has(id) && !deps.known(id)).map(ask))
+  }
+
   const stopAwake = deps.residents.onAwakeChange(sync)
 
   return {
@@ -133,7 +156,8 @@ export function createResidentHolds(deps: {
     rootOf,
     sync,
     evictGone,
-    missing: (id) => { listedOnce.set(id, true) },
+    missing,
+    settleDrafts,
     dispose() {
       stopAwake()
       keeper.dispose()

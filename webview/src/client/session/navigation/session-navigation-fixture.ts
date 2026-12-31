@@ -67,6 +67,7 @@ export function navigationConnection(options: {
   /** Sessions whose catalog metadata the next snapshot cannot read. They
    *  still exist, so their detail still reads. */
   const metadataUnreadable = new Set<string>()
+  const detailQueries: string[] = []
   const lanes = fakeLanes()
   const base = fakeConnection([CONNECTED_PROVIDER])
   const tail = options.tail
@@ -91,6 +92,12 @@ export function navigationConnection(options: {
         return { sessionId, view: row ? detailView(row) : null }
       }))
       return { snapshotPosition: 0, views }
+    },
+    sessionDetail: async ({ sessionId }) => {
+      detailQueries.push(sessionId)
+      if (options.unreadable?.includes(sessionId)) throw new Error("the read timed out")
+      const row = childRows.get(sessionId) ?? rows.find((candidate) => candidate.id === sessionId)
+      return { view: row ? detailView(row) : null }
     },
     commandCatalog: async () => ({ revision: 1, builtInCommands: [{ id: "review", title: "Review", description: "Review the change", aliases: [] }], offCommands: [], snapshotPosition: 0 }),
     ...(tail === undefined ? {} : { outputWindow: async (request) => {
@@ -149,6 +156,8 @@ export function navigationConnection(options: {
     connection,
     opened,
     dispatched,
+    /** The sessions whose detail the page asked for once, without holding it. */
+    detailQueries,
     /** The lane breaks and the next one opens, as a phone's return does. */
     reattach() { lanes.end(); for (const listener of listeners) listener(LANE_BREAK); lanes.open() },
     publishCatalog() {

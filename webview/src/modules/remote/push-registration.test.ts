@@ -252,12 +252,12 @@ test("Later survives remounts and a selection published before the placement rem
   let selectionChanged = (_changed: boolean) => {}
   const mounts: ReturnType<typeof mount>[] = []
   const placement = mountPerPlacement({
-    capability: { select: () => {} },
+    capability: { select: () => {}, snapshot: () => ({ deviceLabel: "Phone", selected: undefined, runtimes: [], pairing: { status: "idle" } }) },
     onSelectionChange(listener) { selectionChanged = listener; return () => {} },
   }, () => {
     const guide = mount("denied", { placementId: selected, waiting: selected === "project" ? ["chat"] : ["other-chat"], openedAt: selected === "project" ? 1500 : 900 })
     mounts.push(guide)
-    return { dispose: guide.dispose, command: () => {} }
+    return { dispose: guide.dispose, command: () => {}, leaveProject: async commit => { commit() } }
   }, { navigation: memoryNavigation().navigation, shownChat: () => undefined })
   try {
     await settle()

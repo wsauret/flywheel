@@ -206,7 +206,7 @@ export async function createRelayHost(store: DeviceStore, options: RelayClientOp
             const request = ++choice
             if (project.state === "dormant") await client.openProject(destination)
             if (request !== choice) return
-            // Concurrent saves share the first commit callback.
+            // A second tap here must not take the place of the one that saves.
             leaving = true
             try {
               await leave(() => {

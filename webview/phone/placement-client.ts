@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { AccountTargetSchema } from "../../src/protocol/client/projects/account-target.js"
+import { leavesProject } from "../../src/protocol/modules/remote/machine-picker.js"
 import type { AccountTarget, ClientHandle, RemoteHostCapability } from "../src/host.js"
 import type { RelayHost, SelectTarget } from "./relay-host.js"
 import type { NotificationAddress } from "../../src/protocol/modules/remote/notification-address.js"
@@ -36,7 +37,7 @@ interface PhonePage {
  *  means nothing in another, so there the chat last on screen in the selected
  *  project opens. */
 export function mountPerPlacement(
-  relay: Pick<RelayHost, "onSelectionChange"> & { readonly capability: Pick<RemoteHostCapability, "select"> },
+  relay: Pick<RelayHost, "onSelectionChange"> & { readonly capability: Pick<RemoteHostCapability, "select" | "snapshot"> },
   mount: (sessionId: string | undefined, notification: NotificationAddress | undefined, select: SelectTarget, target?: AccountTarget) => ClientHandle,
   { navigation, shownChat, inputScope }: PhonePage,
   initialAddress?: NotificationAddress,
@@ -99,8 +100,12 @@ export function mountPerPlacement(
   return {
     get handle() { return handle },
     openAddress(address) {
-      pending = address
-      relay.capability.select(address.selection)
+      const choose = () => {
+        pending = address
+        relay.capability.select(address.selection)
+      }
+      if (leavesProject(relay.capability.snapshot(), address.selection)) void handle.leaveProject(choose)
+      else choose()
     },
   }
 }

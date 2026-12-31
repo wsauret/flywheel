@@ -53,12 +53,12 @@ describe("remote menu action lifetime", () => {
     let choose = (_changed: boolean) => {}
     const mounts: ReturnType<typeof mountApp>[] = []
     const placement = mountPerPlacement({
-      capability: { select: () => choose(true) },
+      capability: { select: () => choose(true), snapshot: () => initial },
       onSelectionChange(listener) { choose = listener; return () => {} },
     }, () => {
       const app = mountApp()
       mounts.push(app)
-      return { dispose: app.dispose, command: () => {} }
+      return { dispose: app.dispose, command: () => {}, leaveProject: async commit => { commit() } }
     }, { navigation: memoryNavigation().navigation, shownChat: () => undefined })
     const h = mounts[0]!
     try {

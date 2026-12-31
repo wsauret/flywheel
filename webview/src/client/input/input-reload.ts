@@ -6,7 +6,15 @@ import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
  *  iOS froze for good never does, and the person is waiting. */
 const RETURN_SILENCE_MS = 3_000
 
-/** A first submission cannot be replayed until its chat has an address. */
+interface Departure {
+  readonly commit: (checkpoint: InputReloadCheckpoint) => void
+  readonly cancelled: AbortSignal | undefined
+}
+
+/** The first messages of a new chat wait for its address. A reload does not
+ *  replay them, and on a live connection the chat opens in a moment, so the
+ *  page stays until they go out. Leaving without a connection returns them to
+ *  the draft instead. */
 export class NewChatInputPending extends Error {}
 
 /** Captures owners only after preparation. Accepted changes during storage writes
@@ -25,17 +33,22 @@ export function createInputReload(options: {
   /** Calls `progress` each time something arrives. */
   readonly prepare: (signal: AbortSignal, progress: () => void) => Promise<void>
   readonly settled: () => Promise<void>
-  readonly capture: () => InputReloadCheckpoint
+  /** `exiting` is true when the person leaves, and false for a replacement. */
+  readonly capture: (exiting: boolean) => InputReloadCheckpoint
   readonly save: (checkpoint: InputReloadCheckpoint) => Promise<void>
   readonly hold: () => () => void
   readonly commit: (signal: AbortSignal) => Promise<void>
   readonly report: (message: string) => void
+  /** The person stays after an Exit saved its checkpoint, which the live page now outdates. */
+  readonly stayed?: () => void
   /** A replacement that was reported as failed is about to commit. */
   readonly recovered?: () => void
 }) {
   const lifetime = options.signal ?? new AbortController().signal
   const visible = options.visible ?? (() => true)
   let replacing: { readonly exiting: boolean; readonly done: Promise<void> } | undefined
+  /** The person's newest request to leave. One that waits for a save gives way to it. */
+  let departure: Departure | undefined
   /** The preparation in flight. `returned` has it show life soon, or a fresh
    *  one starts. */
   let preparation: { returned(): void } | undefined
@@ -81,11 +94,12 @@ export function createInputReload(options: {
       }
     }
   }
-  const run = async (exit?: (checkpoint: InputReloadCheckpoint) => void, cancelled?: AbortSignal) => {
+  const run = async (exiting: boolean) => {
     let release: (() => void) | undefined
     let committed = false
+    let saved = false
     try {
-      if (!exit) {
+      if (!exiting) {
         endRetry()
         await prepare()
       }
@@ -93,14 +107,15 @@ export function createInputReload(options: {
       for (;;) {
         await options.settled()
         if (lifetime.aborted) return
-        const checkpoint = options.capture()
+        const checkpoint = options.capture(exiting)
         const revision = JSON.stringify(checkpoint)
         await options.save(checkpoint)
+        saved = true
         await options.settled()
-        if (lifetime.aborted || cancelled?.aborted) return
-        if (revision !== JSON.stringify(options.capture())) continue
+        if (lifetime.aborted || (exiting && departure?.cancelled?.aborted)) return
+        if (revision !== JSON.stringify(options.capture(exiting))) continue
         release = options.hold()
-        if (exit) exit(checkpoint)
+        if (exiting) departure?.commit(checkpoint)
         else {
           if (reported !== undefined) options.recovered?.()
           reported = undefined
@@ -113,11 +128,11 @@ export function createInputReload(options: {
       release?.()
       if (lifetime.aborted) return
       const message = cause instanceof NewChatInputPending
-        ? `Flywheel could not ${exit ? "exit" : "reload"}. Wait for the new session to open or take back its failed message, then try again.`
-        : exit
+        ? `Flywheel could not ${exiting ? "exit" : "reload"}. Wait for the new session to open or take back its failed message, then try again.`
+        : exiting
         ? "Flywheel could not exit because it could not save your input. Your unsent input is still here."
         : "Flywheel could not replace this client. Your unsent input is still here."
-      if (!exit) {
+      if (!exiting) {
         const shown = visible()
         retry = { timer: shown ? setTimeout(() => { if (visible()) void replace() }, reconnectBackoffMs(failures++)) : undefined }
         // The return to the foreground tries again at once, so only a failure
@@ -127,17 +142,22 @@ export function createInputReload(options: {
       }
       options.report(message)
     } finally {
-      if (!committed) replacing = undefined
+      if (!committed) {
+        replacing = undefined
+        if (exiting && saved && !lifetime.aborted) options.stayed?.()
+      }
     }
   }
-  /** Exit skips replacement preparation. A cancelled project switch leaves the draft editable even if its save is already in flight. */
+  /** Exit skips replacement preparation. A cancelled project switch leaves the draft editable even if its save is already in flight.
+   *  A second request while the first one saves takes its place, so the latest choice of the person decides. */
   const replace = async (exit?: (checkpoint: InputReloadCheckpoint) => void, cancelled?: AbortSignal): Promise<void> => {
     const exiting = exit !== undefined
     // A mismatch is delivered only once. Coalesce repeats, but let a
     // different request proceed when the first handoff fails.
     if (replacing && replacing.exiting !== exiting) await replacing.done
     if (lifetime.aborted) return
-    replacing ??= { exiting, done: run(exit, cancelled) }
+    if (exit) departure = { commit: exit, cancelled }
+    replacing ??= { exiting, done: run(exiting) }
     return replacing.done
   }
   return {
