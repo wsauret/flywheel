@@ -3,9 +3,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { createBackgroundLane } from "../../../../infra/diagnostics/operation-log.js"
 import { AGENT_INPUT_FACT_TYPES } from "../../../session/agent-input/agent-input-facts.js"
 import { loadAgentInputProjection, questionRows } from "../../../session/agent-input/agent-input-projection.js"
-import type { SessionStore } from "../../../session-store/types.js"
 import { questionCursor, type PendingQuestionView, type QuestionImageQuery, type QuestionImageResult } from "../../../../protocol/session/question-protocol-types.js"
-import { createSessionViewPublisher } from "./session-view-projection.js"
 import type { RuntimeUiPatch, RuntimeUiPatchInput } from "../../../../protocol/runtime/runtime-ui-protocol-types.js"
 
 const log = Log.create({ service: "question-protocol-projection" })
@@ -19,7 +17,6 @@ export interface QuestionProtocolProjection {
 }
 
 export interface QuestionProtocolProjectionDeps {
-  readonly sessionStore: SessionStore
   readonly reader: AsyncEventReadSurface & Pick<AsyncEventStateReadSurface, "readSessionContentText">
   readonly onStored: (listener: (events: readonly StoredFact[]) => void) => () => void
   readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch
@@ -29,20 +26,11 @@ const EVENT_TYPES = new Set<string>(AGENT_INPUT_FACT_TYPES)
 
 /** Pending questions are a fold over durable agent-input facts, not over the
  *  session store: a question outlives runner liveness, so this projection is
- *  push-driven by committed facts and never sweeps on store departure. It
- *  shares the store-driven siblings' publish half (equality gate, microtask
- *  batch, updated/removed payloads) through the session-view publisher. */
-export async function createQuestionProtocolProjection(deps: QuestionProtocolProjectionDeps): Promise<QuestionProtocolProjection> {
-  const publisher = createSessionViewPublisher<PendingQuestionView>({
-    publish: deps.publish,
-    cursor: questionCursor,
-    payloads: {
-      updated: (question) => ({ kind: "question.updated", question }),
-      removed: () => ({ kind: "question.removed" }),
-    },
-    same: sameQuestion,
-  })
-
+ *  push-driven by committed facts and never sweeps on store departure. Each
+ *  push publishes the session's whole current value, so it holds no record of
+ *  what the clients have, and a snapshot that reads a fact before its push
+ *  takes nothing from the other clients. */
+export function createQuestionProtocolProjection(deps: QuestionProtocolProjectionDeps): QuestionProtocolProjection {
   /** The dock serves pending questions in the order the agent asked them, so
    *  an answer goes to the first one the transcript shows. The projection
    *  keeps its entries in the commit order of their requests. */
@@ -55,46 +43,30 @@ export async function createQuestionProtocolProjection(deps: QuestionProtocolPro
   }
 
   let disposed = false
-  // Pushes resolve in commit order. A failed push is recorded, and each
-  // session it touched is read again at its next agent-input fact.
+  // Pushes resolve in commit order.
   const lane = createBackgroundLane(log, "question-protocol")
-  let initialized = false
-  const pending: Array<readonly StoredFact[]> = []
+  // The sessions whose last push failed. The next push or snapshot of one
+  // publishes to every client what the failed push owed them.
+  const unpublished = new Set<string>()
 
-  async function applyStored(events: readonly StoredFact[]): Promise<void> {
-    if (disposed) return
-    const touched = new Set<string>()
-    for (const event of events) {
-      if (!EVENT_TYPES.has(event.type)) continue
-      touched.add(event.sessionId)
-    }
-    for (const sessionId of touched) publisher.set(sessionId, await read(sessionId))
+  async function push(sessionId: string): Promise<PendingQuestionView | null> {
+    if (disposed) return null
+    unpublished.add(sessionId)
+    const question = await read(sessionId)
+    if (disposed) return question
+    deps.publish({ cursor: questionCursor(sessionId), payload: question ? { kind: "question.updated", question } : { kind: "question.removed" } })
+    unpublished.delete(sessionId)
+    return question
   }
 
   const unsubscribeStored = deps.onStored((events) => {
-    if (!initialized) {
-      pending.push(events)
-      return
-    }
-    lane.runInBackground("question push", () => applyStored(events))
+    const touched = new Set(events.filter((event) => EVENT_TYPES.has(event.type)).map((event) => event.sessionId))
+    for (const sessionId of touched) lane.runInBackground("question push", async () => { await push(sessionId) })
   })
-  try {
-    await Promise.all(deps.sessionStore.allIds().map(async (sessionId) => {
-      publisher.prime(sessionId, await read(sessionId))
-    }))
-    while (pending.length > 0) await applyStored(pending.shift() ?? [])
-  } catch (error) {
-    unsubscribeStored()
-    publisher.dispose()
-    throw error
-  }
-  initialized = true
   return {
     async snapshot(sessionId) {
       await lane.settled()
-      const question = await read(sessionId)
-      publisher.prime(sessionId, question)
-      return question
+      return unpublished.has(sessionId) ? lane.run(() => push(sessionId)) : read(sessionId)
     },
     async image(query) {
       const entry = (await loadAgentInputProjection(deps.reader, query.sessionId)).get(query.toolUseId)
@@ -109,13 +81,8 @@ export async function createQuestionProtocolProjection(deps: QuestionProtocolPro
     dispose() {
       disposed = true
       unsubscribeStored()
-      publisher.dispose()
     },
   }
 }
 
 const MISSING_IMAGE: QuestionImageResult = { kind: "missing" }
-
-function sameQuestion(a: PendingQuestionView, b: PendingQuestionView): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b)
-}

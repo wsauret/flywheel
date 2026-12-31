@@ -67,6 +67,25 @@ describe("budget protocol projection", () => {
     projection.dispose()
   })
 
+  test("a snapshot that reads totals before their push still publishes them to the other clients", async () => {
+    const summary = summaries({ totalsLoading: true })
+    const patches: { readonly payload: unknown }[] = []
+    const projection = createBudgetProtocolProjection({
+      sessionStore: fakeSessionStore(new Map([["chat-1", chatEntry()]])),
+      summaries: summary.projection,
+      publish: (input) => { patches.push(input); return { ...input, position: 1, prevPosition: 0 } },
+    })
+    await projection.snapshot("chat-1")
+    const read = projection.snapshot("chat-1")
+    summary.replace({ totalsLoading: false, row: row(42) })
+    const budget = await read
+    expect(patches).toEqual([])
+    await flush()
+    expect(budget).toMatchObject({ tokens: 42 })
+    expect(patches.map((patch) => patch.payload)).toEqual([{ kind: "budget.updated", budget }])
+    projection.dispose()
+  })
+
   test("publishes last known totals as updating, and the same numbers again once they are exact", async () => {
     const summary = summaries({ totalsLoading: true })
     const patches: { readonly payload: unknown }[] = []

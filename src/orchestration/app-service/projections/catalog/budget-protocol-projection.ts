@@ -66,11 +66,9 @@ export function createBudgetProtocolProjection(deps: BudgetProtocolProjectionDep
     async snapshot(sessionId) {
       void deps.summaries.admit([sessionId])
       return projection.run(sessionId, async () => {
-        const entry = deps.sessionStore.get(sessionId)
-        if (disposed || !entry) return null
-        const budget = view(sessionId)
-        projection.prime(sessionId, budget)
-        return budget
+        // This read can see a summary before the push that announces it, so
+        // it leaves the published baseline to that push.
+        return disposed || !deps.sessionStore.get(sessionId) ? null : view(sessionId)
       })
     },
     dispose() {

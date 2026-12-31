@@ -484,6 +484,35 @@ describe("account project control client session holds", () => {
     await executor.bus.clear()
   })
 
+  test("a closed tab leaves an empty chat that another client shows, and closes a chat that the person named or that nobody else shows", async () => {
+    const executor = holdingExecutor()
+    const f = fixture(executor.client)
+    f.metadata.set("empty", durableRow("empty"))
+    f.metadata.set("named", durableRow("named"))
+    const { read } = f.options.state.sessions
+    f.options.state.sessions.read = async (id) => {
+      const session = await read(id)
+      return session && id === "named" ? { ...session, userNamed: true } : session
+    }
+    const client = createProjectControlClient({ ...f.options, ...graceClock().options })
+    const closing = new Rpc.ServerClient(1)
+    const other = new Rpc.ServerClient(2)
+    const closeTab = (sessionId: string, connection: Rpc.ServerClient) => client.dispatch({ type: "session.close", sessionId, atRest: true }, connection)
+    for (const sessionId of ["empty", "named"]) {
+      for (const connection of [closing, other]) await client.dispatch({ type: "session.activate", sessionId }, connection)
+      expect(await closeTab(sessionId, closing)).toEqual({ ok: true, sessionId })
+      await client.dispatch({ type: "session.release", sessionId }, closing)
+    }
+    expect(runnerChanges(executor, "empty")).not.toContain("session.close")
+    expect(runnerChanges(executor, "named")).toContain("session.close")
+
+    await closeTab("empty", other)
+    expect(runnerChanges(executor, "empty")).toContain("session.close")
+    expect(f.failures).toEqual([])
+    await client.close()
+    await executor.bus.clear()
+  })
+
   test("a connection that ends with no session shown takes no grace, and a close ends every grace with no release and takes no new one", async () => {
     const executor = holdingExecutor()
     const f = fixture(executor.client)

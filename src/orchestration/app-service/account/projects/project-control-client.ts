@@ -7,6 +7,7 @@ import { budgetCursor } from "../../../../protocol/session/budget-protocol-types
 import type { AuthProfileManager } from "../../../auth/auth-profile-manager.js"
 import { resolveSessionAuthProfile } from "../../../auth/session-auth-profile.js"
 import { mergeDurableRow, mergeExecutionRow, projectSessionCatalogRow, replaceCatalogTotals, replacesTotals } from "../../../session/control/session-catalog-row.js"
+import { isEmptyChat } from "../../../session/conversation-records/empty-chat.js"
 import { editedSessionLabels } from "../../../session/metadata/session-label.js"
 import type { DurableSessionCatalogRow } from "../../../session/metadata/catalog/session-catalog-types.js"
 import type { ProjectStateClient } from "../../project-state/project-state-client.js"
@@ -725,8 +726,13 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
     }
     // A tab's close takes its place in the session's lane, so an activation
     // asked for before it reaches the executor first and cannot cancel it.
-    // Close chat stays out of the lane: it ends work now.
-    if (command.type === "session.close" && command.atRest) return holds.serialize(command.sessionId, () => send(command))
+    // Close chat stays out of the lane: it ends work now. The executor removes
+    // an empty chat that closes, so one that another client shows is left to
+    // that client (PI-INTERACTION-075).
+    if (command.type === "session.close" && command.atRest) return holds.serialize(command.sessionId, async () => {
+      const kept = holds.heldElsewhere(connection, command.sessionId) && await isEmptyChat(await state.sessions.read(command.sessionId), state)
+      return kept ? { ok: true, sessionId: command.sessionId } : send(command)
+    })
     // So does a discard: the executor removes only a chat that it opened, which
     // a chat left right after its start is not yet. It leaves a chat that
     // another client shows (PI-INTERACTION-075).
