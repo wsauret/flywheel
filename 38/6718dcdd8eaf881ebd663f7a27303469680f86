@@ -1,0 +1,178 @@
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 25
+webview/src/client/session/workspace/session-views.test.ts
+  h_4b47e9e4a8b456 7,156-178
+webview/src/app/composer/prompt-owner.ts
+  h_4b47e9e4a8b456 1-60
+webview/src/app/screens/workspace-navigation.test.ts
+  h_4b47e9e4a8b456 47
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 51-54,84-85,90,124-125,133-134,149-151
+webview/src/app/composer/composer-page-fixture.ts
+  h_4b47e9e4a8b456 1-63
+webview/src/app/composer/drafts/composer-session-drafts.ts
+  h_4b47e9e4a8b456 1-2,4-10,12-13,15,21-22,24,26-27,31,33-43,49,51
+webview/src/app/composer/composer-submission-loader-fixture.ts
+  h_4b47e9e4a8b456 19
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 19
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 79,81-82,193,218,352-355,381-384
+webview/src/client/session/client-workspace.ts
+  h_4b47e9e4a8b456 30,35,51-52,157,163,175,178,330-334,385,407-408
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 107
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 88-89,95
+tests/unit/protocol/client/work/session-controls.test.ts
+  h_4b47e9e4a8b456 138-139
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 15-16
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 145,147,151,801-805
+webview/src/app/sheets/workspace/workspace-surface.tsx
+  h_4b47e9e4a8b456 21-22,25
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 15,607-608,705
+webview/phone/project-departure.test.ts
+  h_4b47e9e4a8b456 24,46-48,50-54,65,82,95-97,99,142,144,168,183
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 697-698
+webview/src/client/session/navigation/session-navigation.ts
+  h_4b47e9e4a8b456 87-88,125,250,308
+webview/src/client/session/workspace/question-interactions.ts
+  h_4b47e9e4a8b456 2-3
+  h_4b47e9e4a8b456 1,4-85
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 1,16,25,28,34,37,44-52,103-131,133-139,141-147,149,158,160-161,169,297,299,328,362-371,384,433,446,467,492,512-524,557,573,579,604,689,697,706
+webview/src/client/session/residents/session-holds.ts
+  h_4b47e9e4a8b456 7,23-24,61-62,69-70,108,110,115,120,138,144
+src/orchestration/app-service/projections/frontend-projection.ts
+  h_4b47e9e4a8b456 7,489
+tests/unit/orchestration/app-service/projections/frontend-projection.test.ts
+  h_4b47e9e4a8b456 84,90,93-94
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 4
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 5-6
+webview/src/app/composer/tests/composer-submission.test.ts
+  h_4b47e9e4a8b456 170,313,326
+webview/src/app/dialogs/focus-trap.ts
+  h_4b47e9e4a8b456 89-91,104-109
+webview/src/app/composer/attachments/attachments.ts
+  h_4b47e9e4a8b456 1,5-6,8,19,27,41-46,50-56,59-82,85,89-91,97,100,103-107,111,114,117
+webview/src/app/transcript/tests/render-continuity.test.ts
+  h_4b47e9e4a8b456 118,235
+webview/src/app/composer/drafts/composer-session-drafts.test.ts
+  h_4b47e9e4a8b456 3,5-6,8-9,11-23,230-288,330-446
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 1,5-8,15,115,121-122,155,171,243-244,246,248,347
+webview/src/app/screens/workspace-navigation.ts
+  h_4b47e9e4a8b456 14,17-18,57-59,61-62,66-73
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 6,23-24,30,38-39,47-49,173,208,253,258,263,324,346,352,387,527
+webview/src/client/session/navigation/session-selection.test.ts
+  h_4b47e9e4a8b456 226-228,231-232,234,236,241,245-246
+webview/src/client/input/input-reload-dom.ts
+  h_4b47e9e4a8b456 1,4-11
+webview/src/app/composer/questions/composer-question.ts
+  h_4b47e9e4a8b456 5-24,31,42,44,144-149
+tests/unit/orchestration/app-service/project-state/worker/project-state-workflow-recovery.test.ts
+  h_4b47e9e4a8b456 68
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 65
+webview/src/client/session/navigation/session-navigation-fixture.ts
+  h_4b47e9e4a8b456 15,18,20-22,72,93,101,104-107,176-186
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 2,24,45-46,48,72,93-97,121,125,173,218,263-265,268-269,297-335,341-342,348,367-375,389,407-410,412-413,415-416,453-454,463-465,553,559-573,582-583,587,647,689-691,693,695
+src/orchestration/session/control/messaging/child-session-run-evidence.ts
+  h_4b47e9e4a8b456 1,20-21,27-32,89-91,93-96
+webview/src/app/composer/tests/composer-claim.test.ts
+  h_4b47e9e4a8b456 5,45-101
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 1,188,191-194,197,199,206,208,240-243,314-318,320,322
+webview/src/app/composer/composer-pair-fixture.tsx
+  h_4b47e9e4a8b456 1-126
+webview/src/client/session/residents/session-residency.test.ts
+  h_4b47e9e4a8b456 238,248-249,259
+webview/src/app/screens/screen-stack.ts
+  h_4b47e9e4a8b456 72
+webview/src/styles/agent-line.css
+  h_4b47e9e4a8b456 54-69
+webview/src/app/sheets/workspace/agent-row.tsx
+  h_4b47e9e4a8b456 8
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 28,51-52,136,172-176,210-211
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 8
+webview/src/client/session/navigation/unused-session.test.ts
+  h_4b47e9e4a8b456 9,11,25-35,37-38,41,64-65,119,123-124,129,132-133,140-141,146,150-152,159,171,207,211
+webview/src/app/child-panel/child-panel.test.ts
+  h_4b47e9e4a8b456 1-428
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 22-23,121,124,191-197,204-216,219,224-228,231-232,246-277,281,285
+webview/src/app/child-panel/child-panel-fixture.tsx
+  h_4b47e9e4a8b456 1-223
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 18,118
+webview/src/client/input/input-reload-checkpoint.ts
+  h_4b47e9e4a8b456 16,53-55
+webview/src/session-host-loader-fixture.ts
+  h_4b47e9e4a8b456 51,81-82
+tests/unit/protocol/client/session/open-session-keeper.test.ts
+  h_4b47e9e4a8b456 272-300
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 146-148
+webview/src/client/session/residents/unused-sessions.ts
+  h_4b47e9e4a8b456 1-2,8,38,47
+src/orchestration/session/control/session-catalog-row.ts
+  h_4b47e9e4a8b456 4,103
+webview/src/app/child-panel/child-panel-surface.tsx
+  h_4b47e9e4a8b456 1-144
+webview/src/app/controls/keyboard-dismissal.ts
+  h_4b47e9e4a8b456 1-35
+webview/src/styles/workspace-panel.css
+  h_4b47e9e4a8b456 38-61
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 13
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 4,212,247-261
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 248
+webview/src/client/session/workspace/session-drafts.ts
+  h_4b47e9e4a8b456 1,3-6,8-13,16-86,89-124,126-129,131-142,144-147,149-152,154-175,177-179,181-189,191-196,198-202,204
+  h_4b47e9e4a8b456 87-88
+src/protocol/client/session/open-session-keeper.ts
+  h_4b47e9e4a8b456 43-46,96,189,191-203
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 9,21,101-103,132-137,151-158
+webview/src/index.ts
+  h_4b47e9e4a8b456 17,22,133-137,161,170-171,173,212,222-223,234,267,271,273-275,278-279,285,303,306-307,332,343-344,386
+tests/unit/webview/local-route.test.ts
+  h_4b47e9e4a8b456 27,30,155
+webview/src/app/sheets/workspace/background-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 5,117-121
+webview/src/client/session/residents/resident-connection-fixture.ts
+  h_4b47e9e4a8b456 163-164
+webview/src/app/child-panel/child-panel.ts
+  h_4b47e9e4a8b456 1-232
+vscode/src/webview/chat-view.test.ts
+  h_4b47e9e4a8b456 30,196
+tests/unit/orchestration/app-service/projections/session-detail-projection.test.ts
+  h_4b47e9e4a8b456 473,502
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 89-90,98,100-101,243-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "386718dcdd8eaf881ebd663f7a27303469680f86",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
