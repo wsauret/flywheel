@@ -28,7 +28,7 @@ import { createRuntimeConnection } from "../../src/protocol/client/runtime/conne
 import { nodeSocketLayer } from "../src/runtime/connection/node-socket.js"
 import { SocketBridge } from "../src/webview/socket-bridge.js"
 import { ViewBridge, postMessageSocketLayer } from "../../webview/editor/post-message-socket.js"
-import { createRuntimeSession } from "../../webview/src/client/session/session.js"
+import { createWorkspace } from "../../webview/src/client/session/client-workspace.js"
 import { resolveEditorClient } from "../src/runtime/connection/editor-client.js"
 import { prepareAccountRuntime } from "../src/runtime/supervisor.js"
 import { liveTransportVerdict, observeLiveBlocks } from "./e2e-live-verdict.js"
@@ -150,7 +150,7 @@ try {
   const snapshot = await connection.query({ type: "snapshot" })
   step("snapshot", `projectRoot=${snapshot.projectRoot} sessions=${snapshot.rows.length}`)
 
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settled(500)
 
   await session.openNew()
@@ -198,7 +198,7 @@ try {
 
   const passed = verdict.kind === "passed"
   say(`\n${passed ? "LIVE TRANSPORT OK" : "LIVE TRANSPORT INCOMPLETE"}: supervisor, socket, intake, transcript, session\n`)
-  session.dispose()
+  session.workspace.dispose()
   process.exitCode = passed ? 0 : 1
 } catch (cause) {
   console.error("live stack failed:", cause)

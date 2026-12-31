@@ -8,7 +8,8 @@ import { settle } from "../../../test-support/session-connection-fixture.js"
 import { UNTITLED_SESSION_TITLE as UNTITLED } from "../../../../../src/protocol/runtime/untitled-session.js"
 import { createComposerDrafts } from "../../../app/composer/drafts/composer-drafts.js"
 import type { ComposerCheckpoint } from "../../input/input-reload-checkpoint.js"
-import { createRuntimeSession } from "../session.js"
+import type { SessionViewOptions } from "../session-state.js"
+import { createWorkspace } from "../client-workspace.js"
 import { createHistoryPlaces } from "./history-place.js"
 import { navigationConnection, type TailRead } from "./session-navigation-fixture.js"
 
@@ -22,14 +23,14 @@ const said: TailRead = { blocks: [{ kind: "text", id: "answer", content: "Done",
 const tail = (sessionId: string): TailRead => sessionId === "chat" || sessionId === "other" ? said : { blocks: [], hasBefore: false }
 
 /** A page on `chat`, whose composer holds input while `typing` is true. */
-async function page(options: Omit<Parameters<typeof navigationConnection>[0], "tail"> = {}, history: Pick<Parameters<typeof createRuntimeSession>[0], "reuseHistoryEntry"> = {}) {
+async function page(options: Omit<Parameters<typeof navigationConnection>[0], "tail"> = {}, history: Pick<SessionViewOptions, "reuseHistoryEntry"> = {}) {
   const runtime = navigationConnection({ rows: ["chat", "other"], tail, createdTitle: UNTITLED, ...options })
-  const session = createRuntimeSession({ connection: runtime.connection, ...history })
+  const session = createWorkspace({ connection: runtime.connection }).openView(history)
   const input = { typing: false }
-  session.drafts.composing = () => input.typing
+  session.workspace.drafts.composing = () => input.typing
   await settle()
   assert.equal(session.sessionId, "chat")
-  return { runtime, session, input, listed: () => session.sessions.map(({ id }) => id) }
+  return { runtime, session, input, listed: () => session.workspace.sessions.map(({ id }) => id) }
 }
 
 const endings = ({ dispatched }: ReturnType<typeof navigationConnection>) => dispatched
@@ -47,13 +48,13 @@ test("an unused new session goes when the person opens another one, and a sessio
     assert.deepEqual(listed(), ["chat", "other"])
     assert.deepEqual(session.notices, [])
     assert.deepEqual(endings(runtime), ["session.discard_transient new-1", "session.release new-1"])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a new session that holds a draft or a message on its way stays when the person opens another one", async () => {
   for (const hold of [
     ({ input }: Awaited<ReturnType<typeof page>>) => { input.typing = true },
-    ({ session }: Awaited<ReturnType<typeof page>>) => { session.drafts.inactive.set("new-1", { text: "later", attachments: [] }) },
+    ({ session }: Awaited<ReturnType<typeof page>>) => { session.workspace.drafts.inactive.set("new-1", { text: "later", attachments: [] }) },
     ({ session }: Awaited<ReturnType<typeof page>>) => session.send("hello"),
   ]) {
     const opened = await page()
@@ -66,7 +67,7 @@ test("a new session that holds a draft or a message on its way stays when the pe
       await settle()
       assert.deepEqual(listed(), ["chat", "other", "new-1"])
       assert.deepEqual(endings(runtime), [])
-    } finally { session.dispose() }
+    } finally { session.workspace.dispose() }
   }
 })
 
@@ -81,7 +82,7 @@ test("an empty session that the person named keeps its Back entry, its place in 
       await settle()
       assert.deepEqual(listed(), ["chat", "other", "new-1"])
       assert.deepEqual([given, endings(runtime)], [[], []])
-    } finally { session.dispose() }
+    } finally { session.workspace.dispose() }
   }
 })
 
@@ -99,14 +100,14 @@ test("a session left before its transcript is read goes when the runtime finds i
       assert.deepEqual(given, [])
       read.resolve()
       await opening
-    } finally { read.resolve(); session.dispose() }
+    } finally { read.resolve(); session.workspace.dispose() }
   }
 })
 
 test("a draft in an unused session that another client removes waits for the next new session, and one that the person deletes here goes with it", async () => {
   for (const elsewhere of [true, false]) {
     const { runtime, session } = await page()
-    const drafts = createComposerDrafts(session.drafts.inactive, "chat", session.drafts.orphaned)
+    const drafts = createComposerDrafts(session.workspace.drafts.inactive, "chat", session.workspace.drafts.orphaned)
     const draft: ComposerCheckpoint["active"] = { text: "typed on the phone", attachments: [] }
     let shown = session.sessionId
     let box: ComposerCheckpoint["active"] = { text: "", attachments: [] }
@@ -121,21 +122,21 @@ test("a draft in an unused session that another client removes waits for the nex
       await settle()
       box = draft
       if (elsewhere) runtime.deletedElsewhere("new-1")
-      else await session.remove("new-1")
+      else await session.workspace.remove("new-1")
       await settle()
       assert.notEqual(session.sessionId, "new-1")
       assert.equal(box.text, "")
       await session.openNew()
       await settle()
       assert.deepEqual([session.sessionId, box.text], ["new-2", elsewhere ? draft.text : ""])
-    } finally { session.dispose() }
+    } finally { session.workspace.dispose() }
   }
 })
 
 test("a restored draft whose session went while the page was away waits for the next new session, however the person returns", async () => {
   for (const back of ["row", "New session"]) {
     const { session } = await page()
-    const drafts = createComposerDrafts(session.drafts.inactive, "chat", session.drafts.orphaned)
+    const drafts = createComposerDrafts(session.workspace.drafts.inactive, "chat", session.workspace.drafts.orphaned)
     const none: ComposerCheckpoint["active"] = { text: "", attachments: [] }
     // No catalog lists a subagent, so an unlisted session can still be there.
     drafts.adopt({ sessionId: "removed", active: { text: "typed before it slept", attachments: [] }, drafts: { child: { text: "to the agent", attachments: [] } }, questions: {} })
@@ -155,15 +156,15 @@ test("a restored draft whose session went while the page was away waits for the 
       await session.openNew()
       await settle()
       assert.deepEqual([session.sessionId, box.text], ["new-1", "typed before it slept"])
-      assert.deepEqual([...session.drafts.inactive.keys()], ["child"])
-    } finally { session.dispose() }
+      assert.deepEqual([...session.workspace.drafts.inactive.keys()], ["child"])
+    } finally { session.workspace.dispose() }
   }
 })
 
 test("each unseen draft is asked about once, and only a failed read asks again", async () => {
   const unreadable = ["child"]
   const { runtime, session } = await page({ unreadable })
-  session.drafts.inactive.set("child", { text: "to the agent", attachments: [] })
+  session.workspace.drafts.inactive.set("child", { text: "to the agent", attachments: [] })
   const openAnother = async () => {
     await session.openNew()
     await session.select("other")
@@ -175,8 +176,8 @@ test("each unseen draft is asked about once, and only a failed read asks again",
     for (let turn = 0; turn < 3; turn++) await openAnother()
     assert.deepEqual(runtime.opened, ["new-1", "new-2", "new-3", "new-4"])
     assert.deepEqual(runtime.detailQueries, ["child", "child"])
-    assert.deepEqual([...session.drafts.inactive.keys()], ["child"])
-  } finally { session.dispose() }
+    assert.deepEqual([...session.workspace.drafts.inactive.keys()], ["child"])
+  } finally { session.workspace.dispose() }
 })
 
 test("a new session that another client shows stays listed and opens again", async () => {
@@ -189,7 +190,7 @@ test("a new session that another client shows stays listed and opens again", asy
     await session.select("new-1")
     await settle()
     assert.deepEqual([session.sessionId, session.opening], ["new-1", undefined])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a new session that the person left before the runtime created it goes too, unless a message waits for it", async () => {
@@ -205,7 +206,7 @@ test("a new session that the person left before the runtime created it goes too,
       await settle()
       assert.deepEqual(runtime.opened, ["new-1"])
       assert.deepEqual(listed(), ["chat", "other", ...kept])
-    } finally { gate.resolve(); session.dispose() }
+    } finally { gate.resolve(); session.workspace.dispose() }
   }
 })
 
@@ -222,7 +223,7 @@ test("New session stays on an unused one in front, and opens another from one th
       await settle()
       assert.deepEqual(runtime.opened, opened)
       assert.equal(session.sessionId, opened.at(-1))
-    } finally { session.dispose() }
+    } finally { session.workspace.dispose() }
   }
 })
 
@@ -240,15 +241,15 @@ test("a tap on the row of an unused session that is going away leaves the pane w
     await settle()
     assert.deepEqual([session.sessionId, session.opening, listed()], ["other", undefined, ["chat", "other"]])
     assert.deepEqual(session.notices, [])
-  } finally { gate.resolve(); session.dispose() }
+  } finally { gate.resolve(); session.workspace.dispose() }
 })
 
 test("on the phone, Back from the session opened after an unused one goes to the list, and Forward returns to it", async () => {
   const memory = memoryNavigation()
   const runtime = navigationConnection({ rows: ["chat", "other"], tail, createdTitle: UNTITLED })
   const places = createHistoryPlaces(memory.navigation, undefined)
-  const session = createRuntimeSession({ connection: runtime.connection, recordedWayBack: places.recorded, reuseHistoryEntry: places.reuse })
-  session.drafts.composing = () => false
+  const session = createWorkspace({ connection: runtime.connection }).openView({ recordedWayBack: places.recorded, reuseHistoryEntry: places.reuse })
+  session.workspace.drafts.composing = () => false
   const { stack, dispose } = createRoot((disposeRoot) => {
     const [selected, setSelected] = createSignal(session.sessionId)
     session.onChange(() => { setSelected(session.sessionId) })
@@ -264,11 +265,11 @@ test("on the phone, Back from the session opened after an unused one goes to the
     assert.deepEqual([stack.screen(), session.sessionId], ["sessions", "new-1"])
     stack.openChat("other")
     await settle()
-    assert.deepEqual(session.sessions.map(({ id }) => id), ["chat", "other"])
+    assert.deepEqual(session.workspace.sessions.map(({ id }) => id), ["chat", "other"])
     stack.back()
     assert.equal(stack.screen(), "sessions")
     stack.forward()
     await settle()
     assert.deepEqual([stack.screen(), session.sessionId, session.opening], ["chat", "other", undefined])
-  } finally { dispose(); session.dispose() }
+  } finally { dispose(); session.workspace.dispose() }
 })

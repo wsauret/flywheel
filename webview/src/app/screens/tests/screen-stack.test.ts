@@ -6,7 +6,7 @@ import { createEffect, createRoot, createSignal } from "solid-js"
 import type { SessionLink } from "../../../client/session/navigation/session-navigation.js"
 import { createScreenStack } from "../screen-stack.js"
 import { createHistoryPlaces, sessionOf } from "../../../client/session/navigation/history-place.js"
-import { createRuntimeSession } from "../../../client/session/session.js"
+import { createWorkspace } from "../../../client/session/client-workspace.js"
 import { createViewProjection } from "../../../client/session/view-state.js"
 import { navigationConnection } from "../../../client/session/navigation/session-navigation-fixture.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
@@ -394,7 +394,7 @@ test("Back from a child that a forked chat's card opened returns view by view to
   /** The phone's stack over a real session, as the mount and the app compose them. */
   const load = (addressed?: string) => createRoot((dispose) => {
     const places = createHistoryPlaces(memory.navigation, undefined)
-    const session = createRuntimeSession({ connection: runtime.connection, recordedWayBack: places.recorded, ...(addressed === undefined ? {} : { initialSessionId: addressed }) })
+    const session = createWorkspace({ connection: runtime.connection }).openView({ recordedWayBack: places.recorded, ...(addressed === undefined ? {} : { initialSessionId: addressed }) })
     const project = createViewProjection()
     const [frame, setFrame] = createSignal(project(session))
     session.onChange(() => setFrame(project(session)))
@@ -402,7 +402,7 @@ test("Back from a child that a forked chat's card opened returns view by view to
     const stack = createScreenStack(() => undefined, {
       addressed, selectedSessionId: () => frame().sessionId, selectSession: (id, link) => { void session.select(id, link) }, parentSessionId: () => frame().parentSessionId,
     }, memory.navigation)
-    return { stack, session, frame, dispose() { dispose(); session.dispose() } }
+    return { stack, session, frame, dispose() { dispose(); session.workspace.dispose() } }
   })
   let page = load()
   try {

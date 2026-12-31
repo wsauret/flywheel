@@ -107,26 +107,26 @@ describe("shared chat submissions", () => {
     coordinator.dispose()
     other.dispose()
   })
-  it("tells its subscribers about each change and replaces only the changed session's array", async () => {
+  it("names the changed session to its subscribers and replaces only the changed session's array", async () => {
     const request = Promise.withResolvers<{ ok: false; error: string }>()
     const submissions = submissionsOf({ dispatch: () => request.promise })
-    let changes = 0
-    const stop = submissions.subscribe(() => { changes += 1 })
+    const changes: string[] = []
+    const stop = submissions.subscribe((sessionId) => { changes.push(sessionId) })
     const empty = submissions.pending("other")
     const sending = submissions.send("s", { text: "hello" })
     const queued = submissions.pending("s")
-    expect(changes).toBe(1)
+    expect(changes).toEqual(["s"])
     expect(queued.map((entry) => entry.input.text)).toEqual(["hello"])
     expect(submissions.pending("s")).toBe(queued)
     expect(submissions.pending("other")).toBe(empty)
     request.resolve({ ok: false, error: "Disconnected" })
     await sending
-    expect(changes).toBe(2)
+    expect(changes).toEqual(["s", "s"])
     expect(submissions.pending("s")).not.toBe(queued)
     expect(queued[0]?.delivery).toEqual({ kind: "sending" })
     stop()
     expect(submissions.recallLocal("s")?.kind).toBe("input")
-    expect(changes).toBe(2)
+    expect(changes).toEqual(["s", "s"])
     expect(submissions.pending("s")).toHaveLength(0)
   })
 
@@ -283,7 +283,10 @@ describe("shared chat submissions", () => {
     const submissions = submissionsOf({ dispatch: () => request.promise })
     const sending = submissions.send("", { text: "first words" })
     const [entry] = submissions.pending("")
+    const changes = new Set<string>()
+    submissions.subscribe((sessionId) => { changes.add(sessionId) })
     submissions.move("", "created")
+    expect(changes).toEqual(new Set(["", "created"]))
     expect(submissions.pending("")).toHaveLength(0)
     expect(submissions.pending("created")).toEqual([entry!])
     request.resolve({ ok: false, error: "Disconnected" })

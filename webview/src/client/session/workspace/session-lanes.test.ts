@@ -8,7 +8,7 @@ import { jest } from "bun:test"
 import { fakeLanes, LANE_BREAK } from "../../../../../tests/helpers/fake-lanes.js"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
-import { createRuntimeSession } from "../session.js"
+import { createWorkspace } from "../client-workspace.js"
 import { headlessClient } from "../../../session-host-loader-fixture.js"
 import { memoryStorage } from "../../../test-support/browser-storage-fixture.js"
 import { fakeConnection } from "../../../test-support/session-connection-fixture.js"
@@ -69,7 +69,7 @@ async function settle(): Promise<void> {
 
 test("the page reads nothing before its first lane, and the first lane reads each workspace reading once", async () => {
   const fake = laneConnection()
-  const session = createRuntimeSession({ connection: fake.connection })
+  const session = createWorkspace({ connection: fake.connection }).openView()
   await settle()
   assert.deepEqual(fake.reads, [])
 
@@ -77,7 +77,7 @@ test("the page reads nothing before its first lane, and the first lane reads eac
   await settle()
   assert.equal(fake.count("commandUsageSnapshot"), 0)
   for (const type of ["snapshot", "updateSnapshot", "commandCatalog", "gitSnapshot", "waitingSessionsSnapshot", "unreadChatsSnapshot"]) assert.equal(fake.count(type), 1, type)
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a lane break reads nothing, and the next lane reads the workspace again", async () => {
@@ -90,7 +90,7 @@ test("a lane break reads nothing, and the next lane reads the workspace again", 
   }
   // The fake clock holds recovery callbacks until the test advances them.
   jest.useFakeTimers()
-  const session = createRuntimeSession({ connection: fake.connection })
+  const session = createWorkspace({ connection: fake.connection }).openView()
   try {
     fake.lanes.open()
     await settle()
@@ -106,7 +106,7 @@ test("a lane break reads nothing, and the next lane reads the workspace again", 
     await settle()
     assert.equal(snapshots, 2, "the next lane reads the catalog without advancing the backoff clock")
     for (const type of ["updateSnapshot", "commandCatalog"]) assert.equal(fake.count(type), 2, type)
-  } finally { session.dispose(); jest.useRealTimers() }
+  } finally { session.workspace.dispose(); jest.useRealTimers() }
 })
 
 // The page that a reload or a reopened tab replaced handed over messages it
@@ -115,7 +115,7 @@ test("a lane break reads nothing, and the next lane reads the workspace again", 
 test("a reloaded page that took over waiting messages shows their chat with them queued before any lane opens", async () => {
   const fake = laneConnection()
   const unsent = [{ sessionId: "chat-1", id: "u1", input: { text: "still waiting", submissionIds: ["u1"] }, timestamp: 0 }]
-  const session = createRuntimeSession({ connection: fake.connection, initialSessionId: "chat-1", unsent })
+  const session = createWorkspace({ connection: fake.connection, unsent }).openView({ initialSessionId: "chat-1" })
   await settle()
   assert.equal(session.sessionId, "chat-1")
   assert.deepEqual(session.localSubmissions.map((entry) => [entry.input.text, entry.delivery.kind]), [["still waiting", "waiting"]])
@@ -125,13 +125,13 @@ test("a reloaded page that took over waiting messages shows their chat with them
   await settle()
   assert.equal(session.sessionId, "chat-1")
   assert.equal(fake.count("snapshot"), 1)
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a cold load whose session the detail says is gone before the catalog answers stays opening, then opens the default chat and says so", async () => {
   const catalog = Promise.withResolvers<void>()
   const fake = laneConnection({ catalog: catalog.promise, gone: ["gone"] })
-  const session = createRuntimeSession({ connection: fake.connection, initialSessionId: "gone" })
+  const session = createWorkspace({ connection: fake.connection }).openView({ initialSessionId: "gone" })
   fake.lanes.open()
   await settle()
   // The session the pane opens instead is a catalog row, so the pane waits
@@ -147,7 +147,7 @@ test("a cold load whose session the detail says is gone before the catalog answe
   assert.deepEqual(session.notices.map(({ title, message }) => ({ title, message })), [
     { title: "Session not found", message: "Flywheel could not find that session, so it opened another one." },
   ])
-  session.dispose()
+  session.workspace.dispose()
 })
 
 const relayCapability: NonNullable<HostCapabilities["remote"]> = {
@@ -239,9 +239,9 @@ test("a workspace read lost with its lane shows no failure", async () => {
     "snapshot", "authStatusSnapshot", "updateSnapshot", "commandCatalog", "configSnapshot", "gitSnapshot", "waitingSessionsSnapshot", "unreadChatsSnapshot", "modelAssignments",
     "moduleSnapshot", "gitAiAttributionSnapshot", "definitionStalenessSnapshot", "githubStatusSnapshot", "mcpStatusSnapshot", "papercutCountSnapshot", "projectNotificationSnapshot", "remoteSnapshot", "storageSnapshot", "cloudAgentsSnapshot",
   ] })
-  const session = createRuntimeSession({ connection: fake.connection, onDiagnostic: (message) => { diagnostics.push(message) } })
+  const session = createWorkspace({ connection: fake.connection, onDiagnostic: (message) => { diagnostics.push(message) } }).openView()
   fake.lanes.open()
   await settle()
   assert.deepEqual(diagnostics, [])
-  session.dispose()
+  session.workspace.dispose()
 })

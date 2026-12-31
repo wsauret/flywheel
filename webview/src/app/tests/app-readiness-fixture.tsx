@@ -11,7 +11,7 @@ import type { SessionMemory } from "../../client/session/residents/session-resid
 import type { QueryAnswer } from "../../../../tests/helpers/runtime-dispatch.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
-import { fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "../client-context-fixture.js"
+import { fakeClientHost, fakePanelSettings, fakeSessionView, fakeViewState } from "../client-context-fixture.js"
 import type { ClientCommand } from "../../../../src/protocol/client/host/host-contract.js"
 import { createClientActions } from "../../client/actions.js"
 import { createReadingPlaces } from "../../client/reading/reading-place.js"
@@ -80,37 +80,39 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     ...written,
   })
   let selectedSession = options.child ? "chat-1" : options.chat ? "chat" : undefined
-  const session = fakeRuntimeSession({
+  const session = fakeSessionView({
     get sessionId() { return selectedSession }, rootSessionId: options.chat || options.child ? "chat" : undefined,
-    get projectRoot() { return held.projectRoot },
     ...(options.notices ? { notices: options.notices } : {}),
     get providerSetup() { return held.providerSetup },
-    get health() { return held.health },
     get localSubmissions() { return held.localSubmissions },
-    sessions: Array.from({ length: options.sessionCount ?? 1 }, (_, index) => ({
-      id: index === 0 ? "chat" : `chat-${index}`, kind: "chat", title: index === 0 ? "Chat" : `Chat ${index}`, shortTitle: index === 0 ? "Chat" : `Chat ${index}`,
-      lifecycleState: "active", activity: "idle", inputMode: { kind: "chat" }, createdAt: "2026-10-19T00:00:00.000Z", lastUpdated: "2026-10-19T00:00:00.000Z",
-      notices: [], executionCwd: "/workspace", ...(options.child && index === 1 ? { parentSessionId: "chat" } : {}),
-      totalsLoading: false, totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
-    })),
-    desktopNotifier: {
-      permission: () => "unsupported", request: async () => "unsupported", show: () => {}, onChange: () => () => {},
-      onOpen: (listener) => { noticeOpeners.add(listener); return () => { noticeOpeners.delete(listener) } },
-    },
     get modules() { return { ...idle.modules, ...(options.phone ? { remote: { relayUrl: "wss://example.invalid", connection: "connected" as const, devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : {}), ...held.modules } },
     send: async (text) => { sent.push(text) },
     openNew: async () => { newChats.push("opened") },
-    recordCommandUse: async name => { uses.push(name) },
-    get settings() { return settingsRead ? panelSettings() : undefined },
     get panelSettings() { return currentHeld(panelSettings()) },
-    refreshSettings: async () => {
-      written = options.written ?? {}
-      for (const listener of changes) listener()
-    },
-    memory: (id) => { const memory = memories.get(id) ?? {}; memories.set(id, memory); return memory },
     onChange: (listener) => { changes.add(listener); return () => { changes.delete(listener) } },
+    workspace: {
+      get projectRoot() { return held.projectRoot },
+      get health() { return held.health },
+      sessions: Array.from({ length: options.sessionCount ?? 1 }, (_, index) => ({
+        id: index === 0 ? "chat" : `chat-${index}`, kind: "chat", title: index === 0 ? "Chat" : `Chat ${index}`, shortTitle: index === 0 ? "Chat" : `Chat ${index}`,
+        lifecycleState: "active", activity: "idle", inputMode: { kind: "chat" }, createdAt: "2026-10-19T00:00:00.000Z", lastUpdated: "2026-10-19T00:00:00.000Z",
+        notices: [], executionCwd: "/workspace", ...(options.child && index === 1 ? { parentSessionId: "chat" } : {}),
+        totalsLoading: false, totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalTokens: 0, contextPercent: 0, contextPromptTokens: 0, durationMs: 0,
+      })),
+      desktopNotifier: {
+        permission: () => "unsupported", request: async () => "unsupported", show: () => {}, onChange: () => () => {},
+        onOpen: (listener) => { noticeOpeners.add(listener); return () => { noticeOpeners.delete(listener) } },
+      },
+      recordCommandUse: async name => { uses.push(name) },
+      get settings() { return settingsRead ? panelSettings() : undefined },
+      refreshSettings: async () => {
+        written = options.written ?? {}
+        for (const listener of changes) listener()
+      },
+      memory: (id) => { const memory = memories.get(id) ?? {}; memories.set(id, memory); return memory },
+    },
   })
-  if (options.catalog) session.commands.accept(options.catalog)
+  if (options.catalog) session.workspace.commands.accept(options.catalog)
   // The default lane never opens, so surfaces read only what the session holds.
   const connection = options.connection ?? fakeRuntimeConnection(options.chatSearch ? { queries: { chatSearch: options.chatSearch } } : {}, { ...fakeLanes({ open: false }).client, reconnect: () => { reconnects++ }, appeared: () => { appearances++ } })
   const actions = createClientActions({ session, connection, capabilities: {}, report() {}, captureSurfaceOpener: () => capture() })
@@ -178,8 +180,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
       for (const listener of remoteChanges) listener(remoteSnapshot)
     },
     dispose() {
-      actions.dispose()
-      session.dispose()
+      session.workspace.dispose()
     },
   }
 }

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { createRuntimeSession } from "../session/session.js"
+import { createWorkspace } from "../session/client-workspace.js"
 import { createClientActions } from "../actions.js"
-import { selectionConnection } from "../session/session-selection-fixture.js"
+import { selectionConnection } from "../session/navigation/session-selection-fixture.js"
 import type { FrontendMutation, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
@@ -82,7 +82,7 @@ function forkConnection(rows: readonly SessionCatalogRow[], forkResult: CommandO
 test("a built-in invokes through the runtime with the rendered revision and opens the session its outcome focuses before refreshing", async () => {
   const source = chatRow("source", "Source")
   const connection = forkConnection([source], { kind: "focus-session", sessionId: "destination" })
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
 
   const outcome = await session.invokeCommand("source", "branch")
@@ -92,12 +92,12 @@ test("a built-in invokes through the runtime with the rendered revision and open
   assert.equal(session.sessionId, "destination")
   const transcript = connection.sequence.indexOf("transcript:destination")
   assert.ok(transcript >= 0 && transcript < connection.sequence.indexOf("snapshot:2"))
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a built-in runs in an explicitly opened new chat", async () => {
   const connection = forkConnection([], { kind: "none" })
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
 
   const outcome = await session.invokeCommand(await session.newChat(), "fork")
@@ -105,12 +105,12 @@ test("a built-in runs in an explicitly opened new chat", async () => {
   assert.deepEqual(outcome, { kind: "none" })
   assert.deepEqual(connection.dispatched, [{ type: "chat.open", sessionId: assertNamedOpen(connection.dispatched[0]) }, { type: "session.activate", sessionId: "opened" }, { type: "command.invoke", id: "fork", revision: 3, sessionId: "opened" }])
   assert.equal(session.sessionId, "opened")
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a runtime command without a chat keeps the argument, joins aliases and returns each refused draft", async () => {
   const connection = forkConnection([], { kind: "unavailable", message: "Open a chat first" })
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   const reports: string[] = []
   const actions = createClientActions({ connection, session, capabilities: {}, report: (_, message) => reports.push(message), captureSurfaceOpener: () => () => {} })
   try {
@@ -127,12 +127,12 @@ test("a runtime command without a chat keeps the argument, joins aliases and ret
     assert.deepEqual(reports, ["Open a chat first"])
     assert.deepEqual(drafts, ["alias", "id"])
     assert.equal(session.sessionId, undefined)
-  } finally { actions.dispose(); session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("only a transcript handler reaches the selected editable agent, never its parent", async () => {
   const connection = selectionConnection()
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   const reports: string[] = []
   const actions = createClientActions({ connection, session, capabilities: {}, report: (_, message) => reports.push(message), captureSurfaceOpener: () => () => {} })
   try {
@@ -140,7 +140,7 @@ test("only a transcript handler reaches the selected editable agent, never its p
     await session.select("cold-workflow")
     actions.invokeCommand("mode", "off")
     await session.select("cold-chat")
-    session.commands.accept({ revision: 7, offCommands: [], builtInCommands: [
+    session.workspace.commands.accept({ revision: 7, offCommands: [], builtInCommands: [
       { id: "review", title: "Review", description: "", aliases: [] },
       { id: "mode", title: "Mode", description: "", aliases: [], target: { kind: "transcript-in-view" } },
     ] })
@@ -162,46 +162,46 @@ test("only a transcript handler reaches the selected editable agent, never its p
       assert.deepEqual(await session.invokeCommand(sessionId, "mode"), { kind: "unavailable", message: "This agent is read-only" })
       assert.equal(connection.dispatched.some(command => command.type === "command.invoke"), false)
     }
-  } finally { actions.dispose(); session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a refused outcome retains the source and opens no destination", async () => {
   const source = chatRow("source", "Source")
   const connection = forkConnection([source], { kind: "warning", message: "Fork rejected" })
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
 
   assert.deepEqual(await session.invokeCommand("source", "fork"), { kind: "warning", message: "Fork rejected" })
 
   assert.equal(session.sessionId, "source")
   assert.deepEqual(connection.sequence.filter(step => step.startsWith("transcript:")), ["transcript:source"])
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a stale outcome re-reads the catalog", async () => {
   const source = chatRow("source", "Source")
   const connection = forkConnection([source], { kind: "stale" })
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   const catalogReads = connection.sequence.filter((step) => step === "commandCatalog").length
 
   assert.deepEqual(await session.invokeCommand("source", "fork"), { kind: "stale" })
 
   assert.equal(connection.sequence.filter((step) => step === "commandCatalog").length, catalogReads + 1)
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("unpublished commands stay local and distinguish unknown tokens from disabled modules", async () => {
   const source = chatRow("source", "Source")
   const connection = forkConnection([source], { kind: "none" })
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
 
   assert.deepEqual(await session.invokeCommand("source", "ship", "carefully"), { kind: "unavailable", message: UNKNOWN_COMMAND_NOTICE })
-  session.commands.accept({ revision: 4, builtInCommands: [], offCommands: [{ id: "review", aliases: ["probe"], modules: ["Learning"] }] })
+  session.workspace.commands.accept({ revision: 4, builtInCommands: [], offCommands: [{ id: "review", aliases: ["probe"], modules: ["Learning"] }] })
   assert.deepEqual(await session.invokeCommand("source", "review"), { kind: "unavailable", message: '"/review" needs the Learning module, which is off. Turn it on in Settings.' })
   assert.deepEqual(await session.invokeCommand("source", "probe"), { kind: "unavailable", message: '"/probe" needs the Learning module, which is off. Turn it on in Settings.' })
 
   assert.deepEqual(connection.dispatched, [{ type: "session.activate", sessionId: "source" }])
-  session.dispose()
+  session.workspace.dispose()
 })

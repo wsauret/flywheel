@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { FrontendEvent, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
-import { createRuntimeSession } from "../session.js"
+import { createWorkspace } from "../client-workspace.js"
 import { createViewProjection, sessionMark } from "../view-state.js"
 import { layoutSessionRows } from "../../../app/sessions/rows/session-rows.js"
 import { fakeConnection, settle } from "../../../test-support/session-connection-fixture.js"
@@ -43,7 +43,7 @@ function fanOutConnection(): FanOutConnection {
 
 test("a streaming chat's row patch does not re-read every session's detail", async () => {
   const connection = fanOutConnection()
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   await settle()
   const before = connection.reads("statusSnapshot")
@@ -51,10 +51,10 @@ test("a streaming chat's row patch does not re-read every session's detail", asy
   const row: SessionCatalogRow = { ...LIVE_ROW, totalsLoading: false, totalCost: 0, totalBilledCost: 0, priceUnavailable: false, totalTokens: 500, contextPercent: 0, contextPromptTokens: 0, durationMs: 0 }
   connection.deliver({ type: "patch", patch: { cursor: { scope: "session", domain: "session", sessionId: "live" }, position: 1, prevPosition: 0, payload: { kind: "session.updated", row } } })
   await settle()
-  assert.equal(session.sessions[0]?.totalTokens, 500)
+  assert.equal(session.workspace.sessions[0]?.totalTokens, 500)
   assert.equal(connection.reads("statusSnapshot"), before)
   assert.equal(connection.reads("questionSnapshot"), before)
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("closed chats that wait on a question or stopped unread are in Needs you, from the project's sets alone, and the sets' patches apply with no read", async () => {
@@ -76,7 +76,7 @@ test("closed chats that wait on a question or stopped unread are in Needs you, f
     }, base.query)),
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   await settle()
   const project = createViewProjection()
@@ -88,7 +88,7 @@ test("closed chats that wait on a question or stopped unread are in Needs you, f
   // one or a subagent, shows nowhere.
   assert.deepEqual(rows(), [["closed", "Needs you", "question", false], ["done", "Needs you", "stopped", false], ["live", "Working", "working", true]])
   assert.equal(project(session).needsYou.count, 2)
-  assert.equal(session.pendingQuestions.has("closed"), false)
+  assert.equal(session.workspace.pendingQuestions.has("closed"), false)
   // A patch carries the whole set, so the list adopts it without a read.
   for (const listener of listeners) listener({ type: "patch", patch: { cursor: { scope: "workspace", domain: "waitingSessions" }, position: 1, prevPosition: 0, payload: { kind: "waitingSessions.changed", sessions: [] } } })
   await settle()
@@ -97,10 +97,10 @@ test("closed chats that wait on a question or stopped unread are in Needs you, f
   await settle()
   assert.deepEqual(rows(), [["live", "Working", "working", false], ["closed", "Recent", undefined, false], ["done", "Recent", undefined, false]])
   assert.equal(project(session).needsYou.count, 0)
-  assert.equal(session.unreadChats?.stopped.length, 0)
+  assert.equal(session.workspace.unreadChats?.stopped.length, 0)
   assert.equal(reads.get("waitingSessionsSnapshot"), 1)
   assert.equal(reads.get("unreadChatsSnapshot"), 1)
-  session.dispose()
+  session.workspace.dispose()
 })
 
 /** A session whose unread set answers when `answer` settles, beside one
@@ -120,7 +120,7 @@ async function heldList(answer: Promise<{ readonly turns: { readonly [sessionId:
       unreadChatsSnapshot: async () => ({ snapshotPosition: 0, stopped: [], unread: [], ...await answer }),
     }, base.query),
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   await settle()
   const project = createViewProjection()
@@ -137,12 +137,12 @@ test("rows show at once by when each chat was created, and take the order of the
   await settle()
   await settle()
   assert.deepEqual(rows(), [["asks", "Needs you"], ["older", "Recent"], ["newer", "Recent"]])
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a failed read of the latest turn times shows every row at once, ordered by when each chat was created", async () => {
   const { session, rows } = await heldList(Promise.reject(new Error("refused")))
   await settle()
   assert.deepEqual(rows(), [["asks", "Needs you"], ["newer", "Recent"], ["older", "Recent"]])
-  session.dispose()
+  session.workspace.dispose()
 })

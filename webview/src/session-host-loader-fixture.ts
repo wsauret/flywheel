@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import type { RuntimeConnection } from "../../src/protocol/client/runtime/connection.js"
 import type { ClientHandle, ClientHost } from "./host.js"
 import { importBuiltModule } from "./test-support/import-built-module.js"
-import type { RuntimeSession } from "./client/session/session.js"
+import type { SessionView } from "./client/session/session-state.js"
 import type { ComposerCheckpoint, ComposerCheckpointSource } from "./client/input/input-reload-checkpoint.js"
 
 // Only transport and rendering are replaced. The mount, reading place, and
@@ -64,7 +64,7 @@ const build = await Bun.build({
       }))
       builder.onLoad({ filter: /webview[\\/]src[\\/]modules\.ts$/ }, () => ({ contents: "export const WEB_MODULES = []", loader: "js" }))
       builder.onLoad({ filter: /[\\/]actions\.ts$/ }, () => ({
-        contents: 'export function createClientActions() { return { dispose() {} } }', loader: "js",
+        contents: 'export function createClientActions() { return {} }', loader: "js",
       }))
       builder.onResolve({ filter: /^solid-js\/web$/ }, () => ({ path: "render", namespace: "render" }))
       builder.onLoad({ filter: /.*/, namespace: "render" }, () => ({
@@ -87,5 +87,5 @@ export const headlessClient: {
   readonly history: { state: unknown }
   /** `root` is for a mount that only writes text on it, such as a refusal. */
   mountForTest(host: ClientHost, root?: Pick<HTMLElement, "textContent">): ClientHandle
-  readonly session: RuntimeSession
+  readonly session: SessionView
 } = await importBuiltModule(artifact)

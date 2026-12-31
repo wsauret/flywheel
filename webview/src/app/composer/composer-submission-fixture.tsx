@@ -17,7 +17,7 @@ import type { FrontendQuestionBlock } from "../../client/questions/question-answ
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import { ClientContext } from "../client-context.js"
-import { fakeClient, fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
+import { fakeClient, fakeClientHost, fakePanelSettings, fakeSessionView, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import type { ComposerHandle } from "./composer.js"
 import type { ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"
@@ -165,9 +165,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const questionAnswers: { readonly toolUseId: string; readonly answers: unknown }[] = []
   const questionSkips: string[] = []
   const resumes: (string | undefined)[] = []
-  const session = fakeRuntimeSession({
+  const session = fakeSessionView({
     async resume() { resumes.push(state().sessionId); return undefined },
     get sessionId() { return state().sessionId },
+    get destination() { return created === undefined || created !== state().sessionId ? {} : { created: true as const } },
     async newChat() {
       await answered()
       created = "fresh"
@@ -194,12 +195,14 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       recalls += 1
       return answered().then(() => answer)
     },
-    recordCommandUse: async () => {},
-    projectFiles: async () => ({ entries: [{ path: "src/app.ts", directory: false }], total: 1 }),
     answer: async (toolUseId, answers) => { questionAnswers.push({ toolUseId, answers }) },
     cancelQuestion: async (toolUseId) => { questionSkips.push(toolUseId) },
-    commands: roster,
     interrupt: async (targets) => { interrupts.push(state().sessionId); interruptTargets.push(targets) },
+    workspace: {
+      recordCommandUse: async () => {},
+      projectFiles: async () => ({ entries: [{ path: "src/app.ts", directory: false }], total: 1 }),
+      commands: roster,
+    },
   })
   const shells: FrontendMutation[] = []
   let shellFailure: string | undefined
@@ -231,10 +234,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     state,
     submissionHeld: () => state().stage !== "ready",
     attention,
-    residents: {
-      memory: session.memory, drafts: session.drafts,
-      get destination() { return created === undefined || created !== state().sessionId ? {} : { created: true as const } },
-    },
+    session,
     report: (_severity, message) => { reports.push(message) },
     openSheet: (id, focus) => { opened.push(focus?.kind === "switch-profile" ? `${id}:${focus.name}` : focus?.kind === "pick-profile" ? `${id}:pick` : id) },
     openFind: (query) => { opened.push(query === undefined ? "find" : `find:${query}`) },
@@ -418,7 +418,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       queue(answer: QueuedRecall = { kind: "input", input: { text: "queued words\n[File #1 a.txt]", attachments: [{ marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }] } }) { queuedRecall = answer },
       publishActivity: setActivity,
       /** What the page hears of the input in the box. */
-      composing: () => session.drafts.composing?.(),
+      composing: () => session.workspace.drafts.composing?.(),
       activityText: () => nodes(root).filter(node => node.properties.class === "activity-status").map(textContent).join(""),
       placeholder: () => field().properties.placeholder,
       sendWorking: () => sendButton().properties["aria-busy"] === true,

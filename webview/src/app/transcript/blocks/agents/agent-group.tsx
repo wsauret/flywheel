@@ -60,8 +60,8 @@ export function AgentGroup(props: {
   const parts = () => card().header
   const heldSession = createMemo(() => props.block.copied || childCardFinal(props.block.status) ? undefined : linkedSession())
   const row = createSessionReading(heldSession, {
-    get: id => client?.sessionDetails?.get(id),
-    subscribe: (id, listener) => client?.sessionDetails?.subscribe(id, listener) ?? (() => {}),
+    get: id => client?.session.workspace.sessionDetail(id),
+    subscribe: (id, listener) => client?.session.workspace.subscribeSessionDetail(id, listener) ?? (() => {}),
   })
   const controls = () => subagentCardControls(row(), active())
   const control = (kind: "interrupt" | "resume") => {

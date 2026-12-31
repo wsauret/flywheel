@@ -95,7 +95,7 @@ function pagerFor(permission: DesktopPermission, on: boolean) {
   const runtime = fakeRuntime()
   const attended: string[] = []
   return createRoot((dispose) => {
-    const readings = createSessionReadings({ connection: runtime.connection, changed() {} })
+    const readings = createSessionReadings({ connection: runtime.connection, changed() {}, shows: (id) => id === CHAT })
     const [frame, setFrame] = createSignal({ settings: settingsWith(on) })
     createDesktopPager({
       state: frame,
@@ -118,7 +118,7 @@ describe("desktop pager", () => {
     page.runtime.waiting.set(CHAT, question("waiting"))
     page.readings.reconcile([chatRow])
     // The page shows the chat, so its dock reads the question that waits.
-    page.readings.select(CHAT)
+    page.readings.moved(undefined, CHAT)
     await settle()
     assert.equal(page.readings.pendingQuestions.has(CHAT), true)
     assert.equal(page.desktop.shown.length, 0, "a question waiting at attach is a baseline")

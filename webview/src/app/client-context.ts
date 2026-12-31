@@ -4,7 +4,7 @@ import type { RuntimeConnection } from "../../../src/protocol/client/runtime/con
 import type { ClientActions } from "../client/actions.js"
 import type { FileLink } from "./files/linked-file.js"
 import type { ReadingPlaces } from "../client/reading/reading-place.js"
-import type { RuntimeSession } from "../client/session/session.js"
+import type { SessionView } from "../client/session/session-state.js"
 import type { ClientViewState } from "../client/session/view-state.js"
 import type { ClientSheetId, SheetFocus } from "../../../src/protocol/client/host/host-contract.js"
 import type { RuntimeAuthStatusScope } from "../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -119,14 +119,8 @@ export interface ClientContextValue {
   /** The reader's place in every chat, which the transcript keeps current
    *  and opens each chat at. */
   readonly readingPlaces: ReadingPlaces
-  /** What the surfaces leave in each session the page keeps resident, for
-   *  the person's return, and where the last move took the pane. */
-  readonly residents: Pick<RuntimeSession, "memory" | "destination"> & Partial<Pick<RuntimeSession, "drafts">>
-  /** The shared detail owner follows admission for child cards. */
-  readonly sessionDetails?: {
-    get: RuntimeSession["sessionDetail"]
-    subscribe: RuntimeSession["subscribeSessionDetail"]
-  }
+  /** The view whose session the component draws, over the shared workspace. */
+  readonly session: SessionView
   /** The session whose newest output a tapped question or notification asked
    *  for, over the reader's saved place. Each tap raises the sequence. */
   readonly attention?: Accessor<{ readonly sessionId: string; readonly sequence: number } | undefined>

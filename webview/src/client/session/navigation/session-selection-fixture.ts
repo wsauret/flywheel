@@ -1,12 +1,12 @@
-import type { ChildSessionRow, FrontendActivity, FrontendEvent, FrontendMutation, SessionCatalogError, SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
-import type { BudgetView } from "../../../../src/protocol/session/budget-protocol-types.js"
-import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
-import type { RuntimeUiPatch } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
-import type { RuntimeSession } from "./session.js"
-import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
-import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
-import { detailView, statusView } from "../../../../tests/helpers/runtime-views.js"
-import { authView, CONNECTED_PROVIDER, type Provider } from "../../test-support/session-connection-fixture.js"
+import type { ChildSessionRow, FrontendActivity, FrontendEvent, FrontendMutation, SessionCatalogError, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
+import type { BudgetView } from "../../../../../src/protocol/session/budget-protocol-types.js"
+import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
+import type { RuntimeUiPatch } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import type { SessionView } from "../session-state.js"
+import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
+import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
+import { detailView, statusView } from "../../../../../tests/helpers/runtime-views.js"
+import { authView, CONNECTED_PROVIDER, type Provider } from "../../../test-support/session-connection-fixture.js"
 
 const BUDGET: BudgetView = { totalsLoading: false, tokens: 100, contextPromptTokens: 50, cost: 1.25, billedCost: 0.5, priceUnavailable: true, contextPercent: 10 }
 
@@ -136,7 +136,7 @@ export function selectionConnection(errors: readonly SessionCatalogError[] = [],
   }
 }
 
-export async function waitForSelection(session: RuntimeSession, id: string): Promise<void> {
+export async function waitForSelection(session: SessionView, id: string): Promise<void> {
   if (session.sessionId === id) return
   await new Promise<void>(resolve => {
     const release = session.onChange(() => {

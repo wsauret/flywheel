@@ -7,7 +7,7 @@ import type { FrontendEvent, FrontendMutation, SessionCatalogRow } from "../../.
 import { fakeLanes } from "../../../../../tests/helpers/fake-lanes.js"
 import { configView, detailView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
 import { createViewProjection } from "../../../client/session/view-state.js"
-import { createRuntimeSession } from "../../../client/session/session.js"
+import { createWorkspace } from "../../../client/session/client-workspace.js"
 import { createElement, insert, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { authView, CONNECTED_PROVIDER } from "../../../test-support/session-connection-fixture.js"
@@ -54,7 +54,7 @@ export function mountSeatSwitch({ providers = true }: { readonly providers?: boo
       },
       mutations: { "auth.catalog.refresh": () => ({ ok: true }), "model.save_effort": () => ({ label: "saved" }) },
     }, { ...lanes.client, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } } })
-    const session = createRuntimeSession({ connection })
+    const session = createWorkspace({ connection }).openView()
     const project = createViewProjection()
     const [state, setState] = createSignal(project(session))
     session.onChange(() => { setState(project(session)) })
@@ -73,7 +73,7 @@ export function mountSeatSwitch({ providers = true }: { readonly providers?: boo
     let revision = 0
     return {
       settle, opened, state,
-      dispose() { session.dispose(); disposeRoot() },
+      dispose() { session.workspace.dispose(); disposeRoot() },
       hold: (...types: readonly Held[]) => { for (const type of types) held.add(type) },
       answer: async (...types: readonly Held[]) => { release("run", types); await settle() },
       fail: async (...types: readonly Held[]) => { release("fail", types); await settle() },

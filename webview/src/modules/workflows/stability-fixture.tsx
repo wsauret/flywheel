@@ -7,7 +7,7 @@ import type { InlineSettingAction } from "../../client/settings-actions.js"
 import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
 import type { RuntimeAuthStatusSnapshotResult, RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { ProviderCatalogDiscovery, ProviderModelRow, ProviderModelTarget, ProviderModelView, RuntimeProviderModelHiddenResult } from "../../../../src/protocol/auth/provider-model-preference-protocol-types.js"
-import { fakeClient, fakeClientActions, fakeRuntimeSession, fakeViewState, fakeWebModuleHost } from "../../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeSessionView, fakeViewState, fakeWebModuleHost } from "../../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import type { ModuleDomainViews } from "../../client/domains/module-domain-views.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
@@ -140,7 +140,7 @@ export function mountProviderModels(focus?: ReturnType<ClientContextValue["sheet
       sheetFocus: () => focus,
       connection,
       report(_severity, message) { reports.push(message) },
-      actions: fakeClientActions(actionOwner((message) => reports.push(message)), fakeRuntimeSession(), connection),
+      actions: fakeClientActions(actionOwner((message) => reports.push(message)), fakeSessionView(), connection),
     })
     Reflect.set(globalThis, "__flywheelStabilityTestClient", client)
     insert(root, <div ref={keepRowFocus}><ProviderModelsSheet /></div>)
@@ -454,7 +454,7 @@ export function mountWorkflowAgent() {
     const [model, setModel] = createSignal<WorkflowAgentModel>({ agentNodeId: "leaf", follow: true, attemptId: "attempt", kind: "list", phaseId: "map", next: "Next agent 1/1", state: "running", stateText: "running", emptyText: "No output yet", label: "alpha", definitionId: "work", name: "Agent", running: true, current: true, history: [] })
     let queries = 0
     const connection = fakeRuntimeConnection({ onQuery: () => { queries += 1 } })
-    const actions = fakeClientActions({ working: () => false, canOpenFiles: false, openFile() {}, interrupt() {}, resume() {}, selectSession() {} }, fakeRuntimeSession(), connection)
+    const actions = fakeClientActions({ working: () => false, canOpenFiles: false, openFile() {}, interrupt() {}, resume() {}, selectSession() {} }, fakeSessionView(), connection)
     Reflect.set(globalThis, "__flywheelStabilityTestClient", fakeClient({ state, connection, actions }))
     const host = fakeWebModuleHost({ state, connection, actions })
     // The clocks are captured only once the fakes exist, so `refreshes` and

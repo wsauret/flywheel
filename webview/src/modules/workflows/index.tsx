@@ -25,8 +25,8 @@ function createClient(host: WebModuleClientHost): WebModuleClient {
   // The read can start inside a memo, so it changes the signal only once it lands.
   const models = createWorkflowModelSettingsCache(host.connection, { track: () => { modelsVersion() }, changed: () => setModelsVersion((current) => current + 1) })
   const inspections = createWorkflowInspections(host.connection)
-  const preparation = createWorkflowCardPreparation({ readings: inspections.readings, keepRoles: host.session.keepRoleAssignments, settings: models })
-  onCleanup(host.session.onTranscriptChange?.((_sessionId, change) => preparation.observe(change)) ?? (() => {}))
+  const preparation = createWorkflowCardPreparation({ readings: inspections.readings, keepRoles: host.session.workspace.keepRoleAssignments, settings: models })
+  onCleanup(host.session.workspace.onTranscriptChange((_sessionId, change) => preparation.observe(change)))
   onCleanup(() => { preparation.dispose(); inspections.dispose() })
   const [reading, setReading] = createSignal<WorkflowReading>(NO_READING)
   const navigation = createWorkflowNavigation({ reading, selected: () => host.state().sessionId, select: host.selectSession })

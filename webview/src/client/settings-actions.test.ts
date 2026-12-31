@@ -13,7 +13,7 @@ import type { HostCapabilities } from "../host.js"
 import { actionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
 import { fakeConnection } from "../test-support/session-connection-fixture.js"
-import { fakeRuntimeSession } from "../app/client-context-fixture.js"
+import { fakeSessionView } from "../app/client-context-fixture.js"
 import type { PanelModuleSetting, PanelSeat, SettingsTarget, PanelSettings } from "./session-settings.js"
 import { applyInlineSetting, parseProviderSetting, validCompactionThreshold } from "./settings-actions.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
@@ -143,7 +143,7 @@ test("a Fast switch saves the speed alone, expects the entry in force, and waits
     } }),
   }
   const actions = createClientActions({
-    connection, session: fakeRuntimeSession({ panelSettings: currentHeld(nordSettings), seat: currentHeld<PanelSeat>({ seatSlot: slot, seatModel: "one", seatSessionId: "chat" }), refreshSettings: async () => {} }),
+    connection, session: fakeSessionView({ panelSettings: currentHeld(nordSettings), seat: currentHeld<PanelSeat>({ seatSlot: slot, seatModel: "one", seatSessionId: "chat" }), workspace: { refreshSettings: async () => {} } }),
     capabilities: {} satisfies HostCapabilities, report: () => {}, captureSurfaceOpener: () => () => {},
   })
   const effort = actions.applySetting({ kind: "set-effort", effort: "high" })
@@ -222,14 +222,16 @@ function settingsActionsFixture(
   const answer = async () => result
   const dispatch = recordedDispatch((mutation) => { mutations.push(mutation) }, runtimeDispatch({ "config.mutate": answer, "config.reset": answer, "settings.set_modules": async () => ({ ok: true }), "settings.set_update_auto_install": async () => ({ ok: true }), "settings.set_persistent_processes": async () => ({ ok: true }) }))
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
-  const session = fakeRuntimeSession({
-    update: { revision: 1, autoInstall: { persisted: false, forcedOff: false, effective: false }, status: { kind: "idle" } },
+  const session = fakeSessionView({
     get panelSettings() {
       return currentHeld(settings)
     },
-    async refreshSettings() {
-      refreshes += 1
-      settings = refreshed
+    workspace: {
+      update: { revision: 1, autoInstall: { persisted: false, forcedOff: false, effective: false }, status: { kind: "idle" } },
+      async refreshSettings() {
+        refreshes += 1
+        settings = refreshed
+      },
     },
   })
   const actions = createClientActions({

@@ -1,6 +1,6 @@
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
 import { mountAgentGroup } from "../../app/transcript/render-ownership-fixture.js"
-import { fakeClient, fakeClientActions, fakeRuntimeSession, fakeWebModuleHost } from "../../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeSessionView, fakeWebModuleHost } from "../../app/client-context-fixture.js"
 import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
 import { WorkflowsProvider, type WorkflowsClient } from "./context.js"
 import { WorkflowActivity } from "./activity.js"
@@ -10,7 +10,7 @@ import { Composer } from "../../app/composer/composer.js"
 import { createComponent, createRoot, createSignal, getOwner, onCleanup, runWithOwner } from "solid-js"
 import type { ScreenStackNavigation } from "../../app/screens/screen-stack.js"
 import { sessionOf } from "../../client/session/navigation/history-place.js"
-import { createRuntimeSession } from "../../client/session/session.js"
+import { createWorkspace } from "../../client/session/client-workspace.js"
 import { createViewProjection } from "../../client/session/view-state.js"
 import { memoryNavigation } from "../../test-support/browser-history-fixture.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
@@ -58,9 +58,11 @@ export function mountWorkflowChats(connection: RuntimeConnection, card: Extract<
   return createRoot((dispose) => {
     const observers = new Set<(sessionId: string, change: TranscriptChange) => void>()
     const keptRoles = new Set<readonly string[]>()
-    const session = fakeRuntimeSession({
-      onTranscriptChange(listener) { observers.add(listener); return () => { observers.delete(listener) } },
-      keepRoleAssignments(sessionIds) { keptRoles.add(sessionIds); return () => { keptRoles.delete(sessionIds) } },
+    const session = fakeSessionView({
+      workspace: {
+        onTranscriptChange(listener) { observers.add(listener); return () => { observers.delete(listener) } },
+        keepRoleAssignments(sessionIds) { keptRoles.add(sessionIds); return () => { keptRoles.delete(sessionIds) } },
+      },
     })
     const client = workflowsWeb.createClient?.(fakeWebModuleHost({ connection, session }))
     const block = client?.block
@@ -74,7 +76,7 @@ export function mountWorkflowChats(connection: RuntimeConnection, card: Extract<
         return { text: chat.text(), controls: chat.elements().map(node => node.properties["aria-label"]) }
       },
       hide() { chat?.dispose(); chat = undefined },
-      dispose() { chat?.dispose(); dispose(); session.dispose(); restoreBrowser() },
+      dispose() { chat?.dispose(); dispose(); session.workspace.dispose(); restoreBrowser() },
     }
   })
 }
@@ -93,7 +95,7 @@ export function mountWorkflowPlaces(connection: RuntimeConnection) {
   }
   const restoreBrowser = replaceGlobals(browser)
   return createRoot((dispose) => {
-    const session = createRuntimeSession({ connection })
+    const session = createWorkspace({ connection }).openView()
     const project = createViewProjection()
     const [state, setState] = createSignal(project(session))
     onCleanup(session.onChange(() => { setState(project(session)) }))
@@ -161,7 +163,7 @@ export function mountWorkflowPlaces(connection: RuntimeConnection) {
       },
       /** The chat or view that the workflow's view goes back to. */
       over: () => { const entry = memory.navigation.state; return entry instanceof Object && "flywheelPlace" in entry && entry.flywheelPlace instanceof Object && "chatSessionId" in entry.flywheelPlace ? entry.flywheelPlace.chatSessionId : undefined },
-      dispose() { dispose(); session.dispose(); restoreBrowser() },
+      dispose() { dispose(); session.workspace.dispose(); restoreBrowser() },
     }
   })
 }

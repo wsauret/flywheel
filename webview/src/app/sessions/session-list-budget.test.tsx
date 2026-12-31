@@ -3,7 +3,7 @@ import { test } from "node:test"
 
 import { loadBudgetRenderFixture } from "../../test-support/budget-render-test-loader.js"
 import { nodes, tap, textContent } from "../../test-support/render-ownership-host-fixture.js"
-import { selectionConnection } from "../../client/session/session-selection-fixture.js"
+import { selectionConnection } from "../../client/session/navigation/session-selection-fixture.js"
 import { settle } from "../../test-support/session-connection-fixture.js"
 import { runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"

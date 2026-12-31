@@ -277,12 +277,12 @@ export function Composer(props: {
     const row = selectedRow(); return row?.kind === "subagent" && row.runOutcome === "completed"
   }
   const outcomeNotice = () => subagentOutcomeNotice(selectedRow())
-  const pageDrafts: SessionDrafts = client.residents.drafts ?? { inactive: new Map() }
+  const pageDrafts: SessionDrafts = client.session.workspace.drafts
   const composing = () => untrack(() => draftOf(box()).length > 0 || holdsFiles())
   pageDrafts.composing = composing
   onCleanup(() => { if (pageDrafts.composing === composing) pageDrafts.composing = undefined })
   const drafts = createComposerSessionDrafts({
-    sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.residents.destination.created === true,
+    sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.session.destination.created === true,
     finished: (id) => (id === state().sessionId && state().windowCurrent && subagentFinished()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
     continues: (left, next) => props.input?.()?.continues?.(left, next) === true,
     inactive: pageDrafts.inactive, orphaned: pageDrafts.orphaned, read: activeDraft,

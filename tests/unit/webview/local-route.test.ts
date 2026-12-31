@@ -13,9 +13,9 @@ import { plainAgentTree } from "../../helpers/workflow-view.js"
 import { importBuiltModule } from "../../../webview/src/test-support/import-built-module.js"
 import { fileURLToPath } from "node:url"
 import { headlessClient } from "../../../webview/src/session-host-loader-fixture.js"
-import { selectionConnection } from "../../../webview/src/client/session/session-selection-fixture.js"
+import { selectionConnection } from "../../../webview/src/client/session/navigation/session-selection-fixture.js"
 import { createHistoryPlaces } from "../../../webview/src/client/session/navigation/history-place.js"
-import { createRuntimeSession } from "../../../webview/src/client/session/session.js"
+import { createWorkspace } from "../../../webview/src/client/session/client-workspace.js"
 import { createViewProjection, summaryOf } from "../../../webview/src/client/session/view-state.js"
 import { navigationConnection } from "../../../webview/src/client/session/navigation/session-navigation-fixture.js"
 import { settle } from "../../../webview/src/test-support/session-connection-fixture.js"
@@ -369,7 +369,7 @@ function loadPage(tab: ReturnType<typeof memoryTab>, connection: ReturnType<type
     const places = createHistoryPlaces(tab.history, undefined)
     const address = createAddressFollower(tab)
     const initialSessionId = sessionFromPath(tab.location.pathname)
-    const session = createRuntimeSession({ connection, recordedWayBack: places.recorded, reuseHistoryEntry: places.reuse, ...(initialSessionId === undefined ? {} : { initialSessionId }) })
+    const session = createWorkspace({ connection }).openView({ recordedWayBack: places.recorded, reuseHistoryEntry: places.reuse, ...(initialSessionId === undefined ? {} : { initialSessionId }) })
     const project = createViewProjection()
     const [frame, setFrame] = createSignal(project(session))
     const [reading, setReading] = createSignal<WorkflowReading>(NO_READING)
@@ -381,7 +381,7 @@ function loadPage(tab: ReturnType<typeof memoryTab>, connection: ReturnType<type
     return {
       session, agents, setReading,
       place: () => { const { sessionId, parentSessionId } = project(session); return [sessionId, parentSessionId] },
-      dispose() { for (const stop of stops) stop(); tab.listeners.delete(popped); dispose(); session.dispose() },
+      dispose() { for (const stop of stops) stop(); tab.listeners.delete(popped); dispose(); session.workspace.dispose() },
     }
   })
 }
@@ -454,7 +454,7 @@ describe("Back and Forward past an unused new session on the local browser page"
     const tab = memoryTab("/session/chat")
     const runtime = navigationConnection({ rows, createdTitle: UNTITLED_SESSION_TITLE, tail: (id) => ({ blocks: rows.includes(id) ? [{ kind: "text", id: "answer", content: "Done", timestamp: 0 }] : [], hasBefore: false }) })
     const page = loadPage(tab, runtime.connection)
-    page.session.drafts.composing = () => false
+    page.session.workspace.drafts.composing = () => false
     return { tab, page, shown: () => [page.session.sessionId, tab.location.pathname, page.session.opening] }
   }
 
@@ -487,7 +487,7 @@ describe("Back and Forward past an unused new session on the local browser page"
       tab.forward()
       await settle()
       expect(shown()).toEqual(["chat", "/session/chat", undefined])
-      expect(page.session.sessions.map(({ id }) => id)).toEqual(["chat"])
+      expect(page.session.workspace.sessions.map(({ id }) => id)).toEqual(["chat"])
     } finally { page.dispose() }
   })
 })

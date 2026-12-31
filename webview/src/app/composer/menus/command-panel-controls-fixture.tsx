@@ -11,7 +11,7 @@ import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-
 import { authView } from "../../../test-support/session-connection-fixture.js"
 import type { BuiltInCommandDescriptor } from "../../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { createClientActions } from "../../../client/actions.js"
-import { createRuntimeSession } from "../../../client/session/session.js"
+import { createWorkspace } from "../../../client/session/client-workspace.js"
 import { createViewProjection } from "../../../client/session/view-state.js"
 import { ClientContext, type ClientContextValue, type PromptRequest } from "../../client-context.js"
 import type { InlineSettingAction } from "../../../client/settings-actions.js"
@@ -82,7 +82,7 @@ export async function mountChildCommandPanel(options: {
   const { status = { activity: "generating", waitingOnBackgroundWork: false, replyWaits: [] }, kind = "subagent", query = "" } = options
   const dispatched: unknown[] = []
   const connection = childConnection(dispatched, status, kind, options.builtInCommands)
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   await session.select(options.chat ? "parent-chat" : "child")
   await settle()
@@ -218,7 +218,7 @@ export async function mountChildCommandPanel(options: {
       },
       dispose() {
         dispose()
-        session.dispose()
+        session.workspace.dispose()
       },
     }
   })

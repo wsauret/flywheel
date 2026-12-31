@@ -4,7 +4,7 @@ import { test } from "node:test"
 import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import type { UpdateStatusView } from "../../../../../src/protocol/runtime/update-protocol-types.js"
-import { createRuntimeSession } from "../session.js"
+import { createWorkspace } from "../client-workspace.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 
 const AUTO_INSTALL = { persisted: true, forcedOff: false, effective: true } as const
@@ -38,18 +38,18 @@ async function settle(): Promise<void> {
 
 test("the updates view is seeded from its snapshot and follows each live patch", async () => {
   const fake = fakeConnection()
-  const session = createRuntimeSession({ connection: fake.connection })
+  const session = createWorkspace({ connection: fake.connection }).openView()
   await settle()
-  const seeded = session.update
+  const seeded = session.workspace.update
   assert.equal(seeded?.status.kind, "installed")
 
   fake.publish(AVAILABLE, 2)
-  const live = session.update
+  const live = session.workspace.update
   assert.equal(live?.status.kind, "available")
   assert.equal(live?.revision, 2)
 
   fake.publish({ ...AVAILABLE, revision: 3, status: { kind: "installed", version: "1.6.0" } }, 3)
-  const next = session.update
+  const next = session.workspace.update
   assert.equal(next?.status.kind, "installed")
-  session.dispose()
+  session.workspace.dispose()
 })

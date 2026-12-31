@@ -5,7 +5,7 @@ import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service
 import { workspaceDomainCursor } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { ClientContext } from "../../app/client-context.js"
-import { fakeClient, fakeClientActions, fakeRuntimeSession, fakeViewState } from "../../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeSessionView, fakeViewState } from "../../app/client-context-fixture.js"
 import { StatusSheet } from "../../app/sheets/workspace/status-sheet.js"
 import { createModuleDomainMonitors } from "../../client/domains/module-domain-views.js"
 import { WEB_MODULES } from "../../modules.js"
@@ -32,7 +32,7 @@ export function mountDefinitionStatus(answer: () => RuntimeDefinitionStalenessVi
     const [state, setState] = createSignal(fakeViewState({ health: { kind: "healthy" } }))
     const monitors = createModuleDomainMonitors({ connection, onChange: () => { setState((frame) => ({ ...frame, modules: monitors.views(undefined) })) } })
     const root = createElement("root")
-    const client = fakeClient({ connection, actions: fakeClientActions({}, fakeRuntimeSession(), connection), state, modules: WEB_MODULES.filter(({ id }) => id === "definition-overrides") })
+    const client = fakeClient({ connection, actions: fakeClientActions({}, fakeSessionView(), connection), state, modules: WEB_MODULES.filter(({ id }) => id === "definition-overrides") })
     return {
       dispose() { monitors.dispose(); dispose() },
       open() {

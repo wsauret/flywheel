@@ -4,23 +4,33 @@ import { test } from "node:test"
 import type { ChildSessionRow, FrontendMutation, MutationResult } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { createSessionInput } from "./session-input.js"
+import { createOutbox } from "./workspace/outbox.js"
 import type { HoldOutcome } from "../../../../src/protocol/client/session/held-session-details.js"
 import { CONNECTED_PROVIDER, fakeConnection, settle, type Provider } from "../../test-support/session-connection-fixture.js"
 import { createClientActions } from "../actions.js"
-import { createRuntimeSession } from "./session.js"
+import { createWorkspace } from "./client-workspace.js"
 import { detailView } from "../../../../tests/helpers/runtime-views.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
+
+/** The input of one view over the outbox that every view shares, which creates the chat `created`. */
+function viewInput(options: Omit<Parameters<typeof createSessionInput>[0], "submissions">) {
+  const { connection, row, refreshStatus, hold } = options
+  const submissions = createOutbox({
+    connection, row, refreshStatus, hold,
+    newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+  })
+  return { ...createSessionInput({ ...options, submissions }), submissions }
+}
 
 /** A control that cannot act says why, instead of a tap that does nothing. */
 test("Interrupt and Resume say why when no session is open or its row has not loaded", async () => {
   const opened: string[] = []
-  const input = createSessionInput({
+  const input = viewInput({
     connection: fakeConnection([]),
     selected: () => opened.at(-1),
     row: () => undefined,
     refreshStatus: async () => {},
     hold: async () => ({ kind: "held" }),
-    newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
 
   await assert.rejects(input.interrupt(), /No session is open to interrupt/)
@@ -87,10 +97,9 @@ const MEMBER: ChildSessionRow = {
 test("the first message to a created chat goes to it at once, without a read of its detail", async () => {
   const { connection, dispatched } = deliveryConnection()
   const holds: string[] = []
-  const input = createSessionInput({
+  const input = viewInput({
     connection, selected: () => undefined, row: () => undefined, refreshStatus: async () => {},
     hold: async (id) => { holds.push(id); return { kind: "missing" } },
-    newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   await input.send("hello")
   assert.deepEqual(dispatched.map((command) => ({ type: command.type, sessionId: sessionIdOf(command) })), [{ type: "session.send", sessionId: "created" }])
@@ -101,10 +110,9 @@ test("queued recall returns the file even when there are no words", async () => 
   const base = fakeConnection([CONNECTED_PROVIDER])
   const attachment = { marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }
   const query = runtimeQuery({ recallQueuedMessage: async () => ({ text: "", attachments: [attachment] }) }, base.query)
-  const input = createSessionInput({
+  const input = viewInput({
     connection: { ...base, query }, selected: () => "chat", row: () => undefined, refreshStatus: () => {},
-    hold: async () => ({ kind: "held" }), newChat: async () => "created", created: () => false,
-    position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    hold: async () => ({ kind: "held" }),
   })
   try {
     assert.deepEqual(await input.recallQueued(), { kind: "input", input: { text: "", attachments: [attachment] } })
@@ -115,9 +123,9 @@ test("messages to one session go out in the order they were sent, though the fir
   const { connection, dispatched } = deliveryConnection()
   const detail = Promise.withResolvers<HoldOutcome>()
   let known = false
-  const input = createSessionInput({
+  const input = viewInput({
     connection, selected: () => "child", row: () => (known ? CHILD : undefined), refreshStatus: async () => {},
-    hold: () => detail.promise, newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    hold: () => detail.promise,
   })
   const first = input.send("first")
   // The session's row arrives by another way before the first read answers.
@@ -131,11 +139,10 @@ test("messages to one session go out in the order they were sent, though the fir
 test("a message to a session the pane has left reads its admission once and keeps no reading of it", async () => {
   const { connection, dispatched, detailReads, plainReads } = deliveryConnection()
   const holds: string[] = []
-  const input = createSessionInput({
+  const input = viewInput({
     connection, selected: () => "child", row: () => undefined, refreshStatus: async () => {},
     // The pane moved on while the detail read, so its hold was released.
     hold: async (id) => { holds.push(id); return { kind: "released" } },
-    newChat: async () => "created", created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
   })
   await input.send("focus on tests")
   assert.deepEqual(holds, ["child"])
@@ -149,7 +156,7 @@ test("handoff refusal returns false with one warning and no failed-delivery row"
   const warning = "This agent has started its handoff and cannot read another message. Your draft was kept."
   const delivery = deliveryConnection([CONNECTED_PROVIDER])
   const connection: RuntimeConnection = { ...delivery.connection, dispatch: refusingSends({ ok: false, kind: "handing_off", error: warning }) }
-  const session = createRuntimeSession({ connection, initialSessionId: "child" })
+  const session = createWorkspace({ connection }).openView({ initialSessionId: "child" })
   await settle()
   const reports: { severity: string; message: string }[] = []
   const actions = createClientActions({
@@ -162,7 +169,7 @@ test("handoff refusal returns false with one warning and no failed-delivery row"
     assert.deepEqual(reports, [{ severity: "warning", message: warning }])
     assert.deepEqual(session.localSubmissions, [])
     assert.equal(session.recallLocal(), undefined)
-  } finally { actions.dispose(); session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("an empty Resume is a notice, while refused controls reach the action boundary with the runtime's words", async () => {
@@ -179,7 +186,7 @@ test("an empty Resume is a notice, while refused controls reach the action bound
       "session_detail.release": async () => ({ ok: true }),
     }),
   }
-  const session = createRuntimeSession({ connection, initialSessionId: "child" })
+  const session = createWorkspace({ connection }).openView({ initialSessionId: "child" })
   await settle()
   const reports: string[] = []
   const actions = createClientActions({
@@ -219,16 +226,15 @@ test("an empty Resume is a notice, while refused controls reach the action bound
       "Flywheel could not complete that action: This question was already skipped.",
       "Flywheel could not complete that action: No active context to compact yet",
     ])
-  } finally { actions.dispose(); session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a member's ordinary controls address only that member", async () => {
   const dispatched: FrontendMutation[] = []
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch: accepting(dispatched) }
-  const input = createSessionInput({
+  const input = viewInput({
     connection, selected: () => "member", row: () => ({ ...MEMBER, id: "member" }),
-    refreshStatus: () => {}, hold: async () => ({ kind: "held" }), newChat: async () => "created",
-    created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    refreshStatus: () => {}, hold: async () => ({ kind: "held" }),
   })
   await input.interrupt()
   await input.resume()
@@ -243,10 +249,9 @@ test("a member's ordinary controls address only that member", async () => {
 test("Resume answers the starting notice only when the runtime answered that the work is starting", async () => {
   let starting = true
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch: runtimeDispatch({ "subagent.resume": async () => starting ? { ok: true as const, starting: true as const } : { ok: true as const } }) }
-  const input = createSessionInput({
+  const input = viewInput({
     connection, selected: () => "child", row: () => ({ ...CHILD, admittedActions: ["subagent.resume"] }),
-    refreshStatus: () => {}, hold: async () => ({ kind: "held" }), newChat: async () => "created",
-    created: () => false, position: () => undefined, transcript: () => undefined, providerSetup: () => "usable", providerSetupKnown: async () => {},
+    refreshStatus: () => {}, hold: async () => ({ kind: "held" }),
   })
   assert.equal(await input.resume(), "Resume was accepted. The work is starting.")
   starting = false

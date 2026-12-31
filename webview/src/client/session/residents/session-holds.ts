@@ -48,7 +48,7 @@ export interface ResidentHolds {
    *  until it wakes. A root that turns inactive stays: a recovery pauses every
    *  live chat and a close elsewhere looks the same in the catalog, so only a
    *  removal the runtime states drops what the page kept.
-   *  The shown session leaves through the page's navigation instead. */
+   *  A shown session leaves through its view's navigation instead. */
   evictGone(): void
   /** Records that the runtime no longer has `sessionId`, which this page never saw listed, so its draft is kept. */
   missing(sessionId: string): void
@@ -75,11 +75,14 @@ export function createResidentHolds(deps: {
   readonly rowOf: (sessionId: string) => SessionRow | undefined
   readonly listed: (sessionId: string) => boolean
   readonly known: (sessionId: string) => boolean
-  readonly selected: () => string | undefined
-  /** True for the selection this page just created, which is its own root
+  /** Whether a view shows the session. */
+  readonly shows: (sessionId: string) => boolean
+  /** The root chat of the center view, whose runner attaches first. */
+  readonly focused: () => string | undefined
+  /** True for a shown session this page just created, which is its own root
    *  before its detail can say so. */
   readonly created: (sessionId: string) => boolean
-  /** Answers once the shown transcript is current on the open lane. */
+  /** Answers once every shown transcript is current on the open lane. */
   readonly focusReady: () => Promise<void>
   /** The passive details that visible child cards hold. Their rows stay
    *  current, but no runner of theirs is opened. */
@@ -114,19 +117,17 @@ export function createResidentHolds(deps: {
   function sync(): void {
     const ids = deps.residents.awake()
     deps.children.retainChains([...ids, ...deps.passiveDetails()])
-    const selected = deps.selected()
-    const focus = selected === undefined ? undefined : rootOf(selected)
+    const focus = deps.focused()
     reconcileHolds(served, new Set(ids.flatMap((id) => rootOf(id) ?? [])), keeper)
     keeper.focus(focus)
   }
 
   function evictGone(): void {
-    const selected = deps.selected()
     const awake = new Set(deps.residents.awake())
     for (const id of new Set([...deps.residents.ids(), ...drafts.inactive.keys()])) {
       if (deps.listed(id)) listedOnce.set(id, isUntitledSession(deps.rowOf(id)?.title ?? ""))
       const detailGone = awake.has(id) && (deps.children.lost(id) !== undefined || !deps.known(id))
-      if (id !== selected && (unlisted(id) || detailGone)) {
+      if (!deps.shows(id) && (unlisted(id) || detailGone)) {
         deps.residents.evict(id)
         if (!orphaned(id)) drafts.inactive.delete(id)
       }

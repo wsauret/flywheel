@@ -10,7 +10,7 @@ import { configView, detailView, modulesView, tailWindow, workflowDetail } from 
 import { usageAccounts, usageModel, usageOpenResult, usageSpend } from "../../../../../tests/unit/tui/usage-fixtures.js"
 import { mixedPanelSettings } from "../../../../test-support/mixed-panel-settings.js"
 import { createClientActions } from "../../../client/actions.js"
-import { createRuntimeSession } from "../../../client/session/session.js"
+import { createWorkspace } from "../../../client/session/client-workspace.js"
 import { createViewProjection } from "../../../client/session/view-state.js"
 import { createElement, insert, nodes, resizeElements, textContent, withPointer, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
@@ -136,7 +136,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         "usage.open": () => usageOpenResult,
       },
     }, { ...lanes.client, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } } })
-    const session = createRuntimeSession({ connection })
+    const session = createWorkspace({ connection }).openView()
     const project = createViewProjection()
     const [state, setState] = createSignal(project(session))
     session.onChange(() => { setState(project(session)) })
@@ -211,7 +211,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
     const button = (label: string) => nodes(root).find((node) => node.tag === "button" && textContent(node).trim().startsWith(label))
     return {
       settle, reports, opened, picked, fire: call, queries, setFocus,
-      dispose() { disposeRoot(); session.dispose(); if (surface === "find") Reflect.deleteProperty(globalThis, "ResizeObserver") },
+      dispose() { disposeRoot(); session.workspace.dispose(); if (surface === "find") Reflect.deleteProperty(globalThis, "ResizeObserver") },
       /** A mouse drag of the header reading `label` to the first place, in the editor's list or in the header itself. */
       drag(place: "editor" | "header", label: string) {
         const list = nodes(root).find((node) => node.properties.class === (place === "editor" ? "header-rows" : "toolbar-reading-list"))

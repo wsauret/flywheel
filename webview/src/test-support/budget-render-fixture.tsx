@@ -8,7 +8,7 @@ import type { ContentSearchClient } from "../../../src/protocol/client/session/s
 import type { BudgetSummary } from "../../../src/protocol/client/host/host-contract.js"
 import type { UpdateStatusView } from "../../../src/protocol/runtime/update-protocol-types.js"
 import { createViewProjection, type ClientViewState, type SessionSummary } from "../client/session/view-state.js"
-import { createRuntimeSession } from "../client/session/session.js"
+import { createWorkspace } from "../client/session/client-workspace.js"
 import { settle } from "./session-connection-fixture.js"
 import { runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
 import { countStateRequests } from "../../../tests/helpers/state-requests.js"
@@ -18,7 +18,7 @@ import { fakeRuntimeConnection, type FakeConnectionScript } from "./runtime-conn
 import { statusView } from "../../../tests/helpers/runtime-views.js"
 import type { ClientContextValue } from "../app/client-context.js"
 import { ClientContext } from "../app/client-context.js"
-import { fakeClient, fakeClientActions, fakeClientHost, fakeRuntimeSession, fakeSessionSummary } from "../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeClientHost, fakeSessionView, fakeSessionSummary } from "../app/client-context-fixture.js"
 import { createCommandPanel } from "../app/composer/menus/command-panel.js"
 import { createElement, insert, nodes, textContent } from "./render-ownership-host-fixture.js"
 import { SessionList } from "../app/sessions/session-list.js"
@@ -201,7 +201,7 @@ export function mountCommandPanelBudget() {
 
 /** Keep the catalog and rendered list in the same Solid bundle. */
 export async function mountLiveSessionList(connection: RuntimeConnection) {
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   const project = createViewProjection()
   const list = mountSessionListUnread(project(session).sessions)
@@ -210,7 +210,7 @@ export async function mountLiveSessionList(connection: RuntimeConnection) {
   return {
     ...list,
     frames: frames.take,
-    dispose() { release(); list.dispose(); session.dispose() },
+    dispose() { release(); list.dispose(); session.workspace.dispose() },
   }
 }
 
@@ -332,7 +332,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[], sele
     const [listed, setListed] = createSignal(sessions)
     const [waiting, setWaiting] = createSignal<WaitingSessionsView | undefined>()
     const [shown, setShown] = createSignal(selected === undefined)
-    const session = fakeRuntimeSession({ sessionId: selected, answer: async () => {}, cancelQuestion: async () => {} })
+    const session = fakeSessionView({ sessionId: selected, answer: async () => {}, cancelQuestion: async () => {} })
     const actions = fakeClientActions({}, session)
     const [unread, setUnread] = createSignal<UnreadChatsView | undefined>()
     const marked: string[] = []
@@ -353,8 +353,7 @@ export function mountSessionListUnread(sessions: readonly SessionSummary[], sele
     const row = (id: string) => nodes(root).find((node) => node.properties["data-session"] === id)
     return {
       dispose() {
-        actions.dispose()
-        session.dispose()
+        session.workspace.dispose()
         dispose()
         Object.assign(Date, { now: real.now })
         Object.assign(globalThis, { setInterval: real.setInterval, clearInterval: real.clearInterval })
@@ -495,7 +494,7 @@ export function mountStatusRestart(initial: RuntimeRestartReadiness | Error) {
     const reports: string[] = []
     const context = fakeClient({
       connection,
-      actions: fakeClientActions({}, fakeRuntimeSession(), connection),
+      actions: fakeClientActions({}, fakeSessionView(), connection),
       state: current,
       report: (_, message) => { reports.push(message) },
       confirm: async (request) => { confirmations.push(request); return confirm },

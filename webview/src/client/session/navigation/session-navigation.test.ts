@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { FrontendMutation, FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { createRuntimeSession } from "../session.js"
+import { createWorkspace } from "../client-workspace.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
 import { createSessionNavigation, type SessionNavigationDeps } from "./session-navigation.js"
 import { claims, navigationConnection, type TailRead } from "./session-navigation-fixture.js"
@@ -19,7 +19,7 @@ const sentText = (command: Send) => typeof command.input === "string" ? command.
 test("a child tap shows the destination and parent immediately but waits for detail before sending", async () => {
   const gate = Promise.withResolvers<"row">()
   const runtime = navigationConnection({ detail: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -42,7 +42,7 @@ test("a child tap shows the destination and parent immediately but waits for det
     assert.deepEqual(runtime.dispatched.filter(command => command.type === "session.send"), [
       { type: "session.send", sessionId: "child", input: { text: "focus on tests", submissionIds: [entry.id] } },
     ])
-  } finally { gate.resolve("row"); session.dispose() }
+  } finally { gate.resolve("row"); session.workspace.dispose() }
 })
 
 test("a child that cannot open says why in its pane, and the same tap tries again", async () => {
@@ -52,7 +52,7 @@ test("a child that cannot open says why in its pane, and the same tap tries agai
     if (next === "fail") throw new Error("the read timed out")
     return next
   } })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -69,13 +69,13 @@ test("a child that cannot open says why in its pane, and the same tap tries agai
     await settle()
     assert.equal(session.opening, undefined)
     assert.equal(session.sessionId, "child")
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a message the runtime took while the person was in another chat and the lane broke is not queued when they come back", async () => {
   let tail: TailRead = { blocks: [], hasBefore: false }
   const runtime = navigationConnection({ rows: ["chat", "other"], tail: (sessionId) => sessionId === "chat" ? tail : { blocks: [], hasBefore: false } })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     await session.select("chat")
@@ -92,12 +92,12 @@ test("a message the runtime took while the person was in another chat and the la
     await settle()
     assert.deepEqual(session.transcript?.view.blocks.map((block) => block.kind), ["text"])
     assert.deepEqual(session.localSubmissions, [])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a reloaded child address opens the child, serves its root chat, and names the parent Back returns to", async () => {
   const runtime = navigationConnection({})
-  const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "child" })
+  const session = createWorkspace({ connection: runtime.connection }).openView({ initialSessionId: "child" })
   const project = createViewProjection()
   try {
     await settle()
@@ -106,13 +106,13 @@ test("a reloaded child address opens the child, serves its root chat, and names 
     assert.equal(session.opening, undefined)
     assert.equal(project(session).parentSessionId, "chat")
     assert.deepEqual(claims(runtime.dispatched), ["session.activate chat"])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a reloaded child address stays on the child when the executor's invalidation arrives during its detail read", async () => {
   const gate = Promise.withResolvers<"row">()
   const runtime = navigationConnection({ detail: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "child" })
+  const session = createWorkspace({ connection: runtime.connection }).openView({ initialSessionId: "child" })
   try {
     await settle()
     // A cold project attaches its executor after the page's first reads, and
@@ -125,7 +125,7 @@ test("a reloaded child address stays on the child when the executor's invalidati
     assert.equal(session.sessionId, "child")
     assert.equal(session.opening, undefined)
     assert.deepEqual(claims(runtime.dispatched), ["session.activate chat"])
-  } finally { gate.resolve("row"); session.dispose() }
+  } finally { gate.resolve("row"); session.workspace.dispose() }
 })
 
 test("a reloaded child address that cannot open says why in its pane instead of opening another session", async () => {
@@ -135,7 +135,7 @@ test("a reloaded child address that cannot open says why in its pane instead of 
     if (next === "fail") throw new Error("the read timed out")
     return next
   } })
-  const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "child" })
+  const session = createWorkspace({ connection: runtime.connection }).openView({ initialSessionId: "child" })
   const project = createViewProjection()
   try {
     await settle()
@@ -150,12 +150,12 @@ test("a reloaded child address that cannot open says why in its pane instead of 
     assert.equal(session.opening, undefined)
     assert.equal(session.sessionId, "child")
     assert.deepEqual(claims(runtime.dispatched), ["session.activate chat"])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a reloaded address the runtime no longer has opens the default chat and says so", async () => {
   const runtime = navigationConnection({ detail: async () => "missing" })
-  const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "child" })
+  const session = createWorkspace({ connection: runtime.connection }).openView({ initialSessionId: "child" })
   try {
     await settle()
     await settle()
@@ -164,12 +164,12 @@ test("a reloaded address the runtime no longer has opens the default chat and sa
     assert.deepEqual(session.notices.map(({ title, message }) => ({ title, message })), [
       { title: "Session not found", message: "Flywheel could not find that session, so it opened another one." },
     ])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a chat another client deletes moves the pane to the next chat and says so until dismissed", async () => {
   const runtime = navigationConnection({ rows: ["chat", "second"] })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     assert.equal(session.sessionId, "chat")
@@ -183,12 +183,12 @@ test("a chat another client deletes moves the pane to the next chat and says so 
     await session.dismissNotice("second", notice?.scope ?? "")
     assert.deepEqual(session.notices, [])
     assert.equal(runtime.dispatched.some((command) => command.type === "session.dismiss_notice"), false)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("the last chat another client deletes leaves the pane on a new chat and says that no other chat remains", async () => {
   const runtime = navigationConnection({})
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     assert.equal(session.sessionId, "chat")
@@ -196,38 +196,38 @@ test("the last chat another client deletes leaves the pane on a new chat and say
     await settle()
     assert.equal(session.sessionId, undefined)
     assert.deepEqual(session.notices.map(({ message }) => message), ["The session you had open was deleted, and this project has no other session."])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a reloaded address the runtime no longer has, in a project with no chat, says that no other chat exists", async () => {
   const runtime = navigationConnection({ rows: [], detail: async () => "missing" })
-  const session = createRuntimeSession({ connection: runtime.connection, initialSessionId: "child" })
+  const session = createWorkspace({ connection: runtime.connection }).openView({ initialSessionId: "child" })
   try {
     await settle()
     await settle()
     assert.equal(session.sessionId, undefined)
     assert.deepEqual(session.notices.map(({ message }) => message), ["Flywheel could not find that session, and this project has no other session."])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a chat whose catalog metadata cannot be read stays open, because a catalog error is not a delete", async () => {
   const runtime = navigationConnection({ rows: ["chat", "second"] })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     assert.equal(session.sessionId, "chat")
     runtime.metadataFails("chat")
     runtime.invalidate()
     await settle()
-    assert.deepEqual(session.sessionErrors.map(({ sessionId }) => sessionId), ["chat"])
+    assert.deepEqual(session.workspace.sessionErrors.map(({ sessionId }) => sessionId), ["chat"])
     assert.equal(session.sessionId, "chat")
     assert.deepEqual(session.notices, [])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a chat whose detail never read still leaves the pane when another client deletes it", async () => {
   const runtime = navigationConnection({ rows: ["chat", "second"], unreadable: ["chat"] })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     assert.equal(session.sessionId, "chat")
@@ -235,12 +235,12 @@ test("a chat whose detail never read still leaves the pane when another client d
     await settle()
     assert.equal(session.sessionId, "second")
     assert.deepEqual(session.notices.map(({ message }) => message), ["The session you had open was deleted, so Flywheel opened another session."])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a child another client deletes returns the pane to its parent, which stays served, and says so", async () => {
   const runtime = navigationConnection({})
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     await session.select("child", { label: "Review agent", parentSessionId: "chat" })
@@ -251,41 +251,41 @@ test("a child another client deletes returns the pane to its parent, which stays
     assert.equal(session.sessionId, "chat")
     assert.deepEqual(session.notices.map(({ message }) => message), ["The agent you had open was deleted, so Flywheel opened its parent."])
     assert.deepEqual(claims(runtime.dispatched), ["session.activate chat"])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a delete made here moves the pane without a notice, even when the runtime's removal arrives first", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ rows: ["chat", "second"], remove: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
-    const removing = session.remove("chat")
+    const removing = session.workspace.remove("chat")
     runtime.deletedElsewhere("chat")
     gate.resolve()
     await removing
     assert.equal(session.sessionId, "second")
     assert.deepEqual(session.notices, [])
-  } finally { gate.resolve(); session.dispose() }
+  } finally { gate.resolve(); session.workspace.dispose() }
 })
 
 test("Close session on an empty chat in view moves the pane to the next chat without a notice", async () => {
   const runtime = navigationConnection({ rows: ["chat", "second"] })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
-    await session.close("chat")
+    await session.workspace.close("chat")
     await settle()
     assert.equal(session.sessionId, "second")
     assert.deepEqual(session.notices, [])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("New session reopens the same pending destination and shows its intro until the catalog names it", async () => {
   const gate = Promise.withResolvers<void>()
   const listed = Promise.withResolvers<void>()
   const runtime = navigationConnection({ open: () => gate.promise, created: () => listed.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -318,12 +318,12 @@ test("New session reopens the same pending destination and shows its intro until
     listed.resolve()
     await settle()
     assert.equal(project(session).destinationName, "Named chat")
-  } finally { gate.resolve(); listed.resolve(); session.dispose() }
+  } finally { gate.resolve(); listed.resolve(); session.workspace.dispose() }
 })
 
 test("a New session that fails says so in its pane, and a tap elsewhere leaves it", async () => {
   const runtime = navigationConnection({ open: () => Promise.reject(new Error("the runtime refused")) })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -333,7 +333,7 @@ test("a New session that fails says so in its pane, and a tap elsewhere leaves i
     await session.select("chat")
     assert.equal(project(session).opening?.failure, undefined)
     assert.equal(session.sessionId, "chat")
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 // The open names its chat, so the open that goes out again on the next lane
@@ -341,7 +341,7 @@ test("a New session that fails says so in its pane, and a tap elsewhere leaves i
 test("a New session lost with its lane opens its one chat once the next lane opens, and shows no failure", async () => {
   let attempts = 0
   const runtime = navigationConnection({ open: async () => { if (++attempts === 1) throw new RuntimeLaneLost(new Error("the lane the call ran on ended")) } })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -357,13 +357,13 @@ test("a New session lost with its lane opens its one chat once the next lane ope
     assert.equal(opens.length, 2)
     assert.match(opens[0]?.sessionId ?? "", /^[0-9a-f]{12}$/)
     assert.equal(opens[1]?.sessionId, opens[0]?.sessionId)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a first message whose new chat is lost with its lane stays queued and lands in that chat once the next lane opens", async () => {
   let attempts = 0
   const runtime = navigationConnection({ rows: [], open: async () => { if (++attempts === 1) throw new RuntimeLaneLost(new Error("the lane the call ran on ended")) } })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -375,13 +375,13 @@ test("a first message whose new chat is lost with its lane stays queued and land
     await settle()
     assert.equal(session.sessionId, "new-1")
     assert.deepEqual(runtime.dispatched.filter((command) => command.type === "session.send").map((command) => [command.sessionId, sentText(command)]), [["new-1", "hello"]])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a message sent while a New session is created lands in the created chat, even after a move elsewhere", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ open: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     void session.openNew()
@@ -390,13 +390,13 @@ test("a message sent while a New session is created lands in the created chat, e
     gate.resolve()
     await sending
     assert.deepEqual(runtime.dispatched.filter((command) => command.type === "session.send").map((command) => command.sessionId), ["new-1"])
-  } finally { gate.resolve(); session.dispose() }
+  } finally { gate.resolve(); session.workspace.dispose() }
 })
 
 test("a slash command while a New session is created joins that creation", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ open: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     void session.openNew()
@@ -405,13 +405,13 @@ test("a slash command while a New session is created joins that creation", async
     await invoking
     assert.deepEqual(runtime.opened, ["new-1"])
     assert.deepEqual(runtime.dispatched.filter((command) => command.type === "command.invoke").map((command) => command.sessionId), ["new-1"])
-  } finally { gate.resolve(); session.dispose() }
+  } finally { gate.resolve(); session.workspace.dispose() }
 })
 
 test("the first message shows immediately and both queued sends reach one new chat in order", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ rows: [], open: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -436,13 +436,13 @@ test("the first message shows immediately and both queued sends reach one new ch
       { type: "session.send", sessionId: "new-1", input: { text: "hello", submissionIds: [entries[0]!.id] } },
       { type: "session.send", sessionId: "new-1", input: { text: "two", submissionIds: [entries[1]!.id] } },
     ])
-  } finally { gate.resolve(); session.dispose() }
+  } finally { gate.resolve(); session.workspace.dispose() }
 })
 
 test("a message typed into the chat New session just created goes out before its detail answers", async () => {
   const detail = Promise.withResolvers<void>()
   const runtime = navigationConnection({ rows: [], created: () => detail.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     await session.newChat()
@@ -452,12 +452,12 @@ test("a message typed into the chat New session just created goes out before its
     assert.deepEqual(runtime.dispatched.filter((command) => command.type === "session.send").map((command) => command.sessionId), ["new-1"])
     detail.resolve()
     await sending
-  } finally { detail.resolve(); session.dispose() }
+  } finally { detail.resolve(); session.workspace.dispose() }
 })
 
 test("a first message whose new chat fails stays in view, says why, and can be taken back", async () => {
   const runtime = navigationConnection({ rows: [], open: () => Promise.reject(new Error("the runtime refused")) })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   const project = createViewProjection()
   try {
     await settle()
@@ -466,34 +466,34 @@ test("a first message whose new chat fails stays in view, says why, and can be t
     assert.equal(frame.opening, undefined)
     assert.deepEqual(frame.localSubmissions.map((entry) => entry.delivery), [{ kind: "failed", error: "Flywheel could not start a new session: the runtime refused" }])
     assert.deepEqual(session.recallLocal(), { kind: "input", input: { text: "hello" } })
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a delete the runtime refuses says why and leaves the pane and the session's detail alone", async () => {
   const runtime = navigationConnection({ remove: async () => ({ ok: false, error: "the session is still running" }) })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     await session.select("child", { label: "Review agent", parentSessionId: "chat" })
-    await assert.rejects(session.remove("child"), /the session is still running/)
+    await assert.rejects(session.workspace.remove("child"), /the session is still running/)
     assert.equal(session.sessionId, "child")
-    assert.deepEqual(session.children.map(({ id }) => id), ["child"])
-  } finally { session.dispose() }
+    assert.deepEqual(session.workspace.children.map(({ id }) => id), ["child"])
+  } finally { session.workspace.dispose() }
 })
 
 test("Delete moves away only when the deleted session is still the one shown", async () => {
   const gate = Promise.withResolvers<void>()
   const runtime = navigationConnection({ rows: ["chat", "second", "third"], remove: () => gate.promise })
-  const session = createRuntimeSession({ connection: runtime.connection })
+  const session = createWorkspace({ connection: runtime.connection }).openView()
   try {
     await settle()
     assert.equal(session.sessionId, "chat")
-    const removing = session.remove("chat")
+    const removing = session.workspace.remove("chat")
     await session.select("third")
     gate.resolve()
     await removing
     assert.equal(session.sessionId, "third")
-  } finally { gate.resolve(); session.dispose() }
+  } finally { gate.resolve(); session.workspace.dispose() }
 })
 
 /** Navigation over scripted deps, for the moves the session cannot reach fast. */

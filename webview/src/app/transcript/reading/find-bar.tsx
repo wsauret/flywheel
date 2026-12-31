@@ -9,7 +9,7 @@ import { currentOf, firstReadWords, hold, IDLE, newerOf, newerWords, READING, re
 import { createReading } from "../../../client/reading/create-reading.js"
 import { ReadingView } from "../../sheets/sheet.js"
 import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
-import type { RuntimeSession } from "../../../client/session/session.js"
+import type { Workspace } from "../../../client/session/session-state.js"
 import { useClient } from "../../client-context.js"
 import { Icon, ICONS } from "../../controls/icons.js"
 import { publishPaneHeight } from "../transcript-scroll.js"
@@ -59,7 +59,7 @@ function optionOf(event: KeyboardEvent): "case" | "regex" | undefined {
  *  the transcript on the block that holds it, in whichever session, and the
  *  bar and its hits stay so the next hit is one key away, as a desktop find
  *  bar stays. The runtime does the search; this only asks, shows, and steps. */
-export function FindBar(props: { readonly query: string; readonly onClose: () => void; readonly onTranscriptChange?: RuntimeSession["onTranscriptChange"] }) {
+export function FindBar(props: { readonly query: string; readonly onClose: () => void; readonly onTranscriptChange?: Workspace["onTranscriptChange"] }) {
   const client = useClient()
   // The query the bar opens with; the person edits it from there.
   const [query, setQuery] = createSignal(untrack(() => props.query))

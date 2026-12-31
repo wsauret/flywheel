@@ -635,7 +635,7 @@ export function createToolPresentation(props: ToolProps) {
           <Show when={watch()}>{current => {
             const selectedText = createMemo(() => {
               if (!client || client.markedBlock() !== blockIdentity(props.entry)) return
-              const hit = client.residents.memory(props.sessionId)?.watchHit
+              const hit = client.session.workspace.memory(props.sessionId)?.watchHit
               if (hit?.watch?.toolUseId !== props.entry.id) return
               const text = contentBody()
               const tail = text ? text.replace(/\n$/, "").split("\n") : []

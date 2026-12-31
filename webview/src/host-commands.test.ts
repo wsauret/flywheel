@@ -4,7 +4,7 @@ import { test } from "node:test"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { headlessClient } from "./session-host-loader-fixture.js"
-import { selectionConnection } from "./client/session/session-selection-fixture.js"
+import { selectionConnection } from "./client/session/navigation/session-selection-fixture.js"
 
 const socket = Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
 

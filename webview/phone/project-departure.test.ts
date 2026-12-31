@@ -9,7 +9,7 @@ import { browserInputReloadStorage } from "../src/client/input/input-reload-stor
 import { exitDocument, waitUntil } from "../src/client/input/exit-document-fixture.js"
 import { createComposerDrafts } from "../src/app/composer/drafts/composer-drafts.js"
 import { navigationConnection } from "../src/client/session/navigation/session-navigation-fixture.js"
-import { selectionConnection } from "../src/client/session/session-selection-fixture.js"
+import { selectionConnection } from "../src/client/session/navigation/session-selection-fixture.js"
 import { headlessClient } from "../src/session-host-loader-fixture.js"
 import { memoryNavigation } from "../src/test-support/browser-history-fixture.js"
 import { fakeBrowserStorage, memoryStorage } from "../src/test-support/browser-storage-fixture.js"
@@ -172,11 +172,11 @@ for (const typed of [false, true]) test(`first messages that wait on a sleeping 
     const returning = left.mounted()
     left.choose("left")
     const session = await returning
-    await waitUntil(() => session.projectRoot !== undefined)
+    await waitUntil(() => session.workspace.projectRoot !== undefined)
     assert.equal(session.sessionId, undefined, "the new chat shows, not the newest one")
     const saved = headlessClient.inputCheckpoint
     assert.ok(saved)
-    assert.deepEqual(createComposerDrafts(session.drafts.inactive, session.sessionId).adopt(saved), typed
+    assert.deepEqual(createComposerDrafts(session.workspace.drafts.inactive, session.sessionId).adopt(saved), typed
       ? { text: "first words\nthen these\ntyped after", attachments: [first, { ...second, marker: "[File #2 b.txt]" }, { ...third, marker: "[File #3 c.txt]" }] }
       : { text: "first words", attachments: [first] })
     assert.deepEqual([...left.sends(), ...awake.dispatched.filter(command => command.type === "session.send")], [])

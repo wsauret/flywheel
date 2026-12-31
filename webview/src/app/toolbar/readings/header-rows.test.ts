@@ -9,8 +9,8 @@ import type { RuntimeConnection } from "../../../../../src/protocol/client/runti
 import type { BudgetView } from "../../../../../src/protocol/session/budget-protocol-types.js"
 import { runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
 import { configView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
-import { createRuntimeSession } from "../../../client/session/session.js"
-import { selectionConnection } from "../../../client/session/session-selection-fixture.js"
+import { createWorkspace } from "../../../client/session/client-workspace.js"
+import { selectionConnection } from "../../../client/session/navigation/session-selection-fixture.js"
 import { createViewProjection } from "../../../client/session/view-state.js"
 import { fakeClientActions } from "../../client-context-fixture.js"
 import { createHeaderRows } from "./header-rows.js"
@@ -40,7 +40,7 @@ test("the header of a closed chat shows its row's recorded readings until each l
     ...base, query,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   const frame = createViewProjection()
   const header = () => createRoot((dispose) => {
     const { rows } = createHeaderRows({ state: () => frame(session), actions: fakeClientActions({}, session, connection) })
@@ -62,5 +62,5 @@ test("the header of a closed chat shows its row's recorded readings until each l
     } }] })
     await settle()
     assert.deepEqual(header(), ["40% ctx", "$0.50", "~$0.75", "05s", "20 tok/s"])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })

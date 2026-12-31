@@ -8,7 +8,7 @@ import { WEB_MODULES } from "./modules.js"
 import { createClientActions } from "./client/actions.js"
 import { browserReadingStorages, createReadingPlaces } from "./client/reading/reading-place.js"
 import { writeShownChat } from "./client/reading/shown-chat.js"
-import { createRuntimeSession } from "./client/session/session.js"
+import { createWorkspace } from "./client/session/client-workspace.js"
 import { observeInputDiagnostics } from "./client/input/input-diagnostics.js"
 import { installTouchActivation } from "./client/input/touch-activation.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
@@ -25,8 +25,8 @@ import { prepareDocumentReplacement } from "./client/input/prepare-document-repl
 /** Mounts the client into `root` and returns the handle a host drives.
  *
  *  This is the one entry a host calls. The connection is built from the host's
- *  transport layer, the reconciler is built over the connection, and the app
- *  renders from the reconciler; disposing the handle unwinds all three. */
+ *  transport layer, the workspace and its one view are built over the connection,
+ *  and the app renders from the view; disposing the handle unwinds all three. */
 export function mountClient(root: HTMLElement, host: ClientHost): ClientHandle {
   const scope = () => typeof host.inputScope === "function" ? host.inputScope() : host.inputScope ?? location.origin
   const storage = host.inputStorage ?? browserInputReloadStorage(scope)
@@ -157,9 +157,9 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     prepare: replacement.prepare,
     settled: async () => { await composer?.settled(); await admission.settled() },
     capture: (exiting) => {
-      const waiting = session.newChatInput
+      const waiting = workspace.newChatInput
       if (waiting.length > 0 && (!exiting || connection.state === "connected")) throw new NewChatInputPending()
-      const outbox = session.unsent()
+      const outbox = workspace.unsent()
       const shown = shownSession()
       const openedFrom = session.sessionId === undefined ? checkpoint?.openedFrom : session.destination.openedFrom
       return {
@@ -195,19 +195,21 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   })
   const stopTouchActivation = installTouchActivation(root)
   const historyPlaces = createHistoryPlaces(history, checkpoint && { sessionId: checkpoint.composer?.sessionId, openedFrom: checkpoint.openedFrom })
-  const session = createRuntimeSession({
+  const workspace = createWorkspace({
+    connection,
     // Only a client that pages both ways can start inside the history.
     initialBlockIndex(sessionId) {
       if (host.capabilities.remote === undefined) return undefined
       const place = readingPlaces.of(sessionId)
       return place?.following === false ? place.top?.index : undefined
     },
+    unsent: checkpoint?.outbox ?? [],
+    onDiagnostic: diagnostic,
+  })
+  const session = workspace.openView({
     initialNewChat: overList || (host.initialSessionId === undefined && checkpoint?.composer !== undefined && checkpoint.composer.sessionId === undefined),
     recordedWayBack: historyPlaces.recorded,
     reuseHistoryEntry: historyPlaces.reuse,
-    connection,
-    unsent: checkpoint?.outbox ?? [],
-    onDiagnostic: diagnostic,
     ...(initialSessionId === undefined ? {} : { initialSessionId }),
   })
   shownSession = () => session.sessionId ?? initialSessionId
@@ -255,7 +257,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   let departing = false
   const keepOutbox = (): void => {
     if ((hadCheckpoint && (pendingComposer !== undefined || !focusAdopted)) || reload.replacing) return
-    const outbox = session.unsent()
+    const outbox = workspace.unsent()
     const revision = outbox.map((entry) => `${entry.sessionId}/${entry.id}`).join(" ")
     if (revision === stored) return
     const restored = !departing && stored === undefined && hadCheckpoint
@@ -276,7 +278,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   const leaveProject = (commit: () => void, cancelled?: AbortSignal): Promise<void> => reload.replace(() => {
     // The page can outlive a navigation that `commit` starts. A connection that
     // returns meanwhile must not send a message that is now saved as a draft.
-    if (session.newChatInput.length > 0) void connection.close()
+    if (workspace.newChatInput.length > 0) void connection.close()
     commit()
   }, cancelled)
   const unmount = render(() => App({
@@ -307,7 +309,10 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   focus.adopt()
   focusAdopted = true
   keepOutbox()
-  const stopKeepingOutbox = session.onChange(keepOutbox)
+  const stopKeepingOutbox = workspace.submissions.subscribe(keepOutbox)
+  // A write that failed, or a change that a cancelled replacement held back,
+  // is saved at the next change of the view.
+  const stopRetryingOutbox = session.onChange(keepOutbox)
   // Browser navigation bypasses leaveProject. Start the write before the
   // document goes away: IndexedDB can drop a transaction begun at pagehide.
   // Keep pagehide as the last chance for hosts that skip beforeunload.
@@ -362,10 +367,10 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       stopInputDiagnostics()
       document.removeEventListener("visibilitychange", onVisible)
       stopKeepingOutbox()
+      stopRetryingOutbox()
       stopKeepingPlace()
       unmount()
-      actions.dispose()
-      session.dispose()
+      workspace.dispose()
       void connection.close()
     },
   }

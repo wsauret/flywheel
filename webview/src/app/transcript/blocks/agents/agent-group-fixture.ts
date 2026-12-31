@@ -2,8 +2,8 @@ import type { ChildSessionRow, FrontendEvent, FrontendMutation } from "../../../
 import type { RuntimeConnection } from "../../../../../../src/protocol/client/runtime/connection.js"
 import type { RuntimeSessionDetailSnapshotResult } from "../../../../../../src/protocol/session/session-detail-protocol-types.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../../../tests/helpers/runtime-dispatch.js"
-import { createRuntimeSession } from "../../../../client/session/session.js"
-import { selectionConnection } from "../../../../client/session/session-selection-fixture.js"
+import { createWorkspace } from "../../../../client/session/client-workspace.js"
+import { selectionConnection } from "../../../../client/session/navigation/session-selection-fixture.js"
 import { detailView } from "../../../../../../tests/helpers/runtime-views.js"
 import { fakeClient, fakeClientActions } from "../../../client-context-fixture.js"
 import type { ConfirmRequest } from "../../../client-context.js"
@@ -42,20 +42,20 @@ export function agentGroupClient(admittedActions: readonly ("subagent.interrupt"
       "subagent.interrupt": control, "subagent.resume": control,
     }),
   }
-  const session = createRuntimeSession({ connection, initialNewChat: true })
+  const session = createWorkspace({ connection }).openView({ initialNewChat: true })
   // Each question the card asks waits until the test answers it.
   const confirmations: { readonly request: ConfirmRequest; readonly answer: (confirmed: boolean) => void }[] = []
   const client = fakeClient({
     connection,
     confirm: (request) => new Promise(answer => { confirmations.push({ request, answer }) }),
-    sessionDetails: { get: session.sessionDetail, subscribe: session.subscribeSessionDetail },
+    session,
     report(_severity, message) { failures.push(message) },
     actions: fakeClientActions({ async run(_key, work) { try { await work(); return true } catch (cause) { failures.push(cause); return false } } }, session, connection),
   })
   return {
     client, mutations, failures, detailReads, confirmations,
-    dispose: () => session.dispose(),
-    heldDetails: () => session.children.length,
+    dispose: () => session.workspace.dispose(),
+    heldDetails: () => session.workspace.children.length,
     replaceAdmission(next: typeof admittedActions) {
       actions = next
       const prevPosition = position++

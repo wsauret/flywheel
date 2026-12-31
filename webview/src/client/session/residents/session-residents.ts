@@ -36,14 +36,14 @@ const residentBodyBytes = (resident: ResidentSession): number =>
 
 /** Keeps the opened bodies of all residents, least recently used first,
  *  within the shared budget: the hidden resident used least recently drops
- *  all of its bodies first, until the rest fit. The shown session keeps its
+ *  all of its bodies first, until the rest fit. A shown session keeps its
  *  own. A row the person left open reads its body again when its session is
  *  shown. */
-export function trimResidentBodies(residents: readonly ResidentSession[], shown: ResidentSession | undefined): void {
+export function trimResidentBodies(residents: readonly ResidentSession[], shown: ReadonlySet<ResidentSession | undefined>): void {
   let total = residents.reduce((sum, resident) => sum + residentBodyBytes(resident), 0)
   for (const resident of residents) {
     if (total <= RESIDENT_BODY_BYTES) return
-    const bytes = resident === shown ? 0 : residentBodyBytes(resident)
+    const bytes = shown.has(resident) ? 0 : residentBodyBytes(resident)
     if (bytes === 0) continue
     total -= bytes
     resident.transcript.releaseBodies()

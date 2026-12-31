@@ -25,15 +25,15 @@ import type { ProviderSummary } from "../../../../src/protocol/client/providers/
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
 import type { Reading } from "../../../../src/protocol/runtime/reading.js"
 import type { ShownReadings } from "./residents/shown-readings.js"
-import type { SessionNoticeSummary, SessionState } from "./session-state.js"
+import type { SessionNoticeSummary, SessionView, Workspace } from "./session-state.js"
 
 /** One frame of everything the client renders.
  *
- *  The reconciler (`RuntimeSession`) owns ordering, recovery, and session
+ *  The session view, over its workspace, owns ordering, recovery, and session
  *  state, and publishes a change signal. This is the projection the components
  *  read: built whole on each signal, so the view never holds a second opinion
  *  about what is current, and cheap enough to rebuild per paint because every
- *  field is a reference into state the reconciler already holds. */
+ *  field is a reference into state that the view and its workspace already hold. */
 export interface ClientViewState extends ShownReadings {
   /** What the surface should be showing. Decided here, because this is the side
    *  that knows whether a runtime answered and whether a provider works; a view
@@ -75,9 +75,9 @@ export interface ClientViewState extends ShownReadings {
   readonly parentSessionId?: string
   readonly unavailable?: string
   readonly sessionId?: string
-  /** The selection's root chat, as `SessionState.rootSessionId` states it. */
+  /** The selection's root chat, as `SessionView.rootSessionId` states it. */
   readonly rootSessionId?: string
-  /** The chat that the view is over, as `SessionState.chatSessionId` states it. */
+  /** The chat that the view is over, as `SessionView.chatSessionId` states it. */
   readonly chatSessionId?: string
   readonly executionCwd?: string
   /** The catalog: every session the lists draw. */
@@ -168,7 +168,7 @@ export interface ClientViewState extends ShownReadings {
    *  reads through `sessionActiveMs`, as the terminal does. */
   readonly activeTime?: Pick<StatusView, "accumulatedActiveMs" | "streamingStartedAt">
   readonly projectRoot?: string
-  readonly projectShell?: SessionState["projectShell"]
+  readonly projectShell?: Workspace["projectShell"]
   readonly runtimeVersion?: string
   readonly runtimeBuildId?: string | null
   readonly git: HeldGitView
@@ -297,7 +297,7 @@ interface HeldNeedsYou {
   readonly value: NeedsYou
 }
 
-export function createViewProjection(): (session: SessionState) => ClientViewState {
+export function createViewProjection(): (session: SessionView) => ClientViewState {
   const held = new Map<string, { readonly row: SessionRow; readonly reading: SessionReading; readonly summary: SessionSummary }>()
   let sessions: readonly SessionSummary[] = []
   let children: readonly SessionSummary[] = []
@@ -306,21 +306,21 @@ export function createViewProjection(): (session: SessionState) => ClientViewSta
 
   // Selected again only when one of its inputs changed identity, so a frame
   // per token neither walks the list nor hands the list a new value.
-  function needsYouOf(session: SessionState, listed: readonly SessionSummary[]): NeedsYou {
+  function needsYouOf(workspace: Workspace, listed: readonly SessionSummary[]): NeedsYou {
     const kept = needsYou
-    if (kept !== undefined && kept.waiting === session.waitingSessions && kept.unread === session.unreadChats && kept.listed === listed) return kept.value
-    const value = selectNeedsYou({ waiting: session.waitingSessions, unread: session.unreadChats, listed })
-    needsYou = { waiting: session.waitingSessions, unread: session.unreadChats, listed, value }
+    if (kept !== undefined && kept.waiting === workspace.waitingSessions && kept.unread === workspace.unreadChats && kept.listed === listed) return kept.value
+    const value = selectNeedsYou({ waiting: workspace.waitingSessions, unread: workspace.unreadChats, listed })
+    needsYou = { waiting: workspace.waitingSessions, unread: workspace.unreadChats, listed, value }
     return value
   }
 
-  function summarize(session: SessionState): SessionSummaryLists {
-    if (waiting.view !== session.waitingSessions) {
-      waiting = { view: session.waitingSessions, byId: new Map(session.waitingSessions?.sessions.map(entry => [entry.sessionId, entry])) }
+  function summarize(workspace: Workspace): SessionSummaryLists {
+    if (waiting.view !== workspace.waitingSessions) {
+      waiting = { view: workspace.waitingSessions, byId: new Map(workspace.waitingSessions?.sessions.map(entry => [entry.sessionId, entry])) }
     }
     const seen = new Set<string>()
-    const listed = summarizeRows(session, session.sessions, seen)
-    const opened = summarizeRows(session, session.children, seen)
+    const listed = summarizeRows(workspace, workspace.sessions, seen)
+    const opened = summarizeRows(workspace, workspace.children, seen)
     for (const id of held.keys()) if (!seen.has(id)) held.delete(id)
     if (listed !== undefined) sessions = listed
     if (opened !== undefined) children = opened
@@ -329,12 +329,12 @@ export function createViewProjection(): (session: SessionState) => ClientViewSta
 
   /** Summaries for one list of rows, or undefined when every summary and its
    *  place are what the list already holds. */
-  function summarizeRows(session: SessionState, rows: readonly SessionRow[], seen: Set<string>): readonly SessionSummary[] | undefined {
+  function summarizeRows(workspace: Workspace, rows: readonly SessionRow[], seen: Set<string>): readonly SessionSummary[] | undefined {
     let changed = false
     const next = rows.map((row) => {
       seen.add(row.id)
       const pending = waiting.byId.get(row.id)
-      const working = isWorkingStatus(session.statuses.get(row.id))
+      const working = isWorkingStatus(workspace.statuses.get(row.id))
       const reading: SessionReading = { awaitingAnswer: pending !== undefined, working, question: pending?.question }
       const current = held.get(row.id)
       if (current !== undefined && current.row === row && sameReading(current.reading, reading)) return current.summary
@@ -347,14 +347,14 @@ export function createViewProjection(): (session: SessionState) => ClientViewSta
       held.set(row.id, { row, reading, summary })
       return summary
     })
-    const current = rows === session.sessions ? sessions : children
+    const current = rows === workspace.sessions ? sessions : children
     if (!changed && next.length === current.length && next.every((summary, index) => summary === current[index])) return undefined
     return next
   }
 
   return (session) => {
-    const lists = summarize(session)
-    return buildViewState(session, lists, needsYouOf(session, lists.sessions), waiting)
+    const lists = summarize(session.workspace)
+    return buildViewState(session, lists, needsYouOf(session.workspace, lists.sessions), waiting)
   }
 }
 
@@ -366,23 +366,23 @@ function outputPositionsOf(sessionId: string | undefined, transcript: Transcript
   }
 }
 
-function buildViewState(session: SessionState, lists: SessionSummaryLists, needsYou: NeedsYou, waiting: HeldWaiting): ClientViewState {
-  const transcript = session.transcript
-  const status = session.sessionId === undefined ? undefined : session.statuses.get(session.sessionId)
+function buildViewState(session: SessionView, lists: SessionSummaryLists, needsYou: NeedsYou, waiting: HeldWaiting): ClientViewState {
+  const { workspace, transcript } = session
+  const status = session.sessionId === undefined ? undefined : workspace.statuses.get(session.sessionId)
   // Starting means there is nothing to show yet, not that the socket is down
   // right now. A lost connection after the first snapshot leaves the surface
   // exactly as the reader left it while the client reattaches on its own;
   // replacing the surface would throw away every open row and the scroll
   // position for a reattach that takes a second, and a fault gets one notice.
-  const stage = session.projectRoot === undefined
+  const stage = workspace.projectRoot === undefined
     ? "starting" as const
     : session.providerSetup === "none"
       ? "needs_provider" as const
       : "ready" as const
   const blocks = transcript?.view.blocks ?? []
-  const pendingQuestion = session.sessionId === undefined ? undefined : session.pendingQuestions.get(session.sessionId)
+  const pendingQuestion = session.sessionId === undefined ? undefined : workspace.pendingQuestions.get(session.sessionId)
   const opening = paneOpening(session)
-  const branch = sessionLocationOf(session).branch
+  const branch = sessionLocationOf({ executionCwd: session.executionCwd, projectRoot: workspace.projectRoot, git: workspace.git }).branch
   return {
     stage,
     providers: session.providers,
@@ -390,17 +390,17 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     seat: session.seat,
     seatEfforts: session.seatEfforts,
     panelSettings: session.panelSettings,
-    defaultAuthStatus: session.defaultAuthStatus,
-    builtInCommands: session.commands.builtInCommands,
-    offCommands: session.commands.offCommands,
+    defaultAuthStatus: workspace.defaultAuthStatus,
+    builtInCommands: workspace.commands.builtInCommands,
+    offCommands: workspace.commands.offCommands,
     notices: session.notices,
     groups: transcript?.view.groups ?? {},
     ...(session.budget === undefined ? {} : { budget: session.budget }),
-    ...(session.settings === undefined ? {} : { settings: session.settings }),
-    desktopPermission: session.desktopNotifier.permission(),
-    ...(session.update === undefined ? {} : { update: session.update }),
-    ...(session.gitAiAttribution === undefined ? {} : { gitAiAttribution: session.gitAiAttribution }),
-    health: session.health,
+    ...(workspace.settings === undefined ? {} : { settings: workspace.settings }),
+    desktopPermission: workspace.desktopNotifier.permission(),
+    ...(workspace.update === undefined ? {} : { update: workspace.update }),
+    ...(workspace.gitAiAttribution === undefined ? {} : { gitAiAttribution: workspace.gitAiAttribution }),
+    health: workspace.health,
     status: transcript?.status ?? "idle",
     ...(opening === undefined ? {} : { opening }),
     ...destinationOf(session, lists),
@@ -412,19 +412,19 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     sessions: lists.sessions,
     needsYou,
     ...(waiting.view === undefined ? {} : { waitingById: waiting.byId }),
-    ...(session.chatTurns === undefined ? {} : { turns: session.chatTurns }),
+    ...(workspace.chatTurns === undefined ? {} : { turns: workspace.chatTurns }),
     newestQuestionOpenedAt: newestQuestionOpenedAt(needsYou, pendingQuestion),
     ...(pendingQuestion === undefined ? {} : { pendingQuestion }),
     ...(session.backgroundIndex === undefined ? {} : { backgroundIndex: session.backgroundIndex }),
     children: lists.children,
-    roleAssignments: session.roleAssignments,
-    subscribeRoleAssignments: session.subscribeRoleAssignments,
-    subscribeStatus: session.subscribeStatus,
-    sessionErrors: session.sessionErrors,
+    roleAssignments: workspace.roleAssignments,
+    subscribeRoleAssignments: workspace.subscribeRoleAssignments,
+    subscribeStatus: workspace.subscribeStatus,
+    sessionErrors: workspace.sessionErrors,
     modules: session.modules,
     blocks,
     localSubmissions: session.localSubmissions,
-    recalledSubmissions: session.recalledSubmissions,
+    recalledSubmissions: workspace.recalledSubmissions,
     startBlockIndex: transcript?.view.startBlockIndex ?? null,
     windowGeneration: transcript?.windowGeneration ?? 0,
     streamingToolText: transcript?.view.streamingToolText ?? {},
@@ -444,11 +444,11 @@ function buildViewState(session: SessionState, lists: SessionSummaryLists, needs
     streamingOutputChars: transcript?.view.streamingOutputChars ?? 0,
     ...waitingOnOf(status, summaryOf(lists, session.sessionId)?.parentSessionId),
     ...(status === undefined ? {} : { processStatus: status, activeTime: status }),
-    ...(session.projectRoot === undefined ? {} : { projectRoot: session.projectRoot }),
-    projectShell: session.projectShell,
-    ...(session.runtimeVersion === undefined ? {} : { runtimeVersion: session.runtimeVersion }),
-    ...(session.runtimeBuildId === undefined ? {} : { runtimeBuildId: session.runtimeBuildId }),
-    git: session.git,
+    ...(workspace.projectRoot === undefined ? {} : { projectRoot: workspace.projectRoot }),
+    projectShell: workspace.projectShell,
+    ...(workspace.runtimeVersion === undefined ? {} : { runtimeVersion: workspace.runtimeVersion }),
+    ...(workspace.runtimeBuildId === undefined ? {} : { runtimeBuildId: workspace.runtimeBuildId }),
+    git: workspace.git,
     ...(branch === undefined ? {} : { branch }),
   }
 }
@@ -479,7 +479,7 @@ function waitingOnOf(status: StatusView | undefined, parentSessionId: string | u
 
 /** The place the pane shows: the selected session's own name, else what the
  *  tap that moved there knew, and the session that Back returns to. */
-function destinationOf(session: SessionState, lists: SessionSummaryLists): Pick<ClientViewState, "destinationName" | "parentSessionId"> {
+function destinationOf(session: SessionView, lists: SessionSummaryLists): Pick<ClientViewState, "destinationName" | "parentSessionId"> {
   const selected = summaryOf(lists, session.sessionId)
   const name = selected?.title ?? session.destination.label
   const parent = session.destination.openedFrom?.[0] ?? selected?.parentSessionId
@@ -489,7 +489,7 @@ function destinationOf(session: SessionState, lists: SessionSummaryLists): Pick<
   }
 }
 
-function paneOpening(session: SessionState): PaneOpening | undefined {
+function paneOpening(session: SessionView): PaneOpening | undefined {
   // The messages sent to a destination that cannot show yet are what the
   // person waits on there, so they show in place of the loading screen. A
   // destination that failed still says why, unless every message there

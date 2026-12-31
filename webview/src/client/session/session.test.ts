@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { createRuntimeSession } from "./session.js"
+import { createWorkspace } from "./client-workspace.js"
 import { createViewProjection } from "./view-state.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { FrontendEvent, SessionCatalogRow } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -9,7 +9,7 @@ import type { StatusView } from "../../../../src/protocol/session/status-protoco
 import type { RuntimeQuestionSnapshotResult } from "../../../../src/protocol/session/question-protocol-types.js"
 import { fakeConnection, settle } from "../../test-support/session-connection-fixture.js"
 import { mountActivityStatus } from "../../app/transcript/render-ownership-loader-fixture.js"
-import { selectionConnection } from "./session-selection-fixture.js"
+import { selectionConnection } from "./navigation/session-selection-fixture.js"
 import { detailView, statusView } from "../../../../tests/helpers/runtime-views.js"
 import { spyOn } from "bun:test"
 import type { RuntimeClientDiagnostic } from "../../../../src/protocol/runtime/runtime-client-diagnostics.js"
@@ -34,17 +34,17 @@ test("the open session's pending question follows the question projection's snap
     questionSnapshot: async (request) => { questionReads++; asked.push(...request.sessionIds); return current },
     waitingSessionsSnapshot: async () => ({ snapshotPosition: 0, sessions: waiting }),
   }, base.query)
-  const session = createRuntimeSession({ connection: {
+  const session = createWorkspace({ connection: {
     ...base, ...lanes.client, query,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
-  } })
+  } }).openView()
   const publish = (event: FrontendEvent) => { for (const listener of listeners) listener(event) }
   const waitingChanged = (position: number, sessions: typeof waiting) => publish({ type: "patch", patch: { cursor: { scope: "workspace", domain: "waitingSessions" }, position, prevPosition: position - 1, payload: { kind: "waitingSessions.changed", sessions } } })
   const project = createViewProjection()
   try {
     assert.equal(project(session).newestQuestionOpenedAt, undefined)
     await settle()
-    assert.equal(session.projectRoot, "/scratch/project")
+    assert.equal(session.workspace.projectRoot, "/scratch/project")
     assert.equal(project(session).projectShell, "PowerShell")
     // A listed chat that already waited at attach counts before any question
     // read answers, so a dismissed push offer reopens for it (PI-REMOTE-031).
@@ -57,7 +57,7 @@ test("the open session's pending question follows the question projection's snap
     assert.equal(project(session).newestQuestionOpenedAt, 200)
     // The other chat is only listed: its question is never read.
     publish({ type: "patch", patch: { cursor: { scope: "session", domain: "question", sessionId: "other" }, position: 1, prevPosition: 0, payload: { kind: "question.updated", question: { kind: "question", toolUseId: "other-q", questions: [], timestamp: 250 } } } })
-    assert.equal(session.pendingQuestions.has("other"), false)
+    assert.equal(session.workspace.pendingQuestions.has("other"), false)
     waitingChanged(1, [{ sessionId: row.id, openedAt: 100 }])
     assert.equal(project(session).newestQuestionOpenedAt, 100)
     publish({ type: "patch", patch: { cursor: { scope: "session", domain: "question", sessionId: row.id }, position: 1, prevPosition: 0, payload: { kind: "question.removed" } } })
@@ -98,15 +98,15 @@ test("the open session's pending question follows the question projection's snap
     await settle()
     assert.equal(project(session).pendingQuestion, undefined)
     assert.deepEqual([...new Set(asked)], [row.id], "no question read names a chat that is only listed")
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
   rows = []
   const readsBeforeEmpty = questionReads
-  const sessionWithoutRows = createRuntimeSession({ connection: { ...base, query } })
+  const sessionWithoutRows = createWorkspace({ connection: { ...base, query } }).openView()
   try {
     await settle()
     assert.equal(project(sessionWithoutRows).newestQuestionOpenedAt, undefined)
     assert.equal(questionReads, readsBeforeEmpty)
-  } finally { sessionWithoutRows.dispose() }
+  } finally { sessionWithoutRows.workspace.dispose() }
 })
 
 test("a failed resident detail retries once without rereading healthy residents", async () => {
@@ -135,7 +135,7 @@ test("a failed resident detail retries once without rereading healthy residents"
     },
     query,
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   const timers: (() => void)[] = []
   let clock: ReturnType<typeof spyOn<typeof globalThis, "setTimeout">> | undefined
   let clear: ReturnType<typeof spyOn<typeof globalThis, "clearTimeout">> | undefined
@@ -165,10 +165,10 @@ test("a failed resident detail retries once without rereading healthy residents"
     await session.select("retired")
     await settle()
     assert.equal(backgroundReads(connection).state.pending.size, otherFailures + 1)
-    await session.remove("retired")
+    await session.workspace.remove("retired")
     assert.equal(backgroundReads(connection).state.pending.size, otherFailures, "forgetting the failed detail releases its notice contribution before the retry clock advances")
     assert.deepEqual(phases, ["failed", "recovered", "failed", "recovered"])
-  } finally { session.dispose(); clock?.mockRestore(); clear?.mockRestore() }
+  } finally { session.workspace.dispose(); clock?.mockRestore(); clear?.mockRestore() }
 })
 
 test("selected session recovers an opaque settlement barrier before its view allows exit", async () => {
@@ -193,7 +193,7 @@ test("selected session recovers an opaque settlement barrier before its view all
     ...base, query,
     subscribe(listener) { listeners.add(listener); const stop = base.subscribe(listener); return () => { listeners.delete(listener); stop() } },
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   try {
     await settle()
     await session.select("cold-chat")
@@ -211,7 +211,7 @@ test("selected session recovers an opaque settlement barrier before its view all
     assert.equal(project(session).settledOutputPosition, null)
     assert.equal(session.transcript?.view.blocks[0]?.kind, "text")
     assert.equal(session.transcript?.settledOutputRecovery, "final")
-  } finally { gate.resolve(); session.dispose() }
+  } finally { gate.resolve(); session.workspace.dispose() }
 })
 
 test("settlement received during reload does not replace the window at the saved reading position", async () => {
@@ -232,16 +232,16 @@ test("settlement received during reload does not replace the window at the saved
       } }
     },
   }, base.query)
-  const session = createRuntimeSession({ connection: { ...base, query }, initialSessionId: "cold-chat", initialBlockIndex: () => 120 })
+  const session = createWorkspace({ connection: { ...base, query }, initialBlockIndex: () => 120 }).openView({ initialSessionId: "cold-chat" })
   try {
     await settle()
-    assert.equal(session.statuses.get("cold-chat")?.settledOutputPosition, 9)
+    assert.equal(session.workspace.statuses.get("cold-chat")?.settledOutputPosition, 9)
     assert.equal(session.transcript?.windowCurrent, false)
     first.resolve()
     await settle()
     assert.equal(session.transcript?.view.atTail, false)
     assert.deepEqual(reads, ["atIndex"])
-  } finally { first.resolve(); session.dispose() }
+  } finally { first.resolve(); session.workspace.dispose() }
 })
 
 test("only the client missing final public output recovers a numeric idle barrier", async () => {
@@ -267,10 +267,10 @@ test("only the client missing final public output recovers a numeric idle barrie
         } }
       },
     }, base.query)
-    const session = createRuntimeSession({ connection: {
+    const session = createWorkspace({ connection: {
       ...base, query,
       subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
-    } })
+    } }).openView()
     return { session, losesOutput, reads: () => reads, emit: (event: FrontendEvent) => { for (const listener of listeners) listener(event) } }
   })
   try {
@@ -319,7 +319,7 @@ test("only the client missing final public output recovers a numeric idle barrie
     assert.equal(mounted.statusExiting(), false)
     mounted.flushFrame()
     assert.equal(mounted.statusExiting(), true)
-  } finally { gate.resolve(); for (const client of clients) client.session.dispose(); mounted.dispose() }
+  } finally { gate.resolve(); for (const client of clients) client.session.workspace.dispose(); mounted.dispose() }
 })
 
 test("an invalidation reads an inactive unselected session for the first time", async () => {
@@ -344,7 +344,7 @@ test("an invalidation reads an inactive unselected session for the first time", 
     query,
     subscribe(next) { listeners.add(next); return () => { listeners.delete(next) } },
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   assert.equal(reads.includes("unselected"), false)
   const event: FrontendEvent = {
@@ -357,18 +357,18 @@ test("an invalidation reads an inactive unselected session for the first time", 
   for (const listener of listeners) listener(event)
   await settle()
   assert.deepEqual(reads.filter((id) => id !== "open"), ["unselected"])
-  assert.equal(session.statuses.get("unselected")?.activity, "idle")
-  session.dispose()
+  assert.equal(session.workspace.statuses.get("unselected")?.activity, "idle")
+  session.workspace.dispose()
 })
 
 test("catalog metadata errors remain separate from healthy sessions", async () => {
   const error = { sessionId: "unreadable-session", scope: "metadata" as const, reason: "invalid metadata" }
-  const session = createRuntimeSession({ connection: selectionConnection([error]) })
+  const session = createWorkspace({ connection: selectionConnection([error]) }).openView()
   await settle()
 
-  assert.deepEqual(session.sessions.map(({ id }) => id), ["cold-chat"])
-  assert.deepEqual(session.sessionErrors, [error])
-  session.dispose()
+  assert.deepEqual(session.workspace.sessions.map(({ id }) => id), ["cold-chat"])
+  assert.deepEqual(session.workspace.sessionErrors, [error])
+  session.workspace.dispose()
 })
 
 
@@ -390,7 +390,7 @@ test("a capacity wait says on this client's clock when the session or the named 
       return { ...answer, views: answer.views.map(({ sessionId, view }) => ({ sessionId, view: view && detailView({ ...view.row, notices: [waiting(view.row.kind === "chat" ? "Chat" : "review"), status] }) })) }
     },
   }, base.query)
-  const session = createRuntimeSession({ connection: { ...base, query } })
+  const session = createWorkspace({ connection: { ...base, query } }).openView()
   const messages = () => session.notices.map(({ message }) => message)
   try {
     await settle()
@@ -398,7 +398,7 @@ test("a capacity wait says on this client's clock when the session or the named 
     await session.select("cold-workflow")
     await settle()
     assert.deepEqual(messages(), [`gpt-6.3-astra: it is rate limited. OpenAI: HTTP 429, slow down. review tries again at ${clock}.`, "The runtime's own words."])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a session control the runtime refuses says why instead of doing nothing", async () => {
@@ -408,14 +408,14 @@ test("a session control the runtime refuses says why instead of doing nothing", 
     "session.rename": refuse, "session.close": refuse, "session.reorder": refuse, "session.dismiss_notice": refuse,
   }))
   const connection: RuntimeConnection = { ...fakeConnection([]), dispatch }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   try {
     await settle()
-    await assert.rejects(session.rename("chat", { title: "Plans" }), /the runtime refused/)
-    await assert.rejects(session.rename("chat", { shortTitle: "Tab only" }), /the runtime refused/)
+    await assert.rejects(session.workspace.rename("chat", { title: "Plans" }), /the runtime refused/)
+    await assert.rejects(session.workspace.rename("chat", { shortTitle: "Tab only" }), /the runtime refused/)
     assert.deepEqual(commands.slice(0, 2), [{ type: "session.rename", sessionId: "chat", title: "Plans" }, { type: "session.rename", sessionId: "chat", shortTitle: "Tab only" }])
-    await assert.rejects(session.close("chat"), /the runtime refused/)
-    await assert.rejects(session.reorder("chat", null), /the runtime refused/)
+    await assert.rejects(session.workspace.close("chat"), /the runtime refused/)
+    await assert.rejects(session.workspace.reorder("chat", null), /the runtime refused/)
     await assert.rejects(session.dismissNotice("chat", "runtime.notice"), /the runtime refused/)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })

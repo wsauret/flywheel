@@ -1,4 +1,4 @@
-import type { SessionState } from "../session-state.js"
+import type { SessionView } from "../session-state.js"
 
 /** The session a history entry shows. Every writer of an entry states it,
  *  so a host that follows the selection with the page address can tell an
@@ -59,7 +59,7 @@ export function createHistoryPlaces(history: Pick<History, "state" | "replaceSta
       if (sessionOf(history.state) === gone) history.replaceState(entryShowing(history.state, shown), "")
     },
     /** Writes the shown session's way back once the current entry shows it. */
-    keep({ sessionId, destination: { openedFrom = [] } }: Pick<SessionState, "sessionId" | "destination">): void {
+    keep({ sessionId, destination: { openedFrom = [] } }: Pick<SessionView, "sessionId" | "destination">): void {
       const state: unknown = history.state
       if (sessionId === undefined || !(state instanceof Object) || sessionOf(state) !== sessionId) return
       const kept = openedFromOf(state) ?? []

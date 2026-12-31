@@ -5,8 +5,10 @@ import { browserInputReloadStorage, editorInputReloadStorage } from "./input-rel
 import { fakeBrowserStorage, memoryStorage } from "../../test-support/browser-storage-fixture.js"
 import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
 import { headlessClient } from "../../session-host-loader-fixture.js"
-import { selectionConnection } from "../session/session-selection-fixture.js"
+import { selectionConnection } from "../session/navigation/session-selection-fixture.js"
 import { navigationConnection } from "../session/navigation/session-navigation-fixture.js"
+import { residentConnection } from "../session/residents/resident-connection-fixture.js"
+import { runtimeDispatch } from "../../../../tests/helpers/runtime-dispatch.js"
 import { createComposerDrafts } from "../../app/composer/drafts/composer-drafts.js"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
@@ -184,7 +186,7 @@ test("the draft of a session that the page no longer keeps survives reconnect, r
     await Promise.resolve()
     const first = headlessClient.session
     await waitUntil(() => first.sessionId === "chat-0")
-    const drafts = createComposerDrafts(first.drafts.inactive, first.sessionId)
+    const drafts = createComposerDrafts(first.workspace.drafts.inactive, first.sessionId)
     const draft = { text: "keep", attachments: [{ marker: "[File #1 a.txt]", name: "a.txt", mediaType: "text/plain", data: "YQ==" }] }
     const empty = { text: "", attachments: [] }
     headlessClient.onComposer({ capture: () => ({ ...drafts.capture(), active: empty, questions: {} }), settled: async () => {} })
@@ -205,7 +207,7 @@ test("the draft of a session that the page no longer keeps survives reconnect, r
     elements.find(node => node.textContent === "Reopen Flywheel")?.dispatchEvent(new Event("click"))
     const reopened = headlessClient.session
     await waitUntil(() => reopened.sessionId === "chat-8")
-    const restored = createComposerDrafts(reopened.drafts.inactive, reopened.sessionId)
+    const restored = createComposerDrafts(reopened.workspace.drafts.inactive, reopened.sessionId)
     const saved = headlessClient.inputCheckpoint
     assert.ok(saved)
     assert.deepEqual(restored.adopt(saved), empty)
@@ -238,11 +240,11 @@ test("a project switch keeps drafts and resends queued input without overriding 
       try {
         await Promise.resolve()
         const session = headlessClient.session
-        await waitUntil(() => !!session.projectRoot)
+        await waitUntil(() => !!session.workspace.projectRoot)
         assert.equal(session.sessionId, undefined)
         assert.deepEqual(connection.detailReads, [])
         assert.deepEqual(connection.dispatched.filter(command => command.type === "session.send"), [{ type: "session.send", sessionId: "cold-chat", input: waiting.input }])
-        const drafts = createComposerDrafts(session.drafts.inactive, session.sessionId)
+        const drafts = createComposerDrafts(session.workspace.drafts.inactive, session.sessionId)
         const checkpoint = headlessClient.inputCheckpoint
         assert.ok(checkpoint)
         assert.equal(drafts.adopt(checkpoint), undefined)
@@ -292,7 +294,7 @@ test("Exit keeps the live mount on save failure, then detaches once and reopens 
     reopen.dispatchEvent(new Event("click"))
     reopen.dispatchEvent(new Event("click"))
     await waitUntil(() => headlessClient.session !== first && headlessClient.session.sessionId === "cold-chat")
-    assert.deepEqual(headlessClient.session.unsent(), [waiting])
+    assert.deepEqual(headlessClient.session.workspace.unsent(), [waiting])
     handle.dispose()
     assert.equal(closes, 2)
   } finally {
@@ -413,6 +415,30 @@ test("the store holds nothing once nothing waits", async () => {
   }
 })
 
+test("the store drops a message that the runtime shows back in a session the page has left", async () => {
+  const { restore } = exitDocument()
+  let stored: InputReloadCheckpoint | undefined
+  const runtime = residentConnection(2)
+  headlessClient.setConnection({ ...runtime.connection, dispatch: runtimeDispatch({ "session.send": () => new Promise<never>(() => {}) }, runtime.connection.dispatch) })
+  const page = headlessClient.mountForTest({
+    inputStorage: { load: async () => stored, save: async (value) => { stored = value }, consume: async () => { stored = undefined } },
+    socket: Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal)), capabilities: {},
+  })
+  try {
+    await Promise.resolve()
+    const { session } = headlessClient
+    await waitUntil(() => session.sessionId === "chat-0")
+    void session.send("on its way")
+    await waitUntil(() => stored?.outbox?.length === 1)
+    await session.select("chat-1")
+    await settle()
+    const id = stored?.outbox?.[0]?.id
+    assert.ok(id)
+    runtime.append("chat-0", { kind: "userMessage", id: "row", content: "on its way", timestamp: 0, pending: false, injected: false, submissionIds: [id] })
+    await settle()
+    assert.equal(stored, undefined)
+  } finally { page.dispose(); restore() }
+})
 
 test("unknown or malformed stored input remains opaque and saved until successful adoption", async () => {
   let state: unknown

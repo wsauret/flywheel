@@ -238,8 +238,9 @@ export interface ChatSubmissions {
   /** The session's entries, oldest first. The array is replaced on every
    *  change and never mutated, so a client can compare it by identity. */
   pending(sessionId: string | undefined): readonly LocalChatSubmission[]
-  /** Calls `listener` after every change to any session's entries or to `recalled`. */
-  subscribe(listener: () => void): () => void
+  /** Calls `listener` after every change to a session's entries or recalled
+   *  messages, with the id of that session. A move names both sessions. */
+  subscribe(listener: (sessionId: string) => void): () => void
   /** The messages on their way or waiting, oldest first in each session,
    *  for the client that replaces this one. */
   unsent(): readonly UnsentChatSubmission[]
@@ -321,7 +322,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
   const sessions = new Map<string, readonly LocalChatSubmission[]>()
   // Queued output replaces the optimistic row before the model consumes it.
   const sent = new Set<string>()
-  const listeners = new Set<() => void>()
+  const listeners = new Set<(sessionId: string) => void>()
   const timings = new Map<string, SubmissionTiming>()
   const now = deps.now ?? (() => performance.now())
   const encoder = new TextEncoder()
@@ -349,10 +350,14 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
     sessions.set(handed.sessionId, [...(sessions.get(handed.sessionId) ?? NONE), { id: handed.id, input: handed.input, timestamp: handed.timestamp, delivery: WAITING }])
   }
 
+  function notify(sessionId: string): void {
+    for (const listener of listeners) listener(sessionId)
+  }
+
   function write(sessionId: string, entries: readonly LocalChatSubmission[]): void {
     if (entries.length > 0) sessions.set(sessionId, entries)
     else sessions.delete(sessionId)
-    for (const listener of listeners) listener()
+    notify(sessionId)
   }
 
   function remove(sessionId: string, ids: ReadonlySet<string>): void {
@@ -451,7 +456,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
     recalled = new Set(withdrawn.keys())
     settle(sessionId, keys, "withdrawn")
     remove(sessionId, new Set(keys))
-    for (const listener of listeners) listener()
+    notify(sessionId)
   }
 
   /** Records the delivery of entry `id` wherever it now is. An entry that
@@ -630,6 +635,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       for (const timing of timings.values()) if (timing.sessionId === from) timing.sessionId = to
       for (const [key, owner] of queued) if (owner === from) queued.set(key, to)
       write(to, [...(sessions.get(to) ?? NONE), ...moving])
+      notify(from)
     },
     observe(sessionId, blocks, window, via) {
       if (via === "carried") { acknowledge(blocks); return }

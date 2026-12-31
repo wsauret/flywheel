@@ -3,13 +3,13 @@ import type { BudgetSummary } from "../../../../src/protocol/client/host/host-co
 import { budgetCursor, isBudgetPayload, type BudgetView } from "../../../../src/protocol/session/budget-protocol-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import { mergeBudgetView } from "../../../../src/protocol/client/session/known-totals.js"
-import { createSessionReadingFamily, type SessionViewStore } from "../../../../src/protocol/client/session/session-reading-family.js"
-import { isStatusPayload, statusCursor, type StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
+import { createSessionReadingFamily, type SessionReadingFamily, type SessionViewStore } from "../../../../src/protocol/client/session/session-reading-family.js"
+import { isStatusPayload, isWorkingStatus, statusCursor, type StatusView } from "../../../../src/protocol/session/status-protocol-types.js"
 import { isQuestionPayload, questionCursor, type PendingQuestionView } from "../../../../src/protocol/session/question-protocol-types.js"
 
 /** Status and budget readings follow every live catalog row, every held
- *  child, the selection, which no list may name yet, and every child whose
- *  card watches its status. They reach every client whichever session it
+ *  child, every session that a view shows, which no list may name yet, and
+ *  every child whose card watches its status. They reach every client whichever session it
  *  shows, so a return to a session shows its known budget in the tap and
  *  reads nothing for it. The shared reading family decides every read: it
  *  reads each followed session once on each lane, reads what it follows in
@@ -18,22 +18,25 @@ import { isQuestionPayload, questionCursor, type PendingQuestionView } from "../
  *  catalog changes.
  *
  *  The question reading follows the sessions whose dock the page shows or
- *  keeps for a return: the selection and the resident sessions that `keeps`
+ *  keeps for a return: the sessions that `shows` and the resident ones that `keeps`
  *  names, a bounded few. A listed row reads no question: its waiting mark reads the
  *  project's waiting set (ARCH-PROTOCOL-068). The question reading is the
  *  durable question projection, which every settlement path advances, so the
  *  dock never waits on a transcript patch that may never come. */
 export function createSessionReadings(options: {
   readonly connection: RuntimeConnection
-  readonly changed: () => void
+  /** Hears each session whose readings changed, or no id when a change also
+   *  reaches the lists: a session started or stopped working. */
+  readonly changed: (sessionId?: string) => void
+  /** Whether a view shows the session. */
+  readonly shows: (sessionId: string) => boolean
   /** Whether the page keeps a session it does not show for a return, so its
    *  dock shows the question at once. */
   readonly keeps?: (sessionId: string) => boolean
 }) {
-  const { connection, changed } = options
+  const { connection, shows } = options
   let statuses: ReadonlyMap<string, StatusView> = new Map()
   let budgets: ReadonlyMap<string, BudgetView> = new Map()
-  let selected: string | undefined
   let pendingQuestions: ReadonlyMap<string, PendingQuestionView> = new Map()
   /** The sessions the last reconcile admitted: listed rows and held children. */
   let admitted: ReadonlySet<string> = new Set()
@@ -41,18 +44,35 @@ export function createSessionReadings(options: {
   const watchers = new Map<string, Set<(view: StatusView | undefined) => void>>()
   let disposed = false
   /** A session whose readings this page follows: an admitted one, the
-   *  selected one, which no list may name yet, such as a chat just created,
+   *  shown one, which no list may name yet, such as a chat just created,
    *  or a child whose card watches it. The bus broadcasts the readings of
    *  every running session, unopened children among them; any other session
    *  costs nothing here. */
-  const follows = (sessionId: string): boolean => admitted.has(sessionId) || sessionId === selected || watchers.has(sessionId)
+  const follows = (sessionId: string): boolean => admitted.has(sessionId) || shows(sessionId) || watchers.has(sessionId)
+
+  /** What changed since the last publication, which one read can change for many sessions. */
+  let touched = new Set<string>()
+  let listsTouched = false
+  /** Whether a retire is deleting views. Its caller already knows, and no
+   *  publication follows it, so a record would wait for the next one and
+   *  report the wrong sessions. */
+  let retiring = false
+  function changed(): void {
+    const [sessions, lists] = [touched, listsTouched]
+    touched = new Set()
+    listsTouched = false
+    if (lists) options.changed()
+    else for (const sessionId of sessions) options.changed(sessionId)
+  }
 
   function put<View>(views: ReadonlyMap<string, View>, sessionId: string, value: View | undefined): ReadonlyMap<string, View> {
+    if (!retiring) touched.add(sessionId)
     const next = new Map(views)
     if (value === undefined) next.delete(sessionId); else next.set(sessionId, value)
     return next
   }
   function putStatus(sessionId: string, value: StatusView | undefined): void {
+    if (!retiring && isWorkingStatus(statuses.get(sessionId)) !== isWorkingStatus(value)) listsTouched = true
     statuses = put(statuses, sessionId, value)
     for (const listener of watchers.get(sessionId) ?? []) listener(value)
   }
@@ -98,7 +118,7 @@ export function createSessionReadings(options: {
     views: budgetViews,
     changed,
   })
-  const docked = (sessionId: string): boolean => !disposed && (sessionId === selected || (options.keeps?.(sessionId) ?? false))
+  const docked = (sessionId: string): boolean => !disposed && (shows(sessionId) || (options.keeps?.(sessionId) ?? false))
   const question = createSessionReadingFamily({
     domain: "question",
     cursor: questionCursor,
@@ -116,8 +136,10 @@ export function createSessionReadings(options: {
     for (const family of families) family.ensure(sessionIds)
   }
 
-  function retire(sessionId: string): void {
-    for (const family of families) family.retire(sessionId)
+  function retire(sessionId: string, from: readonly SessionReadingFamily[] = families): void {
+    retiring = true
+    for (const family of from) family.retire(sessionId)
+    retiring = false
   }
 
   return {
@@ -133,14 +155,13 @@ export function createSessionReadings(options: {
       for (const id of new Set(families.flatMap((family) => family.sessionIds()))) if (!follows(id)) retire(id)
       follow(rows.flatMap((row) => row.lifecycleState === "active" ? [row.id] : []))
     },
-    /** Follows the selection, which no list may name yet. The readings of the
-     *  session left stay while a list names it, so a return shows them. */
-    select(sessionId: string | undefined): void {
+    /** Follows the session that a view moved to, which no list may name yet.
+     *  The readings of the session `left` stay while a list names it or
+     *  another view shows it, so a return shows them. */
+    moved(left: string | undefined, sessionId: string | undefined): void {
       if (disposed) return
-      const left = selected
-      selected = sessionId
-      if (left !== undefined && left !== sessionId && !follows(left)) retire(left)
-      for (const id of question.sessionIds()) if (!docked(id)) question.retire(id)
+      if (left !== undefined && !follows(left)) retire(left)
+      for (const id of question.sessionIds()) if (!docked(id)) retire(id, [question])
       if (sessionId !== undefined) {
         follow([sessionId])
         question.ensure([sessionId])
@@ -148,7 +169,7 @@ export function createSessionReadings(options: {
     },
     /** Follows the status of a session while a card shows it, and tells the
      *  listener each reading. The last release stops following it, unless a
-     *  list, a hold, or the selection still follows it. */
+     *  list, a hold, or a view still follows it. */
     subscribeStatus(sessionId: string, listener: (view: StatusView | undefined) => void): () => void {
       if (disposed) return () => {}
       const listeners = watchers.get(sessionId) ?? new Set()
@@ -169,18 +190,17 @@ export function createSessionReadings(options: {
       if (disposed || sessionId === undefined) return
       status.refresh([sessionId])
     },
-    /** Returns the selected session's known totals with the workspace
+    /** Returns the session's known totals with the workspace
      *  threshold. The recorded totals of its row stand in until the live ones
      *  land. `rowOf` can search the whole list, so it is called only while no
      *  live totals are held. */
-    budgetSummary(compactionThreshold: number | undefined, rowOf: (sessionId: string) => SessionRow | undefined): BudgetSummary | undefined {
-      if (selected === undefined) return undefined
-      const known = budgets.get(selected)
+    budgetSummary(sessionId: string, compactionThreshold: number | undefined, rowOf: (sessionId: string) => SessionRow | undefined): BudgetSummary | undefined {
+      const known = budgets.get(sessionId)
       if (known?.totalsLoading === false) {
         const { tokens, ...summary } = known
         return { ...summary, totalTokens: tokens, compactionThreshold }
       }
-      const row = rowOf(selected)
+      const row = rowOf(sessionId)
       if (row?.totalsLoading === false) return {
         totalsLoading: false,
         ...(row.totalsUpdating === undefined ? {} : { totalsUpdating: row.totalsUpdating }),
@@ -203,3 +223,5 @@ export function createSessionReadings(options: {
     },
   }
 }
+
+export type SessionReadings = ReturnType<typeof createSessionReadings>

@@ -284,6 +284,12 @@ A client keeps the place where the person opened each child or workflow view. Es
 Because: A forked chat shows cards of runs that its source owns, so the owner is not always where the person was.
 Not: Each opener passing its chat along, or a fork that counts as the parent of its source's runs.
 
+## ARCH-PROTOCOL-088: The web client has one workspace and one view for each shown session
+
+One shared workspace in the web client holds what every view needs: the session list, the resident transcripts, the readings, the outbox, the settings, the drafts and the running actions. Each session on screen has one view, which holds which session it shows, where Back returns, its bound actions and its own change signal. A change that concerns one view redraws that view only.
+Because: Two owners of one session's state can disagree about it.
+Not: A second set of selected-session fields in one store, or a complete store for each view.
+
 ## ARCH-PROTOCOL-051: Returned input has no per-child draft store
 
 Input returned from a finished child belongs to the parent's existing draft owner and to the sending window's locally owned submission identity. No per-child draft store exists.

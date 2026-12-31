@@ -1,5 +1,5 @@
 import { createRoot, createSignal } from "solid-js"
-import { fakeClient, fakeClientActions, fakeRuntimeSession, fakeViewState } from "../../client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeSessionView, fakeViewState } from "../../client-context-fixture.js"
 import type { ProjectFileEntry } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { FindBar } from "../../transcript/reading/find-bar.js"
 import { createMentionPanel } from "./mention-panel.js"
@@ -9,8 +9,10 @@ import { createElement, insert, nodes } from "../../../test-support/render-owner
 export function mountMentionPanel() {
   const picked: string[] = []
   const searches: { readonly query: string; readonly answer: (entries: readonly ProjectFileEntry[]) => void; readonly fail: (cause: Error) => void }[] = []
-  const session = fakeRuntimeSession({
-    projectFiles: ({ query }) => new Promise((resolve, fail) => { searches.push({ query, answer: entries => { resolve({ entries, total: entries.length }) }, fail }) }),
+  const session = fakeSessionView({
+    workspace: {
+      projectFiles: ({ query }) => new Promise((resolve, fail) => { searches.push({ query, answer: entries => { resolve({ entries, total: entries.length }) }, fail }) }),
+    },
   })
   const client = fakeClient({ actions: fakeClientActions({}, session) })
   return createRoot(dispose => {

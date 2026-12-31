@@ -10,7 +10,7 @@ import { createSurfaceOpener, type CaptureSurfaceOpener, type SurfaceOpening } f
 import type { ClientActions } from "../client/actions.js"
 import { actionKey } from "../client/action-key.js"
 import type { ReadingPlaces } from "../client/reading/reading-place.js"
-import type { RuntimeSession } from "../client/session/session.js"
+import type { SessionView, Workspace } from "../client/session/session-state.js"
 import { summaryOf } from "../client/session/view-state.js"
 import { followPresence } from "../client/session/navigation/presence.js"
 import { createDesktopPager } from "../client/notifications/desktop-pager.js"
@@ -126,7 +126,7 @@ export interface AppProps {
   readonly inputCheckpoint?: ComposerCheckpoint
   readonly onComposer?: (handle: ComposerHandle) => void
   readonly host: ClientHost
-  readonly session: RuntimeSession
+  readonly session: SessionView
   readonly connection: RuntimeConnection
   readonly actions: ClientActions
   readonly readingPlaces: ReadingPlaces
@@ -144,25 +144,25 @@ export interface AppProps {
  *
  *  It owns the one reactive frame the components read, the overlays (sheets,
  *  dialogs, toasts), the container-width decision, and the host command
- *  routing. It renders what the reconciler settled and nothing it derived on
+ *  routing. It renders what the session view settled and nothing it derived on
  *  its own: ordering, recovery, and session state arrive settled. */
 export function App(props: AppProps) {
   const lifetime = new AbortController()
   const composerReturns = createComposerReturns({
     client: props.connection,
-    submissions: () => props.session.submissions,
+    submissions: () => props.session.workspace.submissions,
     append: (sessionId, item) => { composer?.appendInput(sessionId, item.input); report("info", `${item.sourceName} finished. Its unread message is in the transcript and composer of the session that started it.`) },
     report: (message) => report("warning", message),
   })
   onCleanup(composerReturns.dispose)
-  onCleanup(props.session.onTranscriptChange?.(composerReturns.observe) ?? (() => {}))
+  onCleanup(props.session.workspace.onTranscriptChange(composerReturns.observe))
   onMount(() => {
     createEffect(() => { const id = state().rootSessionId; composerReturns.own(id ? [id] : []) })
   })
   const [attention, setAttention] = createSignal<{ readonly sessionId: string; readonly sequence: number } | undefined>(props.host.initialAtNewest && props.host.initialSessionId ? { sessionId: props.host.initialSessionId, sequence: 1 } : undefined)
   const keyboardDismissal = dismissKeyboardOutside()
   onCleanup(() => lifetime.abort())
-  const state = createPaintedFrame(props.session, props.actions, () => { publishSummary() })
+  const state = createPaintedFrame(props.session, () => { publishSummary() })
   const accountHost = props.host.capabilities.account
   const account = accountHost && createAccountSessions(accountHost, props.host.initialAccountTarget)
   const themeStyle = createThemeStyle(createShownTheme(() => state().settings), !!account)
@@ -424,8 +424,7 @@ export function App(props: AppProps) {
     markedBlock,
     markBlock: setMarkedBlock,
     readingPlaces: props.readingPlaces,
-    residents: props.session,
-    sessionDetails: { get: props.session.sessionDetail, subscribe: props.session.subscribeSessionDetail },
+    session: props.session,
     attention,
     get stack() { return stack() },
   }
@@ -462,7 +461,7 @@ export function App(props: AppProps) {
     for (const client of clients) client.reveal?.(sessionId)
     openAtNewest(sessionId)
   }
-  createDesktopPager({ state, notifier: props.session.desktopNotifier, row: props.session.row, connection: props.connection, attend: attendQuestion })
+  createDesktopPager({ state, notifier: props.session.workspace.desktopNotifier, row: props.session.workspace.row, connection: props.connection, attend: attendQuestion })
   onCleanup(props.onCommand((command) => {
     if (clients.some(client => client.command?.(command))) return
     switch (command.type) {
@@ -490,9 +489,9 @@ export function App(props: AppProps) {
   const hasProject = () => state().projectRoot !== undefined
   // On reattach, neither the displayed settings nor a pending paint belongs
   // to the new lane. Wait for its workspace read before acting on either.
-  const [staleSettings, setStaleSettings] = createSignal<readonly RuntimeSession["settings"][]>()
+  const [staleSettings, setStaleSettings] = createSignal<readonly Workspace["settings"][]>()
   onCleanup(props.connection.onLane(() => {
-    setStaleSettings(previous => previous ? [state().settings, props.session.settings] : [])
+    setStaleSettings(previous => previous ? [state().settings, props.session.workspace.settings] : [])
   }))
   for (const { id, projectOpen } of PROJECT_OPEN_MUTATIONS) {
     const active = createMemo(() => {
@@ -661,7 +660,7 @@ export function App(props: AppProps) {
                     {(sessionId) => <ModuleStrips modules={props.modules} enabled={state().settings?.moduleIds} sessionId={sessionId} report={(module, error) => report("warning", `The ${module.id} module could not draw its strip: ${describeFailure(error)}`)} />}
                   </Show>
 
-                  <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.onTranscriptChange} />}</Show>
+                  <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.workspace.onTranscriptChange} />}</Show>
                   <For each={clients}>{client => client.header()}</For>
                   <BackgroundNotice />
                   <For each={clients}>{client => client.surface()}</For>

@@ -4,7 +4,7 @@ import { strict as assert } from "node:assert"
 import type { SessionCatalogRow, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { offeredSessionControls, workflowStateLabel } from "../../../../../src/protocol/client/work/session-controls.js"
-import { createRuntimeSession } from "../session.js"
+import { createWorkspace } from "../client-workspace.js"
 import { createViewProjection, summaryOf } from "../view-state.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { authView } from "../../../test-support/session-connection-fixture.js"
@@ -42,7 +42,7 @@ const settle = async (): Promise<void> => {
 }
 
 test("a directly selected workflow agent whose detail says a person canceled it reads Canceled and admits no Resume", async () => {
-  const session = createRuntimeSession({ connection: stoppedWorkflowConnection() })
+  const session = createWorkspace({ connection: stoppedWorkflowConnection() }).openView()
   await settle()
   await session.select("wf")
   await settle()
@@ -51,5 +51,5 @@ test("a directly selected workflow agent whose detail says a person canceled it 
   assert.equal(summary?.stoppedBy, "person")
   assert.equal(workflowStateLabel("paused", summary), "Canceled")
   assert.equal(offeredSessionControls(summary, false).primary, null)
-  session.dispose()
+  session.workspace.dispose()
 })

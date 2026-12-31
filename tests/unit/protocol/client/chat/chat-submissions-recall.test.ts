@@ -46,10 +46,10 @@ describe("a recall is all or nothing (PI-INTERACTION-227)", () => {
   it("hides the recalled row with the reply, before the runtime's transcript drops it, and forgets it once it left", async () => {
     const recall = recallHarness()
     recall.show([messageRow("first"), messageRow("second")])
-    let changes = 0
-    recall.submissions.subscribe(() => { changes += 1 })
+    const changes = new Set<string>()
+    recall.submissions.subscribe((sessionId) => { changes.add(sessionId) })
     expect(await recall.up({ text: "second", submissionIds: ["second"] })).toEqual({ kind: "input", input: { text: "second", submissionIds: ["second"] } })
-    expect(changes).toBeGreaterThan(0)
+    expect(changes).toEqual(new Set(["s"]))
     expect(recall.rows()).toEqual(["first"])
     recall.show([messageRow("first"), messageRow("second")])
     expect(recall.rows()).toEqual(["first"])

@@ -11,8 +11,8 @@ import { RuntimeProtocolError } from "../../../src/protocol/rpc/runtime-protocol
 import { actionKey, controlActionKey } from "./action-key.js"
 import { createClientActions } from "./actions.js"
 import { createCommandRoster } from "./commands/command-choices.js"
-import type { RuntimeSession } from "./session/session.js"
-import { fakePanelSettings, fakeRuntimeSession } from "../app/client-context-fixture.js"
+import type { SessionView } from "./session/session-state.js"
+import { fakePanelSettings, fakeSessionView, type SessionMembers } from "../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../test-support/runtime-connection-fixture.js"
 import type { PanelSeat } from "./session-settings.js"
 import { settingKeys } from "./settings-actions.js"
@@ -35,26 +35,28 @@ function deferred() {
  *  `chat-1` unless `members` names another. Its session id reads through to
  *  `members`, so a test that moves `members` to another session after the
  *  actions start moves the session. */
-function liveSession(members: Partial<RuntimeSession>): RuntimeSession {
-  return Object.defineProperty(fakeRuntimeSession(members), "sessionId", { configurable: true, get: () => "sessionId" in members ? members.sessionId : "chat-1" })
+function liveSession(members: SessionMembers): SessionView {
+  return Object.defineProperty(fakeSessionView(members), "sessionId", { configurable: true, get: () => "sessionId" in members ? members.sessionId : "chat-1" })
 }
 
-function actionsFixture(session: Partial<RuntimeSession> = {}, connection: RuntimeConnection = fakeRuntimeConnection(), captureSurfaceOpener: CaptureSurfaceOpener = () => () => {}) {
+function actionsFixture(session: SessionMembers = {}, connection: RuntimeConnection = fakeRuntimeConnection(), captureSurfaceOpener: CaptureSurfaceOpener = () => () => {}) {
   const reports: string[] = []
   // Tests move the session they pass, so attach the default roster in place.
-  if (!("commands" in session)) {
+  const shared = { recordCommandUse: async () => {}, ...session.workspace }
+  if (shared.commands === undefined) {
     const commands = createCommandRoster()
     commands.accept({ revision: 1, builtInCommands: ["review", "first", "second"].map(id => ({ id, title: id, description: id, aliases: [] })), offCommands: [] })
-    Object.assign(session, { commands })
+    shared.commands = commands
   }
+  const live = liveSession(Object.assign(session, { workspace: shared }))
   const actions = createClientActions({
-    session: liveSession(Object.assign(session, { recordCommandUse: session.recordCommandUse ?? (async () => {}) })),
+    session: live,
     connection,
     capabilities: {},
     report: (_severity, message) => reports.push(message),
     captureSurfaceOpener,
   })
-  return { actions, reports }
+  return { actions, reports, disposeSession: () => { live.workspace.dispose() } }
 }
 
 /** The chat seat of the session `seatSessionId`, as the panel steers it. */
@@ -65,12 +67,12 @@ const flush = async () => { for (let index = 0; index < 20; index += 1) await Pr
 describe("action owner", () => {
   test("an empty mark unread shows the runtime's notice", async () => {
     const connection = fakeRuntimeConnection({ mutations: { "chat.mark_unread": () => ({ ok: true, notice: "This session has nothing to mark unread." }) } })
-    const { actions, reports } = actionsFixture({}, connection)
+    const { actions, reports, disposeSession } = actionsFixture({}, connection)
     try {
       actions.markUnread("chat-1")
       await flush()
       assert.deepEqual(reports, ["This session has nothing to mark unread."])
-    } finally { actions.dispose() }
+    } finally { disposeSession() }
   })
 
   test("paging at a new position in the same chat does not join the abandoned page", async () => {
@@ -78,7 +80,7 @@ describe("action owner", () => {
       const previous = Promise.withResolvers<boolean>()
       const next = Promise.withResolvers<boolean>()
       let request = previous
-      const { actions } = actionsFixture({ [method]: () => request.promise })
+      const { actions, disposeSession } = actionsFixture({ [method]: () => request.promise })
       const key = actionKey(method === "loadOlder" ? "load-older" : "load-newer", "chat-1")
       try {
         const old = actions[method]()
@@ -90,7 +92,7 @@ describe("action owner", () => {
         next.resolve(true)
         assert.equal(await current, true)
         assert.equal(actions.working(key), false)
-      } finally { next.resolve(false); actions.dispose() }
+      } finally { next.resolve(false); disposeSession() }
     }
   })
 
@@ -99,7 +101,7 @@ describe("action owner", () => {
       const gate = Promise.withResolvers<CommandOutcome>()
       const opened: string[] = []
       const navigation = createWorkspaceNavigation(() => false)
-      const session: Partial<RuntimeSession> = {
+      const session: SessionMembers = {
         sessionId: "chat-1", navigationVersion: 0,
         invokeCommand: () => gate.promise,
       }
@@ -108,7 +110,7 @@ describe("action owner", () => {
         surfaces: () => [navigation.sheet(), navigation.workspace()],
         openSurface: (surface) => opened.push(surface),
       })
-      const { actions } = actionsFixture(session, fakeRuntimeConnection(), captureSurfaceOpener)
+      const { actions, disposeSession } = actionsFixture(session, fakeRuntimeConnection(), captureSurfaceOpener)
       actions.invokeCommand("first")
       if (scenario === "switch" || scenario === "return" || scenario === "global") Object.assign(session, { sessionId: "chat-2", navigationVersion: 1 })
       if (scenario === "return") Object.assign(session, { sessionId: "chat-1", navigationVersion: 2 })
@@ -117,7 +119,7 @@ describe("action owner", () => {
       gate.resolve({ kind: "open", surface: "background", ...(scenario === "global" || scenario === "global-sheet" ? {} : { sessionId: scenario === "mismatch" ? "chat-2" : "chat-1" }) })
       await flush()
       assert.deepEqual(opened, scenario === "matching" || scenario === "global" || scenario === "invocation" ? ["background"] : [])
-      actions.dispose()
+      disposeSession()
     }
   })
   test("a repeated call under the same key joins the running work and the key reads working until it settles", async () => {
@@ -172,7 +174,7 @@ describe("action owner", () => {
     ]
     for (const cause of lost) {
       const sent: FrontendMutation[] = []
-      const { actions, reports } = actionsFixture({}, fakeRuntimeConnection({
+      const { actions, reports, disposeSession } = actionsFixture({}, fakeRuntimeConnection({
         onDispatch: (mutation) => { sent.push(mutation) },
         mutations: { "bash.run": () => Promise.reject(cause) },
       }))
@@ -180,24 +182,24 @@ describe("action owner", () => {
         assert.equal(await actions.runShell("chat-1", "pwd"), undefined)
         assert.deepEqual(sent, [{ type: "bash.run", sessionId: "chat-1", command: "pwd" }])
         assert.deepEqual(reports, ["Could not confirm the command. Check the transcript before running it again."])
-      } finally { actions.dispose() }
+      } finally { disposeSession() }
     }
   })
 
   test("a shell command that the host refuses reports only the host's words", async () => {
-    const { actions, reports } = actionsFixture({}, fakeRuntimeConnection({
+    const { actions, reports, disposeSession } = actionsFixture({}, fakeRuntimeConnection({
       mutations: { "bash.run": async () => ({ ok: false, error: "Shell unavailable" }) },
     }))
     try {
       assert.equal(await actions.runShell("chat-1", "pwd"), undefined)
       assert.deepEqual(reports, ["Shell unavailable"])
-    } finally { actions.dispose() }
+    } finally { disposeSession() }
   })
 
   test("Stop joins calls for the same session without waking unrelated working readers", async () => {
     const gate = deferred()
     const stopped: string[] = []
-    const { actions } = actionsFixture({
+    const { actions, disposeSession } = actionsFixture({
       stop: (sessionId) => { stopped.push(sessionId); return gate.promise },
     })
 
@@ -219,7 +221,7 @@ describe("action owner", () => {
       assert.equal(reads, 1)
     } finally {
       dispose()
-      actions.dispose()
+      disposeSession()
     }
   })
 
@@ -227,7 +229,7 @@ describe("action owner", () => {
     const gate = deferred()
     const interrupted: (readonly string[] | undefined)[] = []
     const resumed: (readonly string[] | undefined)[] = []
-    const { actions } = actionsFixture({
+    const { actions, disposeSession } = actionsFixture({
       interrupt: (targets) => { interrupted.push(targets); return gate.promise },
       resume: (targets) => { resumed.push(targets); return gate.promise.then(() => undefined) },
     })
@@ -247,7 +249,7 @@ describe("action owner", () => {
     await flush()
     assert.equal(actions.working(controlActionKey("interrupt", "chat-1", ["json"])), false)
     assert.equal(actions.working(controlActionKey("resume", "chat-1", ["yaml", "json"])), false)
-    actions.dispose()
+    disposeSession()
   })
 
   test("every New session tap reaches the session, which moves the pane and joins the one creation, and the control works until it ends", async () => {
@@ -270,8 +272,9 @@ describe("action owner", () => {
     const front = { sessionId: "chat-1" }
     let next = "chat-1"
     let focused = 0
+    const session = liveSession(Object.assign(front, { openNew: async () => { front.sessionId = next } }))
     const actions = createClientActions({
-      session: liveSession(Object.assign(front, { openNew: async () => { front.sessionId = next } })), connection: fakeRuntimeConnection(), capabilities: {}, report: () => {},
+      session, connection: fakeRuntimeConnection(), capabilities: {}, report: () => {},
       captureSurfaceOpener: () => () => {}, focusPrompt: () => { focused += 1 },
     })
     actions.newSession()
@@ -279,7 +282,7 @@ describe("action owner", () => {
     next = "chat-2"
     actions.newSession()
     assert.equal(focused, 1)
-    actions.dispose()
+    session.workspace.dispose()
   })
 
   test("Reconnect works until the connection answers again", async () => {
@@ -312,7 +315,7 @@ describe("action owner", () => {
     let threshold = 50_000
     const { actions } = actionsFixture({
       get panelSettings() { return currentHeld(fakePanelSettings({ compactionThreshold: threshold })) },
-      refreshSettings: async () => { threshold = writes.at(-1) ?? threshold },
+      workspace: { refreshSettings: async () => { threshold = writes.at(-1) ?? threshold } },
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => {
         if (mutation.type !== "config.mutate" || mutation.setting.id !== "proactiveCompactionThreshold") throw new Error("unexpected write")
@@ -349,7 +352,7 @@ describe("action owner", () => {
     const warning = "This project still uses Personal."
     const error = "Profile change refused"
     const { actions, reports } = actionsFixture({
-      refreshSettings: async () => {}, refreshAuth: async () => {},
+      workspace: { refreshSettings: async () => {}, refreshAuth: async () => {} },
     }, fakeRuntimeConnection({
       mutations: { "auth.profile.select": ({ id }) => id === "work" ? { id, warning } : { ok: false, error } },
     }))
@@ -369,8 +372,10 @@ describe("action owner", () => {
     const { actions } = actionsFixture({
       get panelSettings() { return currentHeld(fakePanelSettings()) },
       get seat() { return seatOf(tab) },
-      refreshAuth: async (scope) => { refreshed.push(scope) },
-      refreshSettings: async () => {},
+      workspace: {
+        refreshAuth: async (scope) => { refreshed.push(scope) },
+        refreshSettings: async () => {},
+      },
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
       mutations: { "auth.profile.select": ({ id }) => ({ id }) },
@@ -394,7 +399,7 @@ describe("action owner", () => {
     const { actions } = actionsFixture({
       get panelSettings() { return currentHeld(settings) },
       get seat() { return seatOf(tab) },
-      refreshSettings: async () => {},
+      workspace: { refreshSettings: async () => {} },
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { writes.push(mutation); await gate.promise },
       mutations: { "config.mutate": () => ({ kind: "committed", revision: 1 }) },
@@ -417,7 +422,7 @@ describe("action owner", () => {
     const dispatched: FrontendMutation[] = []
     const { actions } = actionsFixture({
       panelSettings: currentHeld(fakePanelSettings({ persistentProcesses: { persisted: false, effective: false, forcedByCli: false } })),
-      refreshSettings: async () => {},
+      workspace: { refreshSettings: async () => {} },
     }, fakeRuntimeConnection({
       onDispatch: async (mutation) => { dispatched.push(mutation); await gate.promise },
       mutations: { "settings.set_persistent_processes": () => ({ ok: true }) },
@@ -435,7 +440,7 @@ describe("action owner", () => {
     const gate = deferred()
     const invoked: string[] = []
     const dismissed: string[] = []
-    const session: Partial<RuntimeSession> = { sessionId: undefined }
+    const session: SessionMembers = { sessionId: undefined }
     const { actions } = actionsFixture(Object.assign(session, {
       invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return { kind: "none" } },
       dismissNotice: async (sessionId: string | undefined, scope: string) => { dismissed.push(`${sessionId ?? "none"}:${scope}`); await gate.promise },
@@ -462,12 +467,14 @@ describe("action owner", () => {
     const asked: string[] = []
     const commands = createCommandRoster()
     commands.accept({ revision: 3, offCommands: [], builtInCommands: [{ id: "remote", title: "Remote access", description: "Pair a phone", aliases: ["pair"], opens: "remote" }] })
-    const session: Partial<RuntimeSession> = {
+    const session: SessionMembers = {
       sessionId: undefined,
-      commands,
-      recordCommandUse: async name => { asked.push(name); throw new Error("Disconnected") },
       newChat: async () => { asked.push("newChat"); throw new Error("An error occurred during Write: the channel closed") },
       invokeCommand: async () => { asked.push("invoke"); throw new Error("An error occurred during Write: the channel closed") },
+      workspace: {
+        commands,
+        recordCommandUse: async name => { asked.push(name); throw new Error("Disconnected") },
+      },
     }
     const { actions, reports } = actionsFixture(session, fakeRuntimeConnection(), () => (surface) => { opened.push(surface) })
     actions.invokeCommand("pair", undefined, () => asked.push("refused"))
@@ -481,10 +488,10 @@ describe("action owner", () => {
     const opened: unknown[] = []
     const asked: string[] = []
     const commands = createCommandRoster()
-    const session: Partial<RuntimeSession> = {
+    const session: SessionMembers = {
       sessionId: "chat-1",
-      commands,
       invokeCommand: async () => { asked.push("invoke"); return { kind: "none" } },
+      workspace: { commands },
     }
     const { actions } = actionsFixture(session, fakeRuntimeConnection(), () => (surface, _sessionId, opening) => { opened.push([surface, opening]) })
     actions.invokeCommand("auth")
@@ -500,7 +507,7 @@ describe("action owner", () => {
     const created = Promise.withResolvers<string>()
     const gate = deferred()
     const invoked: string[] = []
-    const session: Partial<RuntimeSession> = { sessionId: undefined, opening: { label: "New session" } }
+    const session: SessionMembers = { sessionId: undefined, opening: { label: "New session" } }
     const { actions } = actionsFixture(Object.assign(session, {
       newChat: () => created.promise,
       invokeCommand: async (sessionId: string, name: string) => { invoked.push(`${sessionId}:${name}`); await gate.promise; return { kind: "none" } },
@@ -532,12 +539,13 @@ describe("action owner", () => {
     commands.accept(published)
     const created = Promise.withResolvers<string>()
     const invoked: string[] = []
-    const session: Partial<RuntimeSession> = {
-      sessionId: undefined, opening: { label: "New session" }, commands,
+    const session: SessionMembers = {
+      sessionId: undefined, opening: { label: "New session" },
       newChat: () => created.promise,
       invokeCommand: async (_, id) => { invoked.push(id); return { kind: "none" } },
+      workspace: { commands },
     }
-    const { actions, reports } = actionsFixture(session)
+    const { actions, reports, disposeSession } = actionsFixture(session)
     let refused = false
     actions.invokeCommand("review", undefined, () => { refused = true })
     commands.accept({ ...published, revision: 2 })
@@ -547,12 +555,12 @@ describe("action owner", () => {
     assert.deepEqual(invoked, [])
     assert.deepEqual(reports, ["Commands changed, try again"])
     assert.equal(refused, true)
-    actions.dispose()
+    disposeSession()
   })
 
   test("a stale or failed invocation reports once and refuses each joined draft", async () => {
     for (const reason of ["stale", "failed"]) {
-      const { actions, reports } = actionsFixture({
+      const { actions, reports, disposeSession } = actionsFixture({
         invokeCommand: async () => {
           if (reason === "failed") throw new Error("broken connection")
           return { kind: "stale" }
@@ -565,7 +573,7 @@ describe("action owner", () => {
       assert.equal(reports.length, 1)
       assert.match(reports[0]!, reason === "failed" ? /broken connection/ : /Commands changed/)
       assert.deepEqual(drafts, [1, 2])
-      actions.dispose()
+      disposeSession()
     }
   })
 
@@ -588,7 +596,7 @@ describe("action owner", () => {
       [() => ({ kind: "kept", notice: "The agent has it." }), "The agent has it."],
       [async () => ({ kind: "kept", notice: "The agent has it." }), "The agent has it."],
       [async () => { throw new Error("broken connection") }, "Flywheel could not recall the queued message: broken connection"],
-    ] satisfies [RuntimeSession["recallQueued"], string][]) {
+    ] satisfies [SessionView["recallQueued"], string][]) {
       const { actions, reports } = actionsFixture({ recallQueued })
       assert.equal((await actions.recallQueued()).kind, "kept")
       assert.deepEqual(reports, [report])
@@ -614,7 +622,7 @@ describe("action owner", () => {
 
   test("a setting change before the settings are read says why and reads them, instead of doing nothing", async () => {
     let refreshes = 0
-    const { actions, reports } = actionsFixture({ panelSettings: arriving<never>(undefined), refreshSettings: async () => { refreshes += 1 } })
+    const { actions, reports } = actionsFixture({ panelSettings: arriving<never>(undefined), workspace: { refreshSettings: async () => { refreshes += 1 } } })
     const outcome = await actions.applySetting({ kind: "set-workflow-mode", mode: "on" })
     const message = "Flywheel did not change that setting: it has not read the settings yet. Try again in a moment."
     assert.deepEqual(outcome, { kind: "notice", severity: "warning", message })
@@ -624,7 +632,7 @@ describe("action owner", () => {
 
   test("Delete marks only the selected session busy until removal settles", async () => {
     const gate = deferred()
-    const { actions } = actionsFixture({ remove: () => gate.promise })
+    const { actions } = actionsFixture({ workspace: { remove: () => gate.promise } })
     const working = createRoot(() => createMemo(() => actions.sessionWorking("chat-1")))
     assert.equal(working(), false)
     actions.removeSession("chat-1")
@@ -637,9 +645,9 @@ describe("action owner", () => {
 
   test("disposed actions wake no reader again", async () => {
     const gate = deferred()
-    const { actions } = actionsFixture({ compact: () => gate.promise })
+    const { actions, disposeSession } = actionsFixture({ compact: () => gate.promise })
     const working = createRoot(() => createMemo(() => actions.working(actionKey("compact", "chat-1"))))
-    actions.dispose()
+    disposeSession()
     actions.compact()
     assert.equal(working(), false)
     gate.resolve()

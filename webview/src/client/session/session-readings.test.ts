@@ -9,7 +9,8 @@ import type { StatusView } from "../../../../src/protocol/session/status-protoco
 import type { RuntimeSessionViewsResult, RuntimeUiPatchPayload } from "../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { GitView } from "../../../../src/protocol/git/git-protocol-types.js"
 import { branchUpdating } from "../../../../src/protocol/git/held-git-directories.js"
-import { createRuntimeSession } from "./session.js"
+import { createWorkspace } from "./client-workspace.js"
+import type { SessionView } from "./session-state.js"
 import { fakeLanes, LANE_BREAK } from "../../../../tests/helpers/fake-lanes.js"
 import { jest } from "bun:test"
 import { createSessionReadings } from "./session-readings.js"
@@ -28,11 +29,11 @@ function budget(tokens: number, averageGenerationTokensPerSecond?: number): Extr
 
 const loadingBudget = (): BudgetView => ({ totalsLoading: true })
 
-function totalTokens(value: ReturnType<typeof createRuntimeSession>["budget"]): number | undefined {
+function totalTokens(value: SessionView["budget"]): number | undefined {
   return value?.totalsLoading === false ? value.totalTokens : undefined
 }
 
-function generationSpeed(value: ReturnType<typeof createRuntimeSession>["budget"]): number | undefined {
+function generationSpeed(value: SessionView["budget"]): number | undefined {
   return value?.totalsLoading === false ? value.averageGenerationTokensPerSecond : undefined
 }
 
@@ -56,7 +57,7 @@ test("initial status and budget failures retry on the same lane and gap patches 
     }
     return original(request)
   }
-  const readings = createSessionReadings({ connection: link.connection, changed() {} })
+  const readings = createSessionReadings({ connection: link.connection, changed() {}, shows: () => false })
   try {
     readings.reconcile([row("a")])
     await settle()
@@ -101,7 +102,7 @@ test("a read that timed out while the runtime was silent raises no notice and st
     }
     return original(request)
   }
-  const readings = createSessionReadings({ connection: link.connection, changed() {} })
+  const readings = createSessionReadings({ connection: link.connection, changed() {}, shows: () => false })
   try {
     readings.reconcile([row("a")])
     await settle()
@@ -132,7 +133,7 @@ test("failures from separate tasks retry every failed session in one query per d
         }
         return original(request)
       }
-      const readings = createSessionReadings({ connection: link.connection, changed() {} })
+      const readings = createSessionReadings({ connection: link.connection, changed() {}, shows: () => false })
       try {
         const sessions = Array.from({ length: count }, (_, index) => `session-${index}`)
         const rows: SessionCatalogRow[] = []
@@ -160,13 +161,35 @@ test("failures from separate tasks retry every failed session in one query per d
   } finally { jest.useRealTimers() }
 })
 
+test("a retired session leaves nothing for the next publication to report", async () => {
+  const link = scriptedConnection()
+  const changes: (string | undefined)[] = []
+  let shown = "a"
+  const readings = createSessionReadings({ connection: link.connection, changed: (id) => { changes.push(id) }, shows: (id) => id === shown })
+  try {
+    readings.reconcile([row("a"), row("b")])
+    readings.moved(undefined, "a")
+    const releaseWorkingChild = readings.subscribeStatus("child", () => {})
+    await settle()
+    link.patch("question", "a", 1, 0, { kind: "question.updated", question: { kind: "question", toolUseId: "ask", questions: [], timestamp: 0 } })
+    assert.deepEqual([[...readings.statuses.keys()], [...readings.pendingQuestions.keys()]], [["a", "b", "child"], ["a"]])
+    releaseWorkingChild()
+    shown = "b"
+    readings.moved("a", "b")
+    assert.deepEqual([[...readings.statuses.keys()], [...readings.pendingQuestions.keys()]], [["a", "b"], []])
+    changes.length = 0
+    link.patch("status", "b", 11, 10, { kind: "status.updated", status: status("generating") })
+    link.patch("status", "b", 12, 11, { kind: "status.removed" })
+    assert.deepEqual(changes, ["b", undefined], "only a removal that the runtime states reaches the lists")
+  } finally { readings.dispose() }
+})
+
 type RuntimeStatusSnapshotResult = { readonly status: StatusView | null; readonly snapshotPosition: number }
 type RuntimeBudgetSnapshotResult = { readonly budget: BudgetView | null; readonly snapshotPosition: number }
 
 function scriptedConnection() {
   const listeners = new Set<(event: FrontendEvent) => void>()
   const lanes = fakeLanes()
-  const reads: { type: string; sessionId?: string }[] = []
   /** Each read as sent: one per request, with every session it names. */
   const requests: { type: string; sessionIds: readonly string[] }[] = []
   const statuses = new Map<string, RuntimeStatusSnapshotResult | Promise<RuntimeStatusSnapshotResult>>()
@@ -178,54 +201,44 @@ function scriptedConnection() {
     return { snapshotPosition: Math.max(...singles.map((single) => single.snapshotPosition)), views: sessionIds.map((sessionId, index) => ({ sessionId, view: singles[index]?.view ?? null })) }
   }
   const rows = [row("a"), row("b")]
-  let threshold = 1000
-  let showBuild = false
+  let config = { proactiveCompactionThreshold: 1000, showBuild: false }
   let runtime = { version: "test", buildId: "build-1" }
   let git: GitView = { directories: {} }
   let gitPosition = 0
   const base = fakeConnection([])
-  const record = (request: RuntimeQuery) => {
-    const sessionIds = "sessionIds" in request ? request.sessionIds : []
-    if (!("sessionIds" in request)) reads.push({ type: request.type })
-    for (const sessionId of sessionIds) reads.push({ type: request.type, sessionId })
-    requests.push({ type: request.type, sessionIds })
-  }
+  const record = (request: RuntimeQuery) => { requests.push({ type: request.type, sessionIds: "sessionIds" in request ? request.sessionIds : [] }) }
   const answer = runtimeQuery({
     snapshot: async () => ({ rows, activeRuntimeCount: rows.length, errors: [], snapshotPosition: 0, projectRoot: "/tmp/project", projectShell: "Bash", runtimeVersion: runtime.version, runtimeBuildId: runtime.buildId, chatDefault: { kind: "none" }, executor: { kind: "serving" }, service: { kind: "serving" } }),
     gitSnapshot: async () => ({ git, snapshotPosition: 0 }),
     moduleSnapshot: async () => ({ snapshotPosition: 0, capabilities: modulesView() }),
-    configSnapshot: async () => ({ snapshotPosition: 0, config: configView({ proactiveCompactionThreshold: threshold, showBuild }) }),
+    configSnapshot: async () => ({ snapshotPosition: 0, config: configView(config) }),
     projectNotificationSnapshot: async () => ({ notifications: [], snapshotPosition: 0 }),
     statusSnapshot: (request) => asViews(request.sessionIds, async (id) => { const { status: view, snapshotPosition } = await (statuses.get(id) ?? { status: status("generating"), snapshotPosition: 10 }); return { view, snapshotPosition } }),
     budgetSnapshot: (request) => asViews(request.sessionIds, async (id) => { const { budget: view, snapshotPosition } = await (budgets.get(id) ?? { budget: budget(100), snapshotPosition: 10 }); return { view, snapshotPosition } }),
     questionSnapshot: async () => ({ views: [], snapshotPosition: 0 }),
   }, base.query)
-  const query = recordedQuery(record, answer)
   const connection: RuntimeConnection = {
     ...base,
     ...lanes.client,
-    query,
+    query: recordedQuery(record, answer),
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
   const deliver = (event: FrontendEvent) => { for (const listener of listeners) listener(event) }
   return {
-    connection, reads, requests, statuses, budgets,
-    setThreshold(next: number) { threshold = next },
-    setShowBuild(next: boolean) { showBuild = next },
+    connection, requests, statuses, budgets,
+    setConfig(next: Partial<typeof config>) { config = { ...config, ...next } },
     setRuntime(next: { version: string; buildId: string }) { runtime = next },
     gitChanged(next: GitView) {
       git = next
-      deliver({ type: "patch", patch: { cursor: { scope: "workspace", domain: "git" }, position: gitPosition + 1, prevPosition: gitPosition, payload: { kind: "git.changed", git } } })
-      gitPosition++
+      deliver({ type: "patch", patch: { cursor: { scope: "workspace", domain: "git" }, prevPosition: gitPosition, position: ++gitPosition, payload: { kind: "git.changed", git } } })
     },
     listenerCount: () => listeners.size,
-    count: (type: string, sessionId?: string) => reads.filter((read) => read.type === type && (sessionId === undefined || read.sessionId === sessionId)).length,
-    patch(domain: "budget" | "status" | "session", sessionId: string, position: number, prevPosition: number, payload: RuntimeUiPatchPayload) {
-      deliver({ type: "patch", patch: { cursor: { scope: "session", domain, sessionId }, position, prevPosition, payload } })
-    },
+    /** How many sessions the reads of this type named, or how many of them named this one. */
+    count: (type: "statusSnapshot" | "budgetSnapshot", sessionId?: string) => requests.filter((read) => read.type === type).flatMap((read) => read.sessionIds).filter((id) => sessionId === undefined || id === sessionId).length,
+    patch(domain: "budget" | "question" | "status" | "session", sessionId: string, position: number, prevPosition: number, payload: RuntimeUiPatchPayload) { deliver({ type: "patch", patch: { cursor: { scope: "session", domain, sessionId }, position, prevPosition, payload } }) },
     reconnect() { lanes.end(); deliver(LANE_BREAK); lanes.open() },
-    invalidateAll() { deliver({ type: "patch", patch: { cursor: { scope: "workspace", domain: "runtime" }, position: 20, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "overflow" } } }) },
-    configChanged() { deliver({ type: "patch", patch: { cursor: { scope: "workspace", domain: "config" }, position: 20, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "overflow" } } }) },
+    /** The runtime domain invalidates every reading. */
+    invalidate(domain: "runtime" | "config") { deliver({ type: "patch", patch: { cursor: { scope: "workspace", domain }, position: 20, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "overflow" } } }) },
     // An edit made outside this client: the patch names the config, and the settings sheet must re-read it.
     externalConfigChanged() { deliver({ type: "patch", patch: { cursor: { scope: "workspace", domain: "config" }, position: 21, prevPosition: 20, payload: { kind: "config.changed", config: configView() } } }) },
   }
@@ -233,8 +246,8 @@ function scriptedConnection() {
 
 test("a directory that a Git view leaves out keeps its last branch, marked as updating, until a view holds it again, without changing session selection", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
-  const shown = (path: string) => [session.git.directories[path]?.branch, session.git.directories[path]?.worktreeRoot, branchUpdating(session.git, path)]
+  const session = createWorkspace({ connection: link.connection }).openView()
+  const shown = (path: string) => [session.workspace.git.directories[path]?.branch, session.workspace.git.directories[path]?.worktreeRoot, branchUpdating(session.workspace.git, path)]
   const publish = async (directories: GitView["directories"]) => { link.gitChanged({ directories }); await settle() }
   try {
     await settle()
@@ -249,12 +262,12 @@ test("a directory that a Git view leaves out keeps its last branch, marked as up
     await publish({ "/linked": {} })
     assert.deepEqual(shown("/linked"), [undefined, undefined, false], "a directory that is there without a branch has none")
     assert.equal(session.sessionId, selected)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("50 budget patches and an invalidation for a session this page does not follow do not query or change the selected budget", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     const before = link.count("budgetSnapshot")
@@ -263,22 +276,22 @@ test("50 budget patches and an invalidation for a session this page does not fol
     await settle()
     assert.equal(link.count("budgetSnapshot"), before)
     assert.equal(totalTokens(session.budget), 100)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a card that watches an unlisted child reads its status, hears its patches, and stops following it on release", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     link.patch("status", "child", 9, 8, { kind: "status.updated", status: status("generating") })
     link.patch("status", "child", 10, 9, { kind: "runtime.invalidate", reason: "overflow" })
     await settle()
     assert.equal(link.count("statusSnapshot", "child"), 0)
-    assert.equal(session.statuses.has("child"), false)
+    assert.equal(session.workspace.statuses.has("child"), false)
 
     const heard: (StatusView | undefined)[] = []
-    const release = session.subscribeStatus("child", (view) => { heard.push(view) })
+    const release = session.workspace.subscribeStatus("child", (view) => { heard.push(view) })
     await settle()
     assert.equal(link.count("statusSnapshot", "child"), 1)
     assert.equal(heard.at(-1)?.activity, "generating")
@@ -292,23 +305,23 @@ test("a card that watches an unlisted child reads its status, hears its patches,
     link.patch("status", "child", 12, 11, { kind: "status.updated", status: status("generating") })
     await settle()
     assert.equal(heard.length, count)
-    assert.equal(session.statuses.has("child"), false)
-  } finally { session.dispose() }
+    assert.equal(session.workspace.statuses.has("child"), false)
+  } finally { session.workspace.dispose() }
 })
 
 test("global invalidation refreshes resident status and selected budget without reconnecting", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   await settle()
   await session.select("a")
   await settle()
   const beforeBudget = link.count("budgetSnapshot", "a")
   const beforeStatus = link.count("statusSnapshot", "b")
-  link.invalidateAll()
+  link.invalidate("runtime")
   await settle()
   assert.ok(link.count("budgetSnapshot", "a") > beforeBudget)
   assert.ok(link.count("statusSnapshot", "b") > beforeStatus)
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("budget payloads apply directly in cursor order with config-derived thresholds", async () => {
@@ -319,7 +332,7 @@ test("budget payloads apply directly in cursor order with config-derived thresho
     if (request.type === "configSnapshot") await settings.promise
     return query(request)
   }
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     assert.equal(totalTokens(session.budget), 100)
@@ -335,19 +348,19 @@ test("budget payloads apply directly in cursor order with config-derived thresho
     link.patch("budget", "a", 13, 12, { kind: "budget.updated", budget: budget(400, 24.56) })
     assert.equal(totalTokens(session.budget), 400)
     assert.equal(generationSpeed(session.budget), 24.56)
-    link.setThreshold(0)
-    link.configChanged()
+    link.setConfig({ proactiveCompactionThreshold: 0 })
+    link.invalidate("config")
     await settle()
     assert.equal(session.budget?.compactionThreshold, 0)
     assert.equal(link.count("budgetSnapshot"), before)
     link.patch("budget", "a", 14, 13, { kind: "budget.removed" })
     assert.equal(session.budget, undefined)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a real budget gap reads the session at once and replays the patches held during the read", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     const pending = Promise.withResolvers<RuntimeBudgetSnapshotResult>()
@@ -364,14 +377,14 @@ test("a real budget gap reads the session at once and replays the patches held d
     link.patch("budget", "a", 18, 17, { kind: "runtime.invalidate", reason: "overflow" })
     await settle()
     assert.equal(link.count("budgetSnapshot"), before + 1)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("status snapshots and patches share ordered intake, including held removals", async () => {
   const link = scriptedConnection()
   const pending = Promise.withResolvers<RuntimeStatusSnapshotResult>()
   link.statuses.set("a", pending.promise)
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     link.patch("status", "a", 11, 10, { kind: "status.updated", status: status("generating") })
@@ -395,12 +408,12 @@ test("status snapshots and patches share ordered intake, including held removals
     await settle()
     assert.equal(session.activity, undefined)
     assert.equal(link.count("statusSnapshot"), before + 1)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("initial and reconnect reads batch each domain once and replace the held readings despite an unchanged catalog", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     const batches = (from: number) => link.requests.slice(from)
@@ -418,7 +431,7 @@ test("initial and reconnect reads batch each domain once and replace the held re
     link.reconnect()
     await settle()
     assert.equal(session.busy, true)
-    assert.equal(session.statuses.get("b")?.activity, "generating")
+    assert.equal(session.workspace.statuses.get("b")?.activity, "generating")
     assert.equal(totalTokens(session.budget), 100)
     selected.resolve({ status: status("idle"), snapshotPosition: 1 })
     unselected.resolve({ status: status("idle"), snapshotPosition: 1 })
@@ -426,16 +439,16 @@ test("initial and reconnect reads batch each domain once and replace the held re
     await settle()
     assert.deepEqual(batches(from), ["budgetSnapshot a,b", "statusSnapshot a,b"], "reconnected lane")
     assert.equal(session.busy, false)
-    assert.equal(session.statuses.get("b")?.activity, "idle")
+    assert.equal(session.workspace.statuses.get("b")?.activity, "idle")
     assert.equal(totalTokens(session.budget), 20)
     link.patch("status", "b", 2, 1, { kind: "status.updated", status: status("generating") })
-    assert.equal(session.statuses.get("b")?.activity, "generating")
-  } finally { session.dispose() }
+    assert.equal(session.workspace.statuses.get("b")?.activity, "generating")
+  } finally { session.workspace.dispose() }
 })
 
 test("the selected session follows its own status patches before any list names it", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     await session.select("unlisted-chat")
@@ -444,13 +457,13 @@ test("the selected session follows its own status patches before any list names 
     link.patch("session", "a", 1, 0, { kind: "session.updated", row: row("a") })
     await settle()
     link.patch("status", "unlisted-chat", 11, 10, { kind: "status.updated", status: status("idle") })
-    assert.equal(session.statuses.get("unlisted-chat")?.activity, "idle")
-  } finally { session.dispose() }
+    assert.equal(session.workspace.statuses.get("unlisted-chat")?.activity, "idle")
+  } finally { session.workspace.dispose() }
 })
 
 test("unselected status invalidation refreshes only its session and holds later patches", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     const pending = Promise.withResolvers<RuntimeStatusSnapshotResult>()
@@ -459,18 +472,18 @@ test("unselected status invalidation refreshes only its session and holds later 
     link.patch("status", "b", 11, 10, { kind: "runtime.invalidate", reason: "overflow" })
     await settle()
     link.patch("status", "b", 13, 12, { kind: "status.removed" })
-    assert.equal(session.statuses.get("b")?.activity, "generating")
+    assert.equal(session.workspace.statuses.get("b")?.activity, "generating")
     pending.resolve({ status: status("idle"), snapshotPosition: 12 })
     await settle()
-    assert.equal(session.statuses.has("b"), false)
+    assert.equal(session.workspace.statuses.has("b"), false)
     assert.equal(link.count("statusSnapshot", "a"), before)
     assert.equal(link.count("statusSnapshot", "b"), 2)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a listed session keeps its budget across a switch away and back, follows its patches while hidden, and reads nothing for the return", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     assert.equal(totalTokens(session.budget), 100)
@@ -483,12 +496,12 @@ test("a listed session keeps its budget across a switch away and back, follows i
     assert.equal(totalTokens(session.budget), 300)
     await settle()
     assert.equal(link.count("budgetSnapshot", "a"), before)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("disposal retires every budget and status read", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   await settle()
   const pending = Promise.withResolvers<RuntimeBudgetSnapshotResult>()
   const statusPending = Promise.withResolvers<RuntimeStatusSnapshotResult>()
@@ -498,7 +511,7 @@ test("disposal retires every budget and status read", async () => {
   await settle()
   let changes = 0
   session.onChange(() => { changes += 1 })
-  session.dispose()
+  session.workspace.dispose()
   assert.equal(link.listenerCount(), 0)
   pending.resolve({ budget: budget(999), snapshotPosition: 40 })
   statusPending.resolve({ status: status("idle"), snapshotPosition: 40 })
@@ -512,7 +525,7 @@ test("catalog removal retires status ownership and a new admission cannot adopt 
   const link = scriptedConnection()
   const pending = Promise.withResolvers<RuntimeStatusSnapshotResult>()
   link.statuses.set("b", pending.promise)
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     link.patch("session", "b", 1, 0, { kind: "session.removed" })
@@ -521,16 +534,16 @@ test("catalog removal retires status ownership and a new admission cannot adopt 
     await settle()
     pending.resolve({ status: status("generating"), snapshotPosition: 10 })
     await settle()
-    assert.equal(session.statuses.get("b")?.activity, "idle")
+    assert.equal(session.workspace.statuses.get("b")?.activity, "idle")
     assert.equal(link.count("statusSnapshot", "b"), 2)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a reconnect supersedes pending status reads and snapshots cover stale held payloads", async () => {
   const link = scriptedConnection()
   const old = Promise.withResolvers<RuntimeStatusSnapshotResult>()
   link.statuses.set("a", old.promise)
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     const fresh = Promise.withResolvers<RuntimeStatusSnapshotResult>()
@@ -546,33 +559,33 @@ test("a reconnect supersedes pending status reads and snapshots cover stale held
     assert.equal(session.activity, "idle")
     link.patch("status", "a", 13, 12, { kind: "status.updated", status: status("generating") })
     assert.equal(session.busy, true)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a reconnect adopts the current runtime identity and an external config change refreshes showBuild, with no remount", async () => {
   const link = scriptedConnection()
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
-    assert.equal(session.runtimeVersion, "test")
-    assert.equal(session.runtimeBuildId, "build-1")
-    assert.equal(session.settings?.showBuild, false)
+    assert.equal(session.workspace.runtimeVersion, "test")
+    assert.equal(session.workspace.runtimeBuildId, "build-1")
+    assert.equal(session.workspace.settings?.showBuild, false)
     link.setRuntime({ version: "next", buildId: "build-2" })
     link.reconnect()
     await settle()
-    assert.equal(session.runtimeVersion, "next")
-    assert.equal(session.runtimeBuildId, "build-2")
-    link.setShowBuild(true)
+    assert.equal(session.workspace.runtimeVersion, "next")
+    assert.equal(session.workspace.runtimeBuildId, "build-2")
+    link.setConfig({ showBuild: true })
     link.externalConfigChanged()
     await settle()
-    assert.equal(session.settings?.showBuild, true)
-  } finally { session.dispose() }
+    assert.equal(session.workspace.settings?.showBuild, true)
+  } finally { session.workspace.dispose() }
 })
 
 test("selected budget invalidation preserves its reading on failure and reconnect can recover null", async () => {
   const link = scriptedConnection()
   const diagnostics: string[] = []
-  const session = createRuntimeSession({ connection: link.connection, onDiagnostic: (message) => { diagnostics.push(message) } })
+  const session = createWorkspace({ connection: link.connection, onDiagnostic: (message) => { diagnostics.push(message) } }).openView()
   try {
     await settle()
     const pending = Promise.withResolvers<RuntimeBudgetSnapshotResult>()
@@ -589,13 +602,13 @@ test("selected budget invalidation preserves its reading on failure and reconnec
     link.reconnect()
     await settle()
     assert.equal(session.budget, undefined)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a loading budget keeps the known one until a complete replacement, across reconnects too", async () => {
   const link = scriptedConnection()
   link.budgets.set("a", { budget: budget(100, 18.24), snapshotPosition: 10 })
-  const session = createRuntimeSession({ connection: link.connection })
+  const session = createWorkspace({ connection: link.connection }).openView()
   try {
     await settle()
     link.patch("budget", "a", 11, 10, { kind: "budget.updated", budget: loadingBudget() })
@@ -633,6 +646,6 @@ test("a loading budget keeps the known one until a complete replacement, across 
     await settle()
     assert.equal(generationSpeed(session.budget), undefined)
   } finally {
-    session.dispose()
+    session.workspace.dispose()
   }
 })

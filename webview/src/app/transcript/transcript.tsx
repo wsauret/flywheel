@@ -49,7 +49,7 @@ const blockBodyId = (block: FrontendOutputBlock): string => block.kind === "ques
 /** The transcript: a resident window over the session's blocks, following the
  *  live tail until the reader scrolls away from it.
  *
- *  It renders what the reconciler settled and sends back what the reader does.
+ *  It renders what the session view settled and sends back what the reader does.
  *  Ordering, recovery, and paging live in the transcript store; this owns only
  *  the scroll position and the disclosure state of its rows. A phone draws
  *  pages ahead while visible and keeps its reading place while hidden. */
@@ -95,11 +95,11 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const [clockRunning, setClockRunning] = createSignal(false)
   const [processStatus, setProcessStatus] = createSignal<ClientViewState["processStatus"]>()
   const timing = createTranscriptTiming(clockRunning)
-  const watches = createMemo(() => client.residents.memory(sessionId())?.watches)
+  const watches = createMemo(() => client.session.workspace.memory(sessionId())?.watches)
   const unreadWatch = createMemo(() => watches()?.first())
   const readVisibleWatches = createWatchVisibility()
   const presentation = createMemo(() => {
-    const memory = client.residents.memory(sessionId())
+    const memory = client.session.workspace.memory(sessionId())
     if (memory === undefined) return undefined
     memory.presentation ??= { transcript: createWebTranscript(), turnFolds: createTurnFolds() }
     return memory.presentation
@@ -350,7 +350,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const readerRow = () => scroller && firstReaderRow(scroller, untrack(rows))
   const publishReader = () => {
     const id = untrack(sessionId)
-    const memory = client.residents.memory(id)
+    const memory = client.session.workspace.memory(id)
     if (!memory || !scroller) return
     memory.reader = transcriptReader(renderedRows, untrack(rows), scroller.getBoundingClientRect(), untrack(following), paging() === "ahead")
   }

@@ -11,7 +11,7 @@ import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-
 import { createElement, insert, MemoryElement, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import { ClientContext } from "../../client-context.js"
 import { keepRowFocus } from "../../controls/row-focus.js"
-import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeSessionView, fakePanelSettings, fakeSessionSummary, fakeViewState } from "../../client-context-fixture.js"
 import type { AccountTarget } from "../../../host.js"
 import type { FeedProjectChats } from "../../../../../src/protocol/client/session/account-feed-reader.js"
 import { createAccountPins } from "../../../client/session/account/account-pins.js"
@@ -108,14 +108,14 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
       connection, state: () => ({ ...view, sessions: sessions() }),
       openLocalSheet: component => { setOrigin(false); setSheet(() => component) },
       closeSheet: () => { setSheet(undefined); setOrigin(false) },
-      sessionDetails: {
-        get: (id) => id === row.id ? row : undefined,
-        subscribe(id, listener) {
+      session: fakeSessionView({ workspace: {
+        sessionDetail: (id) => id === row.id ? row : undefined,
+        subscribeSessionDetail(id, listener) {
           if (id !== row.id) throw new Error(id)
           detail = listener
           return () => { detail = undefined }
         },
-      },
+      } }),
       actions: fakeClientActions({
         selectSession: id => { selected.push(id) },
         markUnread: id => { marked.push(id) },

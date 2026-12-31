@@ -28,7 +28,7 @@ import type { ClientViewState } from "../../client/session/view-state.js"
 import type { TranscriptChange, TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { useSessionActions } from "../sessions/session-actions.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"
-import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "../client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeSessionView, fakeViewState } from "../client-context-fixture.js"
 import { createReadingPlaces, type ReadingPlaces } from "../../client/reading/reading-place.js"
 import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
@@ -115,18 +115,20 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
     const connection = fakeRuntimeConnection(find)
     const memories = new Map<string, SessionMemory>()
     let store = arrival?.store
-    const residents = fakeRuntimeSession({
+    const session = fakeSessionView({
       get transcript() { return store },
-      memory: (id) => {
-        let memory = memories.get(id)
-        if (memory === undefined) {
-          const [first, publish] = createSignal<UnreadWatch>()
-          const { receive, seen, unread } = createUnreadWatches(publish)
-          deliveries.set(id, receive)
-          memory = { watches: { first, seen, unread } }
-          memories.set(id, memory)
-        }
-        return memory
+      workspace: {
+        memory: (id) => {
+          let memory = memories.get(id)
+          if (memory === undefined) {
+            const [first, publish] = createSignal<UnreadWatch>()
+            const { receive, seen, unread } = createUnreadWatches(publish)
+            deliveries.set(id, receive)
+            memory = { watches: { first, seen, unread } }
+            memories.set(id, memory)
+          }
+          return memory
+        },
       },
     })
     const actions = fakeClientActions({
@@ -138,10 +140,10 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
       loadNewer: () => new Promise<boolean>(resolve => { newerRequests.push(resolve); requestedNewer += 1 }),
       loadAround: (index, signal) => new Promise(settle => { aroundRequests.push({ index, signal, settle }) }),
-    }, residents)
+    }, session)
     const readingPlaces = restored && "keep" in restored ? restored : createReadingPlaces({ tab: undefined, shared: undefined, adopted: restored })
     const host = fakeClientHost(arrival && { initialAccountTarget: { kind: "session", sessionId: arrival.sessionId } })
-    const client = fakeClient({ state, actions, residents, readingPlaces, attention, markedBlock, markBlock, connection, host })
+    const client = fakeClient({ state, actions, session, readingPlaces, attention, markedBlock, markBlock, connection, host })
     const root = createElement("root")
     root.properties.class = "pane-resident"
     let change: ((id: string, value: TranscriptChange) => void) | undefined
@@ -187,7 +189,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
       highlights,
       hydrationRequests,
       show(node: HostNode) { intersections.get(node)?.([{ isIntersecting: true }]) },
-      memory: () => residents.memory(state().sessionId ?? ""),
+      memory: () => session.workspace.memory(state().sessionId ?? ""),
       receiveWatch: (id: string, count: number, added: number) => deliveries.get(state().sessionId ?? "")?.(id, count, added),
       watchRequests: () => watchRequests,
       watchJump: () => withClass("jump-watch")[0],

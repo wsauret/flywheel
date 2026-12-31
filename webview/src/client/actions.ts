@@ -1,5 +1,3 @@
-import { createRoot, createSelector, createSignal } from "solid-js"
-
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { AgentInputAnswer, PendingQuestionView } from "../../../src/protocol/session/question-protocol-types.js"
 import { questionExplanation } from "../../../src/protocol/client/chat/questions/question-explanation.js"
@@ -15,7 +13,7 @@ import { offCommandRefusal } from "../../../src/protocol/client/commands/off-com
 import type { HostCapabilities } from "../host.js"
 import { actionKey, controlActionKey } from "./action-key.js"
 import { describeFailure } from "./format/failure-message.js"
-import type { RuntimeSession } from "./session/session.js"
+import type { SessionView } from "./session/session-state.js"
 import type { SessionLink } from "./session/navigation/session-navigation.js"
 import { desktopPermissionRefusal } from "./notifications/desktop-notifier.js"
 import { DraftKeptRefusal } from "./session/session-input.js"
@@ -31,16 +29,15 @@ export type SlashOwner =
 
 /** Everything the components can do, as one object.
  *
- *  Components never reach the reconciler or the host directly. Every action
+ *  Components never dispatch to the session view or the host directly. Every action
  *  goes through here so a failed dispatch is reported once, in words, instead
  *  of being lost in a rejected promise nobody awaited: a user's message not
  *  arriving must never look like an agent that chose to ignore it.
  *
- *  This layer is also the one owner of what is in flight. An action that acts
- *  on something is recorded under its `actionKey` from the call until its
- *  result arrives, so the control that started it can show that it works. A
- *  call under a key that is already running joins that work and returns its
- *  result: five taps on one control make one request. Writes that each check
+ *  An action that acts on something is recorded under its `actionKey` in the
+ *  workspace's ledger, so the control that started it can show that it works,
+ *  in every view. A call under a key that is already running joins that work
+ *  and returns its result: five taps on one control make one request. Writes that each check
  *  what the one before them changed run in order instead, under a queue. */
 export interface ClientActions {
   /** Runs `work` under `key` and reports a failure once, answering whether it
@@ -58,10 +55,6 @@ export interface ClientActions {
   /** Whether an action under `key`, or any action of the queue `key`, is
    *  running. Reactive, and a reader wakes only when its own answer changes. */
   working(key: string): boolean
-  /** Calls `listener` each time an action ends, before the control that started
-   *  it hears of the end or stops to read working. The page paints what the
-   *  action changed there, so no control closes on the value before it. */
-  onSettled(listener: () => void): () => void
   /** Sends text and files, returning whether the runtime accepted them. Reports a failure once.
    *  Empty text is allowed when files are attached. */
   send(text: string, attachments?: readonly ProtocolChatAttachment[]): Promise<boolean>
@@ -94,7 +87,7 @@ export interface ClientActions {
   sessionWorking(sessionId: string): boolean
   loadOlder(): Promise<boolean>
   loadNewer(): Promise<boolean>
-  loadAround: RuntimeSession["loadAround"]
+  loadAround: SessionView["loadAround"]
   /** Whether the shown chat reads the rest of its history in the background. */
   readAhead(on: boolean): void
   jumpToLatest(): void
@@ -103,7 +96,7 @@ export interface ClientActions {
    *  Rejects when the list cannot be read, and the caller says why. */
   projectFiles(query: string, limit: number): Promise<readonly ProjectFileEntry[]>
   /** Answers the identity of the block the transcript landed on, if any. */
-  openAround: RuntimeSession["openAround"]
+  openAround: SessionView["openAround"]
   /** Locate the text before the docked question. A missing window or cancellation gives no target. */
   questionExplanation(question: PendingQuestionView, signal: AbortSignal): ReturnType<typeof questionExplanation>
   compact(): void
@@ -134,7 +127,7 @@ export interface ClientActions {
   dismissNotice(scope: string): void
   /** The session's queued recall. It reports the notice of a message that
    *  stays, and it never rejects: a failed recall is reported and `kept`. */
-  readonly recallQueued: RuntimeSession["recallQueued"]
+  readonly recallQueued: SessionView["recallQueued"]
   /** Up and a message's Edit control: takes the message `entryId` names, or
    *  the newest one that did not go through, out of the transcript for the
    *  composer to edit and send again. A message that waits for the
@@ -160,14 +153,10 @@ export interface ClientActions {
   openExternal(url: string): void
   hasHostCommand(id: string): boolean
   runHostCommand(id: string, ...args: readonly unknown[]): void
-  /** Ends the reactive root that the working readers subscribe through. The
-   *  host that created the actions calls it once, when it unmounts the
-   *  client, after which no reader wakes again. */
-  dispose(): void
 }
 
 export interface ClientActionDeps {
-  readonly session: RuntimeSession
+  readonly session: SessionView
   readonly connection: RuntimeConnection
   readonly capabilities: HostCapabilities
   /** Puts a message in front of the person. Warnings are failures they can act
@@ -185,6 +174,8 @@ const SESSION_ACTIONS = ["close", "stop", "delete", "rename"] as const
 
 export function createClientActions(deps: ClientActionDeps): ClientActions {
   const { session, capabilities } = deps
+  const { ledger } = session.workspace
+  const { join, track } = ledger
   const commands = capabilities.commands
 
   const reportFailure = (cause: unknown): void => {
@@ -201,44 +192,6 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     }
   }
 
-  /** The one ledger of running actions, in the order they started. An entry
-   *  in a queue runs after the entries of that queue before it. */
-  interface Running { readonly queue: string | undefined; readonly work: Promise<unknown> }
-  const ledger = new Map<string, Running>()
-  const [running, setRunning] = createSignal<ReadonlySet<string>>(new Set())
-  const settledListeners = new Set<() => void>()
-  const publish = () => setRunning(new Set([...ledger].flatMap(([key, { queue }]) => (queue === undefined ? [key] : [key, queue]))))
-  // Per key, so a start or an end wakes only the readers whose answer
-  // changed. The root lives as long as the client that owns the actions.
-  const [isRunning, disposeSelector] = createRoot((dispose) => [createSelector(running, (key: string, keys: ReadonlySet<string>) => keys.has(key)), dispose] as const)
-
-  /** The first call under a key starts the work; a call while it runs gets
-   *  the same promise. In a queue, only the newest entry is joined, and new
-   *  work starts after every running entry of the queue. */
-  function join<T>(key: string, start: () => Promise<T>, queue?: string): Promise<T> {
-    const ahead = queue === undefined ? [] : [...ledger.values()].filter((entry) => entry.queue === queue)
-    const joined = ledger.get(key)
-    if (joined !== undefined && (queue === undefined || ahead.at(-1) === joined)) {
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- one key always names one action, whose call started this work with this result type
-      return joined.work as Promise<T>
-    }
-    return track(key, ahead.length === 0 ? start() : Promise.allSettled(ahead.map((entry) => entry.work)).then(start), queue)
-  }
-
-  /** Paging shares work in the store, where the current window is known.
-   * The same control can ask for a different page after a jump. */
-  function track<T>(key: string, begun: Promise<T>, queue?: string): Promise<T> {
-    const work: Promise<T> = begun.finally(() => {
-      if (ledger.get(key)?.work === work) ledger.delete(key)
-      for (const listener of settledListeners) listener()
-      publish()
-    })
-    // Deleted first so a replaced key moves to the end of the start order.
-    ledger.delete(key)
-    ledger.set(key, { queue, work })
-    publish()
-    return work
-  }
   /** An attempt recorded under `key`, for an action that acts on something. */
   const perform = <T>(key: string, work: () => Promise<T>, onFailure?: (cause: unknown) => void): Promise<boolean> =>
     join(key, () => attempt(work, onFailure))
@@ -294,18 +247,18 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   }
 
   // Losing a ranking update during a disconnect does not undo the command.
-  const recordCommandUse = (name: string) => session.recordCommandUse(name).catch(() => {})
+  const recordCommandUse = (name: string) => session.workspace.recordCommandUse(name).catch(() => {})
   const invoke = async (name: string, args: string | undefined, onRefused?: () => void): Promise<boolean> => {
     const placement = session.navigationVersion
-    const routing = routeSlashToken(session.commands, () => session.commands.builtIn(name))
+    const routing = routeSlashToken(session.workspace.commands, () => session.workspace.commands.builtIn(name))
     const settled = routing.kind === "waiting" ? await routing.settled : routing
     if (settled.kind === "loading") { deps.report("warning", settled.notice); return false }
     if (settled.kind === "unowned") {
-      deps.report("warning", offCommandRefusal(session.commands.offCommands, name) ?? UNKNOWN_COMMAND_NOTICE)
+      deps.report("warning", offCommandRefusal(session.workspace.commands.offCommands, name) ?? UNKNOWN_COMMAND_NOTICE)
       return false
     }
     const builtIn = settled.route
-    if (routing.kind === "waiting" && session.commands.builtIn(name)?.revision !== builtIn.revision) {
+    if (routing.kind === "waiting" && session.workspace.commands.builtIn(name)?.revision !== builtIn.revision) {
       deps.report("warning", "Commands changed, try again")
       return false
     }
@@ -327,7 +280,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
         try {
           const created = await session.newChat()
           if (created !== session.sessionId) { deps.report("warning", "The view changed before the command ran. Try again."); return }
-          if (session.commands.builtIn(name)?.revision !== builtIn.revision) { deps.report("warning", "Commands changed, try again"); return }
+          if (session.workspace.commands.builtIn(name)?.revision !== builtIn.revision) { deps.report("warning", "Commands changed, try again"); return }
           return created
         } catch (cause) { reportFailure(cause); return }
       })
@@ -344,11 +297,7 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
   return {
     run: perform,
     runInOrder: (queue, key, work, onFailure) => join(key, () => attempt(work, onFailure), queue),
-    working: isRunning,
-    onSettled(listener) {
-      settledListeners.add(listener)
-      return () => { settledListeners.delete(listener) }
-    },
+    working: ledger.working,
     send: (text, attachments) => attempt(() => session.send(text, attachments), (cause) => {
       if (cause instanceof DraftKeptRefusal) deps.report("warning", cause.message)
       else reportFailure(cause)
@@ -393,14 +342,14 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       void perform(actionKey("new-chat"), () => opening)
     },
     selectSession: (sessionId, link) => attempt(() => session.select(sessionId, link)),
-    removeSession: (sessionId) => perform(actionKey("delete", sessionId), () => session.remove(sessionId)),
-    closeSession: (sessionId) => perform(actionKey("close", sessionId), () => session.close(sessionId)),
-    renameSession: (sessionId, patch) => perform(actionKey("rename", sessionId), () => session.rename(sessionId, patch)),
+    removeSession: (sessionId) => perform(actionKey("delete", sessionId), () => session.workspace.remove(sessionId)),
+    closeSession: (sessionId) => perform(actionKey("close", sessionId), () => session.workspace.close(sessionId)),
+    renameSession: (sessionId, patch) => perform(actionKey("rename", sessionId), () => session.workspace.rename(sessionId, patch)),
     markRead: (sessionId) => perform(actionKey("mark-read", sessionId), () => mark({ type: "chat.mark_read", sessionId })),
     // The account service refuses a mark unread of a chat with nothing to
     // read, and the person hears why the row stayed as it was.
     markUnread: (sessionId) => perform(actionKey("mark-unread", sessionId), () => mark({ type: "chat.mark_unread", sessionId })),
-    sessionWorking: (sessionId) => SESSION_ACTIONS.some((action) => isRunning(actionKey(action, sessionId))),
+    sessionWorking: (sessionId) => SESSION_ACTIONS.some((action) => ledger.working(actionKey(action, sessionId))),
     loadOlder: () => track(actionKey("load-older", selected()), session.loadOlder().catch((cause: unknown) => {
       reportFailure(cause)
       return false
@@ -411,8 +360,8 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     })),
     loadAround: (blockIndex, signal) => session.loadAround(blockIndex, signal),
     readAhead: (on) => session.readAhead(on),
-    searchTranscripts: (request) => session.searchTranscripts(request),
-    projectFiles: async (query, limit) => (await session.projectFiles({ query, limit })).entries,
+    searchTranscripts: (request) => session.workspace.searchTranscripts(request),
+    projectFiles: async (query, limit) => (await session.workspace.projectFiles({ query, limit })).entries,
     openAround: async (sessionId, id, mode) => {
       try {
         return await session.openAround(sessionId, id, mode)
@@ -430,16 +379,16 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       )
     },
     commandWorking: (sessionId, name, args) => {
-      const id = session.commands.builtIn(name)?.id ?? name
-      return isRunning(actionKey("command", sessionId, id, args)) || (sessionId === undefined && isRunning(actionKey("new-chat", id, args)))
+      const id = session.workspace.commands.builtIn(name)?.id ?? name
+      return ledger.working(actionKey("command", sessionId, id, args)) || (sessionId === undefined && ledger.working(actionKey("new-chat", id, args)))
     },
     recordCommandUse,
-    routeSlashCommand: (name) => routeSlashToken(session.commands, (): SlashOwner | undefined => {
+    routeSlashCommand: (name) => routeSlashToken(session.workspace.commands, (): SlashOwner | undefined => {
       // The roster itself, not a view built from it, so the answer and the
       // catalog's arrival come from the one source.
-      const command = session.commands.builtIn(name)
+      const command = session.workspace.commands.builtIn(name)
       if (command) return { kind: "command", command }
-      const refusal = offCommandRefusal(session.commands.offCommands, name)
+      const refusal = offCommandRefusal(session.workspace.commands.offCommands, name)
       return refusal === undefined ? undefined : { kind: "refused", refusal }
     }),
     questionExplanation: (question, signal) => session.transcript && questionExplanation(session.transcript, question, signal),
@@ -483,8 +432,12 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
       return answer instanceof Promise ? join(key, () => recall(answer)) : say(answer)
     },
     rereadShown: async () => {
-      const sessionId = session.sessionId
-      await Promise.all([session.refreshAuth(sessionId === undefined ? undefined : { kind: "defaults-and-session", sessionId }), session.refreshSettings()])
+      const { sessionId, workspace } = session
+      const defaults = { kind: "defaults" } as const
+      await Promise.all([
+        workspace.refreshAuth(sessionId === undefined ? defaults : { kind: "defaults-and-session", sessionId }),
+        workspace.refreshSettings(sessionId === undefined ? defaults : { kind: "session", sessionId }),
+      ])
     },
     rereadBackground: () => { session.rereadBackground() },
     applySetting(action) {
@@ -499,11 +452,11 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
         try {
           // Read what the preceding write left, but never take a new tab's
           // target. Request desktop permission inside the tap before awaiting.
-          const permission = desktopPermissionRefusal(action, session.desktopNotifier)
+          const permission = desktopPermissionRefusal(action, session.workspace.desktopNotifier)
           const refusal = permission && await permission
           const target = settingsTargetOf(session)
           outcome = refusal ?? (write === keys(target).write
-            ? await applyInlineSetting(deps.connection, action, target, session.update?.autoInstall)
+            ? await applyInlineSetting(deps.connection, action, target, session.workspace.update?.autoInstall)
             : { kind: "notice", severity: "warning", message: "The setting's target changed. Check the selected session and profile before trying again." })
         } catch (cause) {
           outcome = { kind: "notice", severity: "warning", message: `Flywheel did not change that setting: ${describeFailure(cause)}` }
@@ -511,8 +464,8 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
         if (outcome.kind === "notice") deps.report(outcome.severity, outcome.message)
         else if (outcome.warning !== undefined) deps.report("warning", outcome.warning)
         await Promise.all([
-          session.refreshSettings(scope),
-          action.kind === "set-profile" || action.kind === "set-project-profile" ? session.refreshAuth(scope) : undefined,
+          session.workspace.refreshSettings(scope),
+          action.kind === "set-profile" || action.kind === "set-project-profile" ? session.workspace.refreshAuth(scope) : undefined,
         ])
         return outcome
       }, row)
@@ -539,6 +492,5 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     runHostCommand(id, ...args) {
       if (commands?.has(id)) attempt(() => commands.run(id, ...args))
     },
-    dispose: disposeSelector,
   }
 }

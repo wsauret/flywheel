@@ -11,7 +11,7 @@ import { createElement, insert, MemoryElement, nodes, resizeElements, textConten
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { settle } from "../../test-support/session-connection-fixture.js"
 import { ClientContext, type ClientContextValue } from "../client-context.js"
-import { fakeClient, fakeClientActions, fakePanelSettings, fakeRuntimeSession, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakePanelSettings, fakeSessionView, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
 import type { HeaderPlace } from "./header-place.js"
 import { ClientExtensionsProvider } from "../client-extensions.js"
 import type { PlacementLabels, ScreenStack } from "../screens/screen-stack.js"
@@ -73,7 +73,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
         if (action.kind === "change-header") changes.push(action.change)
         return new Promise((resolve) => { answerSetting = (saved) => resolve(saved ? { kind: "applied" } : { kind: "notice", severity: "warning", message: "Refused" }) })
       },
-    }, fakeRuntimeSession({ get sessionId() { return current().sessionId }, compact: () => { compactions += 1; return new Promise<void>((resolve) => { answerCompaction = resolve }) } }))
+    }, fakeSessionView({ get sessionId() { return current().sessionId }, compact: () => { compactions += 1; return new Promise<void>((resolve) => { answerCompaction = resolve }) } }))
     const globals = Object.entries({ document: root.ownerDocument, Node: MemoryElement }).map(([name, value]) => {
       const previous = Object.getOwnPropertyDescriptor(globalThis, name)
       Object.defineProperty(globalThis, name, { configurable: true, value })
@@ -219,7 +219,7 @@ export function mountToolbarActing(layout: "wide" | "phone") {
     const idle = frame()
     const held: (() => void)[] = []
     const hold = () => new Promise<void>((resolve) => { held.push(resolve) })
-    const owner = fakeClientActions({}, fakeRuntimeSession({ sessionId: "session-a", close: hold, remove: hold, rename: hold }))
+    const owner = fakeClientActions({}, fakeSessionView({ sessionId: "session-a", workspace: { close: hold, remove: hold, rename: hold } }))
     const value: ClientContextValue = { ...fakeClient({ state: () => idle, actions: owner }), ...(layout === "phone" ? { stack: chatStack(undefined) } : {}) }
     const root = createElement("root")
     insert(root, createComponent(ClientContext.Provider, {

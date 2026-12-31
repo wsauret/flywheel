@@ -4,7 +4,7 @@ import type { FrontendOutputBlock } from "../../src/protocol/runtime/app-service
 import type { Held } from "../../src/protocol/runtime/reading.js"
 import type { ClientViewState } from "./client/session/view-state.js"
 import type { ClientActions } from "./client/actions.js"
-import type { RuntimeSession } from "./client/session/session.js"
+import type { SessionView } from "./client/session/session-state.js"
 import type { BlockProps } from "./app/transcript/blocks/blocks.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import type { ClientContextValue } from "./app/client-context.js"
@@ -16,7 +16,7 @@ export interface WebModuleClientHost {
   readonly state: Accessor<ClientViewState>
   readonly connection: RuntimeConnection
   readonly actions: ClientActions
-  readonly session: RuntimeSession
+  readonly session: SessionView
   /** Selects a session. `link` names the session whose view it is opened from. */
   readonly selectSession: ClientActions["selectSession"]
   readonly report: (severity: "info" | "warning", message: string) => void

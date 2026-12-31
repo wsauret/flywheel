@@ -14,7 +14,7 @@ import { SettingsSheet } from "./settings-sheet.js"
 import { SheetSegment } from "../controls.js"
 import { createElement, insert, nodes, textContent, withPointer } from "../../../test-support/render-ownership-host-fixture.js"
 import { createClientActions } from "../../../client/actions.js"
-import { fakeClient, fakeRuntimeSession, fakeViewState } from "../../client-context-fixture.js"
+import { fakeClient, fakeSessionView, fakeViewState } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 
 export function mountProfileChoices() {
@@ -99,7 +99,7 @@ export function mountCapabilityPreset(sheet: "settings" | "capabilities") {
     const update = { revision: 1, autoInstall: { persisted: true, effective: true, forcedOff: false }, status: { kind: "idle" } } as const
     const [updateStatus, publishUpdateStatus] = createSignal<typeof update | undefined>(update)
     const actions = createClientActions({
-      session: fakeRuntimeSession({ get update() { return updateStatus() }, get panelSettings() { return currentHeld(settings) }, refreshSettings: async () => { settings = written(settings) } }),
+      session: fakeSessionView({ get panelSettings() { return currentHeld(settings) }, workspace: { get update() { return updateStatus() }, refreshSettings: async () => { settings = written(settings) } } }),
       connection,
       capabilities: {},
       report: (_severity, message) => { reports.push(message) },

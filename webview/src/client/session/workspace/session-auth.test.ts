@@ -1,14 +1,14 @@
 import { currentOf, shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createRuntimeSession } from "../session.js"
+import { createWorkspace } from "../client-workspace.js"
 import { authView, fakeConnection, provider, settle } from "../../../test-support/session-connection-fixture.js"
 import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeAuthStatusSnapshotResult } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
 import { configView, modulesView } from "../../../../../tests/helpers/runtime-views.js"
-import { selectionConnection } from "../session-selection-fixture.js"
+import { selectionConnection } from "../navigation/session-selection-fixture.js"
 import { createViewProjection } from "../view-state.js"
 
 test("the shown chat owns auth and profile settings across late reads, patches and returns", async () => {
@@ -33,16 +33,16 @@ test("the shown chat owns auth and profile settings across late reads, patches a
       profiles: { work: { gitAiAttribution: true, allowTrainingRoutes: true, providers: {}, roles: {} } },
     }) }),
   }, base.query)
-  const session = createRuntimeSession({ connection: {
+  const session = createWorkspace({ connection: {
     ...base, query,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
-  } })
+  } }).openView()
   try {
     await settle()
     assert.equal(session.sessionId, "cold-chat")
     const current = () => currentOf(session.panelSettings)?.value
     assert.equal(current(), undefined, "never show defaults while chat auth is pending")
-    assert.equal(session.settings?.theme, "nord", "what holds for every chat waits for no login")
+    assert.equal(session.workspace.settings?.theme, "nord", "what holds for every chat waits for no login")
     await session.select("cold-workflow")
     await settle()
     pending.resolve({ snapshotPosition: 0, auth: work })
@@ -65,10 +65,10 @@ test("the shown chat owns auth and profile settings across late reads, patches a
     assert.equal(current()?.gitAiAttribution, false)
     assert.equal(session.providerSetup, "none")
     assert.deepEqual(reads, ["defaults", "cold-chat", "cold-workflow"])
-    await session.refreshAuth({ kind: "session", sessionId: "cold-workflow" })
+    await session.workspace.refreshAuth({ kind: "session", sessionId: "cold-workflow" })
     assert.equal(reads.at(-1), "cold-workflow", "a late save refreshes the original tab")
     assert.equal(shownOf(session.authStatus)?.snapshotPosition, 1)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("auth intake holds early settlement patches and rejects stale ones", async () => {
@@ -88,7 +88,7 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
       return () => { listeners.delete(listener) }
     },
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   const status = () => shownOf(session.authStatus)
   const settlement = { kind: "failed" as const, operationId: "oauth-operation", providerId: "chatgpt", message: "OAuth state mismatch" }
   const auth = { ...authView([]), settlement }
@@ -128,15 +128,15 @@ test("auth intake holds early settlement patches and rejects stale ones", async 
   }
   assert.equal(authReads, 1)
   assert.deepEqual(status()?.auth.settlement, settlement)
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a login's notice outlives the views that follow it before the next paint, until another notice replaces it", async () => {
   const listeners = new Set<(event: FrontendEvent) => void>()
-  const session = createRuntimeSession({ connection: {
+  const session = createWorkspace({ connection: {
     ...fakeConnection([]),
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
-  } })
+  } }).openView()
   try {
     await settle()
     let position = shownOf(session.authStatus)?.snapshotPosition ?? 0
@@ -157,19 +157,17 @@ test("a login's notice outlives the views that follow it before the next paint, 
     assert.deepEqual(shownOf(session.authStatus)?.auth.providers.map(({ providerId }) => providerId), ["chatgpt"])
     assert.deepEqual(shownOf(session.authStatus)?.auth.settlement, settlement)
     assert.equal(shownOf(session.authStatus)?.auth.inputRefusal, undefined)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("only model providers appear in display order, and none of these credentials can serve a chat", async () => {
-  const session = createRuntimeSession({
-    connection: fakeConnection([
+  const session = createWorkspace({ connection: fakeConnection([
       provider({ providerId: "tavily", displayName: "Tavily", group: "web", source: "stored_key" }),
       provider({ providerId: "openai", displayName: "OpenAI", source: "unconfigured" }),
       provider({ providerId: "chatgpt", displayName: "ChatGPT", source: "oauth", expired: true }),
       provider({ providerId: "custom", displayName: "Custom", source: "misconfigured", detail: "missing base_url" }),
       provider({ source: "invalid" }),
-    ]),
-  })
+    ]) }).openView()
   try {
     await settle()
     assert.equal(session.providerSetup, "none")
@@ -178,5 +176,5 @@ test("only model providers appear in display order, and none of these credential
     assert.equal(session.providers[1]?.expired, true)
     assert.equal(session.providers[2]?.detail, "missing base_url")
     assert.equal(session.providers[3]?.connected, false)
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })

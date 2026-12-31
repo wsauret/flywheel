@@ -46,9 +46,10 @@ function previewText(block: FrontendOutputBlock): string {
 /** Only an open tray or sheet holds detail. A listing alone cannot admit Resume. */
 function createRunControl(id: string) {
   const client = useClient()
-  const [detail, setDetail] = createSignal(client.sessionDetails?.get(id))
+  const { workspace } = client.session
+  const [detail, setDetail] = createSignal(workspace.sessionDetail(id))
   const [status, setStatus] = createSignal<StatusView>()
-  if (client.sessionDetails) onCleanup(client.sessionDetails.subscribe(id, setDetail))
+  onCleanup(workspace.subscribeSessionDetail(id, setDetail))
   onCleanup(client.state().subscribeStatus(id, setStatus))
   const primary = createMemo(() => {
     const row = detail()

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { createRuntimeSession } from "./session.js"
+import { createWorkspace } from "./client-workspace.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
 import type { FrontendEvent } from "../../../../src/protocol/runtime/app-service-types.js"
 import { CONNECTED_PROVIDER, settle } from "../../test-support/session-connection-fixture.js"
-import { selectionConnection, waitForSelection } from "./session-selection-fixture.js"
+import { selectionConnection, waitForSelection } from "./navigation/session-selection-fixture.js"
 import { RuntimeLaneLost } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
@@ -14,13 +14,13 @@ const WAITING_RECALL = "Flywheel is still sending this message, so you cannot ed
 
 test("a refused message to a workflow agent rejects and keeps the words to be recalled", async () => {
   const connection = selectionConnection([], "Invocation budget exhausted (1/1)")
-  const session = createRuntimeSession({ connection, initialSessionId: "cold-workflow" })
+  const session = createWorkspace({ connection }).openView({ initialSessionId: "cold-workflow" })
   await waitForSelection(session, "cold-workflow")
   await assert.rejects(session.send("continue"), /Invocation budget exhausted \(1\/1\)/)
   assert.deepEqual(session.localSubmissions[0]?.delivery, { kind: "failed", error: "Invocation budget exhausted (1/1)" })
   assert.deepEqual(session.recallLocal(), { kind: "input", input: { text: "continue" } })
   assert.deepEqual(session.localSubmissions, [])
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a sent message shows at once and the runtime's own message replaces it", async () => {
@@ -37,7 +37,7 @@ test("a sent message shows at once and the runtime's own message replaces it", a
     ...base, query,
     subscribe(listener) { listeners.add(listener); const stop = base.subscribe(listener); return () => { listeners.delete(listener); stop() } },
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   try {
     await settle()
     await session.select("cold-chat")
@@ -61,12 +61,12 @@ test("a sent message shows at once and the runtime's own message replaces it", a
     await settle()
     assert.deepEqual(session.localSubmissions, [])
     assert.deepEqual(session.transcript?.view.blocks.map(block => block.kind), ["text", "userMessage"])
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("nested child selection retains its root runner and sends every message as session.send", async () => {
   const connection = selectionConnection()
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   await settle()
   connection.clearDispatched()
 
@@ -104,8 +104,8 @@ test("nested child selection retains its root runner and sends every message as 
 
   connection.clearDispatched()
   await session.select("cold-subagent")
-  assert.deepEqual(session.sessions.map(({ id }) => id), ["cold-chat"])
-  assert.deepEqual(session.children.map(({ id }) => id).sort(), ["cold-subagent", "cold-workflow"])
+  assert.deepEqual(session.workspace.sessions.map(({ id }) => id), ["cold-chat"])
+  assert.deepEqual(session.workspace.children.map(({ id }) => id).sort(), ["cold-subagent", "cold-workflow"])
   assert.equal(session.executionCwd, "/workspace")
   await session.send("change course")
   assert.deepEqual(connection.dispatched, [{ type: "session.send", sessionId: "cold-subagent", input: { text: "change course", submissionIds: [session.localSubmissions[0]?.id] } }])
@@ -121,12 +121,12 @@ test("nested child selection retains its root runner and sends every message as 
   connection.publishStatus("cold-subagent", "idle")
   await settle()
   assert.equal(connection.detailReads.length, beforeReads)
-  assert.deepEqual(session.children.find(row => row.id === "cold-subagent")?.admittedActions, ["session.delete"])
+  assert.deepEqual(session.workspace.children.find(row => row.id === "cold-subagent")?.admittedActions, ["session.delete"])
 
   connection.clearDispatched()
-  await session.remove("cold-subagent")
+  await session.workspace.remove("cold-subagent")
   assert.equal(session.sessionId, "cold-workflow")
-  assert.deepEqual(session.children.map(row => row.id), ["cold-workflow"])
+  assert.deepEqual(session.workspace.children.map(row => row.id), ["cold-workflow"])
   // Returning to the parent member does not change the root serving claim;
   // the deleted subagent's detail is let go.
   assert.deepEqual(connection.dispatched, [{ type: "session.delete", sessionId: "cold-subagent" }, { type: "session_detail.release", sessionId: "cold-subagent" }])
@@ -135,12 +135,12 @@ test("nested child selection retains its root runner and sends every message as 
   await session.select("cold-subagent")
   assert.equal(session.sessionId, "cold-subagent")
   assert.equal(session.opening?.failure, "Flywheel could not find it.")
-  session.dispose()
+  session.workspace.dispose()
 })
 
 test("a message sent with no model provider set up starts no chat and keeps the words to be recalled", async () => {
   const base = selectionConnection([], undefined, undefined, [{ ...CONNECTED_PROVIDER, source: "unconfigured" }])
-  const session = createRuntimeSession({ connection: base })
+  const session = createWorkspace({ connection: base }).openView()
   try {
     await settle()
     base.clearDispatched()
@@ -148,7 +148,7 @@ test("a message sent with no model provider set up starts no chat and keeps the 
     assert.deepEqual(base.dispatched.filter((command) => command.type === "session.send" || command.type === "chat.open"), [])
     assert.equal(session.localSubmissions[0]?.delivery.kind, "failed")
     assert.deepEqual(session.recallLocal(), { kind: "input", input: { text: "hello" } })
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
 
 test("a message lost with its lane stays queued with no error, goes out again on the next lane with its identity, and Up says why it waits", async () => {
@@ -167,7 +167,7 @@ test("a message lost with its lane stays queued with no error, goes out again on
       return base.dispatch(command)
     },
   }
-  const session = createRuntimeSession({ connection })
+  const session = createWorkspace({ connection }).openView()
   try {
     await settle()
     await session.select("cold-chat")
@@ -182,5 +182,5 @@ test("a message lost with its lane stays queued with no error, goes out again on
     assert.equal(sends.length, 2)
     assert.deepEqual(sends[1], sends[0])
     assert.equal(session.localSubmissions[0]?.delivery.kind, "accepted")
-  } finally { session.dispose() }
+  } finally { session.workspace.dispose() }
 })
