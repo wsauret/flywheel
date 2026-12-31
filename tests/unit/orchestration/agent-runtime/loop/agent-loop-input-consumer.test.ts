@@ -346,6 +346,27 @@ describe("agent loop input wait reservations", () => {
     expect(consumed.at(-1)).toEqual({ kind: "resume", startLogicalTurn: true })
   })
 
+  it("a command's request after an interrupt starts a turn, as the person's message does", async () => {
+    const mailbox = new ChatTurnMailbox()
+    const consumed: { kind: string; startLogicalTurn: boolean | undefined }[] = []
+    let resumed = 0
+    const wait = waiter({
+      prepareWaitForInput: (signal) => mailbox.prepareWaitForInput(signal),
+      onTurnResumed: () => { resumed += 1 },
+      consume: async (input, options) => {
+        consumed.push({ kind: input.kind, startLogicalTurn: options.startLogicalTurn })
+        return "continue"
+      },
+    })
+
+    mailbox.enqueueRequestWithContext("Run the campaign.", "backlog")
+    // Ends the park when the command does not, so a failure states what the command did.
+    mailbox.enqueueResume()
+    await expect(wait(false, undefined, true)).resolves.toBe("continue")
+    expect(consumed).toEqual([{ kind: "request-context", startLogicalTurn: true }])
+    expect(resumed).toBe(1)
+  })
+
   it("folds peer messages and visible nudges after an interrupt without starting a turn", async () => {
     const fromParent = { text: "from the parent", producer: { kind: "session" as const, sessionId: "parent", conversationId: "parent-conversation", toolUseId: "call-1", hop: 0, envelope: { name: "Parent", relation: "parent" as const, waits: false } } }
     const { WorkflowInjectionQueue } = await import("../../../../../src/orchestration/workflow-host/execution/injection-queue.js")

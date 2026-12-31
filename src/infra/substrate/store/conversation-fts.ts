@@ -10,30 +10,41 @@ import { referencePartReference, resolveToolContentReference, type ContentResolv
 import { admitPrivateDatabaseFiles, ensurePrivateDirectoryUnder, ensurePrivateFile } from "../../platform/files/private-path.js"
 import { applySqliteDurabilityPragmas } from "../../platform/files/sqlite-durability.js"
 import { DebugLog } from "../../diagnostics/debug-log.js"
+import { getToolDisplay, isHiddenFromTranscript } from "../output/tools/tool-display-registry.js"
+import { shownUserMessage } from "../output/user-message-visibility.js"
 
-/** Agent recall searches both the message and its tool identifier. Find
- *  searches only content and uses the identifier to land on the tool. */
+/** Agent recall searches the message, its tool identifier, and the whole text
+ *  of an entry whose row shows only a part of it. A person's search reads only
+ *  `content` and uses the identifier to land on the tool. */
 export const CONVERSATION_FTS_TABLE = "conversation_recall_fts"
 
 /** Maps each FTS row to the session whose fact produced it, so a deletion
  *  tombstone can remove rows indexed before the session was deleted. */
 const SESSION_ROWS_TABLE = "conversation_index_session_rows"
 
+/** The calls that the transcript hides. A result names only its call, and it
+ *  can commit in a later fact, so the call's own entry records it here. */
+const HIDDEN_CALLS_TABLE = "conversation_index_hidden_calls"
+
 function createConversationIndexTables(db: Database): void {
   db.exec(`
     create virtual table ${CONVERSATION_FTS_TABLE} using fts5(
       content,
       tool_use_id,
+      whole_text,
       conversation_id unindexed,
       entry_id unindexed,
       entry_kind unindexed,
       role unindexed,
       source_position unindexed,
+      speaker unindexed,
+      anchor_id unindexed,
       tokenize = 'porter unicode61'
     )
   `)
   db.exec(`create table ${SESSION_ROWS_TABLE} (session_id text not null, row_id integer not null)`)
   db.exec(`create index ${SESSION_ROWS_TABLE}_session on ${SESSION_ROWS_TABLE} (session_id)`)
+  db.exec(`create table ${HIDDEN_CALLS_TABLE} (session_id text not null, tool_use_id text not null, primary key (session_id, tool_use_id)) without rowid`)
   db.exec("create table conversation_index_position (position integer not null)")
   db.exec("insert into conversation_index_position values (0)")
 }
@@ -45,7 +56,22 @@ interface ConversationFtsRow {
   entryKind: string
   role: string
   content: string
+  /** The entry's text as the model reads it, when `content` is only the part that the transcript shows. */
+  wholeText?: string
+  shown?: ShownEntry
 }
+
+/** Whose words a person's search shows a hit as. */
+export type TranscriptSpeaker = "user" | "assistant" | "tool" | "summary"
+
+/** How the transcript shows an entry: whose words it holds, and the chat entry
+ *  or tool use that names its first row. A person's search finds only entries
+ *  that have one; an agent's recall reads every indexed entry. */
+interface ShownEntry {
+  readonly speaker: TranscriptSpeaker
+  readonly anchorId: string
+}
+
 interface ContentBlock {
   readonly [key: string]: unknown
 }
@@ -72,8 +98,11 @@ function indexChatEntriesForFts(db: Database, event: StoredFact, content: Conten
   const entries = event.payload.entries
   if (!Array.isArray(entries)) throw ftsViolation(event, `${event.type} payload entries is not an array`)
   const resolvePart = referencePartResolver(content, event)
+  const hideCall = db.query(`insert or ignore into ${HIDDEN_CALLS_TABLE} (session_id, tool_use_id) values (?, ?)`)
+  const hiddenCall = db.query(`select 1 from ${HIDDEN_CALLS_TABLE} where session_id = ? and tool_use_id = ?`)
   for (const entry of entries) {
-    const row = ftsRowForEntry(event, conversationId, entry, resolvePart)
+    for (const toolUseId of hiddenCallsOf(entry)) hideCall.run(event.sessionId, toolUseId)
+    const row = ftsRowForEntry(event, conversationId, entry, resolvePart, (toolUseId) => hiddenCall.get(event.sessionId, toolUseId) !== null)
     if (row) indexConversationEntry(db, row, event.sessionId, event.position)
   }
 }
@@ -97,8 +126,8 @@ function referencePartResolver(content: ContentResolver, event: StoredFact): Ref
  *  writers reject duplicate entry ids and guard the expected sequence before
  *  insertion; this derived index does not own deduplication. */
 function indexConversationEntry(db: Database, row: ConversationFtsRow, sessionId: string, position: number): void {
-  const { lastInsertRowid } = db.query(`insert into ${CONVERSATION_FTS_TABLE} (content, conversation_id, entry_id, entry_kind, role, source_position, tool_use_id) values (?, ?, ?, ?, ?, ?, ?)`)
-    .run(row.content, row.conversationId, row.entryId, row.entryKind, row.role, position, row.toolUseId ?? null)
+  const { lastInsertRowid } = db.query(`insert into ${CONVERSATION_FTS_TABLE} (content, whole_text, conversation_id, entry_id, entry_kind, role, source_position, tool_use_id, speaker, anchor_id) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(row.content, row.wholeText ?? null, row.conversationId, row.entryId, row.entryKind, row.role, position, row.toolUseId ?? null, row.shown?.speaker ?? null, row.shown?.anchorId ?? null)
   db.query(`insert into ${SESSION_ROWS_TABLE} (session_id, row_id) values (?, ?)`).run(sessionId, lastInsertRowid)
 }
 
@@ -108,10 +137,12 @@ function removeDeletedSessions(db: Database, sessionIds: ReadonlySet<string>): v
   if (sessionIds.size === 0) return
   const removeRows = db.query(`delete from ${CONVERSATION_FTS_TABLE} where rowid in (select row_id from ${SESSION_ROWS_TABLE} where session_id = ?)`)
   const removeMap = db.query(`delete from ${SESSION_ROWS_TABLE} where session_id = ?`)
+  const removeHiddenCalls = db.query(`delete from ${HIDDEN_CALLS_TABLE} where session_id = ?`)
   db.transaction(() => {
     for (const sessionId of sessionIds) {
       removeRows.run(sessionId)
       removeMap.run(sessionId)
+      removeHiddenCalls.run(sessionId)
     }
   }).immediate()
 }
@@ -123,7 +154,7 @@ export interface ConversationSearchIndex {
   dispose(): Promise<void>
 }
 
-const INDEX_GENERATION = 5
+const INDEX_GENERATION = 6
 const INDEX_WRITE_BUSY_TIMEOUT_MS = 5_000
 const indexOwners = new Map<string, { index: ReturnType<typeof createConversationSearchIndex>; holds: number; readonly replays: OrderedLane }>()
 
@@ -178,7 +209,7 @@ function createConversationSearchIndex(dbFile: string, source: AsyncEventReadSur
       const reset = db.transaction(() => {
         const generation = db.query<{ user_version: number }, []>("pragma user_version").get()?.user_version
         if (generation === INDEX_GENERATION) return false
-        db.exec(`drop table if exists ${CONVERSATION_FTS_TABLE}; drop table if exists ${SESSION_ROWS_TABLE}; drop table if exists conversation_index_position`)
+        db.exec(`drop table if exists ${CONVERSATION_FTS_TABLE}; drop table if exists ${SESSION_ROWS_TABLE}; drop table if exists ${HIDDEN_CALLS_TABLE}; drop table if exists conversation_index_position`)
         createConversationIndexTables(db)
         db.exec(`pragma user_version = ${INDEX_GENERATION}`)
         return true
@@ -273,7 +304,7 @@ function ftsViolation(event: StoredFact, detail: string): InvariantViolation {
   })
 }
 
-function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknown, resolvePart: ReferencePartResolver): ConversationFtsRow | null {
+function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknown, resolvePart: ReferencePartResolver, isHiddenCall: (toolUseId: string) => boolean): ConversationFtsRow | null {
   if (!isRecord(entry)) throw ftsViolation(event, "chat entry is not an object")
   const id = entry.id
   const kind = entry.kind
@@ -281,13 +312,13 @@ function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknow
   if (kind === "leaf" || kind === "label" || kind === "session_info") return null
   if (kind === "message") {
     if (entry.displayOnly === true) return null
-    const rendered = renderMessageEntryForFts(entry.message, resolvePart)
+    const rendered = renderMessageEntryForFts(id, entry.message, resolvePart, isHiddenCall)
     if (rendered === null) return null
     return { conversationId, entryId: id, entryKind: "message", ...rendered }
   }
   // A context reset has no text of its own; its row marks the boundary for `followsCompactionInFact`.
   if (kind === "compaction") return { conversationId, entryId: id, entryKind: kind, role: kind, content: "" }
-  if (kind === "branch_summary") return { conversationId, entryId: id, entryKind: kind, role: kind, content: typeof entry.summary === "string" ? entry.summary : "" }
+  if (kind === "branch_summary") return { conversationId, entryId: id, entryKind: kind, role: kind, content: typeof entry.summary === "string" ? entry.summary : "", shown: { speaker: "summary", anchorId: id } }
   // MAINTENANCE INVARIANT: every SessionEntry kind must be handled above. A NEW
   // kind added to the chat-tree schema MUST be classified here (indexed with a
   // searchable projection, or explicitly skipped with `return null`) - this
@@ -299,21 +330,76 @@ function ftsRowForEntry(event: StoredFact, conversationId: string, entry: unknow
 // Flattens a persisted message for the index over
 // Flywheel's PersistedContentBlock shape. System messages
 // are not indexed, so they return null.
-function renderMessageEntryForFts(message: unknown, resolvePart: ReferencePartResolver): Pick<ConversationFtsRow, "role" | "content" | "toolUseId"> | null {
+function renderMessageEntryForFts(id: string, message: unknown, resolvePart: ReferencePartResolver, isHiddenCall: (toolUseId: string) => boolean): Pick<ConversationFtsRow, "role" | "content" | "wholeText" | "toolUseId" | "shown"> | null {
   if (!isRecord(message)) return null
-  if (message.kind === "user") return { role: "user", content: ftsTextOf(message.content) }
+  if (message.kind === "user") return { role: "user", ...userMessageText(id, message) }
   if (message.kind === "assistant") {
     const text = ftsTextOf(message.content)
     const tools = ftsToolCalls(message.content)
     const files = ftsFilesFromContent(message.content)
     const parts = [tools, text, ...files].filter((p) => p.length > 0)
-    return { role: "assistant", content: parts.join("\n") }
+    const anchorId = assistantAnchor(id, message.content)
+    return { role: "assistant", content: parts.join("\n"), ...(anchorId === undefined ? {} : { shown: { speaker: "assistant", anchorId } }) }
   }
   if (message.kind === "toolResult") {
     const toolUseId = typeof message.toolUseId === "string" ? message.toolUseId : undefined
-    return { role: "tool_result", content: ftsToolResultText(message.content, resolvePart), ...(toolUseId ? { toolUseId } : {}) }
+    return { role: "tool_result", content: ftsToolResultText(message.content, resolvePart), ...(toolUseId ? { toolUseId } : {}), ...(toolUseId && !isHiddenCall(toolUseId) ? { shown: { speaker: "tool", anchorId: toolUseId } } : {}) }
   }
   return null
+}
+
+/** The text of a user-role entry for a person's search and for an agent's
+ *  recall. An invocation with no arguments has only its divider, which holds
+ *  no words of the person, so no search of a person finds it. */
+function userMessageText(id: string, message: ContentBlock): Pick<ConversationFtsRow, "content" | "wholeText" | "shown"> {
+  const text = ftsTextOf(message.content)
+  const shown = shownUserMessage(id, message, text)
+  switch (shown?.kind) {
+    case "invocation": {
+      const args = isRecord(shown.invocation) ? shown.invocation.args : undefined
+      return hasWords(args) ? { content: args, wholeText: text, shown: { speaker: "user", anchorId: id } } : { content: text }
+    }
+    case "watch": {
+      const { watch: { summary, description }, text: output } = shown.row
+      return { content: `${summary ?? description}\n${output}`, wholeText: text, shown: { speaker: "tool", anchorId: id } }
+    }
+    case "message":
+      return { content: text, shown: { speaker: "user", anchorId: id } }
+    case undefined:
+      return { content: text }
+  }
+}
+
+/** What names the row that holds an assistant message's indexed words: the
+ *  entry when it said something, or else its first call that has a row.
+ *  Undefined when the transcript shows neither. A thought is not indexed, so
+ *  its row holds no match. */
+function assistantAnchor(id: string, content: unknown): string | undefined {
+  if (typeof content === "string") return hasWords(content) ? id : undefined
+  const blocks = ftsContentBlocks(content)
+  if (blocks.some(saysWords)) return id
+  const call = blocks.find((block) => block.type === "tool_use" && !hidesCall(block))
+  return typeof call?.id === "string" ? call.id : undefined
+}
+
+/** Whether a block has a text row of its message. A question's leading text is one. */
+function saysWords(block: ContentBlock): boolean {
+  if (block.type === "text") return hasWords(block.text)
+  return block.type === "tool_use" && typeof block.name === "string" && isRecord(block.input) && hasWords(getToolDisplay(block.name).leadingText?.(block.input))
+}
+
+function hidesCall(block: ContentBlock): boolean {
+  return typeof block.name === "string" && isHiddenFromTranscript(getToolDisplay(block.name), block.input)
+}
+
+/** The ids of an assistant entry's calls that the transcript hides. */
+function hiddenCallsOf(entry: unknown): string[] {
+  if (!isRecord(entry) || !isRecord(entry.message) || entry.message.kind !== "assistant") return []
+  return ftsContentBlocks(entry.message.content).flatMap((block) => block.type === "tool_use" && typeof block.id === "string" && hidesCall(block) ? [block.id] : [])
+}
+
+function hasWords(text: unknown): text is string {
+  return typeof text === "string" && text.trim().length > 0
 }
 
 function ftsContentBlocks(content: unknown): ContentBlock[] {

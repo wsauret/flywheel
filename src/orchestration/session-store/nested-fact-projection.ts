@@ -1,7 +1,7 @@
-import { parseProjectionFact } from "../projection/event-projection.js"
-import type { StoredFact } from "../store/event-store-types.js"
-import { parseSessionRuntimeFact } from "../runtime-facts/runtime-fact-parser.js"
-import type { OutputProjectionEvent } from "./output-projection-events.js"
+import { parseProjectionFact } from "../../infra/substrate/projection/event-projection.js"
+import type { StoredFact } from "../../infra/substrate/store/event-store-types.js"
+import { parseSessionRuntimeFact } from "../../infra/substrate/runtime-facts/runtime-fact-parser.js"
+import type { OutputProjectionEvent } from "../../infra/substrate/output/output-projection-events.js"
 
 /** Strictly decodes one durable runtime fact and maps nested tool facts to live output events. A call that was refused
  *  at validation has only that one fact, so it gives both its row and the error of the row. */

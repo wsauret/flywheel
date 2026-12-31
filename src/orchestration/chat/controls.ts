@@ -263,9 +263,9 @@ export function createChatControls(controlsInput: ChatControlsInput): ChatContro
       log.debug("chat message sent", { length: text.length })
     }
 
-    // A message into a running turn continues it; one after an interrupt, or
-    // into a session with no runner, leaves the last turn behind.
-    if (lifecycle.turnCut !== undefined || lifecycle.turnState === "idle") supersedeInterruptedTurn()
+    // A message into a running turn continues it; any other, such as one after
+    // an interrupt or into a session with no runner, leaves the last turn behind.
+    if (!lifecycle.turnRunning) supersedeInterruptedTurn()
 
     // Durable at dispatch, so the message is shown and reaches the runner
     // only once it is saved. A message into a running turn would otherwise
@@ -315,7 +315,9 @@ export function createChatControls(controlsInput: ChatControlsInput): ChatContro
   }
 
   function requestWithContext(input: ChatInputLike, context: string): boolean {
+    const leavesLastTurn = !lifecycle.turnRunning
     if (!lifecycle.requestWithContext(input, context)) return false
+    if (leavesLastTurn) supersedeInterruptedTurn()
     // Never a queued row: the mailbox never recalls a context request.
     showMessageRow(session, input, { queued: false, entryId: undefined })
     return true

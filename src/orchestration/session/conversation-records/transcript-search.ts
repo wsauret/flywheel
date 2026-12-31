@@ -9,8 +9,8 @@ import { contentSearchable } from "../../../protocol/client/session/session-sear
 import { describeChats } from "./chat-descriptions.js"
 
 /** Transcript search for people, over the same index the agent's recall tool
- *  reads: every committed chat entry of every session in the project, kept
- *  current on the one writer seam. A hit names the session and the entry
+ *  reads: every committed chat entry of every session in the project that its
+ *  transcript shows, kept current on the one writer seam. A hit names the session and the entry
  *  that produced its block, so a client can open the transcript there. */
 
 const TRANSCRIPT_SEARCH_PAGE_SIZE = 20
@@ -57,12 +57,6 @@ export function searchableSessions(sessions: readonly { readonly id: string; rea
   }))
 }
 
-function hitRole(role: string): TranscriptSearchHit["role"] {
-  if (role === "user" || role === "assistant") return role
-  if (role === "tool_result") return "tool"
-  return "summary"
-}
-
 export function createTranscriptSearch(deps: TranscriptSearchDeps): TranscriptSearchService {
   const empty = (page: number): TranscriptSearchResult => ({ hits: [], total: 0, page, pageSize: TRANSCRIPT_SEARCH_PAGE_SIZE })
 
@@ -89,8 +83,8 @@ export function createTranscriptSearch(deps: TranscriptSearchDeps): TranscriptSe
       return [{
         sessionId: session.id,
         ...(session.name === undefined ? {} : { sessionTitle: session.name }),
-        entryId: hit.entryId,
-        role: hitRole(hit.role),
+        entryId: hit.anchorId,
+        role: hit.speaker,
         snippet: transcriptSnippet(hit.snippet),
       }]
     })
@@ -118,7 +112,7 @@ export function createTranscriptSearch(deps: TranscriptSearchDeps): TranscriptSe
     signal?.throwIfAborted()
     const terms = request.query.split(/[^\p{L}\p{N}]+/u).filter((term) => term.length > 0)
     const found = rankConversationsByBestMessage(connection, { upperPosition, match, terms, lastTermIsPrefix: typedWordIsPrefix(request.query), conversationIds: new Set(chats.keys()), limit: CHAT_SEARCH_LIMIT })
-      .flatMap((hit) => { const chat = chats.get(hit.conversationId); return chat ? [{ chat, entryId: hit.entryId, snippet: hit.snippet }] : [] })
+      .flatMap((hit) => { const chat = chats.get(hit.conversationId); return chat ? [{ chat, entryId: hit.anchorId, snippet: hit.snippet }] : [] })
     signal?.throwIfAborted()
     if (found.length === 0) return { chats: [] }
     const descriptions = await describeChats(deps.source, found.map(({ chat }) => chat), { checkpoints: true }, signal)

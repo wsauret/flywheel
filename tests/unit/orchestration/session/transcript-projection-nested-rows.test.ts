@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { asAsyncEventReadSurface, type EventStoreAppend, type LocalSqliteEventStore } from "../../../../src/infra/substrate/store/event-store-types"
-import { nestedFactProjectionEvents } from "../../../../src/infra/substrate/output/nested-fact-projection"
+import { nestedFactProjectionEvents } from "../../../../src/orchestration/session-store/nested-fact-projection"
 import { OutputProjector } from "../../../../src/infra/substrate/output/projector/output-projector"
 import { foldTranscript } from "../../../../src/protocol/client/chat/transcript/transcript-model"
 import { toolGroupSummaryParts } from "../../../../src/protocol/client/chat/transcript/tool-run-category"

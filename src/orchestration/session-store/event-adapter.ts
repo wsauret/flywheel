@@ -1,11 +1,11 @@
 import type { EventBus, Unsubscribe } from "../../infra/substrate/events/event-bus.js"
 import { FLYWHEEL_EVENT_TYPES, type FlywheelEvent, toRuntimeEvent } from "../../infra/substrate/events/events.js"
-import { nestedFactProjectionEvents } from "../../infra/substrate/output/nested-fact-projection.js"
 import type { OutputProjectionEvent } from "../../infra/substrate/output/output-projection-events.js"
 import { RUNTIME_EVENT_TYPES, type RuntimeEvent } from "../../infra/substrate/runtime-facts/runtime-event-types.js"
 import { formatCompactionReport } from "../session/conversation/transcript/entry-rows.js"
 import { subscribeNestedToolFacts, type SessionFactWriter } from "../session/persistence/session-fact-writer.js"
 import type { SessionToolExecutionStore } from "../session/runtime-facts/tool-execution-types.js"
+import { nestedFactProjectionEvents } from "./nested-fact-projection.js"
 import type { OutputSession } from "./output-session.js"
 import type { ChatEntryPatch } from "./types.js"
 

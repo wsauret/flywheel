@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
-import type { StoredFact } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { nestedFactProjectionEvents } from "../../../../../src/infra/substrate/output/nested-fact-projection.js"
-import { OutputProjector } from "../../../../../src/infra/substrate/output/projector/output-projector.js"
+import type { StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
+import { nestedFactProjectionEvents } from "../../../../src/orchestration/session-store/nested-fact-projection.js"
+import { OutputProjector } from "../../../../src/infra/substrate/output/projector/output-projector.js"
 
 function stored(type: string, actor: string, payload: StoredFact["payload"], timestamp = 42): StoredFact {
   return {

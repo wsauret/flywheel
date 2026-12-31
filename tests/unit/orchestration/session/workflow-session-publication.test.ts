@@ -6,7 +6,7 @@ import { tryOpenConversationTree } from "../../../../src/orchestration/session/c
 import { createSessionManager } from "../../../../src/orchestration/session/manager";
 import { cleanupTmpRoot, makeDepsWithStore } from "./_session-manager-fixtures";
 import { temporaryDirectories } from "../../../helpers/directories";
-import { briefEntryId, isBriefEntry } from "../../../../src/orchestration/session/conversation/tree/brief-entry";
+import { briefEntryId, showsUserMessage } from "../../../../src/infra/substrate/output/user-message-visibility";
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership";
 import { recoverWorkflowControl } from "../../../../src/workflows/vm/recovery/recovery";
 import { commitWorkflowEvent, publishWorkerAttempt } from "../workflow-host/_workflow-host-fixtures";
@@ -93,7 +93,7 @@ describe("workflow attempt continuation publication", () => {
     const tree = await tryOpenConversationTree({ conversationId: "first-conversation", sessionId: member.sessionId, store: reader });
     const branch = await tree!.getBranch();
     tree!.dispose();
-    expect(branch.filter((entry) => isBriefEntry(entry.id)).map((entry) => entry.id)).toEqual([briefEntryId("first")]);
+    expect(branch.filter((entry) => entry.kind === "message" && entry.message.kind === "user" && showsUserMessage(entry.id, entry.message.origin)).map((entry) => entry.id)).toEqual([briefEntryId("first")]);
     expect(branch.map((entry) => entry.kind === "message" ? entry.message.content : entry.kind)).toEqual(["Do the work.", "Started."]);
 
     // The reopened attempt outgrows its context and continues in a new

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { nestedFactProjectionEvents } from "../../../../../src/infra/substrate/output/nested-fact-projection"
+import { nestedFactProjectionEvents } from "../../../../../src/orchestration/session-store/nested-fact-projection"
 import type { SessionRuntimeFact } from "../../../../../src/infra/substrate/runtime-facts/runtime-fact-types"
 import { extractToolContentFact } from "../../../../../src/infra/substrate/runtime-facts/tool-content-extraction"
 import { hydrateToolContentFact } from "../../../../../src/infra/substrate/store/tool-content-hydration"

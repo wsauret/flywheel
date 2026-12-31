@@ -468,7 +468,9 @@ describe("chat session with agent runtime — interrupt + resume", () => {
   // as it does after a reopen, and the chat still waits for its Resume. A
   // second Escape that lands before the park (a double press, a lagging
   // status) is older than the /compact, so it cuts nothing.
-  for (const escapes of [1, 2] as const) it(`a compaction of a chat that the person interrupted ${escapes === 1 ? "once" : "with a double Escape"} in an open tab runs at once and keeps the interrupt: the chat parks for its Resume, a reader with no runner still finds the turn end, and Resume reads it after the reset`, async () => {
+  // A /compact queued behind the running turn starts at that turn's interrupt.
+  // Each shows the chat at work for its checkpoint request (PI-INTERACTION-013).
+  for (const [label, escapes, queued] of [["once", 1, false], ["with a double Escape", 2, false], ["to start a queued one", 1, true]] as const) it(`a compaction of a chat that the person interrupted ${label} in an open tab runs at once and keeps the interrupt: the chat parks for its Resume, a reader with no runner still finds the turn end, and Resume reads it after the reset`, async () => {
     const firstStarted = Promise.withResolvers<void>()
     const requests: ConversationMessage[][] = []
     const client = async () => asModelClient({
@@ -477,6 +479,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
       async *streamWithTools(options: StreamOptions) {
         const index = requests.length
         requests.push([...options.messages])
+        activityAtRequest.push(activity)
         yield { kind: "provider_response_started" } as const
         yield { kind: "text_delta", text: "working", blockKey: "b0" } as const
         if (index === 0) {
@@ -494,20 +497,29 @@ describe("chat session with agent runtime — interrupt + resume", () => {
       },
       priceFor: () => ({ status: "unavailable", reason: "missing-rate-card" }),
     })
-    const { chat, parks, parked, turnEnds, reader } = await storedChat(async () => {}, { createAgent: (options) => newTestRunner(options, client) })
+    let activity: string | undefined
+    const activityAtRequest: (string | undefined)[] = []
+    const { chat, parks, parked, turnEnds, reader } = await storedChat(async () => {}, {
+      createAgent: (options) => newTestRunner(options, client),
+      updateEntry: (patch) => { activity = patch.runnerState ?? activity },
+    })
     const person = interruptedTurnEnd("person")
 
     void chat.send("write the letter")
     await withTimeout(firstStarted.promise, "the person's turn never started")
+    if (queued) await chat.compact()
     expect(chat.interrupt()).toBe(true)
     if (escapes === 2) chat.interrupt()
-    await parked(1)
-    expect(parks).toEqual([true])
-
-    await chat.compact()
+    if (!queued) {
+      await parked(1)
+      expect(parks).toEqual([true])
+      await chat.compact()
+    }
     await parked(2)
     expect(parks).toEqual([true, true])
     expect(requests).toHaveLength(2)
+    expect(activityAtRequest).toEqual(["streaming", "streaming"])
+    expect(activity).toBe("idle")
     expect(await chat.messageState()).toBe("interrupted")
     expect(await readChatTurnEnd(reader, "conversation-chat-stored")).toEqual({ end: person, recorded: true })
     expect(await turnEnds()).toEqual([person, person, { reason: "settled" }])
