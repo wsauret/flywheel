@@ -1,0 +1,26 @@
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 62
+src/orchestration/agent-runtime/tools/bash/bash-guidance.ts
+  h_4b47e9e4a8b456 28-67
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 81-84,86
+src/orchestration/agent-runtime/tools/bash/watch-upstream-ledger.json
+  h_4b47e9e4a8b456 1-440
+tests/unit/orchestration/agent-runtime/prompt-sections.test.ts
+  h_4b47e9e4a8b456 165
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-watch.test.ts
+  h_4b47e9e4a8b456 393-397,399-405,407,409-416,420-424,428,430
+tests/unit/orchestration/agent-runtime/tools/bash/watch-upstream-drift.test.ts
+  h_4b47e9e4a8b456 1-312
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d138becf4b674761f567e131f22552326150108f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
