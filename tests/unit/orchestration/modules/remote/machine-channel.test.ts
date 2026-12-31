@@ -248,6 +248,26 @@ test("a paired device creates, releases, lists, reopens and forgets a project ov
         relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device, repository: "owner/other",
         onOpening: () => {},
       }).then(() => "resolved", () => "refused")).toBe("refused")
+      // One that reaches the machine while the handshake or the request is on
+      // the way: the open still finds the device, and the request does not.
+      const refused = async (request: () => Promise<object | void>) => {
+        let reads = 0
+        revoked.mockImplementation((root, lane) => {
+          const store = read(root, lane)
+          return reads++ === 0 ? store : { ...store, devices: [] }
+        })
+        await expect(request()).rejects.toThrow()
+        expect(reads).toBe(2)
+      }
+      const offersRead = callers.length
+      await refused(() => requestProjectCreation({
+        relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey), device, repository: "owner/other",
+        onOpening: () => {},
+      }))
+      await refused(() => readProjectOffers(machine, signal))
+      await refused(() => client.setProjectColor(runtimeId, created.placementId, 3))
+      expect(callers).toHaveLength(offersRead)
+      expect(setProjectColor).toHaveBeenCalledTimes(2)
     } finally { revoked.mockRestore() }
     expect(git.calls).toHaveLength(1)
     expect(opened).toEqual([projectRoot, projectRoot])

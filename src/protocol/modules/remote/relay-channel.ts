@@ -146,6 +146,8 @@ export function relayChannelStreams(ws: RelayChannelSocket, timing: HeartbeatTim
   return { readable, writable, closed: ended.promise }
 }
 
+const RELAY_UNREACHABLE = "Could not reach the relay. Check the internet connection, then try again."
+
 /** Installs a device channel's handshake at open. A close, error or timeout
  *  before open rejects the dial. */
 function openWebSocket<A>(url: string, opened: (socket: WebSocket) => Promise<A>, signal?: AbortSignal): Promise<A> {
@@ -157,7 +159,7 @@ function openWebSocket<A>(url: string, opened: (socket: WebSocket) => Promise<A>
     ws.addEventListener("close", () => signal?.removeEventListener("abort", abort), { once: true })
     const timer = setTimeout(() => {
       ws.close(1000)
-      reject(new Error("relay did not accept the connection in time"))
+      reject(new Error(RELAY_UNREACHABLE))
     }, DEVICE_OPEN_TIMEOUT_MS)
     const settle = (outcome: () => void) => () => {
       clearTimeout(timer)
@@ -168,8 +170,8 @@ function openWebSocket<A>(url: string, opened: (socket: WebSocket) => Promise<A>
     ws.addEventListener("open", settle(() => {
       try { resolve(opened(ws)) } catch (cause) { ws.close(1000); reject(cause) }
     }), { once: true })
-    ws.addEventListener("error", settle(() => reject(new Error("relay connection failed"))), { once: true })
-    ws.addEventListener("close", settle(() => reject(new Error("relay closed the connection before it opened"))), { once: true })
+    ws.addEventListener("error", settle(() => reject(new Error(RELAY_UNREACHABLE))), { once: true })
+    ws.addEventListener("close", settle(() => reject(new Error(RELAY_UNREACHABLE))), { once: true })
   })
 }
 
@@ -273,12 +275,32 @@ export function heartbeat(ws: RelaySocket, onSilent: () => void, timing: Heartbe
   return stop
 }
 
-/** The relay said no. The reason is the relay's word, carried as data. */
-/** The relay refused a device socket, or closed it before admitting it. */
+/** What each refusal tells the person, on a pairing screen and on a machine
+ *  that a paired device cannot reach. A pairing window is closed when its code
+ *  was used or withdrawn, and when its machine is not connected. */
+const REFUSAL_MESSAGES = {
+  pairing_window_closed: "This pairing code no longer works. Show a new one on the machine.",
+  runtime_offline: "The machine did not answer. Make sure that it is awake and connected to the internet.",
+  rate_limited: "The relay received too many attempts. Wait a minute, then try again.",
+  channel_limit: "Too many devices are connected to this machine. Close Flywheel on one of them, then try again.",
+  device_not_paired: "This device is not paired with the machine. Pair it again.",
+  bad_signature: "The relay could not verify this device. Pair it again.",
+  unknown_runtime: "The relay does not know this machine. Pair it again.",
+  protocol_version: "The relay needs another version of Flywheel. Update Flywheel, then try again.",
+  malformed: "The relay could not read the request. Update Flywheel, then try again.",
+  runtime_starting: "Flywheel is starting on the machine.",
+  runtime_unavailable: "The machine could not start Flywheel for this project.",
+  daily_budget: "This machine used the relay's daily data allowance. Remote access works again after midnight UTC.",
+  admission_closed: "This relay does not accept new machines.",
+  closed: "The relay ended the connection. Try again.",
+} as const satisfies { readonly [Reason in RelayRejectReason | "closed"]: string }
+
+/** The relay refused a device socket, or closed it before admitting it. The
+ *  message is for the person; callers branch on `reason`. */
 export class RelayRefusal extends Error {
   readonly _tag = "RelayRefusal" as const
   constructor(readonly reason: RelayRejectReason | "closed") {
-    super(reason === "daily_budget" ? "This machine used the relay's daily data allowance. Remote access works again after midnight UTC." : `the relay refused: ${reason}`)
+    super(REFUSAL_MESSAGES[reason])
   }
 }
 

@@ -25,6 +25,7 @@ import { turnEndOfEntry } from "../../../src/orchestration/session/conversation/
 import { quotePowerShell } from "../../../src/orchestration/agent-runtime/tools/bash/bash-script.js"
 import { temporaryDirectories, projectFolders } from "../../helpers/directories.js"
 import { servingAccountService } from "../../helpers/account-service-state.js"
+import { closedProjectStates } from "../../helpers/module-kernel.js"
 import { idleAccountUpdates } from "../../helpers/account-updates.js"
 import { frameKind, holdStopAcknowledgement, recordAccountLog, TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS } from "./_executor-heartbeats.js"
 import { writeFixtureAccountConfig } from "./_fixture-account.js"
@@ -219,7 +220,7 @@ async function withControlRuntime(
       projectId: registry.open(directories.projectRoot).id, directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
       createBackgroundClient: () => background.acquire(directories),
       persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
-      updates: idleAccountUpdates(), service: servingAccountService(), loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(), sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined }, clientsHold: () => true,
+      updates: idleAccountUpdates(), service: servingAccountService(), projectStates: closedProjectStates(registry), loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(), sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined }, clientsHold: () => true,
       maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),
       listen: options.listen, executorHeartbeatIntervalMs: TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS,
     })
@@ -639,7 +640,7 @@ test(process.platform === "win32" ? "a message sent after a forced Windows exit 
     projectId: registry.open(directories.projectRoot).id, directories, launcher, registry, version: "test", workerUrl: runtimeWorkerUrl(),
     createBackgroundClient: () => background.acquire(directories),
     persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
-    updates: idleAccountUpdates(), service: servingAccountService(), loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(), sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined }, clientsHold: () => false,
+    updates: idleAccountUpdates(), service: servingAccountService(), projectStates: closedProjectStates(registry), loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(), sessionHolds: { holdProject: () => undefined, projectIdleGraceMs: undefined }, clientsHold: () => false,
     maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),
     listen: executorPid.listen,
   })

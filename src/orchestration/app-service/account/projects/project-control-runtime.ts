@@ -34,7 +34,7 @@ import type { ProjectStateStandby } from "../../project-state/project-state-stan
 import { createModuleTransports } from "../../executor/execution/module-transports.js"
 import { createNotifySeam } from "../../executor/execution/module-service-host.js"
 import type { RuntimeUnreadChatsSnapshotResult } from "../../../../protocol/session/unread-protocol-types.js"
-import { composeAccountProjectModuleServices, type AccountModules } from "./account-module-services.js"
+import { composeAccountProjectModuleServices, type AccountModules, type AccountProjectModuleServices } from "./account-module-services.js"
 import { composeAccountModuleProtocolRuntimes } from "../../module-protocol-host.js"
 import { containNotifyFailures } from "../../executor/execution/contained-notify.js"
 import { createRuntimeUiBus } from "../../projections/runtime-ui-bus.js"
@@ -139,6 +139,8 @@ export interface ProjectControlRuntimeOptions {
    *  serve the client beyond the account socket. Absent in a composition no
    *  account serves. */
   readonly webClient?: () => Promise<SettledControlUiAssetState>
+  /** The account's known projects, which this project hands to its module services. */
+  readonly projectStates: AccountProjectModuleServices["projectStates"]
   /** The account's module services, which this project hands to its own
    *  module services. Absent in a composition no account serves. */
   readonly accountModules?: AccountModules
@@ -428,7 +430,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     const authProfiles = new AuthProfileManager({ ...directories, config: () => config.snapshot().config })
     const services = scope.own("modules", composeAccountProjectModuleServices(installedModules(), enabled, {
       storage, config,
-      directories, launcher: options.launcher.scope, projectRegistry: options.registry, project,
+      directories, launcher: options.launcher.scope, projectRegistry: options.registry, projectStates: options.projectStates, project,
       readFaultReport: (source) => source === "service" ? options.readServiceFaultReport?.() : generations.failedReport(),
       ...(options.webClient === undefined ? {} : { webClient: options.webClient }),
       ...(options.accountModules === undefined ? {} : { accountModules: options.accountModules }),

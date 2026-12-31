@@ -52,8 +52,9 @@ export interface RuntimeRemoteView {
   readonly attachedClients: number
   readonly pairing: RemotePairingWindowView | null
   /** What keeps remote access from working, with its cause: the account's
-   *  relay service for asleep projects while it could not start, and the last
-   *  control-channel refusal or failure until the next attach succeeds. */
+   *  relay service for asleep projects while it could not start, the last
+   *  control-channel refusal or failure until the next attach succeeds, and
+   *  the last failed pairing until a window opens or a device pairs. */
   readonly lastError: string | null
   /** The runtime's VAPID public key (raw P-256, base64url), which a device
    *  subscribes to push with. Null until the identity exists. */
@@ -143,6 +144,9 @@ export const REMOTE_COMMAND_NAME = "Remote access"
  *  that already has Flywheel on its Home Screen pairs by scanning the code
  *  from the app's Machines list, not with the camera (PI-REMOTE-034). */
 export const PAIR_FROM_INSTALLED_APP = "If Flywheel is on your phone's Home Screen, open it, open Machines, and tap Scan a code."
+
+/** Why Flywheel refuses to forget a project that a runtime still uses. */
+export const projectInUse = (label: string): string => `${label} is in use. Close it before removing it from the list.`
 
 /** A disabled module publishes no retained device or reachability state. */
 export const EMPTY_REMOTE_VIEW: RuntimeRemoteView = {

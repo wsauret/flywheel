@@ -70,6 +70,11 @@ export const waitFor = async (condition: () => boolean, timeoutMs = 5_000): Prom
   }
 }
 
+/** Opens the pairing channel that `code` names, sealed as `device`. */
+export async function openPairing(relayUrl: string, code: ReturnType<typeof parsePairingCodeUrl>, device: SealedIdentity): Promise<SealedDeviceChannel> {
+  return sealDevice(await openPairingChannel(relayUrl, await keyDigest(fromBase64Url(code.publicKey)), code.windowId), device, { kind: "pairing", secret: fromBase64Url(code.secret) })
+}
+
 /** Pairs a fresh device through the relay at `relayUrl` with the full
  *  exchange and returns its identity. */
 export async function pairDevice(relayUrl: string, remote: RemoteAccess, label = "test phone", existingDevice?: Awaited<ReturnType<typeof deviceIdentity>>) {
@@ -78,8 +83,7 @@ export async function pairDevice(relayUrl: string, remote: RemoteAccess, label =
   const code = parsePairingCodeUrl(window.code)
   const runtimeId = await keyDigest(fromBase64Url(code.publicKey))
   const device = existingDevice ?? await deviceIdentity()
-  const ws = await openPairingChannel(relayUrl, runtimeId, code.windowId)
-  const channel = await sealDevice(ws, device, { kind: "pairing", secret: fromBase64Url(code.secret) })
+  const channel = await openPairing(relayUrl, code, device)
   await Effect.runPromise(channel.write(text(JSON.stringify({ type: "pair.request", label }))))
   await waitFor(() => channel.received.length === 1)
   const result = decodeJsonFrame(decodePairingResult, fromText(channel.received[0]!))

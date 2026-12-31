@@ -10,7 +10,7 @@ import { openClient, settleClients } from "./client/client-store.js"
 import { openDeviceStore, type PageDeviceStore } from "./device/device-store.js"
 import { installManifestHref, openCarriedStore } from "./device/install-carry.js"
 import { createPageStart, type PairingRequest } from "./page-start.js"
-import { DRAW_SILENCE_MS, NETWORK_SILENCE_MS, STORAGE_SILENCE_MS, type StartWatch } from "./start-watch.js"
+import { CLIENT_FILE_SILENCE_MS, DRAW_SILENCE_MS, NETWORK_SILENCE_MS, STORAGE_SILENCE_MS, type StartWatch } from "./start-watch.js"
 
 /** The hosted phone page. It owns what must outlive every client build (the
  *  device key and pairings, and the Web Push service worker beside it), picks
@@ -109,7 +109,7 @@ async function loadShell(watch: StartWatch, root: HTMLElement, source: ClientSou
   const files = await openClient(source, {
     fetch: (url, signal) => fetch(url, { signal }),
     signal: watch.signal,
-    progress: () => watch.expect(NETWORK_SILENCE_MS, "network"),
+    progress: () => watch.expect(CLIENT_FILE_SILENCE_MS, "network"),
   })
   if (files === undefined) return undefined
   watch.expect(DRAW_SILENCE_MS, "draw")

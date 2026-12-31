@@ -16,6 +16,7 @@ import { createMaintenanceQueue } from "../../../src/orchestration/app-service/b
 import { createLoginShellPath } from "../../../src/infra/environment/login-shell-path.js"
 import { createProcessorGovernor } from "../../../src/orchestration/app-service/executor/processor-governor.js"
 import { servingAccountService } from "../../helpers/account-service-state.js"
+import { closedProjectStates } from "../../helpers/module-kernel.js"
 import { idleAccountUpdates } from "../../helpers/account-updates.js"
 import { createPersistentProcessManager } from "../../../src/infra/supervision/persistent/persistent-process-manager.js"
 import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
@@ -191,7 +192,7 @@ async function withLaneRuntime(
         persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
         executorHeartbeatIntervalMs: TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS,
         updates: idleAccountUpdates(),
-        service: servingAccountService(),
+        service: servingAccountService(), projectStates: closedProjectStates(registry),
         loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(),
         maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),
         clientsHold: () => false,

@@ -9,6 +9,7 @@ import { createRemoteAccess, type RemoteAccess } from "../../../../../src/orches
 import { PendingRelaySocket, startRelayStub, type RelayStub } from "./relay-stub.js"
 import { pairDevice, pairedNotices, viewWhere } from "./_remote-device-fixtures.js"
 import { accountAt } from "../../../../helpers/directories.js"
+import { closedProjectStates } from "../../../../helpers/module-kernel.js"
 
 /** A device that reaches the account's pairing store raises one "Remote
  *  device paired" warning in every project that is open at that moment. */
@@ -25,7 +26,7 @@ describe("the paired-device notice", () => {
     registries.push(projectRegistry)
     projectRegistry.register(projectRegistry.open(at).id)
     const remote = createRemoteAccess({
-      projectRegistry, userDataRoot, lane: "installed", accountHome: "/account", project: projectRegistry.open(at), version: "test",
+      projectRegistry, projectStates: closedProjectStates(projectRegistry), userDataRoot, lane: "installed", accountHome: "/account", project: projectRegistry.open(at), version: "test",
       publish: () => {}, notify: (operation) => { notifications.push(operation) },
       relayUrl: stub.url, appOrigin: "https://remote.example.test",
       ...overrides,
@@ -89,7 +90,7 @@ describe("the paired-device notice", () => {
     }))
     for (const placement of placements) await loaded(placement)
     await writeDevice(phone("phone-a"))
-    const warning = { sourceId: "remote.paired.phone-a", title: "Remote device paired", message: `Phone phone-a can now open this account's projects through ${stub.url}.`, severity: "warning", action: { kind: "open-settings" } } as const
+    const warning = { sourceId: "remote.paired.phone-a", title: "Remote device paired", message: `Phone phone-a can now open this account's projects through ${stub.url}.`, severity: "warning", action: { kind: "open-surface", surface: "remote", name: "Remote access" } } as const
     for (const placement of placements) await viewWhere(placement, (view) => view.devices.length === 1)
     for (const placement of placements) await settled(placement, "phone-a")
     expect(lists.map(pairedNotices)).toEqual([[warning], [warning]])

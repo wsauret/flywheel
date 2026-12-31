@@ -7,7 +7,7 @@ import { Deferred, Effect, Redacted, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import * as pairingStore from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
-import { mutateRemotePairingStore, readRemotePairingStore } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
+import { mutateRemotePairingStore, readRemotePairingStore, type PairedDevice } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
 import { ensureRemoteIdentity, remoteIdentityFrom } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
 import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js"
@@ -22,12 +22,14 @@ import {
   statedSilenceDeadlineMs,
   toBase64Url,
 } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
-import type { PairedDevice } from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { FailedRelaySocket, PendingRelaySocket, startRelayStub, type RelayStub } from "./relay-stub.js"
 import { manualHeartbeatClock } from "../../../../helpers/heartbeat-clock.js"
-import { fromText, pairDevice, pairedNotices, sealDevice, text, viewWhere, waitFor } from "./_remote-device-fixtures.js"
+import { deviceIdentity, fromText, openPairing, pairDevice, pairedNotices, sealDevice, text, viewWhere, waitFor } from "./_remote-device-fixtures.js"
 import { accountAt } from "../../../../helpers/directories.js"
+import { closedProjectStates } from "../../../../helpers/module-kernel.js"
+import { createProjectStates } from "../../../../../src/orchestration/app-service/account/known/project-states.js"
+import type { ProjectId } from "../../../../../src/infra/projects/project-records.js"
 
 /** The runtime's remote-access service against an in-process relay that speaks
  *  the contract: pairing, attaching, revocation, reconnect, and the one thing
@@ -43,7 +45,7 @@ describe("remote access against a relay", () => {
   const registries: ReturnType<typeof createAccountProjectRegistry>[] = []
 
   /** The placement of the project at `at`, over a registry of its own unless a test lends one. */
-  const createRemote = ({ projectRegistry: borrowedRegistry, at = projectRoot, ...overrides }: Partial<Omit<RemoteAccessOptions, "project">> & { readonly at?: string } = {}) => {
+  const createRemote = ({ projectRegistry: borrowedRegistry, at = projectRoot, ...overrides }: Partial<Omit<RemoteAccessOptions, "project" | "projectRegistry">> & { readonly projectRegistry?: ReturnType<typeof createAccountProjectRegistry>; readonly at?: string } = {}) => {
     let projectRegistry = borrowedRegistry
     if (projectRegistry === undefined) {
       const ownedRegistry = createAccountProjectRegistry({ ...accountAt(userDataRoot), lane: overrides.lane ?? "installed" })
@@ -53,6 +55,7 @@ describe("remote access against a relay", () => {
     }
     const remote = createRemoteAccess({
       projectRegistry,
+      projectStates: closedProjectStates(projectRegistry),
       userDataRoot,
       lane: "installed",
       accountHome: "/account",
@@ -284,7 +287,7 @@ describe("remote access against a relay", () => {
     expect(await remote.revokeDevice(device.id)).toBe(false)
     expect(readRemotePairingStore(userDataRoot, "installed").devices).toEqual([])
     await waitFor(() => stub.runtimes.get(runtimeId) === undefined || stub.runtimes.get(runtimeId)!.data.devices!.size === 0)
-    expect(String(await attachDeviceChannel(stub.url, runtimeId, "x".repeat(43), { ...device, deviceId: device.id }).catch((error: unknown) => error))).toMatch(/device_not_paired|runtime_offline|closed/)
+    expect(await attachDeviceChannel(stub.url, runtimeId, "x".repeat(43), { ...device, deviceId: device.id }).catch((error: unknown) => error)).toHaveProperty("reason", expect.stringMatching(/^(device_not_paired|runtime_offline|closed)$/))
   })
 
   test("reconnects to the relay after it drops the control channel", async () => {
@@ -507,6 +510,82 @@ describe("remote access against a relay", () => {
     registry.forget(registry.open(projectRoot).id)
 
     await viewWhere(remote, (view) => view.projects.length === 0, 500)
+  })
+
+  test("shows each project that this service has open as open, follows its close, and forgets it only then", async () => {
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
+    registries.push(registry)
+    const otherRoot = mkdirSync(join(projectRoot, "other"), { recursive: true })!
+    const own = registry.record({ projectRoot, label: "own" }).id
+    const other = registry.record({ projectRoot: otherRoot, label: "other" }).id
+    const open = new Set<ProjectId>([own, other])
+    const listeners = new Set<(id: ProjectId) => void>()
+    const projectStates = createProjectStates({
+      service: () => ({
+        project: (id) => open.has(id) ? { state: "open", runtime: { dispose: async () => {} } } : undefined,
+        watch(listener) { const heard = (id: ProjectId) => listener(id, undefined); listeners.add(heard); return () => { listeners.delete(heard) } },
+      }),
+      registry, forgotten: () => {},
+    })
+    const remote = createRemote({ projectRegistry: registry, projectStates })
+    const states = () => Object.fromEntries(remote.view().projects.map((project) => [project.projectLabel, project.state]))
+    await viewWhere(remote, (view) => view.projects.length === 2)
+    expect(states()).toEqual({ own: "open", other: "open" })
+
+    const { placementId: otherPlacement } = remote.view().projects.find((project) => project.projectLabel === "other")!
+    await expect(remote.forgetProject(otherPlacement)).rejects.toThrow("other is in use. Close it before removing it from the list.")
+    expect(states()).toEqual({ own: "open", other: "open" })
+
+    open.delete(other)
+    for (const listener of listeners) listener(other)
+    expect(states()).toEqual({ own: "open", other: "asleep" })
+    expect(await remote.forgetProject(otherPlacement)).toBe(true)
+    expect(states()).toEqual({ own: "open" })
+  })
+
+  test("a pairing that fails before the device is recorded withdraws its code and says why until the next window opens", async () => {
+    const remote = createRemote()
+    // Another paired device keeps the link up, so no new attach clears the failure.
+    await pairDevice(stub.url, remote)
+    await viewWhere(remote, (view) => view.devices.length === 1 && view.pairing === null)
+    const first = await remote.openPairing()
+    await waitFor(() => stub.pairingWindows.size === 1)
+    const channel = await openPairing(stub.url, parsePairingCodeUrl(first.code), await deviceIdentity())
+    await Effect.runPromise(channel.established)
+    await channel.close()
+
+    const failed = await viewWhere(remote, (view) => view.pairing === null)
+    expect(failed.lastError).toBe("pairing failed: the device left before the pairing exchange finished")
+    expect(failed.connection).toBe("connected")
+
+    const second = await remote.openPairing()
+    expect(second.windowId).not.toBe(first.windowId)
+    expect(remote.view()).toMatchObject({ pairing: { windowId: second.windowId }, lastError: null })
+  })
+
+  test("a device that leaves while the machine records it is paired, not a failed pairing", async () => {
+    const left = Promise.withResolvers<void>()
+    const remote = createRemote({
+      connectWebSocket: (url) => {
+        const socket = new WebSocket(url)
+        if (url.includes("/channel/")) socket.addEventListener("close", () => left.resolve())
+        return socket
+      },
+    })
+    const code = parsePairingCodeUrl((await remote.openPairing()).code)
+    await waitFor(() => stub.pairingWindows.size === 1)
+    const write = pairingStore.mutateRemotePairingStore
+    using _held = spyOn(pairingStore, "mutateRemotePairingStore").mockImplementation(async (...args) => { await left.promise; await write(...args) })
+    const device = await deviceIdentity()
+    const channel = await openPairing(stub.url, code, device)
+    await Effect.runPromise(channel.established)
+    await Effect.runPromise(channel.write(text(JSON.stringify({ type: "pair.request", label: "Phone" }))))
+    await viewWhere(remote, (view) => view.pairing === null)
+    await channel.close()
+    await viewWhere(remote, (view) => view.devices.length === 1)
+    // The answer fails just after the device is recorded.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(remote.view()).toMatchObject({ devices: [{ id: device.id }], lastError: null })
   })
 
   test("a registry change costs no read in any open placement, however many are open", async () => {

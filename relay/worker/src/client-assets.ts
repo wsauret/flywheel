@@ -9,9 +9,11 @@ import { CLIENT_FILE_MAX_BYTES, clientFileType, newestClientIdentity, readClient
  *  never carries it: presence keeps the shape phones already decode. A file
  *  is served from the runtime object's cache when that identity was streamed
  *  before, otherwise from a machine that announces it, asked over that
- *  machine's control channel and kept once the whole file has arrived. A
- *  transfer lives in memory, and the phone's open request keeps the object
- *  from being evicted until it ends. */
+ *  machine's control channel. The phone is answered, and the file kept, only
+ *  once the whole file has arrived: a body broken off after its headers can
+ *  reach the phone as a clean end, and an immutable response would keep the
+ *  cut file for good. A transfer lives in memory, and the phone's open
+ *  request keeps the object from being evicted until it ends. */
 
 /** How long a machine may take to answer an asset request, and to send the
  *  next chunk once it has started. */
@@ -36,17 +38,14 @@ const ASSET_HEADERS = {
 } as const
 const IMMUTABLE = "public, max-age=31536000, immutable"
 
-type AssetHead = { readonly kind: "found" } | { readonly kind: "missing" } | { readonly kind: "failed" }
-
 /** One client file on its way from a machine to a phone. */
 interface AssetTransfer {
   readonly identity: string
   readonly file: string
   readonly socketId: string
-  readonly head: PromiseWithResolvers<AssetHead>
+  /** The whole file, or the status that refuses it. */
+  readonly outcome: PromiseWithResolvers<readonly Uint8Array[] | 404 | 503>
   readonly frames: Uint8Array[]
-  readonly body: ReadableStream<Uint8Array>
-  readonly controller: ReadableStreamDefaultController<Uint8Array>
   /** Whether the machine has answered with `asset.head`. */
   started: boolean
   bytes: number
@@ -71,10 +70,8 @@ function assetRefusal(status: 404 | 503): Response {
   })
 }
 
-function assetResponse(identity: string, contentType: string, body: ReadableStream<Uint8Array>): Response {
-  // No Content-Length: the body streams as the machine sends it, and a
-  // length promised before the last chunk is a length the edge may drop.
-  return new Response(body, { headers: { ...ASSET_HEADERS, "Content-Type": contentType, "Cache-Control": IMMUTABLE, ETag: `"${identity}"` } })
+function assetResponse(identity: string, contentType: string, chunks: readonly Uint8Array[]): Response {
+  return new Response(streamOf(chunks), { headers: { ...ASSET_HEADERS, "Content-Type": contentType, "Cache-Control": IMMUTABLE, ETag: `"${identity}"` } })
 }
 
 function streamOf(chunks: readonly Uint8Array[]): ReadableStream<Uint8Array> {
@@ -110,10 +107,11 @@ export class ClientAssetServer {
     const contentType = file === undefined ? undefined : clientFileType(file)
     if (identity === undefined || !CLIENT_IDENTITY_PATTERN.test(identity) || host !== "phone" || file === undefined || contentType === undefined || extra.length > 0) return assetRefusal(404)
     const cached = await readClientAsset(this.storage, identity, file)
-    if (cached) return assetResponse(identity, contentType, streamOf(cached))
+    if (cached) return assetResponse(identity, contentType, cached)
     const machine = this.machines().find((announcement) => announcement.placement.clientIdentity === identity)
     if (!machine) return assetRefusal(503)
-    return this.streamFromMachine(machine, identity, file, contentType)
+    const outcome = await this.transferFrom(machine, identity, file).outcome.promise
+    return typeof outcome === "number" ? assetRefusal(outcome) : assetResponse(identity, contentType, outcome)
   }
 
   /** `asset.head`: the machine has the file and its chunks follow. The type
@@ -124,16 +122,12 @@ export class ClientAssetServer {
     if (!transfer || transfer.started) return
     transfer.started = true
     this.touchTransfer(requestId, transfer)
-    transfer.head.resolve({ kind: "found" })
   }
 
   /** `asset.missing`: the machine has no such file. */
   missing(requestId: string, socketId: string): void {
     const transfer = this.transferOn(requestId, socketId)
-    if (!transfer) return
-    this.transfers.delete(requestId)
-    clearTimeout(transfer.silence)
-    transfer.head.resolve({ kind: "missing" })
+    if (transfer) this.settleTransfer(requestId, transfer, 404)
   }
 
   /** One binary chunk frame on a control socket, the only binary frame a
@@ -149,29 +143,17 @@ export class ClientAssetServer {
     const transfer = this.transferOn(chunk.requestId, socketId)
     if (!transfer?.started) return ws.close(1003, "binary on control channel")
     transfer.bytes += chunk.bytes.byteLength
-    if (transfer.bytes > CLIENT_FILE_MAX_BYTES) return this.failTransfer(chunk.requestId, "the client file is larger than the relay keeps")
+    if (transfer.bytes > CLIENT_FILE_MAX_BYTES) return this.settleTransfer(chunk.requestId, transfer, 503)
     // The frame's buffer is this message's; the stored row must own its bytes.
-    const bytes = chunk.bytes.slice()
-    transfer.frames.push(bytes)
+    transfer.frames.push(chunk.bytes.slice())
     this.touchTransfer(chunk.requestId, transfer)
-    try {
-      transfer.controller.enqueue(bytes)
-    } catch {
-      // The phone went away; the transfer continues so the cache fills.
-    }
   }
 
-  /** `asset.end`: the phone's response ends, and the whole file is kept. */
+  /** `asset.end`: the phone is answered, and the whole file is kept. */
   async ended(requestId: string, socketId: string): Promise<void> {
     const transfer = this.transferOn(requestId, socketId)
     if (!transfer) return
-    this.transfers.delete(requestId)
-    clearTimeout(transfer.silence)
-    try {
-      transfer.controller.close()
-    } catch {
-      // The phone went away.
-    }
+    this.settleTransfer(requestId, transfer, transfer.started ? transfer.frames : 503)
     if (!transfer.started) return
     try {
       // A newly kept identity replaces every identity no live placement still
@@ -190,7 +172,7 @@ export class ClientAssetServer {
   /** Ends every transfer the control socket `socketId` was asked for. */
   machineLeft(socketId: string): void {
     for (const [requestId, transfer] of this.transfers) {
-      if (transfer.socketId === socketId) this.failTransfer(requestId, "the machine left")
+      if (transfer.socketId === socketId) this.settleTransfer(requestId, transfer, 503)
     }
   }
 
@@ -201,42 +183,33 @@ export class ClientAssetServer {
     return (announcing.findLast((announcement) => announcement.placement.state === "live") ?? announcing.at(-1))?.placement.clientIdentity
   }
 
-  /** Asks the machine for the file and streams it to the phone as it
-   *  arrives; the whole file is kept once the machine says it has ended. */
-  private async streamFromMachine(machine: ServingMachine, identity: string, file: string, contentType: string): Promise<Response> {
+  /** The transfer of the file from `machine`: the one already underway, or a
+   *  new one. The page gives a silent request up after 60 s, and a slow
+   *  machine can need longer for the whole file, so the page's next try joins
+   *  the transfer instead of queueing a second copy behind it. */
+  private transferFrom(machine: ServingMachine, identity: string, file: string): AssetTransfer {
+    for (const transfer of this.transfers.values()) {
+      if (transfer.socketId === machine.socketId && transfer.identity === identity && transfer.file === file) return transfer
+    }
     const requestId = newAssetRequestId()
-    let controller: ReadableStreamDefaultController<Uint8Array> | undefined
-    // A phone that stops reading does not stop the transfer: the file is
-    // still worth keeping for the next phone.
-    const body = new ReadableStream<Uint8Array>({ start(started) { controller = started } })
-    if (!controller) throw new Error("the stream did not start")
-    const transfer: AssetTransfer = { identity, file, socketId: machine.socketId, head: Promise.withResolvers<AssetHead>(), frames: [], body, controller, started: false, bytes: 0 }
+    const transfer: AssetTransfer = { identity, file, socketId: machine.socketId, outcome: Promise.withResolvers(), frames: [], started: false, bytes: 0 }
     this.transfers.set(requestId, transfer)
     this.touchTransfer(requestId, transfer)
     this.send(machine.ws, { type: "asset.request", requestId, identity, file })
-    const head = await transfer.head.promise
-    if (head.kind === "found") return assetResponse(identity, contentType, transfer.body)
-    return assetRefusal(head.kind === "missing" ? 404 : 503)
+    return transfer
   }
 
   /** Restarts the silence timer: a machine that stops answering ends the
    *  transfer rather than leaving a phone waiting on a request forever. */
   private touchTransfer(requestId: string, transfer: AssetTransfer): void {
     clearTimeout(transfer.silence)
-    transfer.silence = setTimeout(() => this.failTransfer(requestId, "the machine stopped sending the file"), ASSET_SILENCE_MS)
+    transfer.silence = setTimeout(() => this.settleTransfer(requestId, transfer, 503), ASSET_SILENCE_MS)
   }
 
-  private failTransfer(requestId: string, reason: string): void {
-    const transfer = this.transfers.get(requestId)
-    if (!transfer) return
+  private settleTransfer(requestId: string, transfer: AssetTransfer, outcome: readonly Uint8Array[] | 404 | 503): void {
     this.transfers.delete(requestId)
     clearTimeout(transfer.silence)
-    transfer.head.resolve({ kind: "failed" })
-    try {
-      transfer.controller.error(new Error(reason))
-    } catch {
-      // The phone already went away.
-    }
+    transfer.outcome.resolve(outcome)
   }
 
   private transferOn(requestId: string, socketId: string): AssetTransfer | undefined {

@@ -2,7 +2,7 @@ import { Effect, Exit } from "effect"
 import { Socket } from "effect/socket"
 
 import type { PairedRuntime } from "./relay-device.js"
-import { openPairingChannel } from "./relay-channel.js"
+import { openPairingChannel, RelayRefusal } from "./relay-channel.js"
 import { decodeJsonFrame, decodePairingResult, fromBase64Url, keyDigest, pairingRuntimeId, parsePairingCodeUrl } from "./relay-protocol.js"
 import { runSealedExchange, sealedSocket } from "./sealed-socket.js"
 
@@ -23,7 +23,11 @@ export async function pairDevice(text: string, device: PairingDevice, now: numbe
   const code = parsePairingCodeUrl(text)
   if (code.expiresAt < now) throw new Error("This pairing code has expired. Show a new one on the machine.")
   const runtimeId = await pairingRuntimeId(code)
-  const channel = await openPairingChannel(code.relay, runtimeId, code.windowId)
+  const channel = await openPairingChannel(code.relay, runtimeId, code.windowId).catch((cause: unknown) => {
+    // The relay used the code up when it told the machine to dial.
+    if (cause instanceof RelayRefusal && cause.reason === "runtime_offline") throw new Error("The machine did not answer. Make sure that it is awake, then show a new code.", { cause })
+    throw cause
+  })
   try {
     return await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const inner = yield* Socket.fromTransformStream(Effect.succeed(channel.streams))

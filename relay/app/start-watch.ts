@@ -17,9 +17,14 @@
 export const PAGE_SCRIPT_MS = 30_000
 /** Opening and reading IndexedDB, which takes milliseconds when it works. */
 export const STORAGE_SILENCE_MS = 5_000
-/** A request that receives nothing. Longer than the 15 s that the relay gives
- *  a silent machine, so the relay's own answer arrives first. */
+/** A request that receives nothing. */
 export const NETWORK_SILENCE_MS = 20_000
+/** A client file that sends nothing. The relay answers only once the whole
+ *  file has arrived from the machine, so a phone hears nothing while the
+ *  machine uploads the 2.8 MB of a new build, which takes this long at 0.4
+ *  Mbit/s. A machine that stops sending ends sooner: the relay refuses after
+ *  15 s without a chunk. */
+export const CLIENT_FILE_SILENCE_MS = 60_000
 /** From the client's script to its first drawing, which waits on local
  *  storage only. */
 export const DRAW_SILENCE_MS = 10_000

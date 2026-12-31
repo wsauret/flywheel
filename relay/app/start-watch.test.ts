@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 
-import { createStartWatch, DRAW_SILENCE_MS, NETWORK_SILENCE_MS, PAGE_SCRIPT_MS, STORAGE_SILENCE_MS } from "./start-watch.js"
+import { CLIENT_FILE_SILENCE_MS, createStartWatch, DRAW_SILENCE_MS, NETWORK_SILENCE_MS, PAGE_SCRIPT_MS, STORAGE_SILENCE_MS } from "./start-watch.js"
 
 /** A page load under a clock that the test moves. `kept` is the tab's
  *  storage, which outlives a load. */
@@ -50,7 +50,7 @@ function load(kept = new Map<string, string>(), options: { readonly inFront?: bo
 const answered = () => new Promise((resolve) => { setTimeout(resolve, 0) })
 
 test("each step that stays silent for its limit shows the trouble and loads the page again", async () => {
-  for (const [limit, step] of [[PAGE_SCRIPT_MS, "script"], [STORAGE_SILENCE_MS, "storage"], [NETWORK_SILENCE_MS, "network"], [DRAW_SILENCE_MS, "draw"]] as const) {
+  for (const [limit, step] of [[PAGE_SCRIPT_MS, "script"], [STORAGE_SILENCE_MS, "storage"], [NETWORK_SILENCE_MS, "network"], [CLIENT_FILE_SILENCE_MS, "network"], [DRAW_SILENCE_MS, "draw"]] as const) {
     const { watch, page, pass } = load()
     if (limit !== PAGE_SCRIPT_MS) watch.expect(limit, step)
     await pass(limit - 1)

@@ -1,6 +1,6 @@
 import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { collapseHome } from "../../../infra/platform/files/home-path.js"
-import { Effect, Exit, Scope } from "effect"
+import { Cause, Effect, Exit, Scope } from "effect"
 import { Socket } from "effect/socket"
 
 import { defaultRelayUrl, mutateRemotePairingStore, mutateRemotePushStore, readRemotePairingStore, readRemotePushStore, onRemoteStoresWritten, watchRemotePushStore, type PairedDevice, type RemotePairingStore, type StoredKeyPair } from "./remote-pairing-store.js"
@@ -14,7 +14,7 @@ import {
   type OpenFrame,
   type Placement,
 } from "../../../protocol/modules/remote/relay-protocol.js"
-import { remoteCursor, remoteProtocol, type RemotePairingWindowView, type RemoteProjectView, type RemotePushSubscription, type RuntimeRemoteView } from "../../../protocol/modules/remote.js"
+import { projectInUse, REMOTE_COMMAND_NAME, REMOTE_SURFACE, remoteCursor, remoteProtocol, type RemotePairingWindowView, type RemoteProjectView, type RemotePushSubscription, type RuntimeRemoteView } from "../../../protocol/modules/remote.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../protocol/runtime-liveness.js"
 import type { RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
@@ -25,7 +25,7 @@ import { bridgeExternalPromise } from "../../agent-runtime/external-promise-brid
 import { createRelayControlChannel, linkConnection, linkFailure, type ControlFailure, type RelayLink, type ServedClient } from "./relay-control-channel.js"
 import { dialRelayDataChannel } from "./relay-data-channel.js"
 import type { AccountServiceInstallation } from "../../app-service/account/installation/account-service-platform.js"
-import type { AccountModules } from "../../app-service/account/projects/account-module-services.js"
+import type { AccountModules, AccountProjectModuleServices } from "../../app-service/account/projects/account-module-services.js"
 import { ensureRemoteIdentity, type RemoteIdentity } from "./pairing/remote-identity.js"
 import { createPairingWindow, exchangePairing, machineName, PAIRING_WINDOW_MS, type PairingWindow } from "./pairing/remote-pairing-exchange.js"
 
@@ -49,13 +49,15 @@ const log = Log.create({ service: "remote-access" })
 
 
 const RELAY_NOTIFICATION_SOURCE = "remote.relay"
+const OPEN_REMOTE_ACCESS = { kind: "open-surface", surface: REMOTE_SURFACE, name: REMOTE_COMMAND_NAME } as const
 
 /** Settles when the RPC handler for one accepted device channel ends. */
 type RemoteChannelAccept = (socket: Socket.Socket, device: PairedDevice) => Promise<void>
 
 export interface RemoteAccessOptions {
-  /** Borrowed account authority; the caller retains its lifetime. */
-  readonly projectRegistry: Omit<AccountProjectRegistry, "dispose">
+  /** Borrowed account authorities; the caller retains their lifetime. */
+  readonly projectRegistry: Pick<AccountProjectRegistry, "list" | "read">
+  readonly projectStates: AccountProjectModuleServices["projectStates"]
   readonly userDataRoot: string
   /** The lane this placement serves in; each lane pairs as its own machine. */
   readonly lane: ServeLane
@@ -97,7 +99,7 @@ export interface RemoteAccess {
   renameDevice(deviceId: string, label: string): Promise<boolean>
   /** Forgets a project the account service would offer a phone, named by the
    *  id of its row in `view()`, which is its placement id once the lane has an
-   *  identity. Returns whether one was recorded. */
+   *  identity. Returns whether one was recorded. Rejects while the project is in use. */
   forgetProject(placementId: string): Promise<boolean>
   setProcessInitiation(enabled: boolean): Promise<void>
   /** Records or clears a device's Web Push subscription. Returns whether the device is paired. */
@@ -136,12 +138,14 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   const random = options.random ?? Math.random
   const connect = options.connectWebSocket ?? ((url: string) => new WebSocket(url))
   const appOrigin = options.appOrigin ?? DEFAULT_REMOTE_APP_ORIGIN
-  const projectRegistry = options.projectRegistry
+  const { projectRegistry, projectStates } = options
   const { label: projectLabel, address } = options.project
 
   // Declared before the relay URL, whose first read records a store it
   // cannot read here.
   let lastError: string | null = null
+  /** Why the last pairing failed, until a window opens or a device pairs. */
+  let pairingFailure: string | undefined
   let relayUrl = options.relayUrl ?? readRelayUrl()
   let devices: readonly PairedDevice[] = []
   // The device ids the last store read held, which the paired-device notice
@@ -189,14 +193,18 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   function problem(): string | null {
     const cause = options.accountModules?.fault(remoteProtocol.id)
     const accountFault = cause === undefined ? undefined : `A phone cannot open an asleep project: ${cause}`
-    return [accountFault, lastError, linkFailure(link)?.error].filter((part) => part != null).join("; ") || null
+    return [accountFault, lastError, pairingFailure, linkFailure(link)?.error].filter((part) => part != null).join("; ") || null
   }
 
   /** A lane with no identity has announced no project and paired no phone, so
    *  the row names the project by its root, which the row already shows and the
    *  relay never sees. */
-  function row({ id, projectRoot, label, lastAttachedAt, address: { name } }: AccountProject): RemoteProjectView {
-    return { placementId: identity?.placementId(name) ?? projectRoot, projectRoot, projectLabel: label, lastAttachedAt, displayPath: collapseHome(projectRoot, options.accountHome), state: id === options.project.id ? "open" : "asleep" }
+  function row(project: AccountProject): RemoteProjectView {
+    const { projectRoot, label, lastAttachedAt, address: { name } } = project
+    // The states name what this account service has open. A project that only
+    // another process holds is asleep here, so its folder is not read.
+    const { kind } = projectStates.stateOf(project, () => undefined)
+    return { placementId: identity?.placementId(name) ?? projectRoot, projectRoot, projectLabel: label, lastAttachedAt, displayPath: collapseHome(projectRoot, options.accountHome), state: kind === "asleep" || kind === "failed" ? "asleep" : "open" }
   }
 
   function readProjects(): void {
@@ -240,7 +248,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     const occurrence = relayAlert(next.failure)
     if (alerted === occurrence.title) return
     alerted = occurrence.title
-    options.notify?.({ type: "raise", occurrence: { sourceId: RELAY_NOTIFICATION_SOURCE, ...occurrence, severity: "alert", action: { kind: "open-settings" } } })
+    options.notify?.({ type: "raise", occurrence: { sourceId: RELAY_NOTIFICATION_SOURCE, ...occurrence, severity: "alert", action: OPEN_REMOTE_ACCESS } })
   }
 
   function relayAlert(failure: ControlFailure): { readonly title: string; readonly message: string } {
@@ -334,6 +342,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       }
       const store = readRemotePairingStore(options.userDataRoot, options.lane)
       const before = devices.map((device) => device.id).join(",")
+      if (store.devices.some((device) => devices.find(({ id }) => id === device.id)?.pairedAt !== device.pairedAt)) pairingFailure = undefined
       readProjects()
       relayUrl = options.relayUrl ?? store.relayUrl ?? defaultRelayUrl(options.lane)
       noticePairings(store.devices)
@@ -359,7 +368,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     if (previous === undefined) return
     for (const device of paired) {
       if (previous.has(device.id)) continue
-      options.notify?.({ type: "raise", occurrence: { sourceId: `remote.paired.${device.id}`, title: "Remote device paired", message: `${device.label} can now open this account's projects through ${relayUrl}.`, severity: "warning", action: { kind: "open-settings" } } })
+      options.notify?.({ type: "raise", occurrence: { sourceId: `remote.paired.${device.id}`, title: "Remote device paired", message: `${device.label} can now open this account's projects through ${relayUrl}.`, severity: "warning", action: OPEN_REMOTE_ACCESS } })
     }
   }
 
@@ -374,6 +383,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       const next = new Map(projects)
       if (project === undefined) next.delete(id)
       else next.set(id, row(project))
+      if (Bun.deepEquals(projects.get(id), next.get(id))) return
       const changed = id === options.project.id && projects.has(id) !== next.has(id)
       projects = next
       if (changed) {
@@ -382,7 +392,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       }
       publish()
     }
-    stopFollowing.push(onRemoteStoresWritten(options.userDataRoot, reload), projectRegistry.watch(showProject))
+    stopFollowing.push(onRemoteStoresWritten(options.userDataRoot, reload), projectStates.watch(showProject))
     try {
       stopFollowing.push(watchRemotePushStore(options.userDataRoot, reload))
     } catch (error) {
@@ -432,13 +442,27 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   }
 
   function handleOpen(frame: OpenFrame): Effect.Effect<void> {
+    const window = frame.kind === "pairing" ? pairing : undefined
+    if (frame.kind === "pairing" && (!window || window.windowId !== frame.windowId)) {
+      log.warn("relay opened a pairing channel for a window this placement does not hold", { windowId: frame.windowId })
+      return Effect.void
+    }
+    // From the claim until the device is recorded.
+    let recording = false
+    const claim = (): boolean => {
+      if (window === undefined || pairing !== window) return false
+      recording = true
+      closePairingWindow(window)
+      return true
+    }
+    const onCommitted = (device: PairedDevice): void => {
+      recording = false
+      refreshPushState()
+      log.info("remote device paired", { device: device.id, label: device.label })
+      channel.send({ type: "devices", devices: devices.map((paired) => paired.id) })
+    }
     return Effect.scoped(Effect.gen(function*() {
       const runtimeIdentity = yield* bridgeExternalPromise(requireIdentity).owned
-      const window = frame.kind === "pairing" ? pairing : undefined
-      if (frame.kind === "pairing" && (!window || window.windowId !== frame.windowId)) {
-        log.warn("relay opened a pairing channel for a window this placement does not hold", { windowId: frame.windowId })
-        return
-      }
       const { ws, streams } = yield* dialRelayDataChannel({ connect, relayUrl, runtimeId: runtimeIdentity.runtimeId, frame, control: channel, stopping: () => disposed, ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }) })
       const scope = yield* Effect.scope
       yield* bridgeExternalPromise(async (signal) => {
@@ -460,14 +484,25 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
           },
         }
         try {
-          if (window) await runPairingChannel(signingIdentity, window, ws, streams, signal)
+          if (window) await runPairingChannel(signingIdentity, window, { claim, onCommitted }, ws, streams, signal)
           else await runDeviceChannel(frame, signingIdentity, ws, streams)
         } finally {
           signal.removeEventListener("abort", stop)
         }
       }).owned
     })).pipe(Effect.catchCause((cause) => Effect.sync(() => {
-      if (!disposed) log.warn("relay data channel failed", { error: String(cause) })
+      if (disposed) return
+      if (window === undefined) return log.warn("relay data channel failed", { error: String(cause) })
+      const error = errorMessage(Cause.squash(cause))
+      log.warn("remote pairing exchange failed", { error })
+      // A window that a person or its expiry closed first failed nobody, and a
+      // recorded device that left before its answer is paired.
+      if (!recording && pairing !== window) return
+      pairingFailure = `pairing failed: ${error}`
+      // The relay withdrew the window as the device used it, so its code
+      // admits no other device.
+      if (recording) publish()
+      else endPairingWindow(window)
     })))
   }
 
@@ -511,24 +546,9 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
   /** The pairing exchange: seal the channel under the window's secret, read
    *  the device's request, and, while the window is still open, close it,
    *  record the device, and answer. */
-  async function runPairingChannel(runtimeIdentity: RemoteIdentity, window: OpenPairingWindow, ws: RelayChannelSocket, streams: RelayChannelStreams, signal: AbortSignal): Promise<void> {
+  async function runPairingChannel(runtimeIdentity: RemoteIdentity, window: OpenPairingWindow, commit: Pick<Parameters<typeof exchangePairing>[0], "claim" | "onCommitted">, ws: RelayChannelSocket, streams: RelayChannelStreams, signal: AbortSignal): Promise<void> {
     try {
-      const claim = (): boolean => {
-        if (pairing !== window) return false
-        closePairingWindow(window)
-        return true
-      }
-      const onCommitted = (device: PairedDevice): void => {
-        refreshPushState()
-        log.info("remote device paired", { device: device.id, label: device.label })
-        channel.send({ type: "devices", devices: devices.map((paired) => paired.id) })
-      }
-      await Effect.runPromise(exchangePairing({ userDataRoot: options.userDataRoot, lane: options.lane, relayUrl, identity: runtimeIdentity, window, streams, now, claim, onCommitted }), { signal })
-    } catch (error) {
-      if (!signal.aborted) {
-        lastError = `pairing failed: ${errorMessage(error)}`
-        log.warn("remote pairing exchange failed", { error: errorMessage(error) })
-      }
+      await Effect.runPromise(exchangePairing({ userDataRoot: options.userDataRoot, lane: options.lane, relayUrl, identity: runtimeIdentity, window, streams, now, ...commit }), { signal })
     } finally {
       ws.close(1000)
       publish()
@@ -538,7 +558,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
     }
   }
 
-  /** Ends an open window that no phone claimed, and with it the link when
+  /** Ends an open window that no device claimed, and with it the link when
    *  nothing else wants one. */
   function endPairingWindow(window: OpenPairingWindow): void {
     closePairingWindow(window)
@@ -567,6 +587,7 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       const window: OpenPairingWindow = { ...created, timer: setTimeout(() => endPairingWindow(window), expiresAt - now()) }
       window.timer.unref?.()
       pairing = window
+      pairingFailure = undefined
       channel.send({ type: "pairing.open", windowId, expiresAt })
       publish()
       channel.reconcile("no paired devices")
@@ -595,8 +616,9 @@ export function createRemoteAccess(options: RemoteAccessOptions): RemoteAccess {
       assertActive()
       const id = [...projects].find(([, project]) => project.placementId === placementId)?.[0]
       if (id === undefined) return false
-      projectRegistry.forget(id)
-      return true
+      const outcome = projectStates.forget(id)
+      if (outcome === "in-use") throw new Error(projectInUse(projects.get(id)?.projectLabel ?? placementId))
+      return outcome === "removed"
     }),
     setProcessInitiation: (enabled) => run(async () => {
       if (!options.installation) throw new Error("This placement cannot change Process initiation")

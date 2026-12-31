@@ -119,7 +119,7 @@ function settings(modal: ReturnType<typeof createModalStack>, rows: () => readon
 const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] = [
   ["remote devices", (ids, acted, modal) => {
     const hook = useRemoteModal({
-      modal, renderModal: () => null, currentProjectRoot: () => "/repo", showToast: () => {},
+      modal, renderModal: () => null, showToast: () => {},
       appService: { dispatch: runtimeDispatch({ "remote.device.revoke": async ({ deviceId }) => { acted(deviceId); return { kind: "committed" } } }) },
       view: () => ({
         relayUrl: "", connection: "connected", attachedClients: 0, pairing: null, lastError: null, machine: "Box", pushPublicKey: null, projects: [],

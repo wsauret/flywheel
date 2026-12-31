@@ -490,6 +490,7 @@ export function createRelayControlChannel(options: RelayControlChannelOptions): 
         handedBytes += typeof data === "string" ? data.length : data.byteLength
         return true
       }
+      const announcedDevices = options.devices()
       const sendHere: ControlSend = (frame) => transmit(JSON.stringify(frame))
       const sendChunk = (bytes: Uint8Array<ArrayBuffer>): void => { transmit(bytes) }
       const onClose = (event?: CloseEvent) => {
@@ -523,7 +524,7 @@ export function createRelayControlChannel(options: RelayControlChannelOptions): 
             case "challenge": {
               const signature = yield* bridgeExternalPromise(() => identity.sign(runtimeAttachSigningBytes({ nonce: frame.nonce, runtimeId: identity.runtimeId, placementId: placement.id }))).owned
               yield* Effect.try({
-                try: () => sendHere({ type: "attach", relayProtocolVersion: RELAY_PROTOCOL_VERSION, runtimeId: identity.runtimeId, publicKey: toBase64Url(identity.publicKey), placement, devices: options.devices(), signature: toBase64Url(signature) }),
+                try: () => sendHere({ type: "attach", relayProtocolVersion: RELAY_PROTOCOL_VERSION, runtimeId: identity.runtimeId, publicKey: toBase64Url(identity.publicKey), placement, devices: announcedDevices, signature: toBase64Url(signature) }),
                 catch: (error) => error,
               })
               return
@@ -533,12 +534,16 @@ export function createRelayControlChannel(options: RelayControlChannelOptions): 
               yield* Effect.try({
                 try: () => {
                   attachedAt = Date.now()
+                  // The owner sends a change only on an attached channel, so
+                  // one made while this session attached is told here.
+                  const devices = options.devices()
+                  if (devices.join(",") !== announcedDevices.join(",")) sendHere({ type: "devices", devices })
                   pruneEndedChannels()
                   for (const channelId of endedChannels.keys()) sendHere({ type: "channel.ended", channelId })
                   // The first attach of the placement records at the default
                   // level; a reattach follows an interruption, which records
                   // or counts it.
-                  const attached = { relayUrl, placement: placement.id, state: placement.state, devices: options.devices().length, ...(endedChannels.size === 0 ? {} : { reportedChannelEnds: endedChannels.size }) }
+                  const attached = { relayUrl, placement: placement.id, state: placement.state, devices: devices.length, ...(endedChannels.size === 0 ? {} : { reportedChannelEnds: endedChannels.size }) }
                   if (attachedBefore) log.debug("relay control channel attached", attached)
                   else log.info("relay control channel attached", attached)
                   attachedBefore = true

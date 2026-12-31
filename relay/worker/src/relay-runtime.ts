@@ -111,7 +111,7 @@ interface PairingWindow {
 type DeviceAttachment = AdmittedSocket & { readonly role: "device" } & DeviceStage
 type DeviceStage =
   | { readonly state: "handshake" }
-  | { readonly state: "presence" }
+  | { readonly state: "presence"; readonly deviceId: string }
   | { readonly state: "waiting"; readonly open: PendingOpen }
   | { readonly state: "attached"; readonly channelId: string }
 type WaitingDevice = Extract<DeviceAttachment, { state: "waiting" }>
@@ -421,7 +421,7 @@ export class RelayRuntime extends DurableObject<Env> {
     const verdict = await admitDevice(frame, { expectedRuntimeId: runtimeId, nonce: attachment.nonce, allowlist, placementsOnline: online })
     if (verdict !== "admitted") return this.reject(ws, verdict)
     if (frame.type === "presence") {
-      moveDevice(ws, attachment, { state: "presence" })
+      moveDevice(ws, attachment, { state: "presence", deviceId: frame.deviceId })
       this.send(ws, { type: "presence", placements })
       return
     }
@@ -685,13 +685,21 @@ export class RelayRuntime extends DurableObject<Env> {
   }
 
   /** Stores the allowlist the machine sent, when it differs from the one
-   *  stored. A control socket sends it on every attach, and a write that
-   *  changes nothing is only a chance for a storage fault to reset the
-   *  object. */
+   *  stored, and refuses each device that it no longer names and that still
+   *  watches presence or waits for its channel. The machine ends the attached
+   *  channels of a device it revoked itself. A control socket sends the list
+   *  on every attach, and a write that changes nothing is only a chance for a
+   *  storage fault to reset the object. */
   private async storeAllowlist(devices: readonly string[]): Promise<void> {
     const stored = await this.ctx.storage.get<readonly string[]>("devices")
     if (stored?.length === devices.length && stored.every((deviceId, index) => deviceId === devices[index])) return
     await this.ctx.storage.put("devices", devices)
+    for (const ws of this.ctx.getWebSockets("device")) {
+      const attachment = attachmentOf(ws)
+      if (ws.readyState !== WebSocket.OPEN || attachment?.role !== "device") continue
+      const deviceId = attachment.state === "presence" ? attachment.deviceId : attachment.state === "waiting" ? attachment.open.device?.deviceId : undefined
+      if (deviceId !== undefined && !devices.includes(deviceId)) this.reject(ws, "device_not_paired")
+    }
   }
 
   /** When the sweep must next look at a socket: when it falls silent past

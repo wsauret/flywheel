@@ -13,7 +13,7 @@ import { EMPTY_REMOTE_VIEW } from "../../../../../src/protocol/modules/remote.js
 import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { createLauncherScope } from "../../../../../src/infra/process-supervisor.js"
 import { projectAt, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
-import { kernelPorts, refusingProfileStore, refusingProjectRegistry } from "../../../../helpers/module-kernel.js"
+import { closedProjectStates, kernelPorts, refusingProfileStore, refusingProjectRegistry } from "../../../../helpers/module-kernel.js"
 import { refusingEventWriter } from "../../../../helpers/event-writer-doubles.js"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -69,6 +69,7 @@ function fixture(transports?: ModuleTransports, onSelectionChanged?: AccountProj
   const kernel: Omit<AccountProjectModuleServices, "modules" | "enabled"> = {
     project: { id: projectAt("remote-service-1"), version: 1, root: "/scratch/remote-service", folder: { number: "1", birth: "1" }, label: "remote-service", address: { name: "/scratch/remote-service", port: 41_001 } },
     projectRegistry: { ...refusingProjectRegistry(), list: () => [], watch: () => () => {} },
+    projectStates: closedProjectStates(refusingProjectRegistry()),
     directories: testDirectories("/scratch/remote-service"), launcher: createLauncherScope({ spawnOwned: () => { throw new Error("No process starts in this service fixture") }, adoptOwned: () => Promise.reject(new Error("no command is adopted here")) }),
     eventStore: asAsyncEventReadSurface(inMemoryEventReader([])),
     storage: createProjectStorage("/scratch/remote-service/.flywheel/flywheel.sqlite", undefined),

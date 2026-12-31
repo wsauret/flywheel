@@ -24,7 +24,6 @@ export interface RemoteModalProps {
   readonly view: RuntimeRemoteView | undefined
   readonly cursor: number
   readonly now: number
-  readonly currentProjectRoot: string
   readonly rename: RemoteRenameState | undefined
   readonly processInitiationPending: boolean
   readonly renameSaving?: (deviceId: string) => boolean
@@ -75,7 +74,7 @@ export function RemoteModal(props: RemoteModalProps) {
     if (pairing()) return REMOTE_CONTROLS[1]
     if (props.rename) return REMOTE_CONTROLS[3]
     const project = projects()[props.cursor - devices().length]
-    const base = project?.projectRoot !== undefined && project.projectRoot !== props.currentProjectRoot
+    const base = project?.state === "asleep"
       ? REMOTE_CONTROLS[4]
       : devices().length > 0 ? REMOTE_CONTROLS[0] : REMOTE_CONTROLS[2]
     const initiation = view()?.processInitiation
@@ -165,7 +164,7 @@ export function RemoteModal(props: RemoteModalProps) {
             <Show when={projects().length > 0} fallback={<Note text="None yet. Opening a project while a phone is paired offers it." theme={theme} />}>
               <Key each={projects()} by="placementId">{(project, index) => {
                 const rowIndex = () => devices().length + index()
-                const selected = () => project().projectRoot !== props.currentProjectRoot && props.cursor === rowIndex()
+                const selected = () => project().state === "asleep" && props.cursor === rowIndex()
                 return (
                 <box backgroundColor={selected() ? theme.backgroundElement : undefined} paddingLeft={2} paddingRight={1} onMouseDown={() => props.onSelect(rowIndex())}>
                   <GridLine gutter={selected() ? ">" : " "} name={project().projectLabel} detail={`${project().state} · ${project().displayPath}`} nameWidth={nameWidth()} width={contentWidth()} theme={theme} nameColor={selected() ? theme.primary : theme.text} />

@@ -109,15 +109,16 @@ async function expectRelaysBothWays(device: WebSocket, channel: WebSocket): Prom
   }
 }
 
-/** Asks for the machine's client file as a phone does, and resolves with the
- *  phone's response and the request the machine was sent. */
+/** Asks for the machine's client file as a phone does, and resolves once the
+ *  machine sent a part of it, with the phone's coming response and the request
+ *  the machine was sent. */
 async function requestClientFile(machine: Awaited<ReturnType<typeof attachMachine>>, runtime: Identity) {
   const response = fetch(`${relay.origin}/client/${runtime.id}/${CLIENT_IDENTITY}/phone/webview.js`, { headers: { "Accept-Encoding": "identity" } })
   const request = decodeRelayControlFrame(JSON.parse(await machine.frames.next()))
   if (request.type !== "asset.request") throw new Error(`expected an asset request, got ${request.type}`)
   machine.ws.send(JSON.stringify({ type: "asset.head", requestId: request.requestId, contentType: "text/javascript; charset=utf-8" }))
   machine.ws.send(encodeAssetChunk(request.requestId, new Uint8Array([1, 2, 3])))
-  return { response: await response, requestId: request.requestId }
+  return { response, requestId: request.requestId }
 }
 
 test.concurrent("a machine's control socket left idle after its attach lets the object hibernate", async () => {
@@ -193,7 +194,7 @@ test.concurrent("a client file transfer that completed leaves the object free to
   const machine = held.hold(await attachMachine(runtime, await relayIdentity(), { clientIdentity: CLIENT_IDENTITY }))
   const { response, requestId } = await requestClientFile(machine, runtime)
   machine.ws.send(JSON.stringify({ type: "asset.end", requestId }))
-  expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+  expect(new Uint8Array(await (await response).arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
   await expectHibernates(runtime, () => answersPing(machine.ws))
 }, TIMEOUT_MS)
 
@@ -202,9 +203,8 @@ test.concurrent("a client file transfer the machine abandoned leaves the object 
   const runtime = await relayIdentity()
   const machine = held.hold(await attachMachine(runtime, await relayIdentity(), { clientIdentity: CLIENT_IDENTITY }))
   const { response } = await requestClientFile(machine, runtime)
-  // The machine never ends the file, so the relay breaks the phone's body off
-  // once the machine was silent for its asset silence window. The phone must
-  // see that as a failure, not as a complete file.
-  await expect(response.arrayBuffer()).rejects.toThrow()
+  // The machine never ends the file, so the relay refuses the phone once the
+  // machine was silent for its asset silence window.
+  expect((await response).status).toBe(503)
   await expectHibernates(runtime, () => answersPing(machine.ws))
 }, TIMEOUT_MS + 15_000)

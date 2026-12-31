@@ -9,6 +9,7 @@ import { inMemoryEventReader } from "./in-memory-event-reader.js"
 import { refusingLauncher } from "./launcher-fake.js"
 import { refusingEventWriter } from "./event-writer-doubles.js"
 import type { AccountProjectRegistry } from "../../src/orchestration/app-service/account/account-project-registry.js"
+import { createProjectStates, type ProjectStates } from "../../src/orchestration/app-service/account/known/project-states.js"
 
 /** The kernel authorities a module's process-scoped service receives, without
  *  the two that composition adds itself. */
@@ -26,6 +27,11 @@ export function refusingProjectRegistry(): AccountProjectRegistry {
     listedIn: refuse("listedIn"), readProjectReleases: refuse("readProjectReleases"), swapProjectRelease: refuse("swapProjectRelease"),
     register: refuse("register"), recordUse: refuse("recordUse"), setProjectColor: refuse("setProjectColor"), forget: refuse("forget"), decline: refuse("decline"), joinsLater: refuse("joinsLater"), place: refuse("place"), reload: refuse("reload"), watch: refuse("watch"), profileStore: refusingProfileStore(), dispose: refuse("dispose"),
   }
+}
+
+/** The states of the projects of `registry` while the account service has none open. */
+export function closedProjectStates(registry: Omit<AccountProjectRegistry, "dispose">): ProjectStates {
+  return createProjectStates({ service: () => ({ project: () => undefined, watch: () => () => {} }), registry, forgotten: () => {} })
 }
 
 /** A profile state store that holds nothing and refuses every write and listener. */

@@ -47,6 +47,7 @@ export function createRemoteService(services: AccountProjectModuleServices, fact
       ...(services.webClient === undefined ? {} : { client: servedClientOf(services.webClient) }),
       ...(services.accountModules === undefined ? {} : { accountModules: services.accountModules }),
       projectRegistry: services.projectRegistry,
+      projectStates: services.projectStates,
       installation: createAccountServiceInstallation(() => accountServicePlatform({ userDataRoot, accountHome, runCommand: ownedCommandRunner(services.launcher) })),
       publish: (patch) => { if (admitted && services.enabled() && !closed) services.publish(patch) },
       notify: (episode) => { if (admitted && services.enabled() && !closed) void services.notify(episode) },

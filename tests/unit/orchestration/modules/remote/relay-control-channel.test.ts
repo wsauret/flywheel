@@ -130,6 +130,23 @@ describe("relay control ownership", () => {
     expect(ws.sent.map((frame) => JSON.parse(frame))).toEqual([{ type: "attach", relayProtocolVersion: RELAY_PROTOCOL_VERSION, runtimeId: identity.runtimeId, publicKey: toBase64Url(identity.publicKey), placement: f.options.placement(), devices: ["device"], signature: toBase64Url(signature) }])
   })
 
+  test("a device revoked between the attach and its answer leaves the relay's list at admission", async () => {
+    let devices = ["kept", "revoked"]
+    const f = fixture({ devices: () => devices })
+    f.channel.reconcile("start")
+    await turn()
+    const ws = f.sockets[0]!
+    ws.open()
+    ws.message({ type: "challenge", nonce: "nonce" })
+    await turn()
+    devices = ["kept"]
+    expect(f.channel.send({ type: "devices", devices })).toBe(false)
+    ws.message({ type: "attached" })
+    await turn()
+    expect(ws.sent.map((frame) => JSON.parse(frame))).toEqual([expect.objectContaining({ type: "attach", devices: ["kept", "revoked"] }), { type: "devices", devices: ["kept"] }])
+    await f.channel.dispose("done")
+  })
+
   test.each([false, true])("unwanted reconciliation joins a socket with opened=%s before restarting", async (opened) => {
     let wanted = true
     const f = fixture({ wanted: () => wanted })

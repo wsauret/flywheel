@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { mkdirSync, realpathSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 
 import { createAccountProjectRegistry } from "../../../../../src/orchestration/app-service/account/account-project-registry.js"
@@ -133,13 +134,25 @@ test("remote projects and status show only the command's lane", async () => {
 describe("flywheel remote projects forget", () => {
   test("sends the forget to the account service by the project's root", async () => {
     const { directories, lines, io } = account()
-    const projectRoot = join(directories.accountHome, "project")
+    const projectRoot = join(realpathSync.native(directories.accountHome), "project")
     const service = accountService(committed)
 
     await runProjects(["forget", projectRoot], { directories, accountRequest: service.accountRequest }, io)
 
     expect(service.received).toEqual([{ type: "remote.project.forget", projectRoot }])
     expect(lines).toEqual([`Forgot ${projectRoot}`])
+  })
+
+  test.each([["the current folder", ".", ""], ["a relative path", "project", ".."], ["a link", "link", ".."]] as const)("names the recorded folder when the person gives %s", async (_form, given, from) => {
+    const { directories, io } = account()
+    const projectRoot = join(directories.accountHome, "project")
+    mkdirSync(projectRoot)
+    symlinkSync(projectRoot, join(directories.accountHome, "link"), "junction")
+    const service = accountService(committed)
+
+    await runProjects(["forget", given], { directories: { ...directories, executionCwd: join(projectRoot, from) }, accountRequest: service.accountRequest }, io)
+
+    expect(service.received).toEqual([{ type: "remote.project.forget", projectRoot: realpathSync.native(projectRoot) }])
   })
 })
 

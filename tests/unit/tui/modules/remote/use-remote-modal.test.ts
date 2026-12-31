@@ -21,7 +21,7 @@ const view: RuntimeRemoteView = {
 }
 
 type RemoteResult = { readonly kind: "committed" } | { readonly kind: "rejected"; readonly message: string }
-function harness(remoteView: RuntimeRemoteView | (() => RuntimeRemoteView), currentProjectRoot = "/repo", result: RemoteResult | Promise<RemoteResult> = { kind: "committed" }) {
+function harness(remoteView: RuntimeRemoteView | (() => RuntimeRemoteView), result: RemoteResult | Promise<RemoteResult> = { kind: "committed" }) {
   return createRoot((dispose) => {
     const commands: FrontendMutation[] = []
     const toasts: Array<{ message: string; variant: string }> = []
@@ -37,7 +37,6 @@ function harness(remoteView: RuntimeRemoteView | (() => RuntimeRemoteView), curr
       modal,
       renderModal: () => null,
       view: typeof remoteView === "function" ? remoteView : () => remoteView,
-      currentProjectRoot: () => currentProjectRoot,
       appService,
       showToast: (toast) => { toasts.push(toast) },
     })
@@ -115,7 +114,7 @@ it("moves by character and word and adjusts selection without leaving the device
 
 it("shows pending device writes after blur without a success toast", async () => {
   const pending = Promise.withResolvers<RemoteResult>()
-  const h = harness({ ...view, devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: false, attached: false }] }, "/repo", pending.promise)
+  const h = harness({ ...view, devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: false, attached: false }] }, pending.promise)
   try {
     h.hook.openRemoteModal()
     h.modal.input({ name: "r" })
@@ -142,7 +141,7 @@ it("does not dispatch process initiation from a source build", () => {
 })
 
 it("repairs unavailable process initiation and gives command guidance on failure", async () => {
-  const h = harness({ ...view, processInitiation: "unavailable" }, "/repo", { kind: "rejected", message: "launch agent was denied" })
+  const h = harness({ ...view, processInitiation: "unavailable" }, { kind: "rejected", message: "launch agent was denied" })
   h.hook.openRemoteModal()
   h.modal.input({ name: "i" })
   await Promise.resolve()
@@ -165,7 +164,6 @@ it("holds one process initiation operation in flight", async () => {
     } })
     const hook = useRemoteModal({
       modal, renderModal: () => null, view: () => ({ ...view, processInitiation: "unavailable" }),
-      currentProjectRoot: () => "/repo",
       appService: { dispatch },
       showToast: () => {},
     })
@@ -190,7 +188,6 @@ it("says in plain words that an action did not run while the runtime does not an
     const modal = createModalStack()
     const hook = useRemoteModal({
       modal, renderModal: () => null, view: () => view,
-      currentProjectRoot: () => "/repo",
       appService: { dispatch },
       showToast: (toast) => { toasts.push(toast) },
     })
@@ -204,7 +201,7 @@ it("says in plain words that an action did not run while the runtime does not an
   h.dispose()
 })
 
-it("skips the current project and reports a rejected removal", async () => {
+it("skips an open project and reports a rejected removal", async () => {
     const h = harness({
       ...view,
       devices: [{ id: "phone", label: "Phone", pairedAt: 0, notifies: false, attached: false }],
@@ -212,7 +209,7 @@ it("skips the current project and reports a rejected removal", async () => {
         { placementId: "repo", projectRoot: "/repo", displayPath: "/repo", projectLabel: "repo", lastAttachedAt: 0, state: "open" },
         ...view.projects,
       ],
-    }, "/repo", { kind: "rejected", message: "Project was already removed" })
+    }, { kind: "rejected", message: "Project was already removed" })
 
     h.hook.openRemoteModal()
     h.modal.input({ name: "down" })
@@ -225,7 +222,7 @@ it("skips the current project and reports a rejected removal", async () => {
     h.dispose()
 })
 
-it("does not select or remove the current project", async () => {
+it("does not select or remove an open project", async () => {
     const h = harness({ ...view, projects: [{ placementId: "repo", projectRoot: "/repo", displayPath: "/repo", projectLabel: "repo", lastAttachedAt: 0, state: "open" }] })
     h.hook.openRemoteModal()
     h.hook.select(0)
@@ -290,5 +287,25 @@ it("keeps a project apart from a device with the same id, and confirms the neigh
     }
     h.modal.input({ name: "d" })
     expect(h.commands).toEqual([{ type: "remote.device.revoke", deviceId: "new" }])
+  } finally { h.dispose() }
+})
+
+it("acts on no hidden row while the pairing code shows, and ends an open rename when a window opens", async () => {
+  const phone = { id: "phone", label: "Phone", pairedAt: 0, notifies: false, attached: false }
+  const [remote, setRemote] = createSignal<RuntimeRemoteView>({ ...view, devices: [phone], processInitiation: "on" })
+  const h = harness(remote)
+  try {
+    h.hook.openRemoteModal()
+    h.modal.input({ name: "r" })
+    expect(h.hook.rename()).toBeDefined()
+    setRemote({ ...remote(), pairing: { windowId: "window", code: "https://remote.example.test/#p=1", expiresAt: Date.now() + 60_000 } })
+    expect(h.hook.rename()).toBeUndefined()
+    for (const name of ["d", "i", "r", "p"]) h.modal.input({ name })
+    expect(h.hook.rename()).toBeUndefined()
+    expect(h.commands).toEqual([])
+    h.modal.input({ name: "c" })
+    expect(h.commands).toEqual([{ type: "remote.pair.cancel" }])
+    h.modal.input({ name: "escape" })
+    expect(h.modal.stack).toHaveLength(0)
   } finally { h.dispose() }
 })

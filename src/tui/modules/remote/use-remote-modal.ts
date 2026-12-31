@@ -1,4 +1,4 @@
-import { createMemo, createSignal, onCleanup, type Accessor, type JSX } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../../protocol/runtime/app-service-types.js"
 import { lostWithLane } from "../../../protocol/client/runtime/connection-failures.js"
@@ -39,7 +39,7 @@ type RemoteRow =
 
 /** The `/remote` modal's state and keys. `d` removes the selected device or
  *  dormant project, `r` renames a selected device, and `i` installs or removes
- *  Process initiation that lets a phone start Flywheel here. The current
+ *  Process initiation that lets a phone start Flywheel here. An open
  *  project remains a reading because its live runtime is still offering it.
  *  Every action is a runtime mutation; the modal holds only ephemeral input
  *  and in-flight state. */
@@ -47,7 +47,6 @@ export function useRemoteModal(deps: {
   modal: Pick<ModalContext, "replace">
   renderModal: () => JSX.Element
   view: Accessor<RuntimeRemoteView | undefined>
-  currentProjectRoot: Accessor<string>
   appService: Pick<RuntimeClient, "dispatch">
   showToast: (toast: ToastOptions) => void
 }): RemoteModalHook {
@@ -60,7 +59,7 @@ export function useRemoteModal(deps: {
     ...devices().map((device) => ({ kind: "device", device }) as const),
     ...projects().map((project) => ({ kind: "project", project }) as const),
   ])
-  const selectable = (row: RemoteRow): boolean => row.kind === "device" || row.project.projectRoot !== deps.currentProjectRoot()
+  const selectable = (row: RemoteRow): boolean => row.kind === "device" || row.project.state === "asleep"
   const selection = createKeyedListSelection(() => rows().map((row) =>
     !selectable(row) ? undefined : row.kind === "device" ? `device:${row.device.id}` : `project:${row.project.placementId}`))
   const renameEditor = createControlledTextEditor({
@@ -132,6 +131,10 @@ export function useRemoteModal(deps: {
     onError: (message) => { if (active) deps.showToast({ message, variant: "error" }) },
   })
 
+  const pairing = createMemo(() => deps.view()?.pairing != null)
+  // The code replaces the device rows, so a rename ends there as on any other leave.
+  createEffect(on(pairing, (showing) => { if (showing) completion.finish(true) }))
+
   const handleKey = createListModalKeys({
     rows,
     cursor: selection.cursor,
@@ -147,6 +150,8 @@ export function useRemoteModal(deps: {
         return completion.handleKey(event, renameEditor) !== "leave" || !["up", "down"].includes(event.name)
       }
       const key = event.name.toLowerCase()
+      // The code hides the rows and every action but cancel and close (PI-REMOTE-011).
+      if (pairing() && key !== "c") return key !== "escape"
       const selected = rows()[selection.cursor()]
       if (key === "p") {
         event.preventDefault?.()

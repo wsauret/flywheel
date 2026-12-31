@@ -21,6 +21,7 @@ import { runtimeProtocolSocketServer } from "../../../src/orchestration/app-serv
 import { createLoginShellPath } from "../../../src/infra/environment/login-shell-path.js"
 import { createProcessorGovernor } from "../../../src/orchestration/app-service/executor/processor-governor.js"
 import { servingAccountService } from "../../helpers/account-service-state.js"
+import { closedProjectStates } from "../../helpers/module-kernel.js"
 import { idleAccountUpdates } from "../../helpers/account-updates.js"
 import { createAccountProjectRegistry } from "../../../src/orchestration/app-service/account/account-project-registry.js"
 import { bunSocketClientLayer } from "../../../src/orchestration/app-service/account/connections/bun-socket-rpc.js"
@@ -181,7 +182,7 @@ test("a locked transcript index leaves public control and executor admission res
     persistentProcesses: createPersistentProcessManager(),
     allowPersistentProcesses: false,
     updates: idleAccountUpdates(),
-    service: servingAccountService(),
+    service: servingAccountService(), projectStates: closedProjectStates(registry),
     loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(),
     maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),
     clientsHold: () => false,
@@ -300,7 +301,7 @@ test("a stalled executor start ends on its own wedge proof, every account record
     // first, so the start that waits for it proves it wedged and ends it.
     executorHeartbeatIntervalMs: TEST_EXECUTOR_HEARTBEAT_INTERVAL_MS,
     updates: idleAccountUpdates(),
-    service: servingAccountService(),
+    service: servingAccountService(), projectStates: closedProjectStates(registry),
     loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(),
     maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),
     clientsHold: () => false,
@@ -505,7 +506,7 @@ test("provider-issued recall stays in the executor background Worker while accou
     createBackgroundClient: () => accountBackground.acquire(directories),
     persistentProcesses: createPersistentProcessManager(), allowPersistentProcesses: false,
     updates: idleAccountUpdates(),
-    service: servingAccountService(),
+    service: servingAccountService(), projectStates: closedProjectStates(registry),
     loginShellPath: createLoginShellPath(), processorAdmission: createProcessorGovernor(),
     maintenance: createMaintenanceQueue({ workerUrl: runtimeWorkerUrl(), guardian: launcher.guardian }),
     clientsHold: () => false,

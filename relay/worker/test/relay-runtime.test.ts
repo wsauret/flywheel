@@ -98,6 +98,33 @@ test.each(["dormant", "machine"] as const)("a phone hears a project's refusal on
   }
 })
 
+test("a device that the machine revokes is refused where it watches presence or waits for its channel, and the others stay", async () => {
+  const relay = await startLocalRelay()
+  try {
+    const runtime = await relayIdentity()
+    const lost = await relayIdentity()
+    const kept = await relayIdentity()
+    const placementId = "p".repeat(43)
+    const control = await attachRuntime(relay.url, runtime, lost, placementId)
+    control.ws.send(JSON.stringify({ type: "devices", devices: [lost.id, kept.id] }))
+    const waiting = await deviceSocket(relay.url, runtime, lost, { type: "attach", placementId })
+    expect(decodeRelayControlFrame(JSON.parse(await control.frames.next())).type).toBe("open")
+    const watching = await deviceSocket(relay.url, runtime, lost, { type: "presence" })
+    const other = await deviceSocket(relay.url, runtime, kept, { type: "presence" })
+    for (const { frames } of [watching, other]) expect(decodeRelayDeviceFrame(JSON.parse(await frames.next())).type).toBe("presence")
+
+    control.ws.send(JSON.stringify({ type: "devices", devices: [kept.id] }))
+    // A second placement makes the relay report presence to every watcher.
+    const second = await attachRuntime(relay.url, runtime, kept, "q".repeat(43))
+    for (const { frames } of [watching, waiting]) expect(decodeRelayDeviceFrame(JSON.parse(await frames.next()))).toEqual({ type: "rejected", reason: "device_not_paired" })
+    expect((await watching.closed).code).toBe(1008)
+    expect(decodeRelayDeviceFrame(JSON.parse(await other.frames.next())).type).toBe("presence")
+    for (const { ws } of [other, second, control]) ws.close(1000)
+  } finally {
+    await relay.miniflare.dispose()
+  }
+}, 30_000)
+
 test("a machine that reports its side of a channel ended has the device closed at once, with the reason", async () => {
   // The edge can end a machine's channel socket without the relay object
   // ever hearing a close. The machine sees its socket end at once and says

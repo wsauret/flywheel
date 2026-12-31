@@ -14,14 +14,15 @@ import * as control from "../../../../../src/orchestration/modules/remote/relay-
 import * as pairing from "../../../../../src/orchestration/modules/remote/remote-pairing-store.js"
 import type { OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
 import { ensureRemoteIdentity } from "../../../../../src/orchestration/modules/remote/pairing/remote-identity.js"
-import { asKeyPair, fromBase64Url, keyDigest, ownedBytes, parsePairingCodeUrl, toBase64Url, type OpenFrame, type RuntimeControlFrame } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
-import { openPairingChannel } from "../../../../../src/protocol/modules/remote/relay-channel.js"
+import { asKeyPair, ownedBytes, parsePairingCodeUrl, toBase64Url, type OpenFrame, type RuntimeControlFrame } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { accountAt, temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
 import { PendingRelaySocket, startRelayStub } from "./relay-stub.js"
 import { decodeRemoteAccountAnswer, type RemoteAccountAnswer, type RemoteAccountRequest } from "../../../../../src/protocol/modules/remote/account-requests.js"
 import { pairDevice } from "../../../../../src/protocol/modules/remote/relay-pairing.js"
 import { machineName } from "../../../../../src/orchestration/modules/remote/pairing/remote-pairing-exchange.js"
-import { deviceIdentity, sealDevice, text } from "./_remote-device-fixtures.js"
+import { deviceIdentity, openPairing, text, type SealedDeviceChannel } from "./_remote-device-fixtures.js"
+import { createProjectStates } from "../../../../../src/orchestration/app-service/account/known/project-states.js"
+import { closedProjectStates } from "../../../../helpers/module-kernel.js"
 import { announced, fakeControlChannels } from "./_relay-control-fixtures.js"
 
 const temporary = temporaryDirectories()
@@ -217,7 +218,7 @@ describe("account relay service", () => {
       recordTrustedAttach: () => {},
       async openProject(id) {
         await service.prepareProject(id)
-        return createRemoteAccess({ userDataRoot: root, project: registry.entry(id), accountHome: root, projectRegistry: registry, lane: "installed", version: "test", publish: () => {} })
+        return createRemoteAccess({ userDataRoot: root, project: registry.entry(id), accountHome: root, projectRegistry: registry, projectStates: closedProjectStates(registry), lane: "installed", version: "test", publish: () => {} })
       },
     })
     projects.openAdmission()
@@ -394,7 +395,9 @@ describe("account relay service", () => {
         store.devices = [device("phone"), device("tablet")]
       })
       const project = registry.record({ projectRoot: root, label: "Project" }).id
-      service = createAccountRelayService({ userDataRoot: root, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
+      const { forget, setProjectColor } = createProjectStates({ service: () => projects, registry, forgotten: () => {} })
+      const webSessions = { forget, setProjectColor, serve: () => { throw new Error("no device lists sessions in this test") } }
+      service = createAccountRelayService({ webSessions, userDataRoot: root, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
       await until(() => sent.has("Project") && sent.has("machine"))
       await new Promise((resolve) => setTimeout(resolve, 10))
       expect(await answersTo(service, { type: "remote.device.revoke", deviceId: "tablet" })).toEqual([{ type: "result", kind: "committed" }])
@@ -416,6 +419,13 @@ describe("account relay service", () => {
       expect(answers.at(-1)).toEqual({ type: "decline", channelId: "stale", reason: "start_failed" })
       expect(opened).toBe(0)
       expect(await answersTo(service, { type: "remote.project.forget", projectRoot: root })).toEqual([{ type: "result", kind: "rejected", message: `No project is recorded at ${root}` }])
+
+      const openRoot = join(root, "open")
+      mkdirSync(openRoot)
+      const { id: openId } = registry.record({ projectRoot: openRoot, label: "Open project" })
+      await projects.open(openId, "explicit open")
+      expect(await answersTo(service, { type: "remote.project.forget", projectRoot: openRoot })).toEqual([{ type: "result", kind: "rejected", message: "Open project is in use. Close it before removing it from the list." }])
+      expect(registry.list().map(({ id }) => id)).toEqual([openId])
     } finally {
       await projects.dispose()
       await service?.dispose()
@@ -500,6 +510,32 @@ describe("account relay service", () => {
     }
   })
 
+  test("a device that leaves before it asks to pair ends the window's request with the reason", async () => {
+    const stub = startRelayStub()
+    const userDataRoot = join(realpathSync(temporary("flywheel-account-relay-failed-")), ".flywheel")
+    const registry = createAccountProjectRegistry(accountAt(userDataRoot))
+    const projects = idleProjects()
+    const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
+    try {
+      const answers: RemoteAccountAnswer[] = []
+      const ended = service.serveRequest({ type: "remote.pair.open", relayUrl: stub.url }, async (answer) => { answers.push(decodeRemoteAccountAnswer(answer)) }, new AbortController().signal).then(() => "answered", String)
+      await waitUntil(() => answers.some((answer) => answer.type === "relay" && answer.connection === "connected"))
+      const window = answers.find((answer) => answer.type === "pairing")
+      if (window?.type !== "pairing") throw new Error("the service showed no pairing code")
+      const code = parsePairingCodeUrl(window.code)
+      const channel = await openPairing(stub.url, code, await deviceIdentity())
+      await Effect.runPromise(channel.established)
+      await channel.close()
+      expect(await ended).toBe("Error: The device did not pair: the device left before the pairing exchange finished. Run `flywheel remote pair` again to show a new code.")
+      expect(service.busy()).toBe(false)
+    } finally {
+      await service.dispose()
+      await projects.dispose()
+      await registry.dispose()
+      stub.stop()
+    }
+  })
+
   // A device that never hangs up must not make the stop wait out the
   // exchange's bound. A device that leaves right after its request ends the
   // machine's channel before the answer goes out, and that answer must not
@@ -510,7 +546,7 @@ describe("account relay service", () => {
     const registry = createAccountProjectRegistry(accountAt(userDataRoot))
     const projects = idleProjects()
     const service = createAccountRelayService({ userDataRoot, lane: "installed", version: "test", registry, projects, projectClone: NO_CLONE, keepAwake: NO_KEEP_AWAKE })
-    let channel: Awaited<ReturnType<typeof sealDevice>> | undefined
+    let channel: SealedDeviceChannel | undefined
     try {
       const answers: RemoteAccountAnswer[] = []
       const request = service.serveRequest({ type: "remote.pair.open", relayUrl: stub.url }, async (answer) => { answers.push(decodeRemoteAccountAnswer(answer)) }, new AbortController().signal)
@@ -519,7 +555,7 @@ describe("account relay service", () => {
       if (window?.type !== "pairing") throw new Error("the service showed no pairing code")
       const code = parsePairingCodeUrl(window.code)
       const identity = await deviceIdentity()
-      channel = await sealDevice(await openPairingChannel(stub.url, await keyDigest(fromBase64Url(code.publicKey)), code.windowId), identity, { kind: "pairing", secret: fromBase64Url(code.secret) })
+      channel = await openPairing(stub.url, code, identity)
       await Effect.runPromise(channel.established)
       await Effect.runPromise(channel.write(text(JSON.stringify({ type: "pair.request", label: "Phone" }))))
       if (behavior === "leaves right after its request") await channel.close()

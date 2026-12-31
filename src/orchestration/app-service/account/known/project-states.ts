@@ -37,8 +37,8 @@ export interface ProjectStates {
   list(holderOf?: HolderReading): readonly ProjectReading[]
   /** The project `id` as it stands now, or undefined while no list shows it. */
   read(id: ProjectId, holderOf?: HolderReading): ProjectReading | undefined
-  /** The state of a project that has an entry, listed or not. */
-  stateOf(project: Pick<AccountProject, "id" | "projectRoot">): KnownProjectState
+  /** The state of a project that has an entry, listed or not. `holderOf` answers as in `list`. */
+  stateOf(project: Pick<AccountProject, "id" | "projectRoot">, holderOf?: HolderReading): KnownProjectState
   /** Tells the listener each project whose state or record can have changed. */
   watch(listener: (id: ProjectId) => void): () => void
   /** Removes a project from the known projects until this machine opens it
@@ -79,7 +79,7 @@ export function createProjectStates(options: {
       const project = registry.read(id)
       return project && reading(project, holderOf)
     },
-    stateOf: (project) => stateOf(project),
+    stateOf,
     setProjectColor: (id, slot) => registry.setProjectColor(entryName(id), slot),
     watch(listener) {
       const stops = [service().watch((id) => { listener(id) }), registry.watch(listener)]

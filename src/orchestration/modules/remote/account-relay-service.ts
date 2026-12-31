@@ -25,6 +25,7 @@ import { ensureRemoteIdentity, remoteIdentityFrom, type RemoteIdentity } from ".
 import { transferProject } from "./pairing/project-transfer.js"
 import type { KeepAwake } from "./keep-awake.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { projectInUse } from "../../../protocol/modules/remote.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { createBackgroundLane, durationMs } from "../../../infra/diagnostics/operation-log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
@@ -52,8 +53,7 @@ interface ProjectAnnouncement {
   readonly channel: RelayControlChannel
 }
 /** How a pairing window ended: the answer each request still waiting on it
- *  ends with, the last request leaving, or the commit of a claimed device
- *  failing. */
+ *  ends with, the last request leaving, or the pairing failing. */
 type PairingEnd =
   | Extract<RemoteAccountAnswer, { readonly type: "paired" | "expired" | "stopped" }>
   | { readonly type: "withdrawn" }
@@ -256,8 +256,7 @@ export function createAccountRelayService(options: {
 
   /** Resolve only ids that this pairing currently offers. A saved id, a
    *  project name, or the other lane's id confers no authority here. */
-  const controlProject = async (device: PairedDevice, runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" | "project.forget" | "project.color" }>): Promise<MachineAnswer> => {
-    if (pairedDevice(device.id)?.publicKey !== device.publicKey) return { type: "project.failed", message: "Pair this device with the machine again." }
+  const controlProject = async (runtime: RemoteIdentity, request: Extract<MachineRequest, { type: "project.control" | "project.forget" | "project.color" }>): Promise<MachineAnswer> => {
     const checkingRemoval = request.type === "project.control" && request.removal === "confirm" && (request.action === "status" || request.action === "cancel")
     // A missing folder hides the row without removing this lane's listing.
     const { registry, lane } = options
@@ -323,12 +322,12 @@ export function createAccountRelayService(options: {
   const handleMachineOpen = (frame: OpenFrame): Effect.Effect<void> => Effect.scoped(Effect.gen(function*() {
     const runtimeIdentity = yield* bridgeExternalPromise(requireIdentity).owned
     const { ws, streams } = yield* dialRelayDataChannel({ connect, relayUrl, runtimeId: runtimeIdentity.runtimeId, frame, control: machine, stopping: () => disposed })
-    const device = pairedDevice(frame.deviceId)
-    if (device === undefined) {
+    const refuse = () => {
       log.warn("relay machine channel refused", { device: frame.deviceId, reason: "device not paired" })
       ws.close(1008, "device not paired")
-      return
     }
+    const device = pairedDevice(frame.deviceId)
+    if (device === undefined) return refuse()
     const inner = yield* Socket.fromTransformStream(Effect.succeed(streams))
     const sealed = sealedSocket(inner, { role: "runtime", publicKey: runtimeIdentity.publicKey, sign: runtimeIdentity.sign }, { kind: "paired", publicKey: fromBase64Url(device.publicKey) })
     const request = yield* Deferred.make<MachineRequest, Error>()
@@ -349,9 +348,13 @@ export function createAccountRelayService(options: {
     yield* sealed.established.pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not complete the handshake in time")) }))
     const asked = yield* Deferred.await(request).pipe(Effect.timeoutOrElse({ duration: CREATE_REQUEST_TIMEOUT_MS, orElse: () => Effect.fail(new Error("the device did not send a request in time")) }))
     machineChannelFailures.end(device.id)
+    // A person can revoke the device while its handshake or its request is on
+    // the way. The feed checks for itself, because it also ends at a later
+    // revocation and reports each with a frame of its own.
+    const current = pairedDevice(device.id)
+    if (asked.type !== "account.feed" && (current?.publicKey !== device.publicKey || current.pairedAt !== device.pairedAt)) return refuse()
     if (asked.type === "project.offers" || asked.type === "project.add") {
-      const current = pairedDevice(device.id)
-      if (!options.projectOffers || current?.publicKey !== device.publicKey || current.pairedAt !== device.pairedAt) return
+      if (!options.projectOffers) return
       const offers = options.projectOffers(`${device.id}:${device.pairedAt}`)
       const respond = async () => {
         if (asked.type === "project.offers") return (await offers.read()).map(webProjectOffer)
@@ -397,7 +400,7 @@ export function createAccountRelayService(options: {
       // frame for a revoked pairing, distinct from a network disconnect.
       yield* write(new Uint8Array())
     } else if (asked.type === "project.control" || asked.type === "project.forget" || asked.type === "project.color") {
-      yield* answer(yield* Effect.promise(() => controlProject(device, runtimeIdentity, asked)))
+      yield* answer(yield* Effect.promise(() => controlProject(runtimeIdentity, asked)))
     } else if (asked.type === "placement.resolve") {
       // Releases before 2026-11-25 announced the unkeyed SHA-256 of the root,
       // which a device's saved selection still holds. Current devices retry
@@ -509,7 +512,9 @@ export function createAccountRelayService(options: {
 
   /** The channel the relay opened for an open window: the pairing exchange,
    *  which claims the window at its commit, after which the store write
-   *  tells every placement of this process. Runs in the window's scope. */
+   *  tells every placement of this process. The relay withdraws a window as a
+   *  device uses it, so an exchange that fails ends the window. Runs in the
+   *  window's scope. */
   const handlePairingOpen = (current: MachinePairing, frame: OpenFrame): Effect.Effect<void> => {
     let claimed = false
     return Effect.scoped(Effect.gen(function*() {
@@ -530,11 +535,12 @@ export function createAccountRelayService(options: {
         },
       })
     })).pipe(Effect.catchCause((cause) => Effect.sync(() => {
-      if (claimed) {
-        settleWindow(current, { type: "failed", error: new Error(`The machine could not record the device: ${errorMessage(Cause.squash(cause))}`) })
-        void closeWindow(current)
+      const interrupted = Cause.hasInterruptsOnly(cause)
+      if (claimed || !interrupted) {
+        const reason = errorMessage(Cause.squash(cause))
+        void endWindow(current, { type: "failed", error: new Error(claimed ? `The machine could not record the device: ${reason}` : `The device did not pair: ${reason}. Run \`flywheel remote pair\` again to show a new code.`) })
       }
-      if (!Cause.hasInterruptsOnly(cause)) log.warn("remote pairing exchange failed", { error: String(cause) })
+      if (!interrupted) log.warn("remote pairing exchange failed", { error: String(cause) })
     })))
   }
 
@@ -588,7 +594,8 @@ export function createAccountRelayService(options: {
   const forget = async (projectRoot: string): Promise<RemoteAccountAnswer> => {
     const project = options.registry.list().find((candidate) => candidate.projectRoot === projectRoot)
     if (project === undefined) return { type: "result", kind: "rejected", message: `No project is recorded at ${projectRoot}` }
-    options.registry.forget(project.id)
+    if (!options.webSessions) return { type: "result", kind: "rejected", message: "This machine cannot remove projects." }
+    if (options.webSessions.forget(project.id) === "in-use") return { type: "result", kind: "rejected", message: projectInUse(project.label) }
     return { type: "result", kind: "committed" }
   }
 

@@ -3,7 +3,8 @@ import { Cause, Effect, Exit, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import { heartbeat, relayChannelStreams, watchPresence, type HeartbeatTiming } from "../../../../../src/protocol/modules/remote/relay-channel.js"
-import { RELAY_PING, RELAY_PONG } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
+import { pairDevice } from "../../../../../src/protocol/modules/remote/relay-pairing.js"
+import { pairingCodeUrl, RELAY_PING, RELAY_PONG } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
 import { manualHeartbeatClock } from "../../../../helpers/heartbeat-clock.js"
 
 /** The heartbeat that makes silence on a relay text lane evidence. A stub
@@ -356,5 +357,34 @@ describe("relayChannelStreams", () => {
         reason: { _tag: "SocketReadError", cause: { reason: { _tag: "SocketCloseError", code: 4321, closeReason: "bye" } } },
       })
     }
+  })
+})
+
+describe("a pairing the relay refuses", () => {
+  // The pairing screens and the terminal print this message as it is.
+  const refusedBy = (relay: string) => {
+    const code = pairingCodeUrl("https://remote.example.test", { v: 1, relay, publicKey: "A".repeat(43), windowId: "window", secret: "secret", label: "Box", expiresAt: Date.now() + 60_000 })
+    return pairDevice(code, { publicKey: new Uint8Array(32), sign: async () => new Uint8Array(64), label: "Phone" }).then(() => "paired", (error: unknown) => error instanceof Error ? error.message : error)
+  }
+
+  test.each([
+    ["pairing_window_closed", "This pairing code no longer works. Show a new one on the machine."],
+    ["runtime_offline", "The machine did not answer. Make sure that it is awake, then show a new code."],
+    ["rate_limited", "The relay received too many attempts. Wait a minute, then try again."],
+  ])("tells the person what to do after %s", async (reason, message) => {
+    using server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request, srv) => srv.upgrade(request) ? undefined : new Response("websocket only", { status: 426 }),
+      websocket: { open(ws) { ws.send(JSON.stringify({ type: "rejected", reason })) }, message() {} },
+    })
+    expect(await refusedBy(`ws://127.0.0.1:${server.port}`)).toBe(message)
+  })
+
+  test("tells the person that the relay could not be reached", async () => {
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() })
+    const { port } = server
+    await server.stop(true)
+    expect(await refusedBy(`ws://127.0.0.1:${port}`)).toBe("Could not reach the relay. Check the internet connection, then try again.")
   })
 })

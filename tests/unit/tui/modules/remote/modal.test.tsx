@@ -22,7 +22,7 @@ function renderModal(view: RuntimeRemoteView, width = 80, height = 30, cursor = 
   return testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
     get children() {
-      return createComponent(RemoteModal, { view, now: 0, cursor, currentProjectRoot: "/repo", rename: undefined, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
+      return createComponent(RemoteModal, { view, now: 0, cursor, rename: undefined, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
     },
   }), { width, height })
 }
@@ -89,11 +89,11 @@ it("retains device and project renderables while current labels and presence cha
   } })
   function Mounted() {
     const stack = createModalStack()
-    const remote = useRemoteModal({ modal: stack, renderModal: () => undefined, view, currentProjectRoot: () => "/repo", appService: { dispatch }, showToast() {} })
+    const remote = useRemoteModal({ modal: stack, renderModal: () => undefined, view, appService: { dispatch }, showToast() {} })
     remote.openRemoteModal()
     press = name => { stack.input({ name }) }
     paste = text => { stack.paste(text) }
-    return <RemoteModal view={view()} now={0} cursor={remote.cursor()} currentProjectRoot="/repo" rename={remote.rename()} processInitiationPending={false} onSelect={remote.select} onClose={remote.closeRemoteModal} />
+    return <RemoteModal view={view()} now={0} cursor={remote.cursor()} rename={remote.rename()} processInitiationPending={false} onSelect={remote.select} onClose={remote.closeRemoteModal} />
   }
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark", get children() { return createComponent(Mounted, {}) },
@@ -150,7 +150,7 @@ it("starts the first-read line in the column where the headings then arrive", as
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
     get children() {
-      return createComponent(RemoteModal, { get view() { return view() }, now: 0, cursor: 0, currentProjectRoot: "/repo", rename: undefined, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
+      return createComponent(RemoteModal, { get view() { return view() }, now: 0, cursor: 0, rename: undefined, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
     },
   }), { width: 80, height: 30 })
   const columnOf = (text: string) => result.captureCharFrame().split("\n").find((line) => line.includes(text))?.indexOf(text)
@@ -357,7 +357,7 @@ it("keeps the footer height while a rename starts on a 40 column screen (PI-INTE
   const result = await testRender(() => createComponent(ThemeProvider, {
     mode: "dark",
     get children() {
-      return createComponent(RemoteModal, { view: baseView, now: 0, cursor: 0, currentProjectRoot: "/repo", get rename() { return rename() }, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
+      return createComponent(RemoteModal, { view: baseView, now: 0, cursor: 0, get rename() { return rename() }, processInitiationPending: false, onSelect: () => {}, onClose: () => {} })
     },
   }), { width: 40, height: 24 })
   try {

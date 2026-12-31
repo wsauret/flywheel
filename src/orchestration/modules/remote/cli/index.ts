@@ -1,3 +1,5 @@
+import { resolve } from "node:path"
+import { canonicalPathWithMissingTail } from "../../../../infra/platform/files/canonical-path.js"
 import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { defaultRelayUrl, readRemotePairingStore } from "../remote-pairing-store.js"
@@ -106,12 +108,14 @@ export async function runDevices(args: readonly string[], context: RemoteCommand
 
 export async function runProjects(args: readonly string[], context: RemoteCommandContext, io: RemoteCliIo = defaultIo): Promise<void> {
   if (args[0] === "forget") {
-    const root = args[1]
-    if (root === undefined) {
+    const given = args[1]
+    if (given === undefined) {
       io.error(`forget requires a project root\n\n${REMOTE_USAGE}`)
       process.exitCode = 2
       return
     }
+    // The registry records each project at its canonical path.
+    const root = canonicalPathWithMissingTail(resolve(context.directories.executionCwd, given))
     await changeRemoteAccess(context, { type: "remote.project.forget", projectRoot: root }, `Forgot ${root}`, io)
     return
   }

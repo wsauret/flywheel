@@ -339,7 +339,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         service: serviceReport,
         reportFault: (error) => reportFault(error, directories.stateDir),
         readServiceFaultReport: faultReporting.failedReport,
-        accountModules,
+        projectStates: known, accountModules,
         loginShellPath: options.loginShellPath,
         processorAdmission: processorGovernor,
         wakes: {

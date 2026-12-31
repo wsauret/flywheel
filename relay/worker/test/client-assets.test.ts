@@ -12,7 +12,7 @@ import {
   type Placement,
 } from "../../../src/protocol/modules/remote/relay-protocol.js"
 import { startLocalRelay } from "./local-relay.js"
-import { relayIdentity as runtimeKey } from "./relay-sockets.js"
+import { attachRuntime, relayIdentity as runtimeKey } from "./relay-sockets.js"
 
 /** The relay's client asset route under workerd, with the real Worker and its
  *  real Durable Object on SQLite storage, and a machine that speaks the
@@ -94,6 +94,7 @@ async function attachMachine(identity: string, files: Map<string, Uint8Array>, p
   }
 }
 
+const relayUrl = () => origin.replace("http", "ws")
 const assetUrl = (identity: string, file = "webview.js", runtimeId = runtime.id) => `${origin}/client/${runtimeId}/${identity}/phone/${file}`
 
 async function load(identity: string, file = "webview.js", runtimeId = runtime.id) {
@@ -179,6 +180,53 @@ describe("the relay serves a machine's client by identity", () => {
       expect((await relay.dispatchFetch(`${origin}/client/${runtime.id}/not-an-identity/phone/webview.js`)).status).toBe(404)
     } finally {
       await machine.close()
+    }
+  })
+
+  test.each([["the head", 0], ["a chunk", 1]] as const)("a machine that leaves after %s of a file gives the phone a refusal that no cache keeps", async (_cut, chunks) => {
+    const { ws, frames } = await attachRuntime(relayUrl(), runtime, runtime, "p".repeat(43), { clientIdentity: IDENTITY_A })
+    const answer = relay.dispatchFetch(assetUrl(IDENTITY_A))
+    const request = decodeRelayControlFrame(JSON.parse(await frames.next()))
+    if (request.type !== "asset.request") throw new Error(`expected an asset request, got ${request.type}`)
+    ws.send(JSON.stringify({ type: "asset.head", requestId: request.requestId, contentType: "text/javascript" }))
+    for (let sent = 0; sent < chunks; sent += 1) ws.send(encodeAssetChunk(request.requestId, new Uint8Array(1000)))
+    ws.close(1000)
+    const response = await answer
+    expect(response.status).toBe(503)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    await response.arrayBuffer()
+
+    const returned = await attachMachine(IDENTITY_A, a)
+    try {
+      expect(hex((await load(IDENTITY_A)).body)).toBe(hex(a.get("webview.js")!))
+    } finally {
+      await returned.close()
+    }
+  })
+
+  test("a second request for a file that is on its way gets the same transfer", async () => {
+    const { ws, frames } = await attachRuntime(relayUrl(), runtime, runtime, "p".repeat(43), { clientIdentity: IDENTITY_A })
+    try {
+      const first = load(IDENTITY_A)
+      const request = decodeRelayControlFrame(JSON.parse(await frames.next()))
+      if (request.type !== "asset.request") throw new Error(`expected an asset request, got ${request.type}`)
+      const second = load(IDENTITY_A)
+      // Another file asked after the second request shows what the machine heard in between.
+      const other = load(IDENTITY_A, "webview.css")
+      const next = decodeRelayControlFrame(JSON.parse(await frames.next()))
+      if (next.type !== "asset.request") throw new Error(`expected an asset request, got ${next.type}`)
+      expect(next.file).toBe("webview.css")
+      for (const { requestId } of [request, next]) {
+        ws.send(JSON.stringify({ type: "asset.head", requestId, contentType: "text/javascript" }))
+        ws.send(encodeAssetChunk(requestId, new Uint8Array([1, 2, 3])))
+        ws.send(JSON.stringify({ type: "asset.end", requestId }))
+      }
+      for (const { response, body } of await Promise.all([first, second, other])) {
+        expect(response.status).toBe(200)
+        expect(body).toEqual(new Uint8Array([1, 2, 3]))
+      }
+    } finally {
+      ws.close(1000)
     }
   })
 

@@ -44,6 +44,8 @@ export type AccountProjectModuleServices = Pick<ModuleProcessServices,
     /** The project's store usage and its Reclaim storage command (ARCH-RUNTIME-083). */
     readonly storage: ProjectStorage
     readonly projectRegistry: Omit<AccountProjectRegistry, "dispose">
+    /** The state of each known project in this account, and the one way to forget a project. */
+    readonly projectStates: Pick<ProjectStates, "stateOf" | "watch" | "forget">
     /** The project's record as this open found it. */
     readonly project: RecordedProject
     /** The account's one web client resolution. Absent in a composition no

@@ -15,6 +15,7 @@ import type { Placement } from "../../../../../../src/protocol/modules/remote/re
 import { RUNTIME_PROTOCOL_VERSION } from "../../../../../../src/protocol/runtime-liveness.js"
 import { remoteProjectStateRoot } from "../../../../../../src/infra/platform/files/paths.js"
 import { accountAt, temporaryDirectories, projectFolders } from "../../../../../helpers/directories.js"
+import { closedProjectStates } from "../../../../../helpers/module-kernel.js"
 import { startRelayStub, type RelayStub } from "../relay-stub.js"
 
 /** A terminal on another machine pairs with the machine from the link that
@@ -36,7 +37,7 @@ describe("a terminal paired with a remote machine", () => {
 
   /** The machine's remote access, serving its project at `version`. */
   function startMachine(version = "test"): RemoteAccess {
-    return createRemoteAccess({ projectRegistry: registry, userDataRoot: machineData, lane: "installed", accountHome: "/account", project: registry.open(projectRoot), version, publish: () => {}, relayUrl: stub.url, appOrigin: "https://remote.example.test" })
+    return createRemoteAccess({ projectRegistry: registry, projectStates: closedProjectStates(registry), userDataRoot: machineData, lane: "installed", accountHome: "/account", project: registry.open(projectRoot), version, publish: () => {}, relayUrl: stub.url, appOrigin: "https://remote.example.test" })
   }
 
   async function connected(access: RemoteAccess): Promise<void> {

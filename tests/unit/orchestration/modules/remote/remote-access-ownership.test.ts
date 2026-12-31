@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { refusingProjectRegistry } from "../../../../helpers/module-kernel.js"
+import { closedProjectStates, refusingProjectRegistry } from "../../../../helpers/module-kernel.js"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -67,8 +67,9 @@ async function fixture(identityRead: () => Promise<identities.RemoteIdentity> = 
   const sockets: RemoteSocket[] = []
   const publications: RuntimeUiPatchInput[] = []
   const project = { id: projectAt("project-1"), label: "project", address: { name: "/project", port: 41_001 } }
+  const projectRegistry = { ...refusingProjectRegistry(), list: () => options.hidden ? [] : [{ ...project, projectRoot: "/project", lastAttachedAt: 1 }], watch: () => () => {} }
   const remote = createRemoteAccess({
-    projectRegistry: { ...refusingProjectRegistry(), list: () => options.hidden ? [] : [{ ...project, projectRoot: "/project", lastAttachedAt: 1 }], watch: () => () => {} },
+    projectRegistry, projectStates: closedProjectStates(projectRegistry),
     userDataRoot, lane: "installed", accountHome: "/account", project, version: "test",
     relayUrl: "wss://relay.invalid", random: () => 0,
     ...(options.installation ? { installation: options.installation } : {}),
