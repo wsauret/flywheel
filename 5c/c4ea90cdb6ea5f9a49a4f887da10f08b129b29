@@ -1,0 +1,106 @@
+src/protocol/modules/remote.ts
+  h_4b47e9e4a8b456 55-57,148-149
+  h_4b47e9e4a8b456 150
+src/tui/modules/remote/use-remote-modal.ts
+  h_4b47e9e4a8b456 1,42,62,134-137,153-154
+relay/worker/test/relay-runtime.test.ts
+  h_4b47e9e4a8b456 101-127
+relay/app/start-watch.ts
+  h_4b47e9e4a8b456 20,22-27
+src/protocol/modules/remote/relay-channel.ts
+  h_4b47e9e4a8b456 149-150,162,173-174,278-296,298-299,303
+  h_4b47e9e4a8b456 297
+src/tui/modules/remote/surface.tsx
+  h_4b47e9e4a8b456 10-11
+relay/worker/test/relay-hibernation.test.ts
+  h_4b47e9e4a8b456 112-114,121,197,206-208
+relay/app/bootstrap.ts
+  h_4b47e9e4a8b456 13
+  h_4b47e9e4a8b456 112
+relay/README.md
+  h_4b47e9e4a8b456 14,34
+tests/unit/orchestration/modules/remote/account-relay-service.test.ts
+  h_4b47e9e4a8b456 17,23-25,221,398-400,422-428,513-530,549,558
+  h_4b47e9e4a8b456 531-538
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 122
+tests/unit/orchestration/modules/remote/service.test.ts
+  h_4b47e9e4a8b456 16,72
+tests/unit/orchestration/modules/remote/remote-access.test.ts
+  h_4b47e9e4a8b456 10,28,30-32,48,58,290,515-590
+tests/integration/local/project-control-runtime.test.ts
+  h_4b47e9e4a8b456 24,185,304,509
+tests/unit/tui/modules/remote/modal.test.tsx
+  h_4b47e9e4a8b456 25,92,96,153,360
+relay/worker/src/relay-runtime.ts
+  h_4b47e9e4a8b456 114,424,688-692,697-702
+relay/app/start-watch.test.ts
+  h_4b47e9e4a8b456 3
+  h_4b47e9e4a8b456 53
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 3,17,28,52,58-60,102,141,147-148,196,202-207,251,345,371,386,395,445-463,487,494-505,549,551,561,590,619-621
+relay/worker/test/client-assets.test.ts
+  h_4b47e9e4a8b456 15,97,186-229
+  h_4b47e9e4a8b456 230-232
+tests/unit/orchestration/modules/remote/machine-channel.test.ts
+  h_4b47e9e4a8b456 251-270
+src/tui/modules/remote/modal.tsx
+  h_4b47e9e4a8b456 77,167
+src/orchestration/modules/remote/relay-control-channel.ts
+  h_4b47e9e4a8b456 493,527,537-540,546
+src/orchestration/app-service/account/known/project-states.ts
+  h_4b47e9e4a8b456 40-41,82
+tests/integration/local/project-lane-failure-recovery.test.ts
+  h_4b47e9e4a8b456 19,195
+tests/unit/orchestration/modules/remote/_remote-device-fixtures.ts
+  h_4b47e9e4a8b456 73-77,86
+tests/integration/local/project-executor-runtime.test.ts
+  h_4b47e9e4a8b456 28,223,643
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 37,142-143,433
+tests/unit/orchestration/modules/remote/remote-cli.test.ts
+  h_4b47e9e4a8b456 2,137,145-155
+  h_4b47e9e4a8b456 156
+tests/unit/tui/modules/remote/use-remote-modal.test.ts
+  h_4b47e9e4a8b456 24,117,144,204,212,225,292-309
+  h_4b47e9e4a8b456 310-311
+src/protocol/modules/remote/relay-pairing.ts
+  h_4b47e9e4a8b456 5,26-30
+tests/unit/protocol/modules/remote/relay-channel.test.ts
+  h_4b47e9e4a8b456 6-7,362-388
+  h_4b47e9e4a8b456 389-390
+tests/unit/orchestration/modules/remote/remote-paired-notice.test.ts
+  h_4b47e9e4a8b456 12,29,93
+tests/helpers/module-kernel.ts
+  h_4b47e9e4a8b456 12,32-34
+  h_4b47e9e4a8b456 35-36
+relay/worker/src/client-assets.ts
+  h_4b47e9e4a8b456 12-16,46-47,73-74,110,113-114,130,146,148,152,156,175,186-193,195,199,206,209,212
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 342
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 18,40
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 1-2,111-112,117-118
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 28,56,259,325,329-330,351-355,357,403,515-517,538-541,543,597-598
+tests/unit/orchestration/modules/remote/relay-control-channel.test.ts
+  h_4b47e9e4a8b456 133-149
+src/orchestration/modules/remote/service.ts
+  h_4b47e9e4a8b456 50
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 47-48
+tests/unit/orchestration/modules/remote/remote-access-ownership.test.ts
+  h_4b47e9e4a8b456 2,70,72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5cc4ea90cdb6ea5f9a49a4f887da10f08b129b29",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
