@@ -283,7 +283,7 @@ describe("workflow VM host", () => {
   it("lifts the spent workflow budget only on an explicit Resume of a budget pause, in the Resume's commit", async () => {
     const store = createMemoryStore(initialFacts())
     const checked: string[][] = []
-    const budgetGate = async (lifted: ReadonlySet<"invocations" | "tokens" | "cost" | "wall_clock">) => {
+    const budgetGate = async (lifted: ReadonlySet<"invocations" | "tokens" | "wall_clock">) => {
       checked.push([...lifted])
       return { refusal: lifted.has("invocations") ? null : "Budget exhausted: Attempt limit reached (1/1)", spent: ["invocations" as const] }
     }

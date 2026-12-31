@@ -9,7 +9,6 @@ export interface BudgetLimits {
   max_invocations: number;
   max_tokens: number | null;
   max_wall_clock_minutes: number | null;
-  max_cost_usd?: number | null;
 }
 
 interface BudgetUsageSnapshot {
@@ -18,7 +17,6 @@ interface BudgetUsageSnapshot {
   tokensUsed: number;
   /** Requests served without a usage report, which the token reason names. */
   unmeasuredRequests?: number;
-  costUsed?: number;
   /** Wall-clock milliseconds since the durable workflow launch. Work without a
    * committed workflow launch has no elapsed time, so no wall-clock limit applies. */
   elapsedMs?: number;
@@ -60,9 +58,6 @@ function spentBudgetLimits(limits: BudgetLimits, usage: BudgetUsageSnapshot): Sp
     const unmeasured = usage.unmeasuredRequests ?? 0;
     const unreported = unmeasured === 0 ? "" : `; ${unmeasured} unmeasured ${unmeasured === 1 ? "request" : "requests"} added no tokens`;
     spent.push({ kind: "tokens", reason: `Token limit reached (${usage.tokensUsed}/${limits.max_tokens} reported tokens${unreported})` });
-  }
-  if (limits.max_cost_usd != null && (usage.costUsed ?? 0) >= limits.max_cost_usd) {
-    spent.push({ kind: "cost", reason: `Cost limit reached ($${(usage.costUsed ?? 0).toFixed(2)}/$${limits.max_cost_usd.toFixed(2)})` });
   }
   if (limits.max_wall_clock_minutes !== null && usage.elapsedMs !== undefined
     && usage.elapsedMs >= limits.max_wall_clock_minutes * 60_000) {

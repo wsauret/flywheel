@@ -81,14 +81,11 @@ export function createSessionBudgetStore(deps: SessionBudgetStoreDeps): SessionB
   }
 
   function checkExhausted(limits: BudgetLimits, state: BudgetProjectionState): void {
-    const reason = limits.max_cost_usd != null && state.priceUnavailable
-      ? "Cost limit cannot be enforced because committed usage has unavailable pricing"
-      : budgetExhaustionReason(limits, {
-          invocationsUsed: state.invocationsUsed,
-          tokensUsed: state.totalInputTokens + state.totalOutputTokens,
-          unmeasuredRequests: state.unmeasuredRequests,
-          costUsed: state.totalCost,
-        })
+    const reason = budgetExhaustionReason(limits, {
+      invocationsUsed: state.invocationsUsed,
+      tokensUsed: state.totalInputTokens + state.totalOutputTokens,
+      unmeasuredRequests: state.unmeasuredRequests,
+    })
 
     if (reason && !wasExhausted) {
       emitter("budget.exhausted", { sessionId, data: { reason } })

@@ -93,7 +93,7 @@ describe("continued and reopened attempts", () => {
     run.send({ type: "PAUSE", reason: "Budget exhausted", budget: true });
     expect(run.send({ type: "RESUME", readers: {}, liftBudget: ["tokens"] }).liftedBudgetLimits).toEqual(["tokens"]);
     run.send({ type: "PAUSE", reason: "Paused by a person" });
-    expect(run.send({ type: "RESUME", readers: {}, liftBudget: ["cost"] }).liftedBudgetLimits).toEqual(["tokens"]);
+    expect(run.send({ type: "RESUME", readers: {}, liftBudget: ["invocations"] }).liftedBudgetLimits).toEqual(["tokens"]);
   });
   // The start of an attempt records the budget that it resolved, so a
   // recovered attempt runs with the budget that it started with

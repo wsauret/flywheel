@@ -33,7 +33,7 @@ const WorkflowControlStatusSchema = Schema.Union([
 ]);
 
 /** The kinds of workflow budget limit (PI-AGENT-041). */
-export const BudgetLimitKindSchema = Schema.Literals(["invocations", "tokens", "cost", "wall_clock"]);
+export const BudgetLimitKindSchema = Schema.Literals(["invocations", "tokens", "wall_clock"]);
 export type BudgetLimitKind = typeof BudgetLimitKindSchema.Type;
 
 // Version 12 predates turn budgets: its attempts carry no turn budget and no

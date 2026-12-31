@@ -6,7 +6,6 @@ import {
   newSessionId,
   makeSessionBudgetStore,
   resultEvent,
-  committedUsageEvent,
   unlimitedLimits,
 } from "./_budget-store-fixtures";
 import type { BudgetLimits } from "../../../../src/workflows/run/budget";
@@ -39,15 +38,6 @@ describe("SessionBudgetStore: budget.exhausted", () => {
     await budgetStore.recordRuntimeEvent(resultEvent(0.50, 10000, 5000));
 
     expect(exhausted()).toEqual([]);
-    budgetStore.dispose();
-  });
-
-  it("fails safe when a cost limit exists and a committed v5 price is unavailable", async () => {
-    const { budgetStore, exhausted } = limitedStore(unlimitedLimits({ max_cost_usd: 10 }));
-
-    await budgetStore.recordRuntimeEvent(committedUsageEvent({ attemptId: "00000000-0000-4000-8000-000000000020", classification: "real_spend", price: { kind: "unavailable", reason: "missing-rate-card" } }));
-
-    expect(exhausted()).toMatchObject([{ payload: { data: { reason: expect.stringContaining("Cost limit cannot be enforced") } } }]);
     budgetStore.dispose();
   });
 

@@ -157,7 +157,6 @@ export function unlimitedLimits(overrides?: Partial<BudgetLimits>): BudgetLimits
     max_invocations: 0,
     max_tokens: null,
     max_wall_clock_minutes: null,
-    max_cost_usd: null,
     ...overrides,
   };
 }
