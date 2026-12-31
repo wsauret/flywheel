@@ -1,0 +1,204 @@
+install.sh
+  h_4b47e9e4a8b456 113-114,116
+relay/README.md
+  h_4b47e9e4a8b456 14,34
+relay/app/bootstrap.ts
+  h_4b47e9e4a8b456 13,112
+relay/app/start-watch.test.ts
+  h_4b47e9e4a8b456 3,52
+relay/app/start-watch.ts
+  h_4b47e9e4a8b456 19,21-26
+relay/worker/src/client-assets.ts
+  h_4b47e9e4a8b456 12-16,46-47,73-74,110,113-114,130,146,148,152,156,175,186-193,195,199,206,209,212
+relay/worker/src/relay-runtime.ts
+  h_4b47e9e4a8b456 114,424,688-692,697-702
+relay/worker/test/client-assets.test.ts
+  h_4b47e9e4a8b456 15,97,186-232
+relay/worker/test/relay-hibernation.test.ts
+  h_4b47e9e4a8b456 112-114,121,197,206-208
+relay/worker/test/relay-runtime.test.ts
+  h_4b47e9e4a8b456 101-127
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 434,438-445
+src/cli/account-service/runtime-attach.ts
+  h_4b47e9e4a8b456 8,29,612
+src/cli/account-service/serve-contract.ts
+  h_4b47e9e4a8b456 22-25
+src/cli/account-service/serve-launch.ts
+  h_4b47e9e4a8b456 1-31
+src/cli/account-service/serve-next-service.ts
+  h_4b47e9e4a8b456 9,12,27-30,33-35,39-41,48-53,56,72,76,90-104
+src/cli/account-service/serve.ts
+  h_4b47e9e4a8b456 45,133-135,262,528,568-572,653-654
+src/cli/commands/attached-acp-chat.ts
+  h_4b47e9e4a8b456 10-11
+src/cli/commands/sessions.ts
+  h_4b47e9e4a8b456 15-16
+src/cli/commands/update.ts
+  h_4b47e9e4a8b456 36-38,59
+src/cli/events/event-maintain.ts
+  h_4b47e9e4a8b456 5,107-108,245-246,338
+src/cli/events/event-search.ts
+  h_4b47e9e4a8b456 84-85,88-94,97
+src/cli/headless-args.ts
+  h_4b47e9e4a8b456 1-2,60-61,67-69
+src/cli/index.ts
+  h_4b47e9e4a8b456 56-57
+src/cli/main.ts
+  h_4b47e9e4a8b456 174
+src/cli/root-help.ts
+  h_4b47e9e4a8b456 9-10,91-93,99-103,151-155
+src/cli/startup/startup.ts
+  h_4b47e9e4a8b456 187-188
+src/cli/subcommands.ts
+  h_4b47e9e4a8b456 19,234,320-332,335,337,341,343,347,352-354
+src/infra/providers/llm/models/models.ts
+  h_4b47e9e4a8b456 21
+src/infra/providers/llm/models/reasoning-effort.ts
+  h_4b47e9e4a8b456 4-5
+src/infra/update/active-build.ts
+  h_4b47e9e4a8b456 55-57
+src/orchestration/agent-runtime/loop/turn/preparation/request-preparation.ts
+  h_4b47e9e4a8b456 11-12
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 14-15
+src/orchestration/app-service/account/account-service-runtime.ts
+  h_4b47e9e4a8b456 342
+src/orchestration/app-service/account/installation/account-service-installation.ts
+  h_4b47e9e4a8b456 640
+src/orchestration/app-service/account/installation/account-service-registration.ts
+  h_4b47e9e4a8b456 215-218
+src/orchestration/app-service/account/known/project-states.ts
+  h_4b47e9e4a8b456 40-41,82
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 47-48
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 10,729-735
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 37,142-143,433
+src/orchestration/app-service/account/projects/session-holds.ts
+  h_4b47e9e4a8b456 15
+src/orchestration/app-service/projections/catalog/budget-protocol-projection.ts
+  h_4b47e9e4a8b456 69-71
+src/orchestration/app-service/projections/catalog/question-protocol-projection.ts
+  h_4b47e9e4a8b456 29-33,46,48-50,52-59,63-64,69
+src/orchestration/app-service/projections/frontend-projections.ts
+  h_4b47e9e4a8b456 89
+src/orchestration/module-contract/module-catalog.ts
+  h_4b47e9e4a8b456 552-553,564
+src/orchestration/modules/development/cli/minimal-agent.ts
+  h_4b47e9e4a8b456 3-4
+src/orchestration/modules/remote/account-relay-service.ts
+  h_4b47e9e4a8b456 28,56,259,325,329-330,351-355,357,403,515-517,538-541,543,597-598
+src/orchestration/modules/remote/cli/index.ts
+  h_4b47e9e4a8b456 1-2,111-112,117-118
+src/orchestration/modules/remote/relay-control-channel.ts
+  h_4b47e9e4a8b456 493,527,537-540,546
+src/orchestration/modules/remote/remote-access.ts
+  h_4b47e9e4a8b456 3,17,28,52,58-60,102,141,147-148,196,202-207,251,345,371,386,395,445-463,487,494-505,549,551,561,590,619-621
+src/orchestration/modules/remote/service.ts
+  h_4b47e9e4a8b456 50
+src/orchestration/session/conversation/conversation-entry-schemas.ts
+  h_4b47e9e4a8b456 11
+src/orchestration/session/conversation/conversation-facts.ts
+  h_4b47e9e4a8b456 4
+src/orchestration/update/install-engine.ts
+  h_4b47e9e4a8b456 62,66,618-622,631-633
+src/protocol/client/runtime/copy/service-restart-copy.ts
+  h_4b47e9e4a8b456 8-9
+src/protocol/modules/remote.ts
+  h_4b47e9e4a8b456 55-57,148-150
+src/protocol/modules/remote/relay-channel.ts
+  h_4b47e9e4a8b456 149-150,162,173-174,278-299,303
+src/protocol/modules/remote/relay-pairing.ts
+  h_4b47e9e4a8b456 5,26-30
+src/tui/modules/remote/modal.tsx
+  h_4b47e9e4a8b456 77,167
+src/tui/modules/remote/surface.tsx
+  h_4b47e9e4a8b456 10-11
+src/tui/modules/remote/use-remote-modal.ts
+  h_4b47e9e4a8b456 1,42,62,134-137,153-154
+src/workflows/docs/cli.md
+  h_4b47e9e4a8b456 87
+tests/helpers/module-kernel.ts
+  h_4b47e9e4a8b456 12,32-36
+tests/integration/local/binary-installer-layout.test.ts
+  h_4b47e9e4a8b456 96-111,114,143-165,196-197,204,454,456,458-460
+tests/integration/local/bootstrap-archive-fixture.ts
+  h_4b47e9e4a8b456 1,6-7,117-159
+tests/integration/local/bootstrap-installers.test.ts
+  h_4b47e9e4a8b456 24,59-60,65,69,514-537
+tests/integration/local/dev-source-snapshot.test.ts
+  h_4b47e9e4a8b456 9-10
+tests/integration/local/project-control-runtime.test.ts
+  h_4b47e9e4a8b456 24,185,304,509
+tests/integration/local/project-executor-runtime.test.ts
+  h_4b47e9e4a8b456 28,223,643
+tests/integration/local/project-lane-failure-recovery.test.ts
+  h_4b47e9e4a8b456 19,195
+tests/unit/cli/account-service/serve-successor.test.ts
+  h_4b47e9e4a8b456 7-8,27,49,61-73,78,83,88-91,93
+tests/unit/cli/commands/update.test.ts
+  h_4b47e9e4a8b456 53,86,88
+tests/unit/cli/events/event-maintain-project-root.test.ts
+  h_4b47e9e4a8b456 124-127,196-214
+tests/unit/cli/events/event-search-command.test.ts
+  h_4b47e9e4a8b456 144-168
+tests/unit/cli/headless-args.test.ts
+  h_4b47e9e4a8b456 41-47
+tests/unit/cli/module-nouns.test.ts
+  h_4b47e9e4a8b456 174,190-195,202,212
+tests/unit/cli/root-args.test.ts
+  h_4b47e9e4a8b456 2-3,9-11,185,201-213
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 154-162
+tests/unit/orchestration/app-service/project-control-session-holds.test.ts
+  h_4b47e9e4a8b456 487-515
+tests/unit/orchestration/app-service/projections/catalog/budget-protocol-projection.test.ts
+  h_4b47e9e4a8b456 70-88
+tests/unit/orchestration/app-service/projections/catalog/question-protocol-projection.test.ts
+  h_4b47e9e4a8b456 11,48,64,69-71,78,85-119,131-135,137,139-160,177
+tests/unit/orchestration/modules/remote/_remote-device-fixtures.ts
+  h_4b47e9e4a8b456 73-77,86
+tests/unit/orchestration/modules/remote/account-relay-service.test.ts
+  h_4b47e9e4a8b456 17,23-25,221,398-400,422-428,513-538,549,558
+tests/unit/orchestration/modules/remote/machine-channel.test.ts
+  h_4b47e9e4a8b456 251-270
+tests/unit/orchestration/modules/remote/relay-control-channel.test.ts
+  h_4b47e9e4a8b456 133-149
+tests/unit/orchestration/modules/remote/remote-access-ownership.test.ts
+  h_4b47e9e4a8b456 2,70,72
+tests/unit/orchestration/modules/remote/remote-access.test.ts
+  h_4b47e9e4a8b456 10,28,30-32,48,58,287,512-590
+tests/unit/orchestration/modules/remote/remote-cli.test.ts
+  h_4b47e9e4a8b456 2,137,145-156
+tests/unit/orchestration/modules/remote/remote-paired-notice.test.ts
+  h_4b47e9e4a8b456 12,29,93
+tests/unit/orchestration/modules/remote/service.test.ts
+  h_4b47e9e4a8b456 16,72
+tests/unit/orchestration/modules/remote/terminal/terminal-remote.test.ts
+  h_4b47e9e4a8b456 18,40
+tests/unit/orchestration/update/install-engine.test.ts
+  h_4b47e9e4a8b456 3-4,18,41-44,51-52,108-126
+tests/unit/protocol/modules/remote/relay-channel.test.ts
+  h_4b47e9e4a8b456 6-7,362-390
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 122
+tests/unit/tui/hooks/state/shell-state-harness.ts
+  h_4b47e9e4a8b456 218
+tests/unit/tui/modules/remote/modal.test.tsx
+  h_4b47e9e4a8b456 25,92,96,153,360
+tests/unit/tui/modules/remote/use-remote-modal.test.ts
+  h_4b47e9e4a8b456 24,117,144,204,212,225,292-311
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7addfd971a4d0180d4e8541d86cc063108be8e81",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
