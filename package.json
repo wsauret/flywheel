@@ -111,6 +111,7 @@
     "check:claude-engine": "bun run scripts/claude-engine-release.ts",
     "check:antigravity-engine": "bun run scripts/antigravity-engine-release.ts",
     "check:role-models": "bun run scripts/role-model-freshness.ts",
+    "check:vscode-extension": "bun run scripts/vscode-extension-release.ts",
     "engine:antigravity:prepare": "bun run scripts/antigravity-engine-asset.ts prepare",
     "automation:prepare": "bun run scripts/automation-assets.ts prepare",
     "engine:antigravity:pin": "bun run scripts/antigravity-engine-asset.ts pin",
