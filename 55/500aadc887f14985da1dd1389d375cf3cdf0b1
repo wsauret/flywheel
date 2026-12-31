@@ -1,0 +1,22 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 179
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 155
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 51,95
+relay/README.md
+  h_4b47e9e4a8b456 83,86,90
+relay/worker/wrangler.jsonc
+  h_4b47e9e4a8b456 46-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "55500aadc887f14985da1dd1389d375cf3cdf0b1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
