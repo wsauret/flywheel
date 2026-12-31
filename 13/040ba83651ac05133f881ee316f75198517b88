@@ -1,0 +1,84 @@
+vscode/src/webview/chat-view.test.ts
+  h_4b47e9e4a8b456 5,335,350-351
+tests/unit/orchestration/app-service/place/project-data-move.test.ts
+  h_4b47e9e4a8b456 4,25,27
+src/orchestration/modules/development/definitions/skills/webview-rendering/SKILL.md
+  h_4b47e9e4a8b456 36,51
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 473-476
+webview/src/app/transcript/tests/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 4-10
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-execution-output.test.ts
+  h_4b47e9e4a8b456 397-398
+tests/unit/tui/hooks/overlays/modals/projects/use-projects-modal.test.ts
+  h_4b47e9e4a8b456 2,12,18,35,37,284-287,289-292,306-307,315-317,370,394-395
+webview/src/app/transcript/row-layout-fixture.ts
+  h_4b47e9e4a8b456 19-20,25,41,48
+tests/unit/orchestration/modules/code-mode/code-files.test.ts
+  h_4b47e9e4a8b456 326-331,333-338
+tests/unit/tui/components/notices/runtime-notice.test.tsx
+  h_4b47e9e4a8b456 46-47
+src/orchestration/session/persistence/storage/session-artifacts.ts
+  h_4b47e9e4a8b456 272-273,277,288,296,342
+webview/src/app/transcript/tests/transcript-scroll.test.ts
+  h_4b47e9e4a8b456 3-10,172
+tests/unit/tui/child-viewer/child-session-viewer-input.test.tsx
+  h_4b47e9e4a8b456 281-282
+webview/src/app/transcript/blocks/tools/call-line-ownership.test.ts
+  h_4b47e9e4a8b456 13-16
+tests/unit/tui/transcript/output-blocks/agents/agent-group-read-runs.test.ts
+  h_4b47e9e4a8b456 1,311-312
+tests/unit/orchestration/modules/learning/memory-store.test.ts
+  h_4b47e9e4a8b456 66
+tests/unit/tui/shell/terminal/surfaces-in-place.test.tsx
+  h_4b47e9e4a8b456 3,7,41-43,231,246
+tests/unit/orchestration/agent-runtime/tools/search/glob-files.test.ts
+  h_4b47e9e4a8b456 45-49
+tests/unit/cli/startup/startup.test.ts
+  h_4b47e9e4a8b456 5,23-24,26-29
+webview/src/app/transcript/tests/reader-expansion-scroll.test.ts
+  h_4b47e9e4a8b456 4
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32.ts
+  h_4b47e9e4a8b456 517
+tests/unit/tui/shell/terminal/session-drawer.test.tsx
+  h_4b47e9e4a8b456 372-373
+tests/unit/tui/modals/auth/auth-modal-capability-render.test.tsx
+  h_4b47e9e4a8b456 67-68
+tests/unit/orchestration/agent-runtime/tools/files/former-data-paths.test.ts
+  h_4b47e9e4a8b456 228-229,231
+webview/src/app/transcript/tests/leaving-live-end.test.ts
+  h_4b47e9e4a8b456 4-6
+tests/unit/tui/transcript/output-blocks/tools/bash-output-row.test.ts
+  h_4b47e9e4a8b456 481,490-491
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 34,70,136,159,207,239,263,271
+.github/workflows/ci.yml
+  h_4b47e9e4a8b456 5-8,112,114-115,124,127,132,137,147,158
+tests/unit/orchestration/app-service/account-service-lifecycle.test.ts
+  h_4b47e9e4a8b456 14-17,306,308,310,317-320,323,359,364,411,413,417,419
+webview/src/app/transcript/tests/render-ownership.test.ts
+  h_4b47e9e4a8b456 4,7-8,10
+tests/unit/orchestration/session/metadata/catalog/session-summary-rebuild.test.ts
+  h_4b47e9e4a8b456 409-411
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 85-86
+tests/unit/tui/transcript/output-blocks/use-body-toggle.test.ts
+  h_4b47e9e4a8b456 1,403-404
+AGENTS.md
+  h_4b47e9e4a8b456 131-132,144
+webview/src/app/transcript/tests/render-continuity.test.ts
+  h_4b47e9e4a8b456 1,5-7,9-21,254,264
+tests/unit/orchestration/agent-runtime/runner/workflow-deps.test.ts
+  h_4b47e9e4a8b456 11,217-218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "13040ba83651ac05133f881ee316f75198517b88",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
