@@ -156,7 +156,6 @@ export async function runSkillMaintenanceForProject(
         const preparedById = () => new Map(eligibleLearnedSkills({
           revision: definitions.skills(),
           projectStore: projectSkillsDir(stateDir),
-          reach: "project",
         }).map(({ definition, package: prepared }) => [definition.id, prepared] as const))
 
         const writer = createSessionFactWriter({ sessionId: "skill-maintenance", writer: eventWriter })

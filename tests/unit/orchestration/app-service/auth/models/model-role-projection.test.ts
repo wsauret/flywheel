@@ -28,6 +28,18 @@ describe("published model roles", () => {
       roles: [{ id: "workflow-agent", label: "Workflow Agent", group: "briefs", order: 0, description: "Runs the agents of workflows." }],
     })).toThrow()
   })
+  test("offers the Reviewer role above the reviewers that it covers", () => {
+    const agents = rolesOf(composeFirstPartyModules()).filter(({ group }) => group === "agents")
+    const reviewer = agents.findIndex(({ id }) => id === "reviewer")
+    expect(agents[reviewer]).toMatchObject({ label: "Reviewer" })
+    expect(agents[reviewer]?.family).toBeUndefined()
+    expect(agents.findIndex(({ family }) => family === "Reviewers")).toBe(reviewer + 1)
+  })
+  test("offers the learning roles only while Learning is on", () => {
+    const learning = (disabled: Parameters<typeof composeFirstPartyModules>[1]) => rolesOf(composeFirstPartyModules(repoModules, disabled)).map(({ id }) => id).filter((id) => id === "learning-review" || id === "memory-curation")
+    expect(learning([])).toEqual(["learning-review", "memory-curation"])
+    expect(learning(["learning"])).toEqual([])
+  })
   test("lists module-owned roles only while their module is installed and enabled", () => {
     const enabled = rolesOf(composeFirstPartyModules(repoModules))
     expect(enabled.find(({ id }) => id === "benchmark-judge")).toMatchObject({ label: "Benchmark Judge", group: "background" })

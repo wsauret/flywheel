@@ -24,6 +24,7 @@ import { Log } from "../../../../infra/diagnostics/log.js";
 import { writeFileUnder } from "../../../../infra/platform/files/write-file-under.js";
 import { packageDigestAt } from "./skill-package-planning.js";
 import { destinationMatchesPlan, outgoingDirOf, planStaleness } from "./skill-mutation-plan.js";
+import { setAsideOlderArchive } from "./skill-store.js";
 import { openPendingAudit, type PendingAudit } from "./learning-journal.js";
 import {
   advanceOperationManifest,
@@ -176,13 +177,14 @@ function publish(globalRoot: string, manifest: OperationManifest): string | unde
   const plan = manifest.plan;
   const destination = plan.outcome.destination.dir;
   if (packageDigestAt(destination) === plan.outcome.package.identity.sha256) return undefined;
-  if (existsSync(destination)) {
+  if (plan.outcome.kind !== "archive" && existsSync(destination)) {
     return `A package appeared where "${plan.name}" would be published while the change was in flight. Resolve that conflict first.`;
   }
   const staging = stagingDir(globalRoot, manifest.operationId);
   if (packageDigestAt(staging) !== plan.outcome.package.identity.sha256) {
     return `The staged copy of "${plan.name}" is gone, so the change was rolled back. Issue the change again to apply it.`;
   }
+  setAsideOlderArchive(plan);
   mkdirSync(dirname(destination), { recursive: true });
   renameSync(staging, destination);
   fsyncDirectory(dirname(destination));

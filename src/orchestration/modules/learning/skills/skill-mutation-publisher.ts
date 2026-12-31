@@ -7,8 +7,8 @@ import { skillWrittenFact, type SkillWrittenFact } from "../../../../workflows/s
 import { discardPendingAudit, openPendingAudit, settlePendingAudit, type AuditWriter, type PendingAudit } from "./learning-journal.js";
 import { publishGlobalSkillMutation } from "./global-skill-mutation.js";
 import { packageDigestAt } from "./skill-package-planning.js";
-import { planStaleness } from "./skill-mutation-plan.js";
-import { applyPlannedMutation } from "./skill-store.js";
+import { planSkillMutation, planStaleness } from "./skill-mutation-plan.js";
+import { applyPlannedMutation, refuseUncontainedSkillStores } from "./skill-store.js";
 import type { SkillMutationPlan, SkillStoreConfig, SkillStoreResult, SkillWriteOrigin } from "./skill-store-types.js";
 
 export type SkillMutationPublication =
@@ -82,6 +82,22 @@ export async function publishSkillMutation(input: PublishSkillMutationInput): Pr
   return await settlePendingAudit(pending, input.writer)
     ? { kind: "settled", result }
     : { kind: "published_unsettled", result, pending };
+}
+
+/** Reverse an archive for the person, from the project store. The recorded write
+ *  counts as activity of the skill, so the lifecycle pass does not archive it
+ *  again at once. A global package is refused, because only an interactive tool
+ *  call may change the global store. */
+export async function restoreSkill(config: SkillStoreConfig, name: string, writer: Pick<FactRecorder<SkillWrittenFact>, "record">): Promise<SkillMutationPublication> {
+  const uncontained = refuseUncontainedSkillStores(config);
+  if (uncontained) return { kind: "refused", error: uncontained };
+  const origin = { kind: "user" } as const;
+  const planned = planSkillMutation(config, origin, { kind: "restore", name });
+  if (planned.kind === "refused") return planned;
+  if (planned.plan.reach === "global") {
+    return { kind: "refused", error: `Skill "${name}" is archived in the global store, and this command restores only project skills. To restore it, ask the agent in a Flywheel session to restore the global skill "${name}": it calls skill_manage with action "restore" and reach "global".` };
+  }
+  return publishSkillMutation({ config, origin, plan: planned.plan, writer });
 }
 
 function factOrigin(origin: SkillWriteOrigin): SkillWrittenFact["payload"]["origin"] {

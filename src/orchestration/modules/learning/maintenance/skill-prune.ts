@@ -1,6 +1,7 @@
-/** Deterministic skill lifecycle pruner. Walks the curator-managed packages
- *  and archives the ones whose latest real activity is older than the
- *  archive window. The guards: pinned skills are exempt (`managed: user`),
+/** Deterministic skill lifecycle pruner. Walks the curator-managed packages of
+ *  the project, because the activity it reads is this project's alone, and
+ *  archives the ones whose latest real activity is older than the archive
+ *  window. The guards: pinned skills are exempt (`managed: user`),
  *  archiving is the maximum destructive action and is
  *  recoverable via `skills:restore`, and a never-used skill younger than the
  *  stale window is left alone entirely because absence of evidence is not
@@ -34,7 +35,7 @@ export interface SkillPruneInput {
   /** Re-read while the package lock is held, immediately before archive. */
   latestActivity: (skillId: string) => number | undefined | Promise<number | undefined>;
   registry: () => SkillRegistryRevision;
-  /** Directory authorities the two owned skill stores are selected from. */
+  /** Directory authorities the project skill store is selected from. */
   directories: ProjectDirectories;
   /** Test override for wall-clock time. */
   now?: number;
@@ -64,12 +65,9 @@ export async function applySkillLifecycleTransitions(input: SkillPruneInput): Pr
   const now = input.now ?? Date.now();
   const staleCutoff = now - (input.staleAfterDays ?? DEFAULT_STALE_AFTER_DAYS) * DAY_MS;
   const archiveCutoff = now - archiveAfterDays * DAY_MS;
-  const owned = ownedSkillStoreDirs(input.directories);
   const eligible = eligibleLearnedSkills({
     revision: input.registry(),
-    projectStore: owned.project,
-    globalRoot: owned.user,
-    reach: "project-and-global",
+    projectStore: ownedSkillStoreDirs(input.directories).project,
   });
 
   const report: SkillPruneReport = { checked: 0, archived: [], stale: [] };

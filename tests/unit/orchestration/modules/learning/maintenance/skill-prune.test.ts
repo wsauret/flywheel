@@ -18,8 +18,8 @@ const DIRS = { ...projectFolders(CWD), accountHome: HOME, userDataRoot: join(HOM
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_800_000_000_000;
 
-function writeSkill(name: string, managed: "flywheel" | "user", ageDays: number): void {
-  const dir = join(ownedSkillStoreDirs(DIRS).project, name);
+function writeSkill(name: string, managed: "flywheel" | "user", ageDays: number, store: "project" | "user" = "project"): void {
+  const dir = join(ownedSkillStoreDirs(DIRS)[store], name);
   mkdirSync(dir, { recursive: true });
   const file = join(dir, "SKILL.md");
   writeFileSync(file, `---\ndescription: "Use for ${name} work."\nmanaged: ${managed}\n---\n# ${name}\nBody.\n`);
@@ -156,6 +156,18 @@ describe("applySkillLifecycleTransitions", () => {
 
     expect(report.archived).toEqual(["old-unused"]);
     expect(existsSync(join(ownedSkillStoreDirs(DIRS).project, "young-unused"))).toBe(true);
+  });
+
+  it("leaves global skills out of the dry run and the real run alike", async () => {
+    writeSkill("project-old", "flywheel", 120);
+    writeSkill("global-old", "flywheel", 120, "user");
+
+    const planned = await prune([], { dryRun: true });
+    const applied = await prune([]);
+
+    expect(planned).toEqual({ checked: 1, archived: ["project-old"], stale: [] });
+    expect(applied).toEqual(planned);
+    expect(existsSync(join(ownedSkillStoreDirs(DIRS).user, "global-old"))).toBe(true);
   });
 
   it("an archive window of zero turns the lifecycle pass off entirely", async () => {

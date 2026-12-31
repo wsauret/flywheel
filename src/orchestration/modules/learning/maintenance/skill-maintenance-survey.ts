@@ -231,7 +231,6 @@ export function collectSkillSurveyCandidates(input: {
   return eligibleLearnedSkills({
     revision: input.revision,
     projectStore: projectSkillsDir(input.directories.stateDir),
-    reach: "project",
   }).map(({ definition }) => ({
     id: definition.id,
     trigger: definition.trigger,

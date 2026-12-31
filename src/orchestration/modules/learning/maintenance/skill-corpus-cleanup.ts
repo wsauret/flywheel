@@ -49,7 +49,7 @@ function sameManifest(left: CoreManifest, right: CoreManifest): boolean {
 }
 
 function captureCandidates(revision: SkillRegistryRevision, input: SkillCorpusCleanupInput): readonly SkillCorpusCleanupCandidate[] {
-  return (input.eligibleAll ?? eligibleLearnedSkills)({ revision, projectStore: projectSkillsDir(input.config.stateDir), reach: "project" })
+  return (input.eligibleAll ?? eligibleLearnedSkills)({ revision, projectStore: projectSkillsDir(input.config.stateDir) })
     .map(({ definition, package: prepared }) => ({ id: definition.id, package: prepared }));
 }
 
@@ -83,7 +83,7 @@ export async function runSkillCorpusCleanup(input: SkillCorpusCleanupInput): Pro
     const finalRevision = input.config.registry();
     let finalCandidates: readonly SkillCorpusCleanupCandidate[];
     try { finalCandidates = captureCandidates(finalRevision, input); } catch (error) { return defer(String(error)); }
-    if (!sameCorpus(finalRevision.coreIdentity, coreIdentity) || !sameManifest(finalRevision.coreManifest, coreManifest) || !sameCandidates(finalCandidates, expectedCandidates) || !await input.state.renew(coreIdentity, claim.token)) return defer("cleanup final retained set, workflow protection, corpus, or lease changed");
+    if (!sameCorpus(finalRevision.coreIdentity, coreIdentity) || !sameManifest(finalRevision.coreManifest, coreManifest) || !sameCandidates(finalCandidates, expectedCandidates) || !await input.state.renew(coreIdentity, claim.token)) return defer("cleanup final retained set, corpus, or lease changed");
     return await input.state.complete(coreIdentity, coreManifest, claim.token)
       ? { kind: "completed", corePackages: captured.length === 0 ? 0 : claim.changedPackageIds.length, candidates: claim.changedPackageIds.length === 0 ? 0 : captured.length, archived }
       : { kind: "campaign-deferred", reason: "cleanup lease was lost before completion" };
@@ -150,7 +150,7 @@ export async function runSkillCorpusCleanup(input: SkillCorpusCleanupInput): Pro
   const beforeMutation = input.config.registry();
   let liveCandidates: readonly SkillCorpusCleanupCandidate[];
   try { liveCandidates = captureCandidates(beforeMutation, input); } catch (error) { return defer(String(error)); }
-  if (!sameCorpus(beforeMutation.coreIdentity, coreIdentity) || !sameManifest(beforeMutation.coreManifest, coreManifest) || !sameCandidates(liveCandidates, captured) || !await input.state.renew(coreIdentity, claim.token)) return defer("cleanup corpus, candidates, workflow protection, or lease changed before mutation");
+  if (!sameCorpus(beforeMutation.coreIdentity, coreIdentity) || !sameManifest(beforeMutation.coreManifest, coreManifest) || !sameCandidates(liveCandidates, captured) || !await input.state.renew(coreIdentity, claim.token)) return defer("cleanup corpus, candidates, or lease changed before mutation");
 
   const archived: string[] = [];
   for (const target of archiveTargets) {
@@ -166,7 +166,7 @@ export async function runSkillCorpusCleanup(input: SkillCorpusCleanupInput): Pro
         if (!await input.state.owns(coreIdentity, claim.token)) return false;
         const revision = input.config.registry();
         if (!sameCorpus(revision.coreIdentity, coreIdentity) || !sameManifest(revision.coreManifest, coreManifest)) return false;
-        const live = (input.eligibleOne ?? eligibleLearnedSkill)({ revision, projectStore: projectSkillsDir(input.config.stateDir), reach: "project" }, target.id);
+        const live = (input.eligibleOne ?? eligibleLearnedSkill)({ revision, projectStore: projectSkillsDir(input.config.stateDir) }, target.id);
         return live !== undefined && sameIdentity(live.package.identity, target.package.identity);
       },
     });

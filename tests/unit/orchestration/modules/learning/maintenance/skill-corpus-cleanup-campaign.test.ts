@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js";
@@ -128,6 +128,22 @@ describe("skill corpus cleanup campaign", () => {
     const result = await campaign(() => "specialization");
     expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 1, archived: ["invalid"] });
     expect(existsSync(join(PROJECT_SKILLS, "invalid"))).toBe(false);
+  });
+
+  it("archives a conflict whose name an older archived copy already holds, and keeps both copies", async () => {
+    install(BUNDLED_SKILLS, "core");
+    install(PROJECT_SKILLS, "conflict", [], true);
+    const archive = join(PROJECT_SKILLS, ".archive");
+    mkdirSync(join(archive, "conflict"), { recursive: true });
+    writeFileSync(join(archive, "conflict", SKILL_FILE), "---\ndescription: Older copy.\nmanaged: flywheel\n---\nOlder procedure.\n");
+
+    const result = await campaign(() => "conflict");
+
+    expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 1, archived: ["conflict"] });
+    expect(existsSync(join(PROJECT_SKILLS, "conflict"))).toBe(false);
+    expect(readFileSync(join(archive, "conflict", SKILL_FILE), "utf8")).toContain("conflict procedure.");
+    const older = readdirSync(archive).filter((name) => name.startsWith("conflict."));
+    expect(older.map((name) => readFileSync(join(archive, name, SKILL_FILE), "utf8"))).toEqual([expect.stringContaining("Older procedure.")]);
   });
 
   it("archives a specialization whose core id resolves to an external shadow", async () => {

@@ -20,9 +20,10 @@ import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { ContainedPathError } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import { removeFileUnder, requireContainedDirectory, writeFileUnder } from "../../../../infra/platform/files/write-file-under.js";
+import { Log } from "../../../../infra/diagnostics/log.js";
 import { PROJECT_SKILLS_DIR } from "../../../../infra/platform/files/paths.js";
 import { stateDirLocation } from "../../../../infra/platform/files/project-state-directory.js";
-import { planLockPaths, planSkillMutation, planStaleness } from "./skill-mutation-plan.js";
+import { planLockPaths, planStaleness } from "./skill-mutation-plan.js";
 import { skillSemanticAuditEvidenceIsCurrent } from "./skill-semantic-audit.js";
 import { withPackageLocks } from "../../../../infra/process/locks/package-directory-lock.js";
 import type { PendingAudit } from "./learning-journal.js";
@@ -30,19 +31,9 @@ import type {
   SkillMutationPlan,
   SkillStoreConfig,
   SkillStoreResult,
-  SkillWriteOrigin,
 } from "./skill-store-types.js";
 
-/** Reverse an archive. Searches the project store first, then the user store. */
-export async function restoreSkill(config: SkillStoreConfig, origin: SkillWriteOrigin, input: { name: string }): Promise<SkillStoreResult> {
-  const store = refuseUncontainedSkillStores(config);
-  if (store) return { kind: "refused", error: store };
-  const planned = planSkillMutation(config, origin, { kind: "restore", ...input });
-  if (planned.kind === "refused") return { kind: "refused", error: planned.error };
-  const gate = refuseGlobalReach(origin, planned.plan);
-  if (gate) return { kind: "refused", error: gate };
-  return applyPlannedMutation(planned.plan);
-}
+const log = Log.create({ service: "skill-store" });
 
 /** Why this boundary refuses to plan or publish while either owned skill store
  * is not held below its project or account root. The planner reads both stores
@@ -95,6 +86,8 @@ export function applyPlannedMutation(
         return { kind: "refused", error: `Skill "${plan.name}" semantic audit evidence is stale or does not match the prepared package, so nothing was written.` };
       }
     }
+    // Before the audit intent, which records what the archive holds: a crash between the two leaves no intent to settle.
+    setAsideOlderArchive(plan);
     publication?.openAudit?.();
     applyPlan(plan);
     return resultOfPlan(plan);
@@ -114,19 +107,22 @@ function staleRefusal(plan: SkillMutationPlan): string | undefined {
   }
 }
 
-/** Why a direct restore refuses a global package. A background origin is named
- *  rather than pointed at the interactive route, which it may not take. */
-function refuseGlobalReach(origin: SkillWriteOrigin, plan: SkillMutationPlan): string | undefined {
-  if (plan.reach !== "global") return undefined;
-  if (origin.kind === "review" || origin.kind === "pruner") return refuseBackgroundGlobalWrite(origin.kind, plan.name);
-  return `Skill "${plan.name}" is archived in the global store, and this command restores only project skills. To restore it, ask the agent in a Flywheel session to restore the global skill "${plan.name}": it calls skill_manage with action "restore" and reach "global".`;
-}
-
 /** Why a background actor may not write globally. Only an interactive tool call
  *  publishes a global change, so the refusal offers the project store or a
  *  recommendation instead. */
 export function refuseBackgroundGlobalWrite(origin: "review" | "pruner", name: string): string {
   return `Skill "${name}" is a global package and this is a background ${origin}: no autonomous actor may create or change global skills. Write a project skill, or recommend the change in the reply.`;
+}
+
+/** Free the archive location of `plan` when an older archived copy of the skill
+ *  holds it. The newest copy is the one a restore reads, so the older one moves
+ *  beside it as `<name>.<time>` and stays on disk. Callers hold the package locks. */
+export function setAsideOlderArchive(plan: SkillMutationPlan): void {
+  const { kind, destination } = plan.outcome;
+  if (kind !== "archive" || !existsSync(destination.dir)) return;
+  const kept = `${destination.dir}.${Date.now()}`;
+  renameSync(destination.dir, kept);
+  log.info("older archived skill set aside", { name: plan.name, kept });
 }
 
 /** Put the planned bytes where the plan says, with no locking and no reach

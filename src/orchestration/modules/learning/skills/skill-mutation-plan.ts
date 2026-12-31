@@ -344,8 +344,6 @@ function planArchive(
       return refused("A review archive requires absorbedInto naming a different installed skill that absorbed this content; a bare prune is refused.");
     }
   }
-  const archiveDir = archiveDirOf(config, location.root, mutation.name);
-  if (existsSync(archiveDir)) return refused(`The archive already holds a package named "${mutation.name}"; restore or remove it first.`);
   const prepared = prepareSkillPackage(current);
   if ("error" in prepared) return refused(prepared.error);
 
@@ -357,7 +355,7 @@ function planArchive(
     outcome: {
       kind: "archive",
       source: location,
-      destination: { ...location, dir: archiveDir },
+      destination: { ...location, dir: archiveDirOf(config, location.root, mutation.name) },
       package: prepared.package,
     },
     description: definition.trigger,
@@ -726,12 +724,8 @@ export function outgoingDirOf(outcome: PreparedMutationOutcome): string {
  *  again. */
 export function destinationMatchesPlan(plan: SkillMutationPlan): boolean {
   const outcome = plan.outcome;
-  if (outcome.kind === "archive") return !existsSync(outcome.source.dir) && existsSync(outcome.destination.dir);
-  // A promotion is applied when the source is gone and the destination holds
-  // exactly the prepared package: one visible authority, not two.
-  if (outcome.kind === "promotion") {
-    return !existsSync(outcome.source.dir) && packageDigestAt(outcome.destination.dir) === outcome.package.identity.sha256;
-  }
+  // A move is applied only when its source is gone too: one visible authority, not two.
+  if ("source" in outcome && existsSync(outcome.source.dir)) return false;
   return packageDigestAt(outcome.destination.dir) === outcome.package.identity.sha256;
 }
 
@@ -742,7 +736,8 @@ export function destinationMatchesPlan(plan: SkillMutationPlan): boolean {
  *  - `base_absent`: the package this plan changes is no longer installed.
  *  - `base_moved`: it is installed but is no longer the package the plan was
  *    computed from, so applying the plan would publish a union nobody planned.
- *  - `move_conflict`: a package now stands where this plan would move one.
+ *  - `move_conflict`: a package now stands where this plan would move one. An
+ *    archive has no such conflict: its applier sets an older copy aside.
  *
  *  Every applier asks this under the package locks. The refusal wording belongs
  *  to the applier, because a refused project write left nothing behind,
@@ -756,5 +751,5 @@ export function planStaleness(plan: SkillMutationPlan): PlanStaleness | undefine
   }
   const outgoing = packageDigestAt(outgoingDirOf(outcome));
   if (outgoing !== plan.basePackageSha256) return outgoing === undefined ? "base_absent" : "base_moved";
-  return "source" in outcome && existsSync(outcome.destination.dir) ? "move_conflict" : undefined;
+  return "source" in outcome && outcome.kind !== "archive" && existsSync(outcome.destination.dir) ? "move_conflict" : undefined;
 }

@@ -166,3 +166,20 @@ it("keeps journal evidence when the session cannot record a landed write", async
   expect(entries).toHaveLength(1);
   expect(JSON.parse(readFileSync(join(audit, entries[0]!), "utf8")).fact.type).toBe("skill.written");
 });
+
+it("archives a global skill over an older archived copy, and restores the newest", async () => {
+  const calls = [
+    { ...input, body: "First." },
+    { action: "archive", name: input.name },
+    { ...input, body: "Second." },
+    { action: "archive", name: input.name },
+  ];
+  for (const [index, call] of calls.entries()) expect(await skillManage().execute(call, context(`again-${index}`))).toMatchObject({ outcome: "ok" });
+  const archive = join(roots().user, ".archive");
+  const archived = readdirSync(archive).filter((name) => name.startsWith(input.name)).map((name) => readFileSync(join(archive, name, SKILL_FILE), "utf8"));
+  expect(archived).toHaveLength(2);
+  expect(archived).toEqual(expect.arrayContaining([expect.stringContaining("First."), expect.stringContaining("Second.")]));
+
+  expect(await skillManage().execute({ action: "restore", name: input.name, reach: "global" }, context("again-restore"))).toMatchObject({ outcome: "ok" });
+  expect(readFileSync(join(roots().user, input.name, SKILL_FILE), "utf8")).toContain("Second.");
+});
