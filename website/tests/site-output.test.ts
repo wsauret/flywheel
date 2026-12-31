@@ -41,6 +41,32 @@ describe("built site output", () => {
     expect(header).toContain('href="#install"');
   });
 
+  test("lists all six subscription providers with inline monochrome SVG marks below the section copy", () => {
+    const subscriptions = html.match(/<section\b[^>]*\bid="subscriptions"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "";
+    const copyIndex = subscriptions.search(/<p\b[^>]*\bclass="body"[^>]*>/);
+    const listMatch = subscriptions.match(/<ul\b[^>]*\bclass="provider-list"[^>]*>([\s\S]*?)<\/ul>/);
+    expect(copyIndex).toBeGreaterThanOrEqual(0);
+    expect(listMatch, "#subscriptions must contain ul.provider-list").toBeTruthy();
+    expect(subscriptions.indexOf(listMatch?.[0] ?? "")).toBeGreaterThan(copyIndex);
+    const list = listMatch?.[1] ?? "";
+    expect(list).not.toMatch(/<(?:img|image|use)\b/);
+
+    const items = [...list.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map((match) => match[1]);
+    expect(items).toHaveLength(6);
+    const expectedNames = ["Claude", "ChatGPT", "GitHub Copilot", "SuperGrok", "OpenCode Go", "OMP Pass"];
+    const sizes = new Set<string>();
+    items.forEach((item, index) => {
+      const svg = item.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/)?.[0] ?? "";
+      expect(svg, `${expectedNames[index]} must have an inline SVG`).not.toBe("");
+      sizes.add(`${svg.match(/\bwidth="([^"]+)"/)?.[1]}x${svg.match(/\bheight="([^"]+)"/)?.[1]}`);
+      expect(svg).toMatch(/\baria-hidden="true"/);
+      expect(svg).toMatch(/\b(?:fill|stroke)="currentColor"/);
+      expect(svg).toContain("<path");
+      expect(item.replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/g, "").replace(/<[^>]+>/g, "").trim()).toBe(expectedNames[index]);
+    });
+    expect(sizes.size).toBe(1);
+  });
+
   test("puts the qualified comparison and methodology below the hero introduction and before install", () => {
     const hero = html.match(/<section\b[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "";
     const summary = hero.match(/<p\b[^>]*>[\s\S]*?<\/p>/g)?.[1] ?? "";

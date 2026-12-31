@@ -192,6 +192,9 @@ h1 { font-size: var(--t-hero); line-height: 1.0; letter-spacing: -0.028em; }
 .framed .recording { margin-top: 0; }
 h2 { font-size: var(--t-h2); line-height: 1.08; letter-spacing: -0.02em; }
 .chapter p.body { margin-top: var(--space-md); color: var(--ink-dim); }
+.provider-list { margin-top: var(--space-md); display: flex; flex-wrap: wrap; gap: var(--space-xs); list-style: none; }
+.provider-list li { display: inline-flex; align-items: center; gap: 8px; padding: 5px 10px; background: var(--card); border: 1px solid var(--rule-soft); border-radius: var(--r-ctl); font-size: var(--t-small); line-height: 1.4; color: var(--ink); white-space: nowrap; }
+.provider-list svg { display: block; flex-shrink: 0; color: var(--ink-dim); }
 
 footer { border-top: 1px solid var(--rule-soft); padding: var(--space-md) 0 var(--space-lg); font-size: var(--t-small); color: var(--ink-faint); }
 .footer-links { display: flex; gap: var(--space-xs) 24px; flex-wrap: wrap; }
