@@ -7,7 +7,7 @@ import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js"
 import { nestedExecutePresentation } from "../../../../infra/substrate/output/projector/execute-presentation.js"
 import { invocationBodyField } from "../../../../infra/substrate/output/tools/invocation-body.js"
-import { childRowDisplayFields, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
+import { childRowDisplayFields, measuredEnd, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { blockedStatusLine, launderToolError } from "../../../../infra/substrate/output/output-formatter.js"
 import { toFileUri } from "../../../../infra/platform/files/paths.js"
 import { contractReadRow, declaredMutationField, getToolDisplay, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js"
@@ -25,13 +25,15 @@ function settledOk<Base extends Omit<ToolEntry, "status">>(base: Base, meta: Too
 
 /** A failed command can still have published changes. The result status
  *  never decides which files its header names. */
-function resultFields(meta: ToolResultDisplayMeta | undefined, executionCwd: string) {
+function resultFields(meta: ToolResultDisplayMeta | undefined, executionCwd: string, timestamp: number) {
   return {
     ...childRowDisplayFields(meta ?? {}),
     ...(meta?.mutationEvidence ? { mutationEvidence: mutationEvidenceSummaryDisplayPaths(meta.mutationEvidence, executionCwd) } : {}),
     ...(meta?.watchCommand ? { watchCommand: meta.watchCommand } : {}),
     ...(meta?.background !== undefined ? { background: meta.background } : {}),
+    ...measuredEnd(timestamp, meta?.ranMs),
     ...(meta?.endedAt !== undefined ? { endedAt: meta.endedAt } : {}),
+    ...(meta?.endedAs !== undefined ? { endedAs: meta.endedAs } : {}),
   }
 }
 
@@ -45,13 +47,14 @@ export function projectHistoricalExecuteChild(tool: ToolExecutionEntry, executio
     meta?.displayContent ?? resultContent ?? (tool.contentPreview !== undefined
       ? `${tool.contentPreview}\n${LEGACY_RESULT_TRUNCATION_MARKER}` : undefined),
     meta?.executionOutput, meta)
+  const timestamp = tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0
   const base = {
     kind: "tool" as const, id: tool.toolUseId, name, action: contract.action,
     ...childHeader(tool, name, executionCwd, meta, true),
     ...body,
     runCategoryOverride: "execute" as const,
-    timestamp: tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0,
-    ...resultFields(meta, executionCwd),
+    timestamp,
+    ...resultFields(meta, executionCwd, timestamp),
   }
   if (tool.status === "validation_failed") return { ...base, status: "error", errorMessage: launderToolError(tool.validationReason ?? "Tool validation failed") }
   // The display body can contain just a path suggestion or the remaining failures.
@@ -98,12 +101,13 @@ function childHeader(tool: ToolExecutionEntry, name: string, executionCwd: strin
  *  header selected from inside Code uses the execute row's input formatting. */
 export function projectHistoricalContainerChild(tool: ToolExecutionEntry, executionCwd: string, meta: ToolResultDisplayMeta | undefined, nestedHeader = false): ToolEntry {
   const name = canonicalize(tool.toolName)
+  const timestamp = tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0
   const base = {
     kind: "tool" as const, id: tool.toolUseId, name, action: getToolDisplay(name).action,
     ...childHeader(tool, name, executionCwd, meta, nestedHeader),
     ...(nestedHeader ? { runCategoryOverride: "execute" as const } : {}),
-    ...resultFields(meta, executionCwd),
-    timestamp: tool.calledAt ?? tool.validationFailedAt ?? tool.completedAt ?? 0,
+    timestamp,
+    ...resultFields(meta, executionCwd, timestamp),
   }
   if (tool.status === "validation_failed") return { ...base, status: "error", errorMessage: launderToolError(tool.validationReason ?? "Tool validation failed") }
   // Acknowledgement overwrites execution status, but cannot change the recorded outcome.

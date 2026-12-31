@@ -12,6 +12,7 @@ import { blockIdentity } from "../../../../protocol/transcript/block-identity.js
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { personShellStatus } from "../../../../protocol/client/chat/person-shell.js"
+import { COMMAND_END_LABELS } from "../../../../protocol/client/work/background-index.js"
 import { useNavigateUri } from "@tui/context/navigation.js"
 import { useTheme } from "@tui/context/theme"
 import type { TuiTheme } from "@tui/context/theme/tui-theme.js"
@@ -541,6 +542,7 @@ function toolDetailChunks(tool: ToolRenderEntry, theme: TuiTheme, linkUri: strin
 
 function appendToolExitAndError(chunks: TextChunk[], tool: ToolRenderEntry, theme: TuiTheme): void {
   if (tool.exitCode != null && tool.exitCode !== 0) chunks.push(stFg(theme.textMuted)(` (exit ${tool.exitCode})`))
+  if (tool.endedAs) chunks.push(stFg(theme.textMuted)(` · ${COMMAND_END_LABELS[tool.endedAs]}`))
   if (tool.status === "error") {
     if (chunks.length > 0) chunks.push(stFg(theme.text)(" "))
     chunks.push(stFg(theme.textMuted)(tool.errorMessage))

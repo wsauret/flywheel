@@ -5,6 +5,7 @@ import type { FrontendToolEntry } from "../../../../../src/protocol/runtime/app-
 import { fileChangeHeading, type FileChangeBody, rowHeadline, rowPresentation, selectFileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import { mergeableRead, readRowLabel, readRowPath, readSummaryLabel, type RunRow } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { RowTime, TranscriptClock } from "../reading/row-time.js"
+import { COMMAND_END_LABELS } from "../../../../../src/protocol/client/work/background-index.js"
 import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
 
 /** Use the shared file and read headings. Watches keep their command summary. */
@@ -37,6 +38,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
   const running = createMemo(() => props.row.status === "pending" || props.row.status === "streaming" || props.row.status === "active" || (clock?.running?.(identity()) ?? false))
   const end = createMemo(() => (props.endOf ?? clock?.end)?.(identity()))
   const exitCode = () => (props.row.kind === "tool" ? props.row.exitCode : undefined)
+  const ended = () => props.row.kind === "tool" && props.row.endedAs ? COMMAND_END_LABELS[props.row.endedAs] : undefined
   const detail = createMemo(() => props.row.kind === "tool" ? toolRowDetail(props.row, running(), selectFileChangeBody(props.row, undefined))
     : props.row.presentation.detail)
   const entries = createMemo(() => props.row.kind === "callLine" ? props.row.members : [props.row])
@@ -48,7 +50,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
     return files.some((file) => file.path !== undefined) ? files : undefined
   })
   const name = () => props.row.kind === "tool" ? rowPresentation(props.row, running()).name : props.row.presentation.name
-  const label = () => [name(), detail(), exitCode() !== undefined && exitCode() !== 0 ? `exit ${exitCode()}` : undefined].filter(Boolean).join(" ")
+  const label = () => [name(), detail(), exitCode() !== undefined && exitCode() !== 0 ? `exit ${exitCode()}` : undefined, ended()].filter(Boolean).join(" ")
   return (
     <div class="block tool chain compact" classList={{ [`status-${props.row.status}`]: true,
       "execute-summary": props.row.kind === "tool" && props.row.runCategoryOverride === "execute" && !mergeableRead(props.row) }}>
@@ -68,6 +70,7 @@ export function CompactToolRow(props: { row: RunRow; onOpenFile?: ((path: string
           </span>
         </Show>
         <Show when={exitCode() !== undefined && exitCode() !== 0}><span class="exit-code">exit {exitCode()}</span></Show>
+        <Show when={ended()}><span>{ended()}</span></Show>
         <RowTime timestamp={timestamp()} running={running()} end={end()} inline />
       </div>
       <Key each={entries()} by={blockIdentity}>{entry => <ToolOutcome entry={entry()} named={props.row.kind === "callLine"} />}</Key>

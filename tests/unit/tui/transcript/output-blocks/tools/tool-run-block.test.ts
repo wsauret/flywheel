@@ -384,6 +384,16 @@ describe("ToolRunBlock", () => {
     } finally { result.renderer.destroy() }
   })
 
+  // PI-INTERACTION-156
+  it("opens a memory call to the text it saved", async () => {
+    const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path: "memory/project.md", change: "modified", unifiedDiff: "@@ -1 +1 @@\n-Prefers npm\n+Prefers Bun" }], omissions: [] })
+    try {
+      const run = toolRunOf([row("memory", { action: "add", title: "Runtime" }, "completed", { mutationEvidence: fixture.evidence }), { kind: "text", id: "done", content: "Saved", timestamp: 1 }])
+      expect((await renderToolRun(run)).trim()).toBe("• Add Memory Runtime ▸")
+      expect(await renderToolRun(run, 0, 100, undefined, undefined, {}, fixture)).toMatch(/Add Memory Runtime ▾[\s\S]*-Prefers npm[\s\S]*\+Prefers Bun/)
+    } finally { fixture.reader.dispose() }
+  })
+
   it("opens a settled command in one click and mutes its exit code", async () => {
     const failed = exec("false", { exitCode: 1, content: "failure output", declaresMutation: true })
     const result = await mountToolRun(toolRun([failed], "completed"), { tailCanGrow: false })

@@ -210,6 +210,11 @@ describe("runtime protocol contract", () => {
             index: 2,
             blockId: "tool:search-1",
             block: { kind: "tool", id: "search-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "rg nothing" }, status: "completed", exitCode: 1, noMatch: true, timestamp: 3 },
+          }, {
+            kind: "upsert",
+            index: 3,
+            blockId: "tool:serve-1",
+            block: { kind: "tool", id: "serve-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "serve" }, status: "completed", background: true, timestamp: 4, endedAt: 9, endedAs: "stopped" },
           }],
         },
       },

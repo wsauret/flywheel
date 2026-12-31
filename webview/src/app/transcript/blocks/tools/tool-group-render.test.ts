@@ -211,6 +211,24 @@ describe("tool groups", () => {
     }
   })
 
+  // PI-INTERACTION-140
+  for (const [endedAs, label] of [["stopped", "Stopped"], ["cancelled", "Canceled"]] as const) {
+    test(`the row of a background command that was ${endedAs} reads ${label}`, () => {
+      const html = renderGroup([{ ...bash("build"), background: true, timestamp: 1000, endedAt: 4000, endedAs }])
+      assert.ok(textOf(html).includes(`build --flag${label}`))
+    })
+  }
+
+  // PI-INTERACTION-156
+  test("a memory call can open only when it holds the evidence of what it saved", async () => {
+    const fixture = await mutationEvidenceFixture({ version: 1, files: [{ path: "memory/project.md", change: "modified", unifiedDiff: "@@ -1 +1 @@\n-Prefers npm\n+Prefers Bun" }], omissions: [] })
+    try {
+      const call = tool({ id: "memory", name: "memory", action: "ui_meta", presentation: { name: "Add Memory", detail: "Runtime" }, status: "completed", fileChangeKind: undefined, content: undefined })
+      assert.match(renderGroup([call]), /disclosure static/)
+      assert.doesNotMatch(renderGroup([{ ...call, mutationEvidence: fixture.evidence }]), /disclosure static/)
+    } finally { fixture.reader.dispose() }
+  })
+
   test("the complete outcome tally stays separate from the heading even during live work", () => {
     const html = renderGroup([{ ...bash("one"), status: "error", errorMessage: "Failed" }, bash("two")])
     assert.match(html, /class="tool-group-outcome">\(1 failed\)<\/span>/)

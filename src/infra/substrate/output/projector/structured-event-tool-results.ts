@@ -25,6 +25,8 @@ import { summaryLine } from "../text/summary-line.js";
 export interface ToolResultDisplayFields {
   exitCode?: number;
   noMatch?: true;
+  /** How long the call's own work ran, when its tool measured it. Absent for a launch whose work goes on after it. */
+  ranMs?: number;
   background?: boolean;
   mutationEvidence?: MutationEvidence;
   resultAction?: ToolResultAction;
@@ -78,12 +80,14 @@ export function extractDisplayMeta(details: unknown, identity: ToolResultIdentit
   const resultAction = Option.getOrUndefined(decodeResultAction(d.resultAction));
   const agentFailure = decodeOwnedAgentFailure(d.agentFailure, identity);
   const exitCode = numberField(d, "exitCode");
+  const ranMs = d.background === true ? undefined : numberField(d, "durationMs");
   return {
     ...(mutationEvidence !== undefined ? { mutationEvidence } : {}),
     ...(resultAction !== undefined ? { resultAction } : {}),
     ...(agentFailure !== undefined ? { agentFailure } : {}),
     ...(exitCode !== undefined ? { exitCode } : {}),
     ...(d.noMatch === true ? { noMatch: true } : {}),
+    ...(ranMs !== undefined ? { ranMs } : {}),
     ...(d.background === true ? { background: true } : {}),
   };
 }
@@ -100,6 +104,13 @@ function decodeOwnedAgentFailure(value: unknown, identity: ToolResultIdentity): 
   const decoded = decodeAgentFailure(value);
   if (Result.isSuccess(decoded)) return decoded.success;
   throw new Error(`malformed agent failure in ${identity.source} result details for ${identity.toolUseId}: ${decoded.failure.message}`);
+}
+
+/** The end that a call's measured run time gives its row. The time of its
+ *  recorded result is not that end: the results of one response are recorded
+ *  together, after its slowest call. */
+export function measuredEnd(timestamp: number, ranMs: number | undefined): Pick<ToolEntry, "endedAt"> {
+  return ranMs === undefined ? {} : { endedAt: timestamp + ranMs };
 }
 
 /** True when the result reports work that continues after it: its streaming text
@@ -360,6 +371,7 @@ function resolveStandaloneResult(
   } else if (block.invocationBody && !body.invocationBody) {
     builder.patchTool(index, { invocationBody: undefined });
   }
+  if (displayMeta.ranMs !== undefined) builder.patchTool(index, measuredEnd(block.timestamp, displayMeta.ranMs));
   const { content } = body;
   if (content !== undefined && outcome !== "error") builder.finalizeStandaloneTool(index, { content });
   if (outcome === "interrupted") {
@@ -399,7 +411,7 @@ function verifiedCompletionMeta(
   rawContent: LlmToolOutputPart[] | undefined,
   displayMeta: ToolResultDisplayFields,
   content: string | undefined,
-): ToolResultDisplayFields & Partial<Pick<ToolEntry, "content" | "filetype" | "linkUri" | "fileChangeKind" | "proposedDiff" | "invocationBody">> {
+): Omit<ToolResultDisplayFields, "ranMs"> & Partial<Pick<ToolEntry, "content" | "filetype" | "linkUri" | "fileChangeKind" | "proposedDiff" | "invocationBody">> {
   const linkUri = contract.resultLinkUri?.(rawContent);
   if (contract.fileChangeKind) {
     return {
@@ -412,9 +424,10 @@ function verifiedCompletionMeta(
       ...(displayMeta.resultAction !== undefined ? { resultAction: displayMeta.resultAction } : {}),
     };
   }
+  const { ranMs: _ranMs, ...shown } = displayMeta;
   return {
     ...(displayMeta.mutationEvidence !== undefined ? { filetype: undefined } : {}),
-    ...displayMeta,
+    ...shown,
     ...(content ? { content } : {}),
     ...(linkUri ? { linkUri } : {}),
   };

@@ -86,6 +86,7 @@ const ToolEntryBaseSchema = Schema.Struct({
   background: Schema.optionalKey(Schema.Boolean),
   personShell: Schema.optionalKey(PersonShellSchema),
   endedAt: Schema.optionalKey(Schema.Number),
+  endedAs: Schema.optionalKey(Schema.Literals(["stopped", "cancelled"])),
   watchCommand: Schema.optionalKey(WatchCommandSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),

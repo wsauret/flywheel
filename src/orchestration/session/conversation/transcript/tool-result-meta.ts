@@ -666,15 +666,16 @@ function applyToolResultMetaEvents(
   }
 }
 
-/** What a failed result still proves: an agent's failure display, and the
- *  edits a shell command landed before it failed, since a timed-out `mutates`
+/** What a failed result still proves: an agent's failure display, how long
+ *  the call ran, and the edits a shell command landed before it failed, since a timed-out `mutates`
  *  command still publishes its changes. A failed direct edit published
  *  nothing, so its details carry no mutation, conflict markers, or refused changes. */
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the recorded tool_result details of a stored fact, which `extractDisplayMeta` decodes
 function failedResultEvidence(details: unknown, identity: ToolResultIdentity): ToolResultDisplayMeta {
-  const { agentFailure, mutationEvidence } = extractDisplayMeta(details, identity)
+  const { agentFailure, mutationEvidence, ranMs } = extractDisplayMeta(details, identity)
   return {
     ...(agentFailure !== undefined ? { agentFailure } : {}),
     ...(mutationEvidence !== undefined ? { mutationEvidence } : {}),
+    ...(ranMs !== undefined ? { ranMs } : {}),
   }
 }

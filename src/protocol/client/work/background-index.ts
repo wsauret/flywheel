@@ -104,8 +104,9 @@ const STATUS_LABELS = {
   ended: "Ended",
 } as const satisfies { readonly [S in BackgroundWorkStatus]: string }
 
-/** A person stops a command but cancels a child, whose run ends for its parent. */
-const COMMAND_END_LABELS = { stopped: STOPPED_LABEL, cancelled: CANCELED_LABEL } as const
+/** A person stops a command but cancels a child, whose run ends for its parent.
+ *  The same words name the command on its transcript row. */
+export const COMMAND_END_LABELS = { stopped: STOPPED_LABEL, cancelled: CANCELED_LABEL } as const
 
 /** The status of a row in the words both clients show. */
 function backgroundStatusLabel(row: BackgroundWorkRow): string {

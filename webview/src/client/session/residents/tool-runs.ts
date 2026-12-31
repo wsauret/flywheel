@@ -11,10 +11,9 @@ import { shownQueuedRows } from "../../../../../src/protocol/client/chat/chat-su
 
 declare const presented: unique symbol
 
-/** When a block's work ended, given when the next block starts. A call whose
- *  work outlived it, such as a background command, ends when that work
- *  ended; any other block ends where the next one starts. Nothing when no
- *  later block has started. */
+/** When a block's work ended, given when the next block starts. A call that
+ *  states its own end, such as a command, ends then; any other block ends
+ *  where the next one starts. Nothing when no later block has started. */
 function blockEnd(block: FrontendOutputBlock, nextTimestamp: number | undefined): number | undefined {
   if (block.kind === "tool" && block.endedAt !== undefined) return block.endedAt
   return nextTimestamp !== undefined && nextTimestamp > block.timestamp ? nextTimestamp : undefined

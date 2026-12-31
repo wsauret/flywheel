@@ -476,8 +476,11 @@
  *  Version 140: model options carry `fastProviders` with their own serving
  *  marker, and a capacity wait can name its speed. An older client would
  *  show the full provider list while Fast restricts a request.
+ *  Version 141: a tool row carries `endedAs` when a person or the agent ended
+ *  the background command that the call launched. An older peer rejects the
+ *  field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 140
+export const RUNTIME_PROTOCOL_VERSION = 141
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

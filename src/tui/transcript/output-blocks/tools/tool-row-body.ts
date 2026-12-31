@@ -1,7 +1,7 @@
 import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
-import { disclosedCommand } from "../../../../protocol/client/chat/transcript/file-change-body.js"
-import { isReviewNoticeEntry, isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
+import { disclosedCommand, presentsAsFileChange, presentsEvidence } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { isStretchNoticeEntry } from "../../../../protocol/transcript/notice-rows.js"
 import type { ToolRenderEntry } from "../tool-entry-helpers.js"
 import { liveExecutionOutput } from "./live-output.js"
 
@@ -26,7 +26,8 @@ export interface ToolRowBody {
   readonly disclosesInvocation: boolean
   /** The invocation body is part of the row and always shows. */
   readonly inline: boolean
-  /** The row opens to show the files a review notice reports it wrote. */
+  /** The row opens to show the files its call or its review notice wrote. A
+   *  file change shows its files beside this body, never in it. */
   readonly disclosesEvidence: boolean
 }
 
@@ -48,7 +49,7 @@ export function toolRowBody(tool: ToolRenderEntry, options: ToolRowBodyOptions):
   // Historical rows may carry only the omitted-line count until opened.
   const hasOutput = Boolean(liveExecutionOutput(tool, options.streamingToolText) ?? tool.content) || (tool.contentOmittedLines ?? 0) > 0 || (tool.imageCount ?? 0) > 0
   const evidence = tool.mutationEvidence
-  const disclosesEvidence = !hideOutput && isReviewNoticeEntry(tool) && evidence !== undefined && (evidence.applied > 0 || evidence.omissions > 0)
+  const disclosesEvidence = !hideOutput && !presentsAsFileChange(tool) && presentsEvidence(tool) && evidence !== undefined && (evidence.applied > 0 || evidence.omissions > 0)
   const expandable = !hideOutput && (disclosesInvocation || disclosesEvidence || disclosedCommand(tool) !== undefined || hasOutput || (tool.watchCommand?.lineCount ?? 0) > 0)
   const identity = tool.disclosureId ?? blockIdentity(tool)
   // A notice's body keeps the key of the notice's own row (system-block.tsx),

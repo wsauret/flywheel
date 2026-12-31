@@ -5,7 +5,7 @@ import { deferredAgentMeta } from "../../../../infra/substrate/output/projector/
 import { personShellFields } from "../../../../infra/substrate/output/projector/structured-output-state.js";
 import { blockedNotice, blockedStatusLine, formatAgentFailureDisplay, launderToolError, resolveAgentFailureDisplay } from "../../../../infra/substrate/output/output-formatter.js";
 import { extractFilePath } from "../../../../infra/substrate/output/projector/structured-event-tool-materializer.js";
-import { agentResultSummary, LIVE_TOOL_BODY_BYTES, resultTextDigest, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
+import { agentResultSummary, LIVE_TOOL_BODY_BYTES, measuredEnd, resultTextDigest, selectToolResultBody } from "../../../../infra/substrate/output/projector/structured-event-tool-results.js";
 import { imageRowFields } from "../../../../infra/substrate/output/tools/row-images.js";
 import { toFileUri } from "../../../../infra/platform/files/paths.js";
 import { contractReadRow, declaredMutationField, getToolDisplay, isHiddenFromTranscript, resolveToolRowPresentation, targetSessionField } from "../../../../infra/substrate/output/tools/tool-display-registry.js";
@@ -662,7 +662,9 @@ function settleToolEntry(call: ToolEntry, result: ToolResultMessage | CollapsedR
     ...(meta?.background ? { background: true } : {}),
     ...(meta?.mutationEvidence !== undefined ? { mutationEvidence: mutationEvidenceSummaryDisplayPaths(meta.mutationEvidence, executionCwd) } : {}),
     ...(meta?.resultAction !== undefined ? { resultAction: meta.resultAction } : {}),
+    ...measuredEnd(call.timestamp, meta?.ranMs),
     ...(meta?.endedAt !== undefined ? { endedAt: meta.endedAt } : {}),
+    ...(meta?.endedAs !== undefined ? { endedAs: meta.endedAs } : {}),
   };
   return result.isError === true && result.blocked !== true
     ? resetFailedFileChange(projected)

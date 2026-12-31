@@ -35,6 +35,10 @@ export function blockedNotice(text: string): string {
 
 const RE_INPUT_VALIDATION = /^<tool_use_error>InputValidationError:\s*(.+?)<\/tool_use_error>$/s;
 const RE_RUNTIME_INPUT_VALIDATION = /^[^\n]+ failed due to the following issues?:\n([\s\S]*?)\nThe tool was not executed\./i;
+/** The problems, one per line, that a refusal of a call's input states. */
+function invalidInputProblems(text: string): string | undefined {
+  return text.match(RE_INPUT_VALIDATION)?.[1] ?? text.match(RE_RUNTIME_INPUT_VALIDATION)?.[1];
+}
 const RE_TOOL_USE_ERROR = /^<tool_use_error>(.+?)<\/tool_use_error>$/s;
 const RE_NO_SUCH_TOOL = /^Error: No such tool available:\s*(.+)$/;
 // Real dispatch messages whose actionable point is buried after a generic
@@ -55,12 +59,14 @@ const DETAIL_MAX_LEN = 60;
 // failed:/error:/rejected:" forms, the natural-language "Failed to read '<path>':" form, and
 // stacked leads ("Edit failed: Edit rejected: …") are peeled off iteratively. The leading errno
 // code ("ENOENT: "), the trailing fs syscall clause (", open '<path>'"), and a trailing
-// parenthetical ("(marked *)") are dropped too, leaving just the readable cause.
-const LEAD_RE = /^.{0,48}?\b(?:failed|errored|error|rejected|denied)\b(?:\s*[:—]|[^:—]*?'[^']*'[^:—]*[:—])\s*/i;
+// parenthetical ("(marked *)") are dropped too, leaving just the readable cause. The colon of a Windows drive ends no lead.
+const LEAD_RE = /^.{0,48}?\b(?:failed|errored|error|rejected|denied)\b(?:\s*[:—]|[^:—]*?'[^']*'[^:—]*(?::(?![/\\])|—))\s*/i;
 // The lead of a failed web operation, as the web tool writes it. Its row names the operation and its page, so only the
 // reason is left to state, and the lead can hold a reference that no row shows (PI-INTERACTION-222). It goes before the
 // sentence is cut, because a quoted query can hold a sentence end.
 const WEB_LEAD_RE = /^Could not (?:search for|open|find|follow link) (?:"[^"]*"|[^"])+?: /;
+// The directories before the last name of a path: of an absolute one, or of a relative one that ends in a file extension.
+const DIRECTORIES = /(?<=^|[\s'"`(])(?:(?:~|[A-Za-z]:)?[/\\][^\s'"`<>():]*[/\\](?=[^\s'"`<>():/\\])|[^\s'"`<>():]+[/\\](?=[^\s'"`<>():/\\]*\.\w))/g;
 function headline(text: string): string {
   const line = (text.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "").replace(WEB_LEAD_RE, "");
   const boundary = line.search(/[.!?](?:\s|$)/);
@@ -73,7 +79,10 @@ function headline(text: string): string {
     .replace(/,\s*[a-z]+\s+'[^']*'\s*$/i, "")
     .replace(/\s*\([^)]*\)\s*$/, "")
     .replace(/^E[A-Z]+:\s*/, "")
+    .replace(/:\s*$/, "")
     .trim();
+  // The row names the file, so a line that is too long loses directories before it loses its reason.
+  if (sentence.length > DETAIL_MAX_LEN) sentence = sentence.replace(DIRECTORIES, "");
   if (sentence.length <= DETAIL_MAX_LEN) return sentence;
   return `${sentence.slice(0, DETAIL_MAX_LEN - 1)}…`;
 }
@@ -104,10 +113,10 @@ export function launderToolError(text: string): string {
   const capacity = rawError.match(RE_MEMORY_CAPACITY);
   if (capacity) return `Memory update exceeds the limit by ${capacity[1]} characters`;
 
-  let match = rawError.match(RE_INPUT_VALIDATION);
-  if (match?.[1] !== undefined) return `Invalid input: ${headline(match[1])}`;
+  const invalidInput = invalidInputProblems(rawError);
+  if (invalidInput !== undefined) return `Invalid input: ${headline(invalidInput)}`;
 
-  match = rawError.match(RE_NO_SUCH_TOOL);
+  let match = rawError.match(RE_NO_SUCH_TOOL);
   if (match) return `Tool not available: ${match[1]}`;
 
   match = rawError.match(RE_UNKNOWN_TOOL);
@@ -165,7 +174,7 @@ export function formatAgentFailureDisplay(rawError: string): AgentFailureDisplay
     };
   }
 
-  const inputValidation = cause.match(RE_INPUT_VALIDATION)?.[1] ?? cause.match(RE_RUNTIME_INPUT_VALIDATION)?.[1];
+  const inputValidation = invalidInputProblems(cause);
   if (inputValidation !== undefined) {
     return {
       title: "Subagent failed",

@@ -8,7 +8,7 @@ import type { HydratedOutputBlockBody } from "../../../transcript/transcript-pro
 import { MUTATION_FILE_PREVIEW_BYTES, type MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
 import { formatBytes } from "../attachments.js"
 import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.js"
-import { isReviewNoticeEntry, isSkillChangeEntry } from "../../../transcript/notice-rows.js"
+import { isSkillChangeEntry } from "../../../transcript/notice-rows.js"
 
 export type FileChangeBody =
   | { readonly kind: "actual"; readonly mutationEvidence: MutationEvidence; readonly pendingProposal?: Extract<FileChangeBody, { kind: "proposed" }> }
@@ -106,7 +106,7 @@ export function unlistedFilesText({ applied, unknownChanges = 0, unlistedFiles }
 
 /** Selects actual metadata without reading patches. A pendingProposal remains explicitly
  * proposed until the caller has actual bytes to show; it is never an applied diff.
- * A review notice shown as a row discloses the skill files the review wrote. */
+ * Any row with evidence discloses it, such as a memory call its saved text and a review notice its skill files. */
 export function selectFileChangeBody(
   tool: FrontendToolEntry,
   streaming: FrontendToolStreamingText | undefined,
@@ -114,7 +114,7 @@ export function selectFileChangeBody(
 ): FileChangeBody {
   const body = hydrated?.blockId === `tool:${tool.id}` ? hydrated : undefined
   const mutationEvidence = body?.mutationEvidence ?? tool.mutationEvidence
-  if (mutationEvidence !== undefined && (presentsAsFileChange(tool) || isReviewNoticeEntry(tool))) {
+  if (mutationEvidence !== undefined && presentsEvidence(tool)) {
     const proposedDiff = streaming !== undefined && "proposedDiff" in streaming
       ? streaming.proposedDiff : tool.proposedDiff ?? body?.proposedDiff
     return {
@@ -165,6 +165,12 @@ export function showsShellMutationOutput(
  *  Every client routes a row to its file-change presentation through this. */
 export function presentsAsFileChange(tool: Pick<FrontendToolEntry, "declaresMutation" | "fileChangeKind">): boolean {
   return tool.fileChangeKind !== undefined || isShellMutationEntry(tool)
+}
+
+/** Whether a row opens to the recorded evidence of what its call wrote. False for a call that wrote something other
+ *  than text, such as a picture: its evidence has no diff. */
+export function presentsEvidence(tool: Pick<FrontendToolEntry, "action" | "declaresMutation" | "fileChangeKind">): boolean {
+  return presentsAsFileChange(tool) || tool.action !== "file_write"
 }
 
 type ShellMutationRow = Pick<FrontendToolEntry, "declaresMutation" | "mutationEvidence" | "presentation" | "status">

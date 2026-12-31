@@ -335,6 +335,28 @@ describe("agent-update child of an agent group across settlement", () => {
     expect(await resolveRetainedPatch(reader, SESSION_ID, { kind: "evidence", evidence: entry.file })).toEqual({ kind: "patch", unifiedDiff: CHILD_MUTATION.files[0]!.unifiedDiff })
   })
 
+  it("states the measured run of a script's commands, and who ended the one that ran on", async () => {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
+    openStores.push(store)
+    const append = (toolUseId: string, details: { readonly [key: string]: unknown }) => {
+      const at = { sessionId: SESSION_ID, aggregateId: `session:${SESSION_ID}`, actor: "flywheel" as const }
+      store.append({ ...at, actor: "agent", timestamp: 1_000, version: 2, type: "tool.input.completed", payload: {
+        toolUseId, providerCallId: toolUseId, providerToolName: "bash", modelRequestId: "request-1", toolName: "bash", input: { command: toolUseId },
+        inputBytes: 1, inputSha256: "hash", inputPreview: "{}", ...CHILD_EXECUTION, parentToolUseId: PARENT_TOOL_USE_ID,
+      } })
+      store.append({ ...at, timestamp: 9_000, version: 3, type: "tool.result.recorded", payload: { toolUseId, outcome: "ok", contentPreview: "", details, parentToolUseId: PARENT_TOOL_USE_ID } })
+    }
+    append("quick", { background: false, exitCode: 0, durationMs: 200 })
+    append("server", { background: true, durationMs: 5_000, releaseReason: "runtime_cap" })
+    store.append({ sessionId: SESSION_ID, aggregateId: `session:${SESSION_ID}`, actor: "flywheel", version: 1, timestamp: 30_000, type: "tool.background_command.recorded",
+      payload: { toolUseId: "server", processId: "proc-1", description: "serve", startedAtMs: 1_000, state: "settled", status: "cancelled", settledAtMs: 30_000, parentToolUseId: PARENT_TOOL_USE_ID } })
+    const replay = await createToolResultDisplayMetaCursorReader(asAsyncEventReadSurface(store), SESSION_ID).replay()
+    for (const presentation of ["container", "execute"] as const) {
+      const rows = await readChildren(hydrateDerivedOutputGroupChildren("agentGroup:agent-1", replay.children(PARENT_TOOL_USE_ID, { executionCwd: CWD, idSuffix: "", presentation })))
+      expect(rows.map(({ endedAt, endedAs }) => ({ endedAt, endedAs }))).toEqual([{ endedAt: 1_200, endedAs: undefined }, { endedAt: 30_000, endedAs: "cancelled" }])
+    }
+  })
+
   it.each([
     ["error", "error"],
     ["blocked", "blocked"],

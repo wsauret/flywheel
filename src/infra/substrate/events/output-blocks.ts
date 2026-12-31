@@ -171,10 +171,15 @@ const ToolEntryBaseSchema = Schema.Struct({
   mutationEvidence: Schema.optionalKey(MutationEvidenceSchema),
   background: Schema.optionalKey(Schema.Boolean),
   personShell: Schema.optionalKey(PersonShellSchema),
-  /** When work that outlived the call ended, such as a background command
-   *  that ran on after its launch returned. Absent while that work runs and
-   *  when no end was recorded. */
+  /** When the call's work ended: a foreground command by its measured run
+   *  time, or work that outlived the call, such as a background command that
+   *  ran on after its launch returned. Absent while that work runs and when
+   *  no end was measured or recorded. */
   endedAt: Schema.optionalKey(Schema.Number),
+  /** A person (`stopped`) or the agent (`cancelled`) ended the background
+   *  command that the call launched (PI-INTERACTION-140). A watch and a
+   *  person's command state their own outcome instead. */
+  endedAs: Schema.optionalKey(Schema.Literals(["stopped", "cancelled"])),
   watchCommand: Schema.optionalKey(WatchCommandSchema),
   invocationBodyOmittedBytes: Schema.optionalKey(Schema.Number),
   contentOmittedLines: Schema.optionalKey(Schema.Number),

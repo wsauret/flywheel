@@ -6,6 +6,7 @@ import { isPersonShellId } from "../../person-shell.js";
 import { AssistantDraftProjector } from "./assistant-draft-projector.js";
 import type { OutputProjector } from "./output-projector.js";
 import { extractDisplayMeta } from "./structured-event-tool-results.js";
+import { commandEnd } from "./structured-output-state.js";
 
 interface RuntimeEventFields {
   [key: string]: unknown;
@@ -69,7 +70,7 @@ export class RuntimeEventProjector {
       "tool.background_command.recorded": (event) => {
         if (projectRoot !== undefined && isPersonShellId(event.data.toolUseId)) this.projector.recordPersonShell(event.data, projectRoot);
         else if (event.data.watch) this.projector.apply({ type: "watch-command", record: event.data });
-        else if (event.data.state === "settled") this.projector.apply({ type: "tool-work-ended", toolUseId: event.data.toolUseId, endedAt: event.data.settledAtMs });
+        else if (event.data.state === "settled") this.projector.apply({ type: "tool-work-ended", toolUseId: event.data.toolUseId, ...commandEnd(event.data) });
       },
       "agent.error.observed": null,
       "agent.compaction.started": null,

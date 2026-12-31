@@ -43,7 +43,8 @@ describe("output-formatter", () => {
       });
     });
 
-    it("recognizes only apply_patch file operation headers", () => {
+    // PI-INTERACTION-142
+    it("names every file of the patch from its apply_patch operation headers", () => {
       const input = [
         "*** Begin Patch",
         "*** Add File: src/new.ts",
@@ -53,7 +54,7 @@ describe("output-formatter", () => {
       ].join("\n");
       expect(resolveToolRowPresentation("apply_patch", { input }, executionCwd).presentation).toEqual({
         name: "Edit",
-        detail: "",
+        detail: "new.ts, old.ts, current.ts",
       });
       expect(getToolDisplay("apply_patch").extractDiff?.({ input: "not an apply_patch patch" }, executionCwd)).toBeUndefined();
     });

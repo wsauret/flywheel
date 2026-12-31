@@ -1,6 +1,7 @@
 import { sanitizePresentationText } from "../../control-characters.js";
 import { formatDisplayPath, singleLine, strField } from "../detail-helpers.js";
 import { getFiletype } from "../filetype.js";
+import { fileName } from "../tool-row-header.js";
 import type { StreamingRowDerivation, ToolDiffInfo, ToolDisplay, ToolPresentationResolution, ToolRowPresentation } from "../types.js";
 
 const FILE_HEADER = /^\*\*\* (?:Add|Delete|Update) File: (.+)$/;
@@ -62,7 +63,7 @@ function presentationForPath(path: string, executionCwd: string): ToolPresentati
 function presentationFor(path: string | undefined, patchPaths: readonly string[] | undefined, executionCwd: string): ToolPresentationResolution {
   if (path) return presentationForPath(path, executionCwd);
   if (patchPaths === undefined || patchPaths.length === 0) return "input_not_ready";
-  if (patchPaths.length > 1) return { name: "Edit", detail: "" };
+  if (patchPaths.length > 1) return { name: "Edit", detail: patchPaths.map(fileName).join(", ") };
   const only = patchPaths[0];
   return only === undefined ? "input_not_ready" : presentationForPath(only, executionCwd);
 }

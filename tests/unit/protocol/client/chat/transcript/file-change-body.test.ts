@@ -66,6 +66,14 @@ describe("file change body protocol", () => {
     expect(rowPresentation({ ...shell, mutationEvidence: { ...evidence, applied: 1, retainedFiles: 1, added: 1, omissions: 1 } }).name).toBe("Write")
   })
 
+  // PI-INTERACTION-156
+  it("shows the saved text of a settled memory call, and nothing for one without evidence", () => {
+    const { fileChangeKind: _kind, ...base } = tool
+    const memory = { ...base, name: "memory", action: "ui_meta" as const, presentation: { name: "Add Memory", detail: "Bun" }, status: "completed" as const }
+    expect(selectFileChangeBody({ ...memory, mutationEvidence: evidence }, undefined)).toEqual({ kind: "actual", mutationEvidence: evidence })
+    expect(selectFileChangeBody(memory, undefined)).toEqual({ kind: "unavailable" })
+  })
+
   it("counts retained files separately from sensitive omissions and retained line remainders", async () => {
     const truncated = await buildMutationFileEvidence({
       path: "long.ts", mutationId: "m", before: { kind: "absent" },

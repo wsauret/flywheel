@@ -25,6 +25,11 @@ describe("launderToolError", () => {
     expect(launderToolError(raw)).toBe("Invalid input: missing file_path");
   });
 
+  test("a refused tool input states its first problem", () => {
+    const refusal = "memory failed due to the following issue:\nThe parameter `action` is expected as one of \"add\" and \"replace\"\nThe tool was not executed. Correct the input.";
+    expect(launderToolError(refusal)).toStartWith("Invalid input: The parameter `action` is expected as one of");
+  });
+
   test("generic tool_use_error is surfaced as the bare cause", () => {
     const raw = "<tool_use_error>File not found: /tmp/foo.ts</tool_use_error>";
     expect(launderToolError(raw)).toBe("File not found: /tmp/foo.ts");
@@ -94,6 +99,20 @@ describe("launderToolError", () => {
     expect(launderToolError("Could not open https://bun.com/blog/release-notes/bun-v1.5.0: page not found (404).\nCould not open search9: the page is not accessible.")).toBe("Page not found");
     expect(launderToolError('Could not search for "what is bun? note: fast": Exa returned 500.')).toBe("Exa returned 500");
     expect(launderToolError("Could not reach the server: connection refused")).toBe("Could not reach the server: connection refused");
+  });
+
+  // PI-INTERACTION-224
+  test.each([
+    ["Failed to find expected lines in /Users/me/Documents/GitHub/project/src/orchestration/a.ts:\nconst a = 1\nActual file lines near the expected location:\n1|const b = 1", "Failed to find expected lines in a.ts"],
+    ["Failed to find expected lines in src/orchestration/agent-runtime/tools/edit/write.ts:\nconst a = 1", "Failed to find expected lines in write.ts"],
+    ["Failed to find expected lines in src/a.ts:\nconst a = 1", "Failed to find expected lines in src/a.ts"],
+    ["write refused: /Users/me/Documents/GitHub/project/src/a.ts already exists, and this run has no verified version of it: no read tool read.", "Write refused: a.ts already exists, and this run has no ver…"],
+    ["write refused: C:\\Users\\me\\Documents\\GitHub\\project\\a.ts differs from the version that this run last read or wrote.", "Write refused: a.ts differs from the version that this run …"],
+    ["Failed to find context 'def main' in C:\\Users\\me\\Documents\\GitHub\\project\\a.ts", "Failed to find context 'def main' in a.ts"],
+    ["Could not list /Users/me/Documents/GitHub/project/src/orchestration/ in the project", "Could not list orchestration/ in the project"],
+    ["The server allows neither read/write access nor https://example.com/a/b.html for this account", "The server allows neither read/write access nor https://exa…"],
+  ])("states the reason of a failed file change before the directories of its file: %s", (raw, shown) => {
+    expect(launderToolError(raw)).toBe(shown);
   });
 
   test("caps an overlong handoff rejection at 60 characters", () => {

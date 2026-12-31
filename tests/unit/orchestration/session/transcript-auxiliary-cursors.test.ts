@@ -412,7 +412,7 @@ describe("transcript auxiliary cursor readers", () => {
     const meta = await readToolResultDisplayMeta(reader, sessionId)
 
     const evidence = meta.get("timed-out-bash")?.mutationEvidence
-    expect(meta.get("timed-out-bash")).toEqual({ mutationEvidence: expect.objectContaining({ applied: 1, retainedFiles: 1, notApplied: 1, conflictMarkers: 1 }) })
+    expect(meta.get("timed-out-bash")).toEqual({ ranMs: 5, mutationEvidence: expect.objectContaining({ applied: 1, retainedFiles: 1, notApplied: 1, conflictMarkers: 1 }) })
     if (!evidence) throw new Error("Missing evidence")
     const files = await readMutationEvidenceFiles(evidence, 0, 10, hash => reader.readSessionContentNode!(sessionId, hash))
     if (files.kind !== "available") throw new Error("Missing files")

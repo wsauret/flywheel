@@ -345,6 +345,14 @@ describe("shell mutation card", () => {
     }
   })
 
+  // PI-INTERACTION-140
+  it("says that a person stopped a background command whose changes had started to land", async () => {
+    const result = await renderToolEntry(bash("build", { background: true, exitCode: undefined, endedAt: 5, endedAs: "stopped" }))
+    try {
+      expect((await settledFrameLines(result, single))[0]).toContain("Edit a.ts · Stopped")
+    } finally { result.renderer.destroy() }
+  })
+
   it("keeps a grouped command row running, as plain text, while its managed process outlives the call", async () => {
     const [{ testRender }, { createComponent }, { createSignal }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }, { terminalTranscript }] = await Promise.all([
       import("@opentui/solid"),

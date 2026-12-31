@@ -293,10 +293,14 @@ interface FrontendToolEntryBase {
   readonly noMatch?: true
   readonly background?: boolean
   readonly personShell?: PersonShell
-  /** When work that outlived the call ended, such as a background command
-   *  that ran on after its launch returned. Absent while that work runs and
-   *  when no end was recorded. */
+  /** When the call's work ended: a foreground command by its measured run
+   *  time, or work that outlived the call, such as a background command that
+   *  ran on after its launch returned. Absent while that work runs and when
+   *  no end was measured or recorded. */
   readonly endedAt?: number
+  /** A person (`stopped`) or the agent (`cancelled`) ended the background
+   *  command that the call launched (PI-INTERACTION-140). */
+  readonly endedAs?: "stopped" | "cancelled"
   readonly watchCommand?: WatchCommand
   readonly resultAction?: ToolResultAction
   readonly fileChangeKind?: "create" | "replace" | "patch"

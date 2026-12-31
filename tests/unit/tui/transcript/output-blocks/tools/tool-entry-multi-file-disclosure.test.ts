@@ -121,7 +121,7 @@ describe("tool entry multi-file disclosure", () => {
     }
   })
 
-  it("renders stored historical replace calls generically", async () => {
+  it("names the files of a stored historical replace call from its evidence", async () => {
     const { block: initial, fixture } = await canonicalMultiFileEditEntry()
     const block = {
       ...initial,
@@ -135,7 +135,7 @@ describe("tool entry multi-file disclosure", () => {
     try {
       await result.renderOnce()
       const collapsed = await restingFrameLines(result)
-      expect(collapsed).toEqual(["• replace ▸"])
+      expect(collapsed).toEqual(["• replace src/first.ts, src/second.ts ▸"])
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()
     }

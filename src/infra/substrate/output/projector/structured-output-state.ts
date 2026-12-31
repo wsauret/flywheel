@@ -35,6 +35,12 @@ export function personShellTiming(record: BackgroundCommandRecord) {
   };
 }
 
+/** What the row of an agent's background launch states once its command
+ *  settled. A command that ended by itself has no `endedAs`. */
+export function commandEnd({ settledAtMs, status }: Extract<BackgroundCommandRecord, { state: "settled" }>): Pick<ToolEntry, "endedAt" | "endedAs"> {
+  return { endedAt: settledAtMs, ...(status === "stopped" || status === "cancelled" ? { endedAs: status } : {}) };
+}
+
 /** The command record is the only link between a call and its process.
  *  Held notices may arrive after settlement and add a more precise outcome. */
 export function recordedWatchCommand(record: BackgroundCommandRecord): WatchCommand {

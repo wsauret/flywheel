@@ -166,7 +166,7 @@ export class OutputProjector {
         this.builder.recordWatch(event.record);
         return;
       case "tool-work-ended":
-        this.tools.handleToolWorkEnded(event.toolUseId, event.endedAt);
+        this.tools.handleToolWorkEnded(event);
         return;
       case "tool-input-complete":
         if (!event.parentToolUseId) this.builder.setStreamPhase("tool_executing", event.timestamp);

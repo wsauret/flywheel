@@ -4,7 +4,8 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { showsMadePicture } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
-import { disclosedCommand, fileChangeDetail, fileDiffFiles, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { COMMAND_END_LABELS } from "../../../../protocol/client/work/background-index.js"
+import { disclosedCommand, fileChangeDetail, fileDiffFiles, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, presentsEvidence, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
@@ -117,9 +118,8 @@ function AgentToolEntry(props: ToolEntryProps) {
   const contentKey = () => `${identity()}#content`
   const isWrite = () => props.block.fileChangeKind === "create" || toolAction() === "file_write"
   const isFileChange = () => props.block.fileChangeKind !== undefined
-  /** False for a call that wrote something other than text, such as a picture: its evidence has no diff, and its
-   *  result text is not the body of the file. */
-  const presentsDiff = () => isFileChange() || toolAction() !== "file_write"
+  /** When false, the call's result text is not the body of the file either. */
+  const presentsDiff = () => presentsEvidence(props.block)
   const isShellMutation = () => isShellMutationEntry(props.block)
   const showsSettledShellOutput = () => !props.block.watchCommand && showsShellMutationOutput(props.block, activeProcessControl() !== undefined)
   const presentsEdit = () => presentsAsFileChange(props.block)
@@ -414,6 +414,7 @@ function AgentToolEntry(props: ToolEntryProps) {
     if (props.block.exitCode != null && props.block.exitCode !== 0) {
       suffix.push(stFg(theme.textMuted)(` (exit ${props.block.exitCode})`))
     }
+    if (props.block.endedAs) suffix.push(stFg(theme.textMuted)(` · ${COMMAND_END_LABELS[props.block.endedAs]}`))
 
     if (props.block.status === "error" && !messageOutcome()) {
       suffix.push(stFg(theme.text)(" "), stFg(theme.textMuted)(props.block.errorMessage))

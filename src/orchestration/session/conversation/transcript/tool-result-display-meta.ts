@@ -1,6 +1,6 @@
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
-import type { AgentFailureDisplay, AnyBlock, SystemWatch, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
-import { advanceWatchCommand, recordedWatchCommand, personShellTiming } from "../../../../infra/substrate/output/projector/structured-output-state.js"
+import type { AgentFailureDisplay, AnyBlock, SystemWatch, ToolEntry, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
+import { advanceWatchCommand, commandEnd, recordedWatchCommand, personShellTiming } from "../../../../infra/substrate/output/projector/structured-output-state.js"
 import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { isPersonShellId } from "../../../../infra/substrate/person-shell.js"
 import type { ToolResultAction } from "../../../../infra/substrate/events/tool-result-action.js"
@@ -44,6 +44,9 @@ export interface ToolResultDisplayMeta {
   /** When the background command the call started ended, from its settled
    *  background index record. */
   readonly endedAt?: number
+  readonly endedAs?: ToolEntry["endedAs"]
+  /** How long the call's own work ran. */
+  readonly ranMs?: number
   readonly watchCommand?: WatchCommand
   readonly personShell?: ReturnType<typeof personShellTiming>
 }
@@ -58,7 +61,7 @@ export function recordCommandMeta(meta: Map<string, ToolResultDisplayMeta>, reco
     ...meta.get(id),
     ...(person ? { personShell: personShellTiming(record) } : {}),
     ...(record.watch ? { watchCommand: recordedWatchCommand(record) } : {}),
-    ...(record.state === "settled" ? { endedAt: record.settledAtMs } : {}),
+    ...(record.state !== "settled" ? {} : person || record.watch ? { endedAt: record.settledAtMs } : commandEnd(record)),
   })
 }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, setSystemTime } from "bun:test"
 import { mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -235,10 +235,10 @@ describe("live/derived output equivalence", () => {
     const conversationId = "pipeline-conversation"
     const live = createOutputSession({ updateEntry: () => {}, sessionId, executionCwd: realpathSync(tmpDir) })
     let projection: ReturnType<typeof testSessionDetailProjection> | undefined
-    const realNow = Date.now
     try {
-      Date.now = () => 1_000
-      const backgroundSettled = { toolUseId: "background-1", processId: "proc-1", description: "sleep 45", startedAtMs: 1_000, state: "settled" as const, status: "completed" as const, exitCode: 0, settledAtMs: 46_600 }
+      setSystemTime(1_000)
+      const backgroundSettled = { toolUseId: "background-1", processId: "proc-1", description: "sleep 45", startedAtMs: 1_000, state: "settled" as const, status: "stopped" as const, settledAtMs: 46_600 }
+      const failedDetails = { background: false, durationMs: 700 }
       const searchDetails = { background: false, exitCode: 1, durationMs: 5, noMatch: true }
       const mutationEvidence = await buildMutationDiffEvidence(fileMutation, "example", async nodes => { store.stageSessionContentNodes(sessionId, nodes) })
       const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store) })
@@ -266,7 +266,7 @@ describe("live/derived output equivalence", () => {
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "write-1", content: [{ type: "text", text: "written" }], details: { mutationEvidence } } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "edit-1", content: [{ type: "text", text: "edited" }], details: { mutationEvidence } } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "replace-1", content: [{ type: "text", text: "historical replacement" }], details: { mutationEvidence } } })
-      live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "bash-1", is_error: true, content: [{ type: "text", text: "sanitized failure" }] } })
+      live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "bash-1", is_error: true, content: [{ type: "text", text: "sanitized failure" }], details: failedDetails } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "code-1", content: [{ type: "text", text: "exact  \n" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "memory-1", is_error: true, content: [{ type: "text", text: "Memory write failed" }] } })
       live.dispatchRuntimeEvent({ type: "tool.result.recorded", data: { tool_use_id: "process-1", content: [{ type: "text", text: "No processes." }] } })
@@ -308,7 +308,7 @@ describe("live/derived output equivalence", () => {
       ], [userEntryId, assistantEntryId])
       if (appended.kind !== "committed") throw new Error("expected durable pipeline messages")
       await tree.dispose()
-      for (const [toolUseId, details] of [["edit-1", { mutationEvidence }], ["replace-1", { mutationEvidence }], ["write-1", { mutationEvidence }], ["search-1", searchDetails]] as const) {
+      for (const [toolUseId, details] of [["edit-1", { mutationEvidence }], ["replace-1", { mutationEvidence }], ["write-1", { mutationEvidence }], ["bash-1", failedDetails], ["search-1", searchDetails]] as const) {
         store.append({
           aggregateId: `session:${sessionId}`,
           type: "tool.result.recorded",
@@ -316,7 +316,7 @@ describe("live/derived output equivalence", () => {
           timestamp: 1_000,
           actor: "flywheel",
           sessionId,
-          payload: { toolUseId, outcome: "ok", details },
+          payload: { toolUseId, outcome: toolUseId === "bash-1" ? "error" : "ok", details },
         })
       }
 
@@ -362,8 +362,10 @@ describe("live/derived output equivalence", () => {
       expect(saved).toMatchObject({ invocationBody: { content: checkpoint.input.value, presentation: "disclosure" } })
       expect(saved).not.toHaveProperty("content")
       expect(liveWire.at(-3)).toMatchObject({ identity: "tool:bash", status: "completed", exitCode: 1, noMatch: true })
-      // The settled background command's end reaches the row on both routes.
-      expect(liveWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600 })
+      // The background command that a person stopped states its end and who ended it on both routes.
+      expect(liveWire.at(-2)).toMatchObject({ identity: "tool:bash", status: "completed", endedAt: 46_600, endedAs: "stopped" })
+      // Parallel commands each end after their own measured run, not at the shared time of their results.
+      expect(durableWire.flatMap((block) => block.identity === "tool:bash" && "endedAt" in block ? [block.endedAt] : [])).toEqual([1_700, 1_005, 46_600])
       expect(liveWire.find((block) => block.identity === "tool:write")).toMatchObject({ status: "completed", mutationEvidence })
       expect(liveWire.find((block) => block.identity === "tool:write")).not.toHaveProperty("proposedDiff")
       expect(durableWire.find((block) => block.identity === "tool:write")).not.toHaveProperty("proposedDiff")
@@ -378,7 +380,7 @@ describe("live/derived output equivalence", () => {
         errorMessage: "Memory write failed",
       })
     } finally {
-      Date.now = realNow
+      setSystemTime()
       await projection?.dispose()
       live.dispose()
       store.close()

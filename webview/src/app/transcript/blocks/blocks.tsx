@@ -24,6 +24,7 @@ import { questionRecordRows } from "../../../client/questions/question-answer.js
 import { QuestionImage } from "./message/question-image.js"
 import { mergeableRead, readRowLabel, readRowPath, showsMadePicture, type CallLine } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { ToolOutcome, toolRowDetail } from "./compact-tool-row.js"
+import { COMMAND_END_LABELS } from "../../../../../src/protocol/client/work/background-index.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "../../../client/reading/session-reading.js"
@@ -538,6 +539,7 @@ export function createToolPresentation(props: ToolProps) {
         <Show when={!line() && !watch()?.outcome && props.entry.exitCode !== undefined && props.entry.exitCode !== 0}>
           <span class="exit-code">exit {props.entry.exitCode}</span>
         </Show>
+        <Show when={!line() && props.entry.endedAs}>{ended => <span>{COMMAND_END_LABELS[ended()]}</span>}</Show>
         <Show when={interrupted()}><span>Interrupted</span></Show>
       </>
     },
