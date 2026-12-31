@@ -1,0 +1,20 @@
+scripts/build-binary.ts
+  h_4b47e9e4a8b456 34,278
+scripts/generate-third-party-licenses.ts
+  h_4b47e9e4a8b456 351-355,359
+src/orchestration/app-service/account/web-serving/origin-check.ts
+  h_4b47e9e4a8b456 25-26
+src/orchestration/app-service/account/web-serving/project-addresses.ts
+  h_4b47e9e4a8b456 95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "444db29c2e1a35d65660939b0a4c2213559375a6",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
