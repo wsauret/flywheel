@@ -12,6 +12,8 @@
   margin: var(--fw-s4) 0 var(--fw-s2);
 }
 .block.assistant a { color: var(--fw-link); text-underline-offset: 2px; }
+/* Some editor themes give both link colours one value, so the line thickens too. */
+.block.assistant a:hover { color: var(--fw-link-active); text-decoration-thickness: 2px; }
 .block.assistant blockquote {
   margin: 0 0 var(--fw-s2);
   padding-left: var(--fw-s3);

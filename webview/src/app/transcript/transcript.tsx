@@ -19,7 +19,7 @@ import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
 import { ReturnToLatest } from "./reading/return-to-latest.js"
 import { createBlockDisclosure } from "./blocks/block-disclosure.js"
-import { callRowPlace, captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstReaderRow, followTranscriptLayout, measured, measuredRows, nextReaderMode, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode, type ReaderRow } from "./transcript-scroll.js"
+import { callRowPlace, captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstReaderRow, followTranscriptLayout, measured, measuredRows, nextReaderMode, scrollBeneath, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode, type ReaderRow } from "./transcript-scroll.js"
 import { createReaderTargets, type PresentedWindow } from "./reading/reader-targets.js"
 import { bindSelectionGrips } from "./reading/selection-grips.js"
 import "../../styles/transcript.css"
@@ -489,11 +489,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     }))
     target.addEventListener("click", noteDisclosure, { capture: true })
     onCleanup(viewport.watch(target, event => { lead()?.touch(event); if (event.type === "touchstart" && untrack(following)) rememberReader() }))
-    const noteGesture = () => {
-      gestured = true
-      if (question.pending() && untrack(mode).kind === "restoring") dispatch({ kind: "blockLanded" })
-      question.cancel()
-    }
     for (const type of ["wheel", "touchmove", "pointerdown", "keydown"] as const) {
       target.addEventListener(type, noteGesture, { passive: true })
       onCleanup(() => target.removeEventListener(type, noteGesture))
@@ -516,6 +511,11 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   // The reader gave input since the last scroll, which tells their own scroll
   // from one that a clamp or the page made.
   let gestured = false
+  const noteGesture = () => {
+    gestured = true
+    if (question.pending() && untrack(mode).kind === "restoring") dispatch({ kind: "blockLanded" })
+    question.cancel()
+  }
   const onScroll = () => {
     if (!scroller) return
     viewport.scrolled()
@@ -738,7 +738,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         )}
       </Show>
 
-      <div class="transcript-jumps">
+      <div class="transcript-jumps" onWheel={(event) => { scrollBeneath(event, scroller, noteGesture) }}>
         <Show when={state().opening === undefined && unreadWatch()}>
           {watch => {
             const label = () => `${watch().newLines} new ${watch().newLines === 1 ? "line" : "lines"}`

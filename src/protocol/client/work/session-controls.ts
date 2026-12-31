@@ -87,12 +87,18 @@ export function subagentCardControls(row: Parameters<typeof offeredSessionContro
 }
 
 /** What a subagent's own view says under its transcript once its run ended:
- *  a completed child reads finished, and a partial one reads Partial and
- *  keeps its Resume. Nothing for any other child. */
+ *  a completed child reads finished, a partial one reads Partial and keeps
+ *  its Resume, and a canceled one says who canceled it and that it is final.
+ *  Nothing for any other child. */
 export function subagentOutcomeNotice(row: Pick<SessionRow, "kind"> & { readonly runOutcome?: string } | null | undefined): string | undefined {
   if (row?.kind !== "subagent") return undefined
-  if (row.runOutcome === "completed") return "This subagent finished. Unread messages stay in the session that started it and return to the sending window's composer while it is open."
-  return row.runOutcome === "partial" ? `${PARTIAL_LABEL}: this subagent stopped before its work was done. Resume continues it.` : undefined
+  switch (row.runOutcome) {
+    case "completed": return "This subagent finished. Unread messages stay in the session that started it and return to the sending window's composer while it is open."
+    case "partial": return `${PARTIAL_LABEL}: this subagent stopped before its work was done. Resume continues it.`
+    case "stopped": return `${CANCELED_LABEL}: this subagent is final and cannot resume.`
+    case "cancelled": return `${PARENT_CANCELED_LABEL}: this subagent is final and cannot resume.`
+    default: return undefined
+  }
 }
 
 /** A listed chat as its detail read leaves it. The catalog listing carries

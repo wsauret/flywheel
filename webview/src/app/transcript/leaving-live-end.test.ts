@@ -59,6 +59,27 @@ describe("a reader who leaves the live end while output arrives", () => {
     } finally { mounted.dispose() }
   })
 
+  test("a wheel over the jump controls scrolls the transcript once, and with Ctrl leaves the zoom to the browser", () => {
+    const { mounted, page, grow } = following("browser", false)
+    try {
+      const wheel = mounted.elements().find(node => node.properties.class === "transcript-jumps")?.properties.onWheel
+      if (typeof wheel !== "function") throw new TypeError("The jump controls take no wheel input")
+      let prevented = 0
+      const step = { deltaY: -10, ctrlKey: false, cancelable: true, preventDefault: () => { prevented += 1 } }
+      wheel({ ...step, ctrlKey: true })
+      // The browser already scrolls the transcript for a wheel that it lets nobody cancel.
+      wheel({ ...step, cancelable: false })
+      assert.equal(page.top(), 1600)
+      assert.equal(prevented, 0)
+      wheel(step)
+      assert.equal(prevented, 1)
+      page.reported()
+      grow()
+      assert.equal(page.top(), 1590)
+      assert.equal(mounted.awayFromTail(), true)
+    } finally { mounted.dispose() }
+  })
+
   test("a wheel step counts in the frame in which the page followed a new row", () => {
     const { mounted, page, viewport, grow } = following("browser", false)
     try {

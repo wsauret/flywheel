@@ -28,6 +28,18 @@ export function followTranscriptLayout(viewport: HTMLElement, content: HTMLEleme
   return () => observer.disconnect()
 }
 
+/** Scrolls the transcript for a wheel over a control that lies over it but
+ *  outside its scroller, where a wheel scrolls nothing by itself. `onGesture`
+ *  hears the reader's input first. A wheel that began over the transcript still
+ *  scrolls it when a control comes under the pointer, and only such an event
+ *  cannot be canceled. A wheel with Ctrl is the browser's zoom. */
+export function scrollBeneath(event: WheelEvent, scroller: HTMLElement | undefined, onGesture: () => void): void {
+  if (event.ctrlKey || !event.cancelable) return
+  event.preventDefault()
+  onGesture()
+  scroller?.scrollBy({ top: event.deltaY, behavior: "instant" })
+}
+
 /** A delivery can reach the resident before the frame with its output.
  *  Only the line count on a visible command heading has been read. Use
  *  the same clearances as a landing, above the prompt and below Find. */

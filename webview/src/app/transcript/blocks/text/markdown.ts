@@ -22,7 +22,9 @@ import { Marked, type Token } from "marked"
  *  rendered once (see `createMarkdownStream`). */
 const marked = new Marked({
   gfm: true,
-  breaks: false,
+  // A model writes a list of numbers or names one per line without the two
+  // trailing spaces that CommonMark asks for, so each newline breaks the line.
+  breaks: true,
   // Escaped, not sanitized after the fact: nothing downstream has to be trusted
   // to strip the right things.
   async: false,
@@ -57,11 +59,12 @@ function titleAttribute(title: string | null | undefined): string {
 }
 
 /** A link to `href` around `label`, which is already markup, or `label`
- *  alone when the destination is not one the policy above allows. */
+ *  alone when the destination is not one the policy above allows. It opens
+ *  beside the client, so the page that shows the session stays. */
 function linkHtml(href: string, title: string | null | undefined, label: string): string {
   const { decoded, url } = destinationOf(href)
   if (url === undefined || !["http:", "https:", "mailto:", "tel:"].includes(url.protocol)) return label
-  return `<a href="${escapeHtml(decoded)}"${titleAttribute(title)}>${label}</a>`
+  return `<a href="${escapeHtml(decoded)}" target="_blank" rel="noopener noreferrer"${titleAttribute(title)}>${label}</a>`
 }
 
 /** The tokens of a link label or an image description, with every image
@@ -91,6 +94,11 @@ marked.use({
       const remote = url !== undefined && (url.protocol === "http:" || url.protocol === "https:")
       const label = text.length > 0 ? this.parser.parseInline(description) : remote ? escapeHtml(decoded) : "image"
       return remote ? linkHtml(href, title, label) : label
+    },
+    br() {
+      // The newline shows as nothing after the break, and keeps the text that
+      // Find compares with the source of the reply.
+      return "<br>\n"
     },
     html(token) {
       // Raw HTML in model output renders as the text it is.

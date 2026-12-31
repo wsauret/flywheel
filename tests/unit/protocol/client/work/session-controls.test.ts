@@ -14,6 +14,7 @@ import {
   runStatusLabel,
   sessionControls,
   stopMutation,
+  subagentOutcomeNotice,
   workflowCardControls,
   workflowStateLabel,
   workflowParked,
@@ -131,6 +132,12 @@ describe("session controls", () => {
     expect(runStatusLabel({ status: "paused", pausedBy: "person" })).toBe("Interrupted")
     expect(runStatusLabel({ status: "partial" })).toBe("Partial")
     expect(runStatusLabel({ status: "active" })).toBeUndefined()
+  })
+
+  test("a canceled subagent's own view says who canceled it and that it cannot resume", () => {
+    expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "stopped" })).toBe("Canceled: this subagent is final and cannot resume.")
+    expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "cancelled" })).toBe("Canceled by the parent: this subagent is final and cannot resume.")
+    expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "failed" })).toBeUndefined()
   })
 
   test("names a workflow's ended or interrupted phase, a Cancel over any saved state, and nothing while it runs", () => {

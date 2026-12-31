@@ -256,7 +256,10 @@ textarea:focus-visible,
     animation: tooltip-in 100ms ease 450ms forwards;
   }
   /* Clusters against the right edge grow leftward to stay inside the container. */
-  .toolbar [title]:hover:not(:has([title]:hover))::after { left: auto; right: 0; }
+  :is(.toolbar, .session-row-actions, .tool-actions, .notice, .runtime-head, .find-bar) [title]:hover:not(:has([title]:hover))::after,
+  :is(.session-project > .ghost, .session-new)[title]:hover:not(:has([title]:hover))::after { left: auto; right: 0; }
+  /* The toolbar's first controls sit against its left edge. */
+  .toolbar :is(.toolbar-back, .toolbar-rail)[title]:hover:not(:has([title]:hover))::after { left: 0; right: auto; }
   footer [title]:hover:not(:has([title]:hover))::after { top: auto; bottom: calc(100% + 6px); }
 }
 @keyframes tooltip-in { to { opacity: 1; } }

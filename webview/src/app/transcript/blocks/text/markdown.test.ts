@@ -51,7 +51,7 @@ describe("markdown links", () => {
       )
       assert.equal(
         step.tailHtml,
-        `<p><a href="${attribute}" title="Title &amp; &quot;quote&quot;"><strong>Open</strong> <em>now</em> <code>code</code> &amp;</a></p>\n`,
+        `<p><a href="${attribute}" target="_blank" rel="noopener noreferrer" title="Title &amp; &quot;quote&quot;"><strong>Open</strong> <em>now</em> <code>code</code> &amp;</a></p>\n`,
       )
     })
   }
@@ -68,7 +68,7 @@ describe("markdown links", () => {
     )
     assert.equal(
       step.tailHtml,
-      '<p><a href="https://tracker.example/chart.png" title="Weekly">A <em>chart</em></a> <a href="https://tracker.example/b.png">https://tracker.example/b.png</a> Unsafe</p>\n',
+      '<p><a href="https://tracker.example/chart.png" target="_blank" rel="noopener noreferrer" title="Weekly">A <em>chart</em></a> <a href="https://tracker.example/b.png" target="_blank" rel="noopener noreferrer">https://tracker.example/b.png</a> Unsafe</p>\n',
     )
   })
 
@@ -78,14 +78,14 @@ describe("markdown links", () => {
     )
     assert.equal(
       step.tailHtml,
-      '<p><img src="data:image/gif;base64,R0lGOD" alt="Dot"> <img src="/icon.png" alt="" title="Icon"> image <a href="https://tracker.example/c.png">https://tracker.example/c.png</a></p>\n',
+      '<p><img src="data:image/gif;base64,R0lGOD" alt="Dot"> <img src="/icon.png" alt="" title="Icon"> image <a href="https://tracker.example/c.png" target="_blank" rel="noopener noreferrer">https://tracker.example/c.png</a></p>\n',
     )
   })
 
   for (const [source, html] of [
-    ["[**![b](https://i.example/a.png)**](https://u.example/)", '<a href="https://u.example/"><strong>b</strong></a>'],
-    ["[![](https://i.example/a.png)](https://u.example/)", '<a href="https://u.example/">https://u.example/</a>'],
-    ["![**b** ![in](https://i.example/i.png) [x](https://y.example/)](https://o.example/)", '<a href="https://o.example/"><strong>b</strong> in x</a>'],
+    ["[**![b](https://i.example/a.png)**](https://u.example/)", '<a href="https://u.example/" target="_blank" rel="noopener noreferrer"><strong>b</strong></a>'],
+    ["[![](https://i.example/a.png)](https://u.example/)", '<a href="https://u.example/" target="_blank" rel="noopener noreferrer">https://u.example/</a>'],
+    ["![**b** ![in](https://i.example/i.png) [x](https://y.example/)](https://o.example/)", '<a href="https://o.example/" target="_blank" rel="noopener noreferrer"><strong>b</strong> in x</a>'],
   ] as const) {
     test(`renders ${JSON.stringify(source)} as one link with visible text`, () => {
       assert.equal(createMarkdownStream().advance(source).tailHtml, `<p>${html}</p>\n`)
@@ -96,7 +96,7 @@ describe("markdown links", () => {
     const step = createMarkdownStream().advance('[Label](https://example.com/ "A &copy; &copy &amp;colon; &unknown;")')
     assert.equal(
       step.tailHtml,
-      '<p><a href="https://example.com/" title="A \u00a9 &amp;copy &amp;colon; &amp;unknown;">Label</a></p>\n',
+      '<p><a href="https://example.com/" target="_blank" rel="noopener noreferrer" title="A \u00a9 &amp;copy &amp;colon; &amp;unknown;">Label</a></p>\n',
     )
   })
 
@@ -106,7 +106,7 @@ describe("markdown links", () => {
     assert.equal(stream.advance(source).tailHtml, "<p><strong>Unsafe</strong></p>\n")
     const next = stream.advance(`${source}\n\n[Safe](https://example.com/)`)
     assert.equal(next.settledHtml, "<p><strong>Unsafe</strong></p>\n")
-    assert.equal(next.tailHtml, '<p><a href="https://example.com/">Safe</a></p>\n')
+    assert.equal(next.tailHtml, '<p><a href="https://example.com/" target="_blank" rel="noopener noreferrer">Safe</a></p>\n')
   })
 
   test("keeps raw HTML inert and preserves code rendering", () => {
@@ -116,6 +116,10 @@ describe("markdown links", () => {
     assert.equal(code.tailHtml, '<pre class="code"><span class="code-tools"><button type="button" class="code-copy" aria-label="Copy code">Copy</button></span><code>&lt;a href=&quot;javascript:alert(1)&quot;&gt;</code></pre>')
     assert.equal(renderCode('<a href="javascript:alert(1)">'), "&lt;a href=&quot;javascript:alert(1)&quot;&gt;")
   })
+})
+
+test("lines that a reply writes one per line stay one per line, and Find still reads their newlines", () => {
+  assert.equal(createMarkdownStream().advance("1\n2\n3").tailHtml, "<p>1<br>\n2<br>\n3</p>\n")
 })
 
 describe("streaming markdown", () => {
