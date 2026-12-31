@@ -4,7 +4,7 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import type { AccessProviderCandidate } from "../../../../infra/providers/llm/access/access-provider.js";
 import type { NotificationOccurrence } from "../../../../infra/substrate/events/notification-episode.js";
 import { QuotaExhaustedError } from "../../../agent-runtime/llm/errors.js";
-import { SAFE_RECHECK_MS } from "../../../agent-runtime/llm/routing/provider-availability.js";
+import { SAFE_RECHECK_MS } from "../../../agent-runtime/llm/routing/quota-window-observation.js";
 import type { UsageWindows } from "../account-usage.js";
 import { quotaFailure, usageLimitRejection, type QuotaMark, type SdkInput, type UsageLimitRejection } from "../query/sdk-events.js";
 

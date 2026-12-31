@@ -151,6 +151,10 @@ const RETRY_BACKOFF_MAX_MS = 30_000;
  *  runs without reasoning and without detection, so a response is never stopped more than this many times and a
  *  model that keeps looping cannot loop without bound on the attempt that is accepted. */
 const REPETITION_RESAMPLE_LIMIT = 2;
+/** How long one request, in all, holds back its paid candidates for the pending quota recheck of an included account.
+ *  A short recheck then saves the paid request, and a long one costs only this delay. The lease of the recheck is no
+ *  bound: it outlasts the first-output timeout. */
+const INCLUDED_RECHECK_WAIT_MS = 5_000;
 
 function repetitionGuard(resamples: number): RepetitionGuard {
   return resamples < REPETITION_RESAMPLE_LIMIT ? "detect" : "reasoning_off";
@@ -337,11 +341,14 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
     return () => { for (const stop of stops) stop() };
   }
 
-  /** Pending candidates remain unresolved while ready candidates serve. Each
+  /** Pending candidates remain unresolved while ready candidates serve, but a
+   * paid candidate first waits a bounded time for a pending included one. Each
    * exact candidate is attempted once; planning never claims a probe. */
   function requestWalk(candidateAttributions: readonly AccessProviderCandidateAttribution[], mode: WalkMode, providerOptions?: ProviderRequestOptions, signal?: AbortSignal, prepare?: AdmittedModelRequestPreparation<Kind>["prepare"], omitsProviderWords = (): boolean => false) {
     const spent: SkippedCandidate[] = [];
     const attempted = new Set<string>();
+    /** When this request stops holding back its paid candidates, set by the first such wait. */
+    let paidHeldUntilMs: number | undefined;
     /** The outage of each provider that this request met itself. It covers the provider's other accounts too. */
     const down = new Map<AccessProviderId, UnavailableState>();
     const waitSignal = signal ?? new AbortController().signal;
@@ -401,7 +408,7 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
     }
 
     async function selectNext(): Promise<Selection<Kind>> {
-      for (;;) {
+      routes: for (;;) {
         if (mode !== "plans") waitSignal.throwIfAborted();
         availability.refreshProjection();
         const pending: { readonly attribution: AccessProviderCandidateAttribution; readonly recheck: RecheckPending }[] = [];
@@ -439,6 +446,18 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
           if (readiness.kind === "troubled" && !last) {
             defer(readiness.state);
             continue;
+          }
+          if (mode !== "plans" && deps.settlesAtOnce !== true && candidate.spendMode !== "included" && attribution.routeKind !== "free") {
+            const included = pending.filter((entry) => entry.attribution.candidate.spendMode === "included");
+            if (included.length > 0) {
+              paidHeldUntilMs ??= Date.now() + INCLUDED_RECHECK_WAIT_MS;
+              // A change of any other account also ends one wait, so the walk waits again until the bound.
+              if (Date.now() < paidHeldUntilMs) {
+                const recheck = coalescedPending(included.map((entry) => entry.recheck));
+                await availability.waitForChange({ ...recheck, untilMs: Math.min(recheck.untilMs, paidHeldUntilMs) }, waitSignal);
+                continue routes;
+              }
+            }
           }
           // A stop that landed while an earlier candidate awaited claims nothing more.
           if (mode !== "plans") waitSignal.throwIfAborted();
@@ -481,10 +500,10 @@ export function createFailoverClient<Kind extends RequestKind = ModelRequestKind
               const client = await staged.connect();
               // A request stopped while its candidate connected is neither served nor prepared.
               waitSignal.throwIfAborted();
-              const passed = last ? spent : [...spent, ...deferred.values()];
+              const passed = [...(last ? spent : [...spent, ...deferred.values()]), ...pending.map(recheckedElsewhere)];
               if (mode === "serves") deps.routing.record({ kind: "served", model: deps.model, chosen: provider, passed: passedCandidates(passed, omitsProviderWords()) });
               handedOff = true;
-              return select(attribution, staged.attempt, client, prepared, probes, [...passed, ...pending.map(recheckedElsewhere)]);
+              return select(attribution, staged.attempt, client, prepared, probes, passed);
             } catch (error) {
               // A construction that the caller's abort cut ends on that abort,
               // never on the failure that the abort caused, as the stream

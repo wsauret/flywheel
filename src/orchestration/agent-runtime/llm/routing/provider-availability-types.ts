@@ -229,6 +229,9 @@ export interface ProviderAvailability {
    *  `QuotaCoordinationError`; they are not lease-held pending state. */
   claimQuotaProbe(candidate: AccessProviderCandidate, model?: string): QuotaProbe | undefined;
   keepQuotaProbeAlive(candidate: AccessProviderCandidate, probe: QuotaProbe): () => void;
+  /** Concludes a recheck whose request the provider served: the probe's row becomes live, and so does each
+   *  account window and the provider's outage row whose hold has passed. Returns false, and leaves the row as it is,
+   *  when the row was suppressed after the claim or another owner's claim superseded this one. */
   markQuotaLive(candidate: AccessProviderCandidate, probe: QuotaProbe): boolean;
   releaseQuotaProbe(candidate: AccessProviderCandidate, probe: QuotaProbe): void;
 }

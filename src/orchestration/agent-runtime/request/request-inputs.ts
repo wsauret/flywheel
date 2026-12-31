@@ -55,7 +55,7 @@ import { assembleInitialRequestContextWithSessionNotes, createRuntimeSessionNote
 import { resolveCapturedRole } from "../../config/models/role-resolution.js";
 import { ModelUnavailable } from "../llm/routing/runtime-errors.js";
 import { AllCandidatesExhaustedError } from "../llm/errors.js";
-import { SAFE_RECHECK_MS } from "../llm/routing/provider-availability.js";
+import { SAFE_RECHECK_MS } from "../llm/routing/quota-window-observation.js";
 import { conversationOwner, NO_EFFORT, openRoleSetting, runRolePick } from "./roles/role-pick.js";
 import { commitToolNotice, toolNotice } from "./tool-notice.js";
 import { createCapabilityNarrowing, narrowingStatements, recordingNarrowings } from "./prompt/capability-narrowing.js";

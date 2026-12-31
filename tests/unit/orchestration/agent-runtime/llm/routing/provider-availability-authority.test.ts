@@ -309,6 +309,31 @@ describe("durable availability authority", () => {
     expect(b.availability.genericQuotaStanding(OPENAI)).toEqual({ kind: "live" });
   });
 
+  test("a served recheck leaves the account spent when a stop marked it after the claim, and the recheck after that reset makes it live", () => {
+    const claude = subscription("claude_agent_sdk", SUBJECT);
+    const { authority, other } = seeded([]);
+    const a = harness([], authority, [claude]);
+    const b = harness([], other, [claude]);
+    a.availability.markQuotaExhausted(claude);
+    a.advance(SAFE_RECHECK_MS + 1);
+    b.advance(SAFE_RECHECK_MS + 1);
+    const probe = a.availability.claimQuotaProbe(claude);
+    if (probe === undefined) throw new Error("expected the first claim to win");
+
+    // The Claude engine reports extra usage for the response while the request that it served still settles its audit.
+    a.availability.markExtraUsageStop(claude, FUTURE_RESET_MS);
+    expect(a.availability.markQuotaLive(claude, probe)).toBe(false);
+    a.availability.releaseQuotaProbe(claude, probe);
+    b.availability.refreshProjection();
+    for (const { availability } of [a, b]) expect(availability.genericQuotaStanding(claude)).toMatchObject({ kind: "suppressed", exhaustion: { resetsAtMs: FUTURE_RESET_MS } });
+
+    a.advance(FUTURE_RESET_MS);
+    const afterReset = a.availability.claimQuotaProbe(claude);
+    if (afterReset === undefined) throw new Error("expected the recheck after the reset to win");
+    expect(a.availability.markQuotaLive(claude, afterReset)).toBe(true);
+    expect(a.availability.genericQuotaStanding(claude)).toEqual({ kind: "live" });
+  });
+
   test("a released probe admits the next claimant without waiting the lease out", () => {
     const { authority, other } = seeded([]);
     const a = harness([], authority, [subscription("openai_api", SUBJECT)]);

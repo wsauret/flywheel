@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import type { AccessProviderId, ServedRequest } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import type { ProviderAvailability, QuotaStanding, RecheckPending } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
-import { chain, executeStream, fakeAvailability, fakeClient, preparedRequest, singletonCandidate, streamOptions, textDelta, textStream } from "../_provider-chain-harness.js";
+import type { RoutingDecisions } from "../../../../../../src/orchestration/agent-runtime/llm/routing/routing-decisions.js";
+import { chain, executeStream, fakeAvailability, fakeClient, heldClock, preparedRequest, singletonCandidate, subscriptionCandidate, streamOptions, textDelta, textStream } from "../_provider-chain-harness.js";
+
+type RecordedRouting = Parameters<RoutingDecisions["record"]>[0];
 
 const pending = (revision = 1): RecheckPending => ({ kind: "recheck_pending", revision, untilMs: Date.now() + 30_000 });
 
@@ -40,12 +43,14 @@ function controlledAvailability(initial: Readonly<{ [provider: string]: QuotaSta
 }
 
 describe("pending provider coordination", () => {
-  test("scans every candidate and serves a ready fallback without waiting", async () => {
+  test("a pending non-included recheck does not hold back a ready fallback, and the routing record still names it", async () => {
     const state = controlledAvailability({ chatgpt: pending() });
+    const routed: RecordedRouting[] = [];
     let prepares = 0;
     const client = chain({
       candidates: [singletonCandidate("chatgpt"), singletonCandidate("openai_api")],
       availability: state.availability,
+      routing: { record: (decision) => { routed.push(decision); } },
     });
 
     const events = await (await client.admitRequest()).run({
@@ -58,6 +63,149 @@ describe("pending provider coordination", () => {
     expect(prepares).toBe(1);
     expect(state.claims).toBe(0);
     expect(state.releases).toBe(0);
+    expect(routed).toEqual([{
+      kind: "served",
+      model: "gpt-5.5",
+      chosen: "openai_api",
+      passed: [{ provider: "chatgpt", reason: "another request is checking whether it can serve again." }],
+    }]);
+  });
+
+  test("a free or included fallback serves at once without waiting on a pending included recheck, and the routing record names it", async () => {
+    for (const fallback of [subscriptionCandidate("anthropic"), singletonCandidate("openai_api")]) {
+      const state = controlledAvailability({ chatgpt: pending() });
+      const routed: RecordedRouting[] = [];
+      const prepared: AccessProviderId[] = [];
+      const free = fallback.providerId === "openai_api";
+      const client = chain({
+        candidates: [subscriptionCandidate("chatgpt"), fallback],
+        ...(free ? {
+          candidateAttributions: [
+            { candidate: subscriptionCandidate("chatgpt"), wireModelId: "gpt-5.5", dataUse: "standard" as const },
+            { candidate: fallback, wireModelId: "gpt-5.5", dataUse: "standard" as const, routeKind: "free" as const },
+          ],
+        } : {}),
+        availability: state.availability,
+        routing: { record: (decision) => { routed.push(decision); } },
+      });
+
+      const events = await (await client.admitRequest()).run({
+        prepare: (attempt) => { prepared.push(attempt.accessProvider); return preparedRequest(attempt); },
+        execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
+      });
+
+      expect(events).toEqual([textDelta(fallback.providerId)]);
+      expect(state.waits).toEqual([]);
+      expect(prepared).toEqual([fallback.providerId]);
+      expect(routed).toEqual([{
+        kind: "served",
+        model: "gpt-5.5",
+        chosen: fallback.providerId,
+        passed: [{ provider: "chatgpt", reason: "another request is checking whether it can serve again." }],
+      }]);
+    }
+  });
+
+  test("before a paid route it waits for a pending included recheck and serves the included account when the recheck succeeds within the bound", async () => {
+    const lease = pending();
+    const state = controlledAvailability({ chatgpt: lease });
+    const routed: RecordedRouting[] = [];
+    const prepared: AccessProviderId[] = [];
+    const built: AccessProviderId[] = [];
+    const client = chain({
+      candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openai_api")],
+      availability: state.availability,
+      routing: { record: (decision) => { routed.push(decision); } },
+      build: async (provider) => { built.push(provider); return fakeClient(provider, textStream(provider)); },
+    });
+
+    const before = Date.now();
+    const running = (await client.admitRequest()).run({
+      prepare: (attempt) => { prepared.push(attempt.accessProvider); return preparedRequest(attempt); },
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
+    });
+    await Promise.race([state.waiting, running.then(() => undefined)]);
+
+    expect(state.waits).toHaveLength(1);
+    expect(state.waits[0]!.untilMs).toBeGreaterThan(before);
+    expect(state.waits[0]!.untilMs).toBeLessThan(lease.untilMs);
+    expect(built).toEqual([]);
+    expect(prepared).toEqual([]);
+
+    state.set("chatgpt", { kind: "live" });
+    state.releaseWait();
+
+    expect(await running).toEqual([textDelta("chatgpt")]);
+    expect(state.waits).toHaveLength(1);
+    expect(built).toEqual(["chatgpt"]);
+    expect(prepared).toEqual(["chatgpt"]);
+    expect(routed).toEqual([{ kind: "served", model: "gpt-5.5", chosen: "chatgpt", passed: [] }]);
+  });
+
+  test("a change that leaves the recheck pending does not end the wait, and the paid route serves when the one bound passes", async () => {
+    using clock = heldClock();
+    const before = Date.now();
+    const state = controlledAvailability({ chatgpt: pending() });
+    const waits: number[] = [];
+    const availability: ProviderAvailability = {
+      ...state.availability,
+      waitForChange: async ({ untilMs }) => { waits.push(untilMs); clock.advanceTo(waits.length === 1 ? before + 1_000 : untilMs); },
+    };
+    const routed: RecordedRouting[] = [];
+    const reports: ServedRequest[] = [];
+    const prepared: AccessProviderId[] = [];
+    const client = chain({
+      candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openai_api")],
+      availability,
+      routing: { record: (decision) => { routed.push(decision); } },
+    });
+
+    const events = await (await client.admitRequest()).run({
+      prepare: (attempt) => { prepared.push(attempt.accessProvider); return preparedRequest(attempt); },
+      onServed: (served) => { reports.push(served); },
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
+    });
+
+    expect(events).toEqual([textDelta("openai_api")]);
+    expect(waits).toEqual([before + 5_000, before + 5_000]);
+    expect(prepared).toEqual(["openai_api"]);
+    expect(routed).toEqual([{
+      kind: "served",
+      model: "gpt-5.5",
+      chosen: "openai_api",
+      passed: [{ provider: "chatgpt", reason: "another request is checking whether it can serve again." }],
+    }]);
+    expect(reports.map(({ passed }) => passed)).toEqual([[{ candidate: subscriptionCandidate("chatgpt"), reason: "unavailable" }]]);
+  });
+
+  test("aborting the wait before a paid route ends the wait without building, preparing, or dispatching the paid route", async () => {
+    const state = controlledAvailability({ chatgpt: pending() });
+    const routed: RecordedRouting[] = [];
+    const abort = new AbortController();
+    let prepares = 0;
+    let builds = 0;
+    const client = chain({
+      candidates: [subscriptionCandidate("chatgpt"), singletonCandidate("openai_api")],
+      availability: state.availability,
+      routing: { record: (decision) => { routed.push(decision); } },
+      build: async (provider) => { builds += 1; return fakeClient(provider, textStream(provider)); },
+    });
+
+    const running = (await client.admitRequest()).run({
+      prepare: (attempt) => { prepares += 1; return preparedRequest(attempt); },
+      signal: abort.signal,
+      execute: ({ client: adapter }) => executeStream(adapter, streamOptions),
+    });
+    await Promise.race([state.waiting, running.then(() => undefined, () => undefined)]);
+    expect(state.waits).toHaveLength(1);
+    abort.abort(new DOMException("stopped", "AbortError"));
+
+    await expect(running).rejects.toHaveProperty("name", "AbortError");
+    expect(prepares).toBe(0);
+    expect(builds).toBe(0);
+    expect(state.claims).toBe(0);
+    expect(state.releases).toBe(0);
+    expect(routed).toEqual([]);
   });
 
   test("planning predicts the pending candidate without waiting, serving waits before preparation", async () => {

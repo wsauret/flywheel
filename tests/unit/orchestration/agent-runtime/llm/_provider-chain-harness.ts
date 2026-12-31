@@ -4,7 +4,7 @@
  *  sole-source last resort in `failover-client-outage.test.ts`. */
 
 import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCandidate, type AccessProviderCandidateAttribution, type AccessProviderId } from "../../../../../src/infra/providers/llm/access/access-provider.js";
-import { expect } from "bun:test";
+import { expect, spyOn } from "bun:test";
 import { AllCandidatesExhaustedError, LlmStreamError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createFailoverClient, type ProviderChainDeps } from "../../../../../src/orchestration/agent-runtime/llm/routing/failover-client.js";
 import { createRoutingDecisions } from "../../../../../src/orchestration/agent-runtime/llm/routing/routing-decisions.js";
@@ -218,6 +218,16 @@ export function expectSafeRecheck(error: unknown, before: number): void {
   if (error.recovery.kind !== "at") throw new Error(`expected a recovery bound, got ${error.recovery.kind}`);
   expect(error.recovery.atMs).toBeGreaterThanOrEqual(before + SAFE_RECHECK_MS);
   expect(error.recovery.atMs).toBeLessThanOrEqual(Date.now() + SAFE_RECHECK_MS);
+}
+
+/** Holds `Date.now` still until `advanceTo` moves it, so a suite passes a bound of the walk without living through it. */
+export function heldClock() {
+  let nowMs = Date.now();
+  const spy = spyOn(Date, "now").mockImplementation(() => nowMs);
+  return {
+    advanceTo: (ms: number): void => { nowMs = Math.max(nowMs, ms); },
+    [Symbol.dispose]: () => { spy.mockRestore(); },
+  };
 }
 
 /** Records every backoff the walk asks for and returns at once, so a suite

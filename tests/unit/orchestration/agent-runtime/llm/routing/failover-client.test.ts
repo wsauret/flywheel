@@ -19,6 +19,7 @@ import {
   failoverFailure,
   fakeAvailability,
   fakeClient,
+  heldClock,
   run,
   runAdmitted,
   SAFE_RECHECK_MS,
@@ -595,7 +596,8 @@ describe("the report of the route that served", () => {
 
     const rechecked = fakeAvailability({ chatGpt: { exhaustedAtMs: 0, resetsAtMs: 1, hold: { kind: "usage_limit", stated: true } } });
     rechecked.availability.claimQuotaProbe(subscriptionCandidate("chatgpt"));
-    const pending = await report(chain({ availability: rechecked.availability }));
+    using clock = heldClock();
+    const pending = await report(chain({ availability: { ...rechecked.availability, waitForChange: async ({ untilMs }) => { clock.advanceTo(untilMs); } } }));
     expect(pending.reports.map(({ passed }) => passed)).toEqual([[{ candidate: subscriptionCandidate("chatgpt"), reason: "unavailable" }]]);
   });
 
