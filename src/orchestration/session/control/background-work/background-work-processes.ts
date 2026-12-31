@@ -31,6 +31,13 @@ export function isHostExecution({ type, leftItsCall }: Pick<BackgroundWorkMeta, 
   return type === "background_command" || leftItsCall === true;
 }
 
+/** Whether one write records the end of the work and holds its notice (`NoticedEnd`), so a crash loses neither: a script
+ *  and each command of this host. A cloud machine tells the end of its command again until its notice is held, and a
+ *  watch that owes no last notice has none to hold. */
+export function endsWithNotice({ meta, command }: { readonly meta: BackgroundWorkMeta; readonly command: { readonly owner: "host" | "machine" } | undefined }, result: BackgroundWorkResult): boolean {
+  return meta.leftItsCall === true || (command?.owner === "host" && !(meta.watch && !result.content));
+}
+
 export interface BackgroundOutputRequest {
   /** Zero-based line offset. Pass the prior page's advertised continuation
    * offset to continue sequentially; changing or omitting it starts a new view.
@@ -48,9 +55,9 @@ function exitCodeOf(exit: CommandExit | undefined): number | undefined {
 /** The durable record of work that the registry tracks as a command
  *  (a background command, a script, or a benchmark, with the tool call that
  *  started it): running, or how it `settled`. Other work has no record. A background
- *  command whose exit no one observed records nothing when it settles: its
- *  record stays `running`, which the index reads as ended once no owner
- *  holds the command (D17). */
+ *  command whose exit no one observed settles at its start, which states that
+ *  no one saw the end. So a record that stays `running` with no owner is one
+ *  that a crash left. */
 export function commandIndexRecord(meta: BackgroundWorkMeta, startedAtMs: number, settled?: { readonly result: BackgroundWorkResult; readonly settledAtMs: number }): BackgroundCommandRecord | undefined {
   if ((!isHostExecution(meta) && meta.type !== "benchmark") || meta.toolUseId === undefined) return undefined;
   const fields = {
@@ -65,14 +72,23 @@ export function commandIndexRecord(meta: BackgroundWorkMeta, startedAtMs: number
   };
   if (!settled) return { ...fields, state: "running" };
   const { status, exit } = settled.result;
-  if (meta.type === "background_command" && exit === undefined) return undefined;
   const exitCode = exitCodeOf(exit);
   return {
     ...fields,
     state: "settled",
     status: status === "completed" || status === "stopped" || status === "cancelled" ? status : "failed",
     ...(exitCode === undefined ? {} : { exitCode }),
-    settledAtMs: settled.settledAtMs,
+    settledAtMs: meta.type === "background_command" && exit === undefined ? startedAtMs : settled.settledAtMs,
+  };
+}
+
+/** The record with what its registry knows of the command: that saved work waits for it, and while it runs, that its
+ *  process ends with this runtime. */
+export function ownedIndexRecord(record: BackgroundCommandRecord, awaited: boolean, command: { readonly owner: "host" | "machine" } | undefined): BackgroundCommandRecord {
+  return {
+    ...record,
+    ...(awaited ? { awaited: true as const } : {}),
+    ...(record.state === "running" && command?.owner === "host" ? { owner: "host" as const } : {}),
   };
 }
 

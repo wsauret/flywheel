@@ -102,10 +102,11 @@ export function createBashHost({ deps, background, state, emit }: ChatModuleHost
           await deps.treeWriter.commitSystemMessage({ id, displayOnly: true, content })
         },
         failed(processId) {
-          // No process entered the registry, so no exit will settle this row.
+          // No process entered the registry, so no exit will settle this row. The failure was seen, which equal
+          // times would deny (`endWasSeen`).
           const now = Date.now()
           emit("tool.background_command.recorded", { sessionId, data: {
-            toolUseId: id, processId, description, state: "settled", status: "failed", startedAtMs: now, settledAtMs: now,
+            toolUseId: id, processId, description, state: "settled", status: "failed", startedAtMs: now - 1, settledAtMs: now,
           } })
         },
       },

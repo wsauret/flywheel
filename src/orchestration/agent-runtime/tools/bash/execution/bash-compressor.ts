@@ -89,7 +89,8 @@ function visitLines(lines: readonly string[], start: LinePlace, visit: (line: st
   }
 }
 
-function omissionMarker(count: number, unit: ShellGap["unit"]): string {
+/** The line that stands in for `count` dropped lines or characters. */
+export function omissionMarker(count: number, unit: ShellGap["unit"]): string {
   const noun = unit === "lines" ? (count === 1 ? "line" : "lines") : (count === 1 ? "character" : "characters");
   return `[... ${count} ${noun} omitted ...]`;
 }

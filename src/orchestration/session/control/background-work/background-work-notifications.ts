@@ -176,13 +176,14 @@ export function formatWatchEvent(input: { readonly processId: string; readonly d
 }
 
 /** The last notice of a watch: how it ended and what it delivered, with the
- *  unfinished last line and the report of the project changes that landed. */
+ *  unfinished last line and the report of the project changes that landed.
+ *  `logPath` is absent when no one that knows the log saw the end. */
 export function formatWatchEnded(input: {
   readonly processId: string
   readonly description: string
   readonly commandSummary?: string
   readonly summary: string
-  readonly logPath: string
+  readonly logPath?: string
   readonly dropped: number
   readonly unfinished: string
   readonly stoppedByPerson: boolean
@@ -197,7 +198,7 @@ export function formatWatchEnded(input: {
       ...(input.commandSummary === undefined ? [] : [[WATCH_SUMMARY_ELEMENT, input.commandSummary] as const]),
       ["summary", input.summary],
       ...(input.dropped > 0 ? [["dropped_events", String(input.dropped)] as const] : []),
-      ["log_path", input.logPath],
+      ...(input.logPath === undefined ? [] : [["log_path", input.logPath] as const]),
       ...(input.landingReport ? [["project_changes", input.landingReport] as const] : []),
     ],
     ...(input.unfinished ? { body: watchOutput(input.unfinished) } : {}),

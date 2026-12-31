@@ -1,7 +1,7 @@
 import type { MutationEvidence } from "../../../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { AgentFailureDisplay, AnyBlock, SystemWatch, ToolEntry, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
 import { advanceWatchCommand, commandEnd, recordedWatchCommand, personShellTiming } from "../../../../infra/substrate/output/projector/structured-output-state.js"
-import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js"
+import { rowEndedAt, type BackgroundCommandRecord } from "../../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import { isPersonShellId } from "../../../../infra/substrate/person-shell.js"
 import type { ToolResultAction } from "../../../../infra/substrate/events/tool-result-action.js"
 import type { ToolOutcome } from "../../../../infra/substrate/runtime-facts/tool-outcome.js"
@@ -61,7 +61,7 @@ export function recordCommandMeta(meta: Map<string, ToolResultDisplayMeta>, reco
     ...meta.get(id),
     ...(person ? { personShell: personShellTiming(record) } : {}),
     ...(record.watch ? { watchCommand: recordedWatchCommand(record) } : {}),
-    ...(record.state !== "settled" ? {} : person || record.watch ? { endedAt: record.settledAtMs } : commandEnd(record)),
+    ...(record.state !== "settled" ? {} : person || record.watch ? { endedAt: rowEndedAt(record) } : commandEnd(record)),
   })
 }
 

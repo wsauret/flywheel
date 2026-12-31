@@ -238,24 +238,23 @@ describe("bash tool: execution output bounds", () => {
     return def.execute({ command: "echo streamed" }, makeContext({ executionCwd: "/mock", spawnOwned: ownedSpawnProbe().spawnOwned }));
   };
 
-  it("captures a sanitized execution tail bounded to 1000 lines", async () => {
+  it("captures a sanitized execution tail bounded to 1000 lines that counts the earlier ones", async () => {
     const stdout = Array.from({ length: 1001 }, (_, index) => `line-${index}`).join("\n");
     const result = await runOutput(`\u001b[31m${stdout}\u001b[0m\u0000`);
     const tail = result.executionOutputTail ?? "";
 
-    expect(tail.split("\n")).toHaveLength(1000);
-    expect(tail.startsWith("line-1\n")).toBe(true);
+    expect(tail.split("\n")).toHaveLength(1001);
+    expect(tail.startsWith("[... 1 line omitted ...]\nline-1\n")).toBe(true);
     expect(tail.endsWith("line-1000")).toBe(true);
     expect(tail).not.toContain("\u001b");
     expect(tail).not.toContain("\u0000");
   });
 
-  it("captures at most 256KiB of sanitized execution output", async () => {
+  it("captures at most 256KiB of sanitized execution output and counts the characters cut from one long line", async () => {
     const result = await runOutput("x".repeat(300 * 1024));
     const tail = result.executionOutputTail ?? "";
 
-    expect(new TextEncoder().encode(tail).byteLength).toBe(256 * 1024);
-    expect(tail).toBe("x".repeat(256 * 1024));
+    expect(tail).toBe(`[... ${44 * 1024} characters omitted ...]\n${"x".repeat(256 * 1024)}`);
   });
 
   it("keeps a trailing newline when line-bounding the execution tail", async () => {
@@ -264,9 +263,9 @@ describe("bash tool: execution output bounds", () => {
     const tail = result.executionOutputTail ?? "";
 
     const lines = tail.split("\n");
-    expect(lines).toHaveLength(1001);
+    expect(lines).toHaveLength(1002);
     expect(lines.at(-1)).toBe("");
-    expect(lines[0]).toBe("line-501");
+    expect(lines.slice(0, 2)).toEqual(["[... 500 lines omitted ...]", "line-501"]);
     expect(lines.at(-2)).toBe("line-1500");
   });
 
@@ -277,8 +276,9 @@ describe("bash tool: execution output bounds", () => {
     // full emoji overshoots. The skip must drop the lone surrogate.
     const content = ["y".repeat(10), "\u{1F600}", "x", "\u{1F600}".repeat(65535)].join("");
     const result = await runOutput(content);
-    const tail = result.executionOutputTail ?? "";
+    const [marker, tail = ""] = (result.executionOutputTail ?? "").split("\n");
 
+    expect(marker).toBe("[... 12 characters omitted ...]");
     expect(new TextEncoder().encode(tail).byteLength).toBeLessThanOrEqual(256 * 1024);
     expect(tail.startsWith("x")).toBe(true);
     expect(tail).not.toContain("\uFFFD");

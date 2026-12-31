@@ -1,6 +1,6 @@
 import type { AgentGroupBlock, AnyBlock, QuestionAnswerRecord, QuestionBlock, QuestionEntry, SystemWatch, ToolEntry, UserMessageBlock, WatchCommand, WatchCommandSeed } from "../../events/output-blocks.js";
 import { INITIALIZING_DESCRIPTION, watchEventLineCount } from "../../events/output-blocks.js";
-import type { BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
+import { endWasSeen, rowEndedAt, type BackgroundCommandRecord } from "../../runtime-facts/runtime-fact-types.js";
 import type { ProjectShell } from "../../person-shell.js";
 import { intentLine, sanitizePresentationBody } from "../control-characters.js";
 import { getToolDisplay } from "../tools/tool-display-registry.js";
@@ -29,7 +29,7 @@ export function personShellTiming(record: BackgroundCommandRecord) {
   return {
     timestamp: record.startedAtMs,
     ...(record.state === "settled" ? {
-      outcome: record.status, endedAt: record.settledAtMs,
+      ...(endWasSeen(record) ? { outcome: record.status } : {}), endedAt: rowEndedAt(record),
       ...(record.exitCode !== undefined ? { exitCode: record.exitCode } : {}),
     } : {}),
   };
@@ -37,14 +37,15 @@ export function personShellTiming(record: BackgroundCommandRecord) {
 
 /** What the row of an agent's background launch states once its command
  *  settled. A command that ended by itself has no `endedAs`. */
-export function commandEnd({ settledAtMs, status }: Extract<BackgroundCommandRecord, { state: "settled" }>): Pick<ToolEntry, "endedAt" | "endedAs"> {
-  return { endedAt: settledAtMs, ...(status === "stopped" || status === "cancelled" ? { endedAs: status } : {}) };
+export function commandEnd(record: Extract<BackgroundCommandRecord, { state: "settled" }>): Pick<ToolEntry, "endedAt" | "endedAs"> {
+  const { status } = record;
+  return { endedAt: rowEndedAt(record), ...(status === "stopped" || status === "cancelled" ? { endedAs: status } : {}) };
 }
 
 /** The command record is the only link between a call and its process.
  *  Held notices may arrive after settlement and add a more precise outcome. */
 export function recordedWatchCommand(record: BackgroundCommandRecord): WatchCommand {
-  return { processId: record.processId, lineCount: 0, ...(record.state === "settled" ? { outcome: record.status } : {}) };
+  return { processId: record.processId, lineCount: 0, ...(record.state === "settled" ? { outcome: endWasSeen(record) ? record.status : "ended" } : {}) };
 }
 
 /** Advance once per delivered key. Each notice reports drops since the last

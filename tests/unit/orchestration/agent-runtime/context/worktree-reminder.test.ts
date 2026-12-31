@@ -19,11 +19,10 @@ const temporary = temporaryDirectories();
 const loopIdentity = { userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), providerSessionKey: "worktree-reminder", promptCacheKey: "worktree-reminder", artifactScopeId: "worktree-reminder", retrievalSessionId: "worktree-reminder" };
 
 /** A repository in which `add` registers one linked worktree as Git writes its metadata, so no Git process runs. */
-function repositoryWithWorktree() {
-  const base = realpathSync(temporary("worktree-reminder-"));
+function repositoryWithWorktree(name = "wt", base = realpathSync(temporary("worktree-reminder-"))) {
   const project = join(base, "project");
-  const metadata = join(project, ".git", "worktrees", "wt");
-  const worktree = join(base, "wt");
+  const metadata = join(project, ".git", "worktrees", name);
+  const worktree = join(base, name);
   mkdirSync(join(project, ".git"), { recursive: true });
   const add = () => {
     mkdirSync(metadata, { recursive: true });
@@ -32,7 +31,7 @@ function repositoryWithWorktree() {
     writeFileSync(join(metadata, "commondir"), "../..");
     writeFileSync(join(worktree, ".git"), `gitdir: ${metadata}\n`);
   };
-  return { project, worktree, add, remove: () => { rmSync(worktree, { recursive: true, force: true }); rmSync(metadata, { recursive: true, force: true }); } };
+  return { base, project, worktree, add, remove: () => { rmSync(worktree, { recursive: true, force: true }); rmSync(metadata, { recursive: true, force: true }); } };
 }
 
 const end = { events: [{ kind: "text_delta" as const, text: "Done.", blockKey: "text" }, { kind: "done" as const, stopReason: "end_turn" as const }] };
@@ -151,6 +150,26 @@ test("the worktree that the chat works in is named only once it is published", a
   expect(reminder).toContain(`- ${worktree}`);
   expect(reminder).toContain("move back to the project root first");
   expect(await remind(inside)).toBeUndefined();
+});
+
+test("a worktree that another chat adds while a command runs is not recorded when the command names its own", () => {
+  const own = repositoryWithWorktree("own");
+  // Its name is the start of a word in the command, which does not name it.
+  const other = repositoryWithWorktree("ow", own.base);
+  for (const [command, expected] of [
+    ["git worktree add ../own&& cd \"../own\" && bun install", [own.worktree]],
+    // Nothing tells which root a computed path is, so both count.
+    ['git worktree add "$DIR"', [other.worktree, own.worktree]],
+  ] as const) {
+    const worktrees = createCreatedWorktrees();
+    const exited = worktrees.track(command, own.project);
+    own.add();
+    other.add();
+    exited?.();
+    expect(worktrees.entries().map(({ path }) => path).toSorted()).toEqual([...expected]);
+    own.remove();
+    other.remove();
+  }
 });
 
 test("a worktree that is published at its first reminder is named once", async () => {

@@ -26,8 +26,8 @@ import {
   type BackgroundNotificationEntry,
   type NotificationSink,
 } from "./background-work-notifications.js";
-import { commandIndexRecord, createBackgroundProcessTable, isHostExecution, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
-import { isBackgroundScript, lostScripts } from "./background-scripts.js";
+import { commandIndexRecord, createBackgroundProcessTable, endsWithNotice, isHostExecution, ownedIndexRecord, type BackgroundOutputRequest, type BackgroundProcessRecord, type BackgroundWorkOutput, type LiveProcessTask } from "./background-work-processes.js";
+import { isBackgroundScript, lostWork } from "./background-scripts.js";
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js";
 import type { TrackedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
@@ -152,10 +152,11 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  way. The managed shell owner reads its presence, its ownership, and its
    *  handover from this one live view; copy it to keep a snapshot. */
   liveCommands(): ReadonlyMap<string, TrackedCommand>;
-  /** Tells the agent, once, of each script that `sessionId` records as running
-   *  and that no host owns, because the process that ran it crashed, and
-   *  records its end with that notice. Resolves once each notice is owed work
-   *  of this registry, not once it is delivered. */
+  /** Tells the agent, once, of each script and each of its commands that
+   *  `sessionId` records as running and that no host owns, because the
+   *  process that ran it crashed, and records its end with that notice.
+   *  Resolves once each notice is owed work of this registry, not once it is
+   *  delivered. */
   reportLostScripts(reader: AsyncEventStateReadSurface, sessionId: string): Promise<void>;
   /** Registers the owner that saves work at a planned replacement and continues it after one. The owner reads the live work
    *  that states how it is saved, by the tool call that started it. */
@@ -182,7 +183,8 @@ interface TaskLifecycle extends BackgroundWorkProgress {
    *  settlement of tracked work records them, with no notification: the
    *  completion reaches its conversation through the handover row. The caller
    *  awaits an asynchronous recorder's durability acknowledgement before
-   *  retiring that row. A command whose supervisor recorded no exit gets no outcome. */
+   *  retiring that row. A command whose supervisor recorded no exit settles
+   *  as one whose end no one saw (`endWasSeen`). */
   recordSettlement(meta: BackgroundWorkMeta, result: BackgroundWorkResult, timing: SettlementTiming): void | Promise<void>;
   /** Delivers a subagent notification only after reconciliation has atomically
    * settled its parent tool call and durable mailbox cell. Returns the receipt
@@ -406,7 +408,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
   const savedWorkTakesEnd = ({ command }: ActiveEntry, result: BackgroundWorkResult): Promise<void> | undefined => command && savedWork?.takeEnd(command, result);
   const indexRecord = (...work: Parameters<typeof commandIndexRecord>): BackgroundCommandRecord | undefined => {
     const record = commandIndexRecord(...work);
-    return record && savedWork?.holds(record.processId) ? { ...record, awaited: true } : record;
+    return record && ownedIndexRecord(record, savedWork?.holds(record.processId) === true, liveCommands.get(record.processId));
   };
   const notifications = createBackgroundNotificationDelivery(opts.enqueueNotification, notifyChange, opts.notificationRetryMs);
   const { enqueueNotification, pendingWork, hasPending: notificationIsPending } = notifications;
@@ -520,14 +522,14 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
         recordCommand(record);
         notifyChange(entry);
       };
+      const kept = entry.command && opts.settleKeptCommand;
+      const tellsAgent = !entry.suppressNotification && !kept && !isPersonShellId(entry.meta.toolUseId);
+      const taken = tellsAgent ? savedWorkTakesEnd(entry, result) : undefined;
       // It stays live until the write that holds its notice also recorded its end. The live event then repeats that
       // record for the clients.
-      if (entry.meta.leftItsCall && record) {
-        const recorded = (): void => {
-          if (active.get(args.meta.id) !== entry) return;
-          leave();
-          void recordSettledOutput(entry.meta, result);
-        };
+      if (record && tellsAgent && !taken && endsWithNotice(entry, result)) {
+        void recordSettledOutput(entry.meta, result);
+        const recorded = (): void => { if (active.get(args.meta.id) === entry) leave(); };
         const retires = args.crossing ? { retires: [savedWorkRetirement(entry.meta.id)] } : {};
         void enqueueNotification(commandCompletionText(entry.meta, result), entry.meta.notificationKey, [entry.meta], false, { record, recorded, ...retires });
         return;
@@ -535,13 +537,13 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       leave();
       if (entry.suppressNotification) return;
       const output = recordSettledOutput(entry.meta, result);
-      if (entry.command && opts.settleKeptCommand) return opts.settleKeptCommand(entry.command, result, output);
+      if (entry.command && kept) return kept(entry.command, result, output);
       if (isPersonShellId(entry.meta.toolUseId)) {
         // A rejected write keeps the raw files with the only full output.
         if (args.removePersonShellFiles) void Promise.resolve(output).then(args.removePersonShellFiles, () => {});
         return;
       }
-      whenDurable(savedWorkTakesEnd(entry, result) ?? onSettled(entry, result, outcome.ok), args.noticed);
+      whenDurable(taken ?? onSettled(entry, result, outcome.ok), args.noticed);
       notifyChange();
     };
 
@@ -856,10 +858,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       notifyChange();
     },
     async reportLostScripts(reader, sessionId) {
-      for (const { meta, startedAtMs, result } of await lostScripts(reader, sessionId, (processId) => processes.record(processId) !== undefined)) {
-        // No one saw the end, which the record states by the start.
-        const record = commandIndexRecord(meta, startedAtMs, { result, settledAtMs: startedAtMs });
-        void enqueueNotification(commandCompletionText(meta, result), meta.notificationKey, [meta], false, record && { record, recorded: () => { recordCommand(record); } });
+      for (const { meta, result, record } of await lostWork(reader, sessionId, (processId) => processes.record(processId) !== undefined)) {
+        void enqueueNotification(commandCompletionText(meta, result), meta.notificationKey, [meta], false, { record, recorded: () => { recordCommand(record); } });
       }
     },
     processRecords: processes.records,

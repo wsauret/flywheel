@@ -8,7 +8,7 @@ import { formatDuration } from "../../../../../protocol/client/format.js";
 import { formatNotAppliedFiles } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import type { CommandRegistry, SettledProjectMutation } from "../../../../session/control/background-work/background-work.js";
 import type { BackgroundKillSource, BackgroundWorkResult, CommandExit, ToolCallIdentity } from "../../../../session/control/background-work/background-work-types.js";
-import { boundedExecutionOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, openSpoolFile, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote } from "./bash-output-tail.js";
+import { boundOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, openSpoolFile, type OutputTail, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote, withOmissionMarker } from "./bash-output-tail.js";
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import type { PrivateCopy, ProjectMutationLanding } from "./shell-runtime-types.js";
 import { createStderrTail, drainStderr, silentFailureStderr } from "./shell-stderr.js";
@@ -127,9 +127,13 @@ interface ManagedCommandInput {
   readonly platform?: RuntimePlatform;
 }
 
-interface ManagedSettlement {
+export interface ManagedSettlement {
   readonly end: ManagedCommandEnd;
   readonly output: SettledShellOutput;
+  /** What the command's transcript row shows: its last output lines, a count
+   *  of what came before them, and the landing report when no file evidence
+   *  can render it. A watch's row counts its lines itself. */
+  readonly displayOutput: string;
   /** How long the command ran, without the time that it was held. */
   readonly durationMs: number;
   readonly evidence: ExitEvidence;
@@ -141,15 +145,18 @@ export function landingEvidence(landing: ProjectMutationLanding | undefined): Se
   return landing?.mutationEvidence ? { mutationEvidence: landing.mutationEvidence } : {};
 }
 
-/** Adds the recovery report to settled display output only when no published
+/** The recovery report that settled display output needs, because no published
  *  file evidence can render it. The original spool and model result stay separate. */
-export function settledLandingOutput(output: string, landing: ProjectMutationLanding | undefined): string {
-  if (!landing || (!landing.retainReport && (landing.mutationEvidence?.retainedFiles ?? 0) > 0)) return output;
-  const report = landing.notAppliedSummary?.total
+function displayedLandingReport(landing: ProjectMutationLanding | undefined): string {
+  if (!landing || (!landing.retainReport && (landing.mutationEvidence?.retainedFiles ?? 0) > 0)) return "";
+  return landing.notAppliedSummary?.total
     ? landing.report.replace(`${formatNotAppliedFiles(landing.notAppliedSummary)}. `, "").trim()
     : landing.report;
-  if (!report) return output;
-  return boundedExecutionOutputTail(output ? `${output}${output.endsWith("\n") ? "\n" : "\n\n"}${report}` : report);
+}
+
+function withReport(tail: OutputTail, report: string): OutputTail {
+  const { text } = tail;
+  return report ? { ...tail, text: text ? `${text}${text.endsWith("\n") ? "\n" : "\n\n"}${report}` : report } : tail;
 }
 
 /** A running command as its session registry reads it, on whichever computer it runs. */
@@ -481,9 +488,11 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     } else if (!released && input.privateCopy) {
       landing = await input.privateCopy.land({ signal: mergeAbortSignals(interruption.signal, input.landingSignal), output: shellObservation(description, output.foreground, true).text });
     }
-    const displayOutput = settledLandingOutput(output.executionOutputTail, landing);
-    if (!released && displayOutput !== output.executionOutputTail) emitTail?.(displayOutput);
-    return { end, output, durationMs: ranMs(startedAtMs, heldTime, endedAtMs), evidence, ...(landing ? { landing } : {}) };
+    const report = displayedLandingReport(landing);
+    const shown = boundOutputTail(withReport(output.displayTail, report));
+    const displayOutput = watchPlace === undefined ? withOmissionMarker(shown) : shown.text;
+    if (!released && report) emitTail?.(displayOutput);
+    return { end, output, displayOutput, durationMs: ranMs(startedAtMs, heldTime, endedAtMs), evidence, ...(landing ? { landing } : {}) };
   })();
   /** Whether the watch's deadline passed, which bounds how long its ending
    *  waits for a turn, also after the command exited on its own. */
@@ -552,9 +561,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
   let done: Promise<BackgroundWorkResult> | undefined;
   const completion = async (): Promise<BackgroundWorkResult> => {
     try {
-      const { end, output, durationMs, evidence, landing } = await settlement;
-      const { notificationTail } = output;
-      const executionOutputTail = settledLandingOutput(output.executionOutputTail, landing);
+      const { end, output: { notificationTail }, displayOutput: executionOutputTail, durationMs, evidence, landing } = await settlement;
       const exit = end.kind === "exited" ? commandExit(end) : undefined;
       const status = exit !== undefined && "code" in exit && exit.code === 0 && !landing?.failed ? "completed" : "failed";
       // No agent message. Even an empty tail tells the keeper's clients to

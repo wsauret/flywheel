@@ -104,8 +104,8 @@ interface BackgroundWorkMetaBase extends ToolCallIdentity {
    *  marks it. */
   watch?: true;
   /** Set for work that ran in a tool call of this host and left it, such as a script. The registry records it as a
-   *  command, a stop of it is a request until it settles, its end is owed to its agent also when the host closes
-   *  (PI-AGENT-033), and one write records that end and holds its notice (`NoticedEnd`). */
+   *  command, a stop of it is a request until it settles, and its end is owed to its agent also when the host closes
+   *  (PI-AGENT-033). */
   leftItsCall?: true;
 }
 

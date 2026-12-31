@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { BackgroundCommandRecord } from "../../../../../../src/infra/substrate/runtime-facts/runtime-fact-types.js";
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work.js";
-import type { BackgroundWorkResult } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js";
+import type { BackgroundWorkResult, NoticedEnd } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js";
 import { startManagedCommand } from "../../../../../../src/orchestration/agent-runtime/tools/bash/execution/managed-command.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
 import { makeMockOwnedProcess, type OwnedExit } from "../../../agent-runtime/tools/bash/_bash-fixtures.js";
@@ -130,7 +131,42 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
     expect(records.at(-1)).toMatchObject({ toolUseId: "toolu_bg", state: "settled", status: "failed", exitCode: 143 });
   });
 
-  it("leaves a command without a recorded exit at running", async () => {
+  it.each([{ watch: false }, { watch: true }])("hands a command's end to the write that holds its notice, and keeps the command live until then (watch: $watch)", async ({ watch }) => {
+    const records: BackgroundCommandRecord[] = [];
+    const ends = new Map<string | undefined, NoticedEnd>();
+    const outputs: number[] = [];
+    const registry = createBackgroundWorkRegistry({
+      kind: "chat", onCommandRecorded: (record) => { records.push(record); },
+      onExecutionOutputRecorded: () => { outputs.push(ends.size); },
+      enqueueNotification: (_text, key, _runtimeNotice, end) => { if (end) ends.set(key, end); return new Promise<void>(() => {}); },
+    });
+    const exit = Promise.withResolvers<OwnedExit>();
+    const command = startManagedCommand({
+      source: { owned: makeMockOwnedProcess({ stderr: undefined, exited: exit.promise }) }, processId: "bash-bg-held", description: "make", logPath: join(temporaryDirectory("fw-held-end-"), "make.log"),
+      startedAtMs: 1_000, identity: { toolUseId: "toolu_make" }, registry, executionOutputThrottleMs: 0, postExitDrainGraceMs: 0, ...(watch ? { watch: { position: 0, events: 0 } } : {}),
+    });
+    await command.track();
+    writeFileSync(command.logPath, "built\n");
+    exit.resolve({ code: 0, signal: null, statusOf: "payload", ownership: "surrendered" });
+    await command.done;
+    await Promise.resolve();
+
+    const settled = { toolUseId: "toolu_make", processId: "bash-bg-held", state: "settled", status: "completed", exitCode: 0 };
+    const end = ends.get(watch ? "watch:bash-bg-held:end" : "command:bash-bg-held");
+    expect(end?.record).toMatchObject(settled);
+    // The output is stored before the end, so a crash between the two loses neither.
+    expect(outputs).toEqual([0]);
+    expect(records.map(({ state }) => state)).toEqual(["running"]);
+    expect(registry.liveCommands().has("bash-bg-held")).toBe(true);
+
+    end?.recorded();
+    end?.recorded();
+    expect(records.slice(1)).toMatchObject([settled]);
+    expect(registry.liveCommands().size).toBe(0);
+    expect(registry.awaitedTaskCount()).toBe(1);
+  });
+
+  it("settles a command whose exit no one observed at its start, which states no time that nothing ran", async () => {
     const { registry, records } = recordingRegistry();
     const observed = Promise.withResolvers<BackgroundWorkResult>();
     registry.track({ done: observed.promise, meta: { id: "adopted", type: "background_command", description: "dev server", toolUseId: "toolu_adopted" }, startedAtMs: 1_000 });
@@ -138,7 +174,12 @@ describe("createBackgroundWorkRegistry (background index records)", () => {
     await registry.recordSettlement({ id: "settled-elsewhere", type: "background_command", description: "build", toolUseId: "toolu_elsewhere" }, { status: "failed", content: "its supervisor kept no outcome" }, { startedAtMs: 1_000, settledAtMs: 9_000_000 });
     await observed.promise;
 
-    expect(records.map((record) => [record.toolUseId, record.state])).toEqual([["toolu_adopted", "running"]]);
+    const unseen = { state: "settled", status: "failed", startedAtMs: 1_000, settledAtMs: 1_000 };
+    expect(records).toMatchObject([
+      { toolUseId: "toolu_adopted", state: "running" },
+      { toolUseId: "toolu_elsewhere", ...unseen },
+      { toolUseId: "toolu_adopted", ...unseen },
+    ]);
   });
 
   it("records no subagent, no command without a tool call, and nothing for a command it handed over", async () => {

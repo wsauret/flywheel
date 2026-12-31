@@ -312,7 +312,16 @@ const BackgroundCommandFields = {
  *  (`replace-latest-keyed` on the tool use id), and it carries no command
  *  output. */
 export const BackgroundCommandRecordSchema = Schema.Union([
-  Schema.Struct({ ...BackgroundCommandFields, state: Schema.Literal("running") }),
+  Schema.Struct({
+    ...BackgroundCommandFields,
+    state: Schema.Literal("running"),
+    /** Set for a command whose process ends with the runtime, so a crash of the
+     *  runtime ended it. A command of a cloud machine survives a crash
+     *  (ARCH-TOOLS-095) and has no key. A record written before the key existed
+     *  does not tell the two apart, so no crash report names its command and it
+     *  needs no conversion. */
+    owner: Schema.optionalKey(Schema.Literal("host")),
+  }),
   Schema.Struct({
     ...BackgroundCommandFields,
     state: Schema.Literal("settled"),
@@ -322,6 +331,25 @@ export const BackgroundCommandRecordSchema = Schema.Union([
   }),
 ]);
 export type BackgroundCommandRecord = typeof BackgroundCommandRecordSchema.Type;
+type RunningCommandRecord = Extract<BackgroundCommandRecord, { state: "running" }>;
+type SettledCommandRecord = Extract<BackgroundCommandRecord, { state: "settled" }>;
+
+/** The record of running work that ended where no one saw the end. */
+export function unseenEnd({ owner: _owner, ...record }: RunningCommandRecord): SettledCommandRecord {
+  return { ...record, state: "settled", status: "failed", settledAtMs: record.startedAtMs };
+}
+
+/** Whether someone saw the recorded end. The status and the times of an unseen end are no evidence, so a reader states
+ *  only that the work ended (PI-INTERACTION-093). */
+export function endWasSeen({ startedAtMs, settledAtMs, exitCode }: SettledCommandRecord): boolean {
+  return settledAtMs !== startedAtMs || exitCode !== undefined;
+}
+
+/** The `endedAt` of the transcript row of ended work: zero, which is before every row and so gives no duration, for an
+ *  end that no one saw. */
+export function rowEndedAt(record: SettledCommandRecord): number {
+  return endWasSeen(record) ? record.settledAtMs : 0;
+}
 
 const ToolBackgroundCommandRecorded = defineRuntimeFact({
   type: "tool.background_command.recorded",

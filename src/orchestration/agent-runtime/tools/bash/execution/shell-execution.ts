@@ -13,13 +13,13 @@ import { uniqueId } from "../../../../../infra/substrate/facts/unique-id.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import type { CommandRegistry } from "../../../../session/control/background-work/background-work.js";
 import type { ForegroundBashReleaseReason } from "../../../../session/control/background-work/foreground-bash-hold.js";
-import { rankForegroundLines, settledForegroundResult } from "./bash-output-tail.js";
+import { interruptedForegroundResult, rankForegroundLines, settledForegroundResult } from "./bash-output-tail.js";
 import { buildBackgroundScript, exitStatusPath, scriptExtension, shellInvocation } from "../bash-script.js";
 import { BACKGROUND_COMMAND_FILE_PREFIX } from "../../../../../infra/platform/files/paths.js";
-import { landingEvidence, settledLandingOutput, startManagedCommand, type ManagedCommand } from "./managed-command.js";
+import { landingEvidence, startManagedCommand, type ManagedCommand, type ManagedSettlement } from "./managed-command.js";
 import { runningCommand, runningWorkFacts, runningWorkQuestion } from "./running-work-check.js";
 import { toolCallIdentity, type ToolResult } from "../../types.js";
-import type { ManagedShellExecutionOptions, OwnedSpawn, ProjectMutationLanding } from "./shell-runtime-types.js";
+import type { ManagedShellExecutionOptions, OwnedSpawn } from "./shell-runtime-types.js";
 import { ranMs, type ProcessorClaims } from "./processor-claims.js";
 import { WATCH_LIMITS } from "./watch-stream.js";
 
@@ -40,18 +40,19 @@ async function removeSpoolFile(path: string): Promise<void> {
   }
 }
 
-/** A landing's report follows the command's own result text, and its evidence
- *  rides the result details the transcript and per-file undo read. */
-function withLanding(result: ToolResult, landing: ProjectMutationLanding | undefined): ToolResult {
-  if (!landing) return result;
+/** Adds what the settlement holds beside the command's own result: the output
+ *  that the transcript row shows, the landing's report after the result text,
+ *  and its evidence in the result details, which the transcript and per-file
+ *  undo read. */
+function withSettlement(result: ToolResult, { displayOutput, landing }: Pick<ManagedSettlement, "displayOutput" | "landing">): ToolResult {
+  const shown = { ...result, ...(displayOutput ? { executionOutputTail: displayOutput } : {}) };
+  if (!landing) return shown;
   const evidence = landingEvidence(landing);
-  const executionOutputTail = settledLandingOutput(result.executionOutputTail ?? "", landing);
   return {
-    ...result,
+    ...shown,
     ...(landing.failed && result.outcome === "ok" ? { outcome: "error" } : {}),
     content: `${result.content}\n\n${landing.report}`,
     ...(result.commandOutput ? { commandOutput: { ...result.commandOutput, landingReport: landing.report } } : {}),
-    ...(executionOutputTail ? { executionOutputTail } : {}),
     ...(Object.keys(evidence).length > 0 ? { details: { ...(typeof result.details === "object" && result.details !== null ? result.details : {}), ...evidence } } : {}),
   };
 }
@@ -59,14 +60,15 @@ function withLanding(result: ToolResult, landing: ProjectMutationLanding | undef
 /** The result that the call which held `command` would have got, for a call that a planned replacement released. Undefined
  *  when nobody recorded the exit. */
 export async function heldCallResult(command: ManagedCommand): Promise<ToolResult | undefined> {
-  const { end, output, durationMs, evidence, landing } = await command.settlement;
+  const settlement = await command.settlement;
+  const { end, output, durationMs, evidence } = settlement;
   if (end.kind !== "exited") return undefined;
   const { deadlineAtMs, startedAtMs, meta: { description } } = command;
   const expired = deadlineAtMs !== undefined && (command.deadlineExpired() || end.recorded?.deadlineExpired === true);
-  return withLanding(settledForegroundResult({
+  return withSettlement(settledForegroundResult({
     command: description, rawOutput: false, ranking: undefined, settled: { exit: end, output, durationMs, evidence }, stderrTail: command.stderrTail(),
     expiredDeadlineSec: expired ? Math.round((deadlineAtMs - startedAtMs) / 1000) : undefined, serverLaunch: undefined,
-  }), landing);
+  }), settlement);
 }
 
 /** What the runtime that owns a launch binds to it: the session registry
@@ -224,17 +226,18 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     if (first === "exited") commandEnded?.();
     if (first === "aborted") {
       await managed.interrupt();
-      await managed.done;
-      if (!managed.isTracked()) await releaseSpool(false);
-      return withLanding({ content: "The bash invocation was interrupted before it transferred to the background.", outcome: "interrupted" }, (await managed.settlement).landing);
+      const settled = await managed.settlement;
+      const { foreground: foregroundOutput } = settled.output;
+      if (!managed.isTracked()) await releaseSpool(foregroundOutput.kind === "bounded");
+      return withSettlement(interruptedForegroundResult(command, foregroundOutput, rawOutput), settled);
     }
     if (first === "exited") {
       const settled = await settleHeldCommand(managed, context.signal, turnOwnership);
       const foregroundOutput = settled.output.foreground;
-      onForegroundSettled?.({ foreground: foregroundOutput, executionOutputTail: settledLandingOutput(settled.output.executionOutputTail, settled.landing) });
+      onForegroundSettled?.({ foreground: foregroundOutput, executionOutputTail: settled.displayOutput });
       if (!managed.isTracked()) await releaseSpool(foregroundOutput.kind === "bounded");
       const ranking = await rankForegroundLines({ rankLines: options.rankLines, command, summary: options.summary, foreground: foregroundOutput, rawOutput, sessionKey: context.retrievalSessionId, signal: context.signal });
-      return withLanding(settledForegroundResult({ command, rawOutput, ranking, settled: { ...settled, exit: await owned.exited }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined, serverLaunch: options.serverLaunch }), settled.landing);
+      return withSettlement(settledForegroundResult({ command, rawOutput, ranking, settled: { ...settled, exit: await owned.exited }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined, serverLaunch: options.serverLaunch }), settled);
     }
     releaseReason = first;
     await managed.track().finally(() => foregroundHold?.cleanup());

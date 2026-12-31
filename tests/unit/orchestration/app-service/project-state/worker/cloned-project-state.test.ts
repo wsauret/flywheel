@@ -17,11 +17,15 @@ import { settleClonedProjectState } from "../../../../../../src/orchestration/ap
 import { workflowRunReader } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
 import { recordedPlace } from "../../../../../../src/orchestration/modules/cloud-agents/agents/placement.js"
 import { COMMAND_HANDOVER_IN_FLIGHT_KIND, writeCommandHandover } from "../../../../../../src/orchestration/session/command-handover.js"
+import { lostWork } from "../../../../../../src/orchestration/session/control/background-work/background-scripts.js"
 import { registerCapacityWaits } from "../../../../../../src/orchestration/session/control/capacity-wait.js"
 import { putCapacityWait } from "../../../../../../src/orchestration/session/control/capacity-wait-cell.js"
 import { chatSessionActions, readChatTurnEnd } from "../../../../../../src/orchestration/session/control/chat-session-run-evidence.js"
 import { putHostedWorkflow } from "../../../../../../src/orchestration/session/control/hosted-workflow-cell.js"
 import { tryOpenConversationTree } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
+import { prepareSessionFactAppend } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
+import { readBackgroundCommands } from "../../../../../../src/orchestration/session/runtime-facts/background-index-projection.js"
+import type { BackgroundCommandRecord } from "../../../../../../src/infra/substrate/runtime-facts/runtime-fact-types.js"
 import { SAVED_WORK_IN_FLIGHT_KIND, writeSavedWork } from "../../../../../../src/orchestration/session/control/saved-work.js"
 import { USAGE_SETTLEMENT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/history/usage-settlement.js"
 import { buildChatExecutionDirectoryMoved } from "./_cloned-project-fixture.js"
@@ -143,6 +147,39 @@ test("everything that ran or waited rests as a person's interrupt in the copy, a
   for (let open = 0; open < 2; open += 1) {
     expect(await openAndContinue(directories)).toEqual({ started: [], result: { pending: 0, at: null, next: null } })
   }
+})
+
+test("the agent of the copy hears of no crash of a command or a script that still runs in the original", async () => {
+  const source = laneFixture()
+  const { store } = source
+  const chat = await cutChat(source, "working")
+  const record = (payload: BackgroundCommandRecord) => store.append(prepareSessionFactAppend(chat.sessionId, { type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload }))
+  const running = { description: "dev server", startedAtMs: 1, state: "running" } as const
+  await record({ ...running, toolUseId: "toolu_server", processId: "bash-bg-1", owner: "host" })
+  await record({ ...running, toolUseId: "toolu_script", processId: "code-bg-1" })
+  const { state: _state, ...fields } = running
+  const ended = { ...fields, toolUseId: "toolu_ended", processId: "bash-bg-2", state: "settled", status: "completed", exitCode: 0, settledAtMs: 5 } as const
+  await record({ ...running, toolUseId: ended.toolUseId, processId: ended.processId, owner: "host" })
+  await record(ended)
+  const directories = await copyOf(source)
+  const reported = async () => {
+    const copy = createRuntimeEventStore(resolveEventStoreDbFile(directories.stateDir))
+    try {
+      const reader = asAsyncEventReadSurface(copy)
+      return { lost: (await lostWork(reader, chat.sessionId, () => false)).map(({ meta }) => meta.id), records: [...(await readBackgroundCommands(reader, chat.sessionId)).values()] }
+    } finally { await copy.close() }
+  }
+  expect((await reported()).lost).toEqual(["bash-bg-1", "code-bg-1"])
+
+  await settleClonedProjectState(directories, () => undefined)
+
+  const { lost, records } = await reported()
+  expect(lost).toEqual([])
+  expect(records).toMatchObject([
+    { toolUseId: "toolu_server", state: "settled", settledAtMs: 1 },
+    { toolUseId: "toolu_script", state: "settled", settledAtMs: 1 },
+    ended,
+  ])
 })
 
 test("folders where work runs move with the project, and text and other folders stay", async () => {

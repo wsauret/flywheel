@@ -196,7 +196,8 @@ describe("background Bash spool scan", () => {
     expect(tailLines.at(-2)).toBe("200000");
     expect(view.gap).toEqual({ unit: "lines", count: Number(tailLines[0]) - Number(headLines.at(-2)) - 1 });
     expect(view.file).toEqual({ path: "synthetic.log", bytes: spool.size, sha256: new Bun.CryptoHasher("sha256").update(text).digest("hex") });
-    expect(first.executionOutputTail).toEndWith("200000\n");
+    expect(first.displayTail.text).toStartWith("199001\n");
+    expect(first.displayTail.omittedLines).toBe(199_000);
     expect(spool.reads.reduce((bytes, read) => bytes + read.end - read.start, 0)).toBe(spool.size);
     expect(Math.max(...spool.reads.map((read) => read.end - read.start))).toBeLessThanOrEqual(CHUNK_BYTES);
   });
@@ -212,7 +213,7 @@ describe("background Bash spool scan", () => {
     expect(view.gap).toEqual({ unit: "characters", count: total - view.head.length - view.tail.length });
     expect(view.head.length + view.tail.length).toBe(256 * 1024);
     expect(view.file.bytes).toBe(total);
-    expect(result.executionOutputTail.length).toBe(256 * 1024);
+    expect(result.displayTail).toEqual({ text: "x".repeat(256 * 1024), omittedLines: 0, omittedCharacters: total - 256 * 1024 });
   });
 
   it("shapes every real line of a settled capture, outer blank lines included, and adds none", () => {
