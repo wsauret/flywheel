@@ -90,7 +90,7 @@ describe("perf gate suite launch", () => {
     expect(launch.env.FLYWHEEL_INTERNAL_RELEASE_HARNESS).toBe(RELEASE_HARNESS_ENVIRONMENT.FLYWHEEL_INTERNAL_RELEASE_HARNESS)
     expect(launch.env).not.toHaveProperty("FLYWHEEL_AUTH_PROFILE")
     expect(launch.command.some((argument) => argument.includes(root))).toBe(true)
-    expect(launch.command).toEqual(["bun", "run", "tests/release/run.ts", "--binary", candidate.binary, "--binary-home", candidate.home, "--baseline", baseline.binary, "--baseline-home", baseline.home, "--set", "startup", "--out", join(root, "perf-evidence"), "--work", join(root, "w")])
+    expect(launch.command).toEqual(["bun", "--conditions=browser", "run", "tests/release/run.ts", "--binary", candidate.binary, "--binary-home", candidate.home, "--baseline", baseline.binary, "--baseline-home", baseline.home, "--set", "startup", "--out", join(root, "perf-evidence"), "--work", join(root, "w")])
     expect(suiteLaunch({ candidate, baseline: undefined, set: "startup", evidence: root, work: root }).command).not.toContain("--baseline-home")
   })
 
