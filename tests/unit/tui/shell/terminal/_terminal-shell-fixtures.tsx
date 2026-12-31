@@ -5,7 +5,7 @@ import { useRenderer } from "@opentui/solid"
 import { KeymapProvider, useKeymap } from "../../../../../src/tui/context/keymap.js"
 import { ThemeProvider } from "../../../../../src/tui/context/theme.js"
 import { TickPoolProvider } from "../../../../../src/tui/context/tick-pool-context.js"
-import { ToastProvider } from "../../../../../src/tui/context/toast.js"
+import { ToastProvider, useToast, type ToastState } from "../../../../../src/tui/context/toast.js"
 import { ModalProvider } from "../../../../../src/tui/components/modal/modal.js"
 import { QuestionInputProvider } from "../../../../../src/tui/shell/question/question-input.js"
 import type { LaunchState } from "../../../../../src/infra/update/distribution/launch-state.js"
@@ -117,10 +117,13 @@ async function mountTerminal(prepare: (projects: { readonly alpha: OpenedProject
   let projects: TerminalProjects | undefined
   const titles: string[] = []
   const written: string[] = []
+  let toast: ToastState | undefined
   let connects = 0
   let chordReads = 0
-  /** Counts the chords that the shell reads, which every prompt border reads again when it computes. */
-  function CountChords(): null {
+  /** Keeps the terminal's toast, and counts the chords that the shell reads, which every prompt border reads again
+   *  when it computes. */
+  function Observe(): null {
+    toast = useToast()
     const { keymap } = useKeymap()
     const { chordFor } = keymap
     keymap.chordFor = (command) => { chordReads += 1; return chordFor(command) }
@@ -135,7 +138,7 @@ async function mountTerminal(prepare: (projects: { readonly alpha: OpenedProject
     renderer.resetTerminalBgColor = () => {}
     projects = createTerminalProjects({ first: alpha.connection, connect: (id) => { connects += 1; return (id === GAMMA ? gamma : beta).connection }, handed: launch })
     return <ToastProvider><TickPoolProvider><ThemeProvider mode="dark" config={projects.config}><KeymapProvider config={projects.config}><QuestionInputProvider><ModalProvider>
-      <CountChords />
+      <Observe />
       <TerminalShell projects={projects} feed={lookingFeed} accountProjects={accountProjects} terminalWriter={{ write: (bytes) => { written.push(new TextDecoder().decode(bytes)); return true }, idle: async () => {} }} directories={{ userDataRoot: dataRoot ?? "/scratch/account/.flywheel", accountHome: "/scratch/account" }} appVersion="0.0.0"
         launcher={refusingLauncher} clipboard={{ copy: async () => "clipboard", readImage: async () => null }}
         settingsOperations={{ getFontStatus: () => ({ installed: true, installedFiles: [], missingFiles: [], sourceDir: "/scratch/fonts-source", targetDir: "/scratch/fonts", installable: false }), installBundledFont: async () => { throw new Error("no font install in this test") }, fontInstallSummary: () => "" }} />
@@ -145,8 +148,8 @@ async function mountTerminal(prepare: (projects: { readonly alpha: OpenedProject
     for (let round = 0; round < 6; round++) { await Bun.sleep(1); await view.flush() }
   }
   await settle()
-  if (projects === undefined) throw new Error("the terminal did not mount")
-  return { ...view, projects, alpha, beta, gamma, titles, settle, connects: () => connects, chordReads: () => chordReads, screen: () => view.captureCharFrame(),
+  if (projects === undefined || toast === undefined) throw new Error("the terminal did not mount")
+  return { ...view, projects, toast, alpha, beta, gamma, titles, settle, connects: () => connects, chordReads: () => chordReads, screen: () => view.captureCharFrame(),
     pages: () => written.filter((sequence) => sequence.includes("]777;")),
     /** The program status as last written. */
     status: () => written.findLast((sequence) => sequence.includes("]7501;")) }

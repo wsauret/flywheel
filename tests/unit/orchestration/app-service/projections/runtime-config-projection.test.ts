@@ -572,7 +572,8 @@ monthly_credit_cap = 200
       { payload: { kind: "config.changed", config: { revision: 6, status: { kind: "valid" }, warnings: [] } } },
     ])
     expect(JSON.stringify(patches)).not.toContain("raw TOML sentinel")
-    expect(notifications).toEqual([])
+    // The healthy first read ends a notice that an earlier process left active.
+    expect(notifications.splice(0)).toEqual([{ type: "resolve", sourceId: "runtime:config-warning" }])
 
     current = snapshot({ revision: 7, diagnostics: [{ kind: "setting", settingId: "showThinking", path: ["show_thinking"], reason: "invalid-value" }] })
     await subscriber?.(current)

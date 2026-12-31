@@ -161,7 +161,7 @@ export interface FlywheelAppServiceDeps extends AuthMutationDeps, SettingsMutati
   readonly commandUsage: CommandUsageProjection
   /** Executes built-in commands in this composition, the one that published their descriptors. */
   readonly commandInvoke: CommandInvokeService
-  /** Runs the health check of every enabled module for `/doctor`. */
+  /** Runs the health check of every enabled module for `/doctor`, and states the faults of the configuration files. */
   readonly doctorReport: () => ReturnType<typeof doctorReport>
   readonly runtimeSupervisor: RuntimeSupervisor
   /** Tool preparation, shared with initial background warming and joined by

@@ -1,6 +1,6 @@
 import type { RuntimeConfigValues } from "../../../src/protocol/settings/runtime-config-protocol-types.js"
 import type { ModuleId } from "../../../src/protocol/runtime/module-ids.js"
-import { configProblemText } from "../../../src/protocol/client/runtime/copy/config-problem-copy.js"
+import { configProblemText, configStatusText } from "../../../src/protocol/settings/config-problem-copy.js"
 import { currentOf, type Current, type Held } from "../../../src/protocol/runtime/reading.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ModelSelectionSlot } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
@@ -249,7 +249,7 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
       }
     },
     problems: config.config.diagnostics.map((diagnostic) => ({ settingId: diagnostic.settingId, message: configProblemText(diagnostic.reason, config.config.status) })),
-    ...(config.config.status.kind === "valid" ? {} : { configStatus: config.config.status.message }),
+    ...(config.config.status.kind === "valid" ? {} : { configStatus: configStatusText(config.config.status) }),
     configProblems: view.warnings,
   }
 }

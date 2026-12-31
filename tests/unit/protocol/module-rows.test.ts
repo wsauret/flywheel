@@ -31,6 +31,14 @@ describe("module rows", () => {
     expect(waiting[0]?.hint).toContain("Small annoyances")
   })
 
+  test("the notifications module names the command that reviews an unresolved notification", () => {
+    const episode = { id: "episode", sourceId: "source", title: "Title", message: "Message", severity: "warning" as const, createdAt: 0, expiresAt: Number.MAX_SAFE_INTEGER }
+    expect(moduleRows("intro", reader({ project_notifications: [episode] }))).toEqual([
+      { id: "project-notifications", label: "attention", value: "1 notification", hint: "to review", action: { kind: "command", id: "notifications" } },
+    ])
+    expect(moduleRows("intro", reader({ project_notifications: [{ ...episode, resolvedAt: 1 }] }))).toEqual([])
+  })
+
   test("the storage module nudges the intro card only above 1 GiB reclaimable and always reports on the status surface", () => {
     const usage = (reclaimableBytes: number) => ({ usage: { storeBytes: 40 * GiB, reclaimableBytes }, lastReclaim: null })
     expect(moduleRows("intro", reader({ reclaim_storage: usage(GiB) }))).toEqual([])

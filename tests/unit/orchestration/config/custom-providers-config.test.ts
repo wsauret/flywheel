@@ -78,6 +78,18 @@ describe("publishCustomProvidersFromConfig", () => {
     expect(customProviderById("beta")?.modelIds?.has("shared-model")).toBe(false);
     expect(customProviderById("beta")?.modelIds?.has("beta-model")).toBe(true);
     expect(warnings.join("\n")).toContain("the first declaration wins");
+
+    // An entry that keeps no model is refused for the claim, not for an empty list.
+    install({
+      alpha: { base_url: "http://localhost:1/v1", models: ["shared-model"] },
+      beta: { base_url: "http://localhost:2/v1", models: ["other-model"] },
+      gamma: { base_url: "http://localhost:3/v1", models: ["shared-model", "other-model"] },
+      omega: { base_url: "http://localhost:4/v1", models: [] },
+    });
+    expect(customProviderRejections()).toEqual([
+      { id: "gamma", section: "custom_providers", reason: 'other entries already declare all its models: "shared-model" in [custom_providers.alpha], "other-model" in [custom_providers.beta]. Remove each model from one of the entries.' },
+      { id: "omega", section: "custom_providers", reason: expect.stringContaining("it declares no models") },
+    ]);
   });
 
   it("accepts omitted models for both keyless and keyed endpoint catalogs", () => {

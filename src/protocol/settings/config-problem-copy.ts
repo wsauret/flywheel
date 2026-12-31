@@ -1,4 +1,9 @@
-import type { RuntimeConfigDiagnostic, RuntimeConfigStatusView } from "../../../settings/runtime-config-protocol-types.js"
+import type { RuntimeConfigDiagnostic, RuntimeConfigStatusView } from "./runtime-config-protocol-types.js"
+
+/** A configuration status that is not valid, in the words every client shows. The Doctor report names the faults. */
+export function configStatusText(status: Exclude<RuntimeConfigStatusView, { readonly kind: "valid" }>): string {
+  return status.kind === "malformed" ? `${status.message} Use /doctor to see what to fix.` : status.message
+}
 
 /** What one setting's configuration problem means, in the words every client
  *  shows under the setting. An invalid value in a file the runtime rejected

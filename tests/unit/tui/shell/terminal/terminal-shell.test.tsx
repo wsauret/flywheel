@@ -12,7 +12,7 @@ import { indexOutputBlocks } from "../../../../../src/orchestration/session/conv
 import { createTerminalNavigation } from "../../../../../src/tui/shell/terminal/terminal-navigation.js"
 import type { TerminalFeed } from "../../../../../src/tui/shell/terminal/terminal-chats.js"
 import type { AccountFeedChat, AccountFeedLine } from "../../../../../src/protocol/rpc/account-feed.js"
-import type { RuntimeConfigView } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
+import { runtimeConfigCursor, type RuntimeConfigView } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { twoColorPng } from "../../../../helpers/image.js"
 import { catalogRow } from "../../../../helpers/session-catalog.js"
@@ -332,6 +332,53 @@ describe("a terminal with two projects", () => {
     await t.settle()
     expect(t.pages()).toHaveLength(1)
     expect(reads()).toBe(before)
+  })
+
+  it("shows a configuration fault again after a repair, and not after a visit to another project", async () => {
+    const valid = (revision: number): RuntimeConfigView => ({ revision, values: configValues(), status: { kind: "valid" }, warnings: [], diagnostics: [] })
+    const betaConfig = Promise.withResolvers<{ config: RuntimeConfigView; snapshotPosition: number }>()
+    const t = await terminal(({ alpha, beta }) => {
+      alpha.queries.configSnapshot = () => ({ config: valid(1), snapshotPosition: 0 })
+      beta.queries.configSnapshot = () => betaConfig.promise
+    })
+    const publish = async (project: typeof t.alpha, config: RuntimeConfigView) => {
+      project.publish({ cursor: runtimeConfigCursor(), payload: { kind: "config.changed", config } })
+      await t.settle()
+    }
+    const visit = async (project: string) => {
+      t.toast.show(() => null)
+      t.mockInput.pressTab({ shift: project === ALPHA })
+      await t.settle()
+      expect(t.projects.places.frontProject()).toBe(project)
+    }
+    const broken = (revision: number): RuntimeConfigView => ({ ...valid(revision), status: { kind: "malformed", fallback: "last-valid", message: "The configuration is malformed. The last valid values remain active." } })
+    const fault = { message: "The configuration is malformed. The last valid values remain active. Use /doctor to see what to fix.", variant: "warning" }
+    await publish(t.alpha, broken(2))
+    expect(t.toast.current).toMatchObject(fault)
+
+    // The settings of the other project arrive after it came to the front.
+    await visit(BETA)
+    betaConfig.resolve({ config: valid(1), snapshotPosition: 0 })
+    await t.settle()
+    await visit(ALPHA)
+    expect(t.toast.current).toBeNull()
+
+    await publish(t.alpha, valid(3))
+    await publish(t.alpha, broken(4))
+    expect(t.toast.current).toMatchObject(fault)
+
+    // The other project has the same fault, which is news once, also when the repair arrives.
+    await visit(BETA)
+    await publish(t.beta, broken(2))
+    expect(t.toast.current).toMatchObject(fault)
+    for (const project of [ALPHA, BETA]) {
+      await visit(project)
+      expect(t.toast.current).toBeNull()
+    }
+    await publish(t.alpha, valid(5))
+    await visit(ALPHA)
+    await publish(t.alpha, broken(6))
+    expect(t.toast.current).toMatchObject(fault)
   })
 
   it("computes no prompt border again when only the status of a tab changes", async () => {

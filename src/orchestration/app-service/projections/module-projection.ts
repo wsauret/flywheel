@@ -81,13 +81,11 @@ export function createModuleProjection(options: {
   }
 
   let view = build()
+  // The first statement is never skipped: an earlier process can have left the
+  // notice active for a problem that was fixed since (PI-INTERACTION-015).
   let warningActive: boolean | undefined
   const publishWarningCondition = (next: RuntimeModulesView): void => {
     const hasWarnings = next.warnings.length > 0
-    if (warningActive === undefined && !hasWarnings) {
-      warningActive = false
-      return
-    }
     if (hasWarnings === warningActive) return
     options.notify?.(hasWarnings ? { type: "raise", occurrence: MODULE_WARNING } : { type: "resolve", sourceId: MODULE_WARNING_SOURCE })
     warningActive = hasWarnings
