@@ -43,6 +43,8 @@ async function renderNotice(health: Exclude<RuntimeHealth, { kind: "healthy" }>,
       expect(y).toBeGreaterThanOrEqual(0)
       await result.mockMouse.click(lines[y]!.indexOf("Copy report") + 1, y)
       await Bun.sleep(0)
+      // A press can leave a frame in flight, and no capture can read during a frame.
+      await result.renderOnce()
     }
     return { frame: result.captureCharFrame(), spans: result.captureSpans().lines.flatMap((line) => line.spans), copied, queries, toasts }
   } finally {

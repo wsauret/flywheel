@@ -394,6 +394,8 @@ describe("tool entry execution output", () => {
       expect(detach).toHaveBeenCalledTimes(1)
       expect(detach).toHaveBeenCalledWith(block.id)
       expect(stop).not.toHaveBeenCalled()
+      // A press can leave a frame in flight, and no capture can read during a frame.
+      await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("server ready")
 
       setHeld(new Set<string>())

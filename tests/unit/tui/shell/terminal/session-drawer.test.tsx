@@ -369,6 +369,8 @@ describe("the session list as a drawer", () => {
     await t.settled()
     expect(listAt(t)).toBeUndefined()
     expect(t.projects.places.front()).toEqual({ project: ALPHA, target: { kind: "session", sessionId: id } })
+    // The prompt holds quick keys as a possible paste, for longer on Windows.
+    await waitUntil(t, "QZ")
     expect(focusedPrompts(t.renderer.root)).toEqual(["QZ"])
   })
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, jest, spyOn } from "bun:test"
 import { Database } from "bun:sqlite"
 import * as fs from "node:fs"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import { openStateDirectory, projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
@@ -22,9 +22,9 @@ import { addChat, chatsOf, Cut, cutAt, epochOf, machine, NO_ANSWER, raiseVersion
 const temporaryDirectory = temporaryDirectories()
 const newMachine = (options?: Parameters<typeof machine>[1]) => machine(temporaryDirectory("flywheel-place-"), options)
 
-/** Every file below `folder`, with its content. */
+/** Every file below `folder`, with its content, by its path with `/`. */
 const contents = (folder: string): { [path: string]: string } => Object.fromEntries(fs.readdirSync(folder, { recursive: true, encoding: "utf8" }).toSorted()
-  .filter((path) => fs.statSync(join(folder, path)).isFile() && !/\.lock|-shm$|-wal$/.test(path)).map((path) => [path, fs.readFileSync(join(folder, path), "base64")]))
+  .filter((path) => fs.statSync(join(folder, path)).isFile() && !/\.lock|-shm$|-wal$/.test(path)).map((path) => [path.replaceAll(sep, "/"), fs.readFileSync(join(folder, path), "base64")]))
 
 /** A project that an earlier release used: two chats, a skill, memory, prompts, and settings in the account's file. */
 async function usedProject() {

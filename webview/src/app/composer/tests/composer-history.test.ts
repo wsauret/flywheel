@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
-import { createProjectHistory } from "./composer-history.js"
+import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
+import { createProjectHistory } from "../composer-history.js"
 
 test("project history limits recall to the newest 500 submissions and skips consecutive repeats", () => {
   const history = createProjectHistory({}, assert.fail)

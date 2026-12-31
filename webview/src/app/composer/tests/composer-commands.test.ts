@@ -1,8 +1,8 @@
-import { textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
-import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
+import { UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
+import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 
 test("Tab preserves an exact alias and Send runs its canonical command", () => {
   const mounted = mountComposerSubmission()

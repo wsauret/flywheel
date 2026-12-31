@@ -225,8 +225,10 @@ describe("paths in the former data folder of a moved project", () => {
     expect(spawn.launches.at(-1)?.cwd).toBe(newScratch);
 
     const named = `[The project's .flywheel folder is now '${stateDir}', and this command names the old one.]\n`;
+    // The shell on Windows is PowerShell, whose escape is a backtick.
+    const escapedSpace = path.sep === "\\" ? "` " : "\\ ";
     for (const command of [`cat '${path.join(oldScratch, "notes.md")}'`, "cat .flywheel/sessions/s1/scratch/notes.md", "ls ./.flywheel", "cat .flywheel/compute/Dockerfile", "A=.flywheel/log; ls $A", `cat "${path.join(projectRoot, ".flywheel")}"/log/a.jsonl`,
-      "cat '../my app/.flywheel/file'", `cat ${projectRoot.replaceAll(" ", "\\ ")}/.flywheel/file`, `python3 -c "print(open('${projectRoot}/.flywheel/a').read())"`, `tool --file="${projectRoot}/.flywheel/a"`, `echo ${"x".repeat(200_000)} .flywheel/a`, `echo "${"it's ".repeat(50_000)}" .flywheel/a`]) {
+      "cat '../my app/.flywheel/file'", `cat ${projectRoot.replaceAll(" ", escapedSpace)}/.flywheel/file`, `python3 -c "print(open('${projectRoot}/.flywheel/a').read())"`, `tool --file="${projectRoot}/.flywheel/a"`, `echo ${"x".repeat(200_000)} .flywheel/a`, `echo "${"it's ".repeat(50_000)}" .flywheel/a`]) {
       const result = await run({ command });
       expect(result).toStartWith(named);
       expect(result.split(stateDir).length).toBe(2);

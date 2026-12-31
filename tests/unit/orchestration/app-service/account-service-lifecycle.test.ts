@@ -11,6 +11,10 @@ import { encodeAccountAttach, newAccountAttachCredential } from "../../../../src
 import { claimedAt, projectAt, testDirectories } from "../../../helpers/directories.js"
 import { onFakeClock } from "../../../helpers/fake-clock.js"
 
+// `testDirectories` answers the real path of a root that exists, and a hosted Windows runner has the folder `D:\a`.
+const A = "/scratch/account-service/a"
+const B = "/scratch/account-service/b"
+
 const deferred = <T>() => Promise.withResolvers<T>()
 
 describe("AccountService monotonic lifecycle", () => {
@@ -299,24 +303,24 @@ describe("AccountService monotonic lifecycle", () => {
         return { receive: async () => {}, release: runtime.holdClient() }
       },
     })
-    const attach = new TextEncoder().encode(encodeAccountAttach({ projectRoot: "/a", credential, intent: "runtime" }))
+    const attach = new TextEncoder().encode(encodeAccountAttach({ projectRoot: A, credential, intent: "runtime" }))
     try {
-      const releaseB = (await service.open(projectAt("/b"))).holdClient()
+      const releaseB = (await service.open(projectAt(B))).holdClient()
       expect(await router.receive("first", attach)).toBe("accepted")
-      const a = await service.open(projectAt("/a"))
+      const a = await service.open(projectAt(A))
       expect(a.held()).toBe(true)
       expect(await router.receive("second", attach)).toBe("accepted")
       router.close("first")
       expect(a.held()).toBe(true)
       router.close("second")
       expect(a.held()).toBe(false)
-      expect(await expired.promise).toBe("/a")
-      expect(disposed).toEqual(["/a"])
-      expect(service.state(projectAt("/a"))).toBeUndefined()
-      expect(service.state(projectAt("/b"))).toBe("open")
+      expect(await expired.promise).toBe(A)
+      expect(disposed).toEqual([A])
+      expect(service.state(projectAt(A))).toBeUndefined()
+      expect(service.state(projectAt(B))).toBe("open")
 
       expect(await router.receive("reopen", attach)).toBe("accepted")
-      const reopened = await service.open(projectAt("/a"))
+      const reopened = await service.open(projectAt(A))
       expect(reopened).not.toBe(a)
       expect(reopened.held()).toBe(true)
       router.close("reopen")
@@ -352,12 +356,12 @@ describe("AccountService monotonic lifecycle", () => {
       })
       service.openAdmission()
 
-      const project = await service.open(projectAt("/a"))
+      const project = await service.open(projectAt(A))
       project.holdClient()()
       await Bun.sleep(10)
 
       expect(unhandled).toEqual([])
-      expect(service.state(projectAt("/a"))).toBe("failed")
+      expect(service.state(projectAt(A))).toBe("failed")
       await service.dispose()
       expect(barriers).toBe(2)
     } finally {
@@ -404,15 +408,15 @@ describe("AccountService monotonic lifecycle", () => {
     })
     service.openAdmission()
 
-    await service.open(projectAt("/a"))
+    await service.open(projectAt(A))
     await Bun.sleep(10)
-    expect(service.state(projectAt("/a"))).toBe("failed")
+    expect(service.state(projectAt(A))).toBe("failed")
     expect(executorCloses).toBe(1)
 
     recoveryFails = false
-    const reopened = await service.open(projectAt("/a"))
+    const reopened = await service.open(projectAt(A))
     const release = reopened.holdClient()
-    expect(service.state(projectAt("/a"))).toBe("open")
+    expect(service.state(projectAt(A))).toBe("open")
     expect(executorCloses).toBe(2)
     expect(opens).toBe(2)
     release()

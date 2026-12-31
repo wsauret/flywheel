@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import { BoxRenderable, MouseEvent, ScrollBoxRenderable, TextBufferRenderable, TextRenderable } from "@opentui/core"
 import { createComponent } from "solid-js/web"
 import type { ClickToggleHook } from "../../../../../src/tui/transcript/output-blocks/use-body-toggle.js"
@@ -400,6 +400,8 @@ async function selectableBody(clickable = true, outcome: CopyOutcome = "clipboar
   shell.add(body)
   result.renderer.root.add(shell)
   await result.renderOnce()
+  // Two presses are a double click however long a busy machine takes between them.
+  spyOn(result.renderer.clock, "now").mockReturnValue(0)
   return { ...result, toggles: () => toggles, copied, notice: () => toast?.current, body, text }
 }
 

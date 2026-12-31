@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"
-import { UNKNOWN_COMMAND_NOTICE } from "../../../../src/protocol/client/commands/slash-route.js"
-import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
-import { fakeSessionSummary } from "../client-context-fixture.js"
-import { textContent } from "../../test-support/render-ownership-host-fixture.js"
+import { UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
+import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
+import { fakeSessionSummary } from "../../client-context-fixture.js"
+import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
 test("shell input names the host and both directories, keeps the selection on Escape, and runs once outside a busy turn", async () => {
   const mounted = mountComposerSubmission({ activeModel: { model: "active-model", effort: "high" } })

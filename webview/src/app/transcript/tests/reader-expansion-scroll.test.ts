@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { captureReaderAnchor, createOlderPageScroll, createReadingRestore, preserveReaderAnchor, settleReaderExpansionMutation, survivingReaderAnchor, type ReaderAnchorRect, type ReaderExpansionState } from "./transcript-scroll.js"
+import { captureReaderAnchor, createOlderPageScroll, createReadingRestore, preserveReaderAnchor, settleReaderExpansionMutation, survivingReaderAnchor, type ReaderAnchorRect, type ReaderExpansionState } from "../transcript-scroll.js"
 
 const following: ReaderExpansionState = { pending: false, following: true }
 

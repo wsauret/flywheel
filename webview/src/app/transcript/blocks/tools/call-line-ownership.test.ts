@@ -10,8 +10,10 @@ const query = (index: number, extra: Partial<RunningEntry> = {}): FrontendToolEn
   presentation: { name: "Bash", summary: QUERY, detail: `sqlite3 facts ${index}` }, content: `result_${index}`, ...extra,
 })
 
-const childButtons = (mounted: ReturnType<typeof mountToolGroup>) =>
-  mounted.elements().filter(node => node.tag === "button" && node.parent?.properties.class === "tool-head" && node !== mounted.header() && node.properties["aria-expanded"] !== undefined)
+const childButtons = (mounted: ReturnType<typeof mountToolGroup>) => {
+  const header = mounted.header()
+  return mounted.elements().filter(node => node.tag === "button" && node.parent?.properties.class === "tool-head" && node !== header && node.properties["aria-expanded"] !== undefined)
+}
 
 function toggleChild(mounted: ReturnType<typeof mountToolGroup>, index = 0) {
   const click = childButtons(mounted)[index]?.properties.onClick

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import { isBareTypingKey } from "./composer-claim.js"
-import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
+import { isBareTypingKey } from "../composer-claim.js"
+import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 
 const key = (name: string, modifiers: Partial<{ ctrlKey: boolean; metaKey: boolean; altKey: boolean; isComposing: boolean }> = {}) =>
   ({ key: name, ctrlKey: false, metaKey: false, altKey: false, isComposing: false, ...modifiers })

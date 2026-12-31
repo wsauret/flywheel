@@ -82,7 +82,8 @@ describe("a terminal with two projects", () => {
       await waitUntil(t, "ctrl+shift+e new in beta")
       press("n")
       await t.settle()
-      expect(t.projects.places.frontProject()).toBe(ALPHA)
+      // The highlight may already have brought beta's tab to the front, so only the starts tell what the key did.
+      expect([opens(t.alpha.commands), opens(t.beta.commands)]).toEqual([0, 0])
       t.mockInput.pressKey("e", { ctrl: true, shift: true })
     } else {
       const heading = lines().findIndex((line) => line.slice(LIST_LEFT).includes("beta") && line.trimEnd().endsWith("+"))

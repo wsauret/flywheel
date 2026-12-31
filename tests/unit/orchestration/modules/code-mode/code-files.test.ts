@@ -323,9 +323,19 @@ describe("bytes beside the record", () => {
   })
 
   it("take their room before the file is read", async () => {
-    const scripts = await agent({ service: { limits: { maxAggregateResultBytes: 100_000 } } })
+    // The first read keeps its room until the other call was refused, or read its file too.
+    const other = Promise.withResolvers<void>()
+    const scripts = await agent({
+      service: { limits: { maxAggregateResultBytes: 100_000 } },
+      publisher: (own) => ({ ...own, result: async (call, result, meta) => { await own.result(call, result, meta); if (result.outcome === "error") other.resolve() } }),
+    })
     for (const name of ["a.bin", "b.bin"]) put(scripts.path(name), binary(60_000))
-    using digest = spyOn(crypto.subtle, "digest")
+    const realDigest = crypto.subtle.digest.bind(crypto.subtle)
+    using digest = spyOn(crypto.subtle, "digest").mockImplementation(async (...given) => {
+      if (digest.mock.calls.length > 1) other.resolve()
+      await other.promise
+      return realDigest(...given)
+    })
     const both = returned(await scripts.run('return Promise.all(["a.bin", "b.bin"].map((name) => Bun.file(name).bytes().then(() => "read", () => "refused")))'))
     expect(both).toEqual(expect.arrayContaining(["read", "refused"]))
     expect(digest).toHaveBeenCalledTimes(1)

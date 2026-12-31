@@ -42,12 +42,11 @@ describe("the paths of a Bun.Glob scan in a script", () => {
       "{src,test/unit}/*.ts", "*/.hidden/*.txt", ".*/**/*.ts", ".*/**/*.yml", ".github/**/*.yml", "**/.h/*.yml", "**/.hidden.ts", "**/.hidden/**", "[.]github/w/*", "?github/w/*", "{.github,src}/**/*.yml",
       "\\[x\\]/*.ts", "src/", "src/in", "src/**", "src/**/", "src/*/", "**/**/c.ts", "**/in/**", "a.ts", ".dot.ts", "none/*.ts", "a.ts/*", "", ".", "..", "src/***.ts", "src**/*.ts", join(root, "src/*.ts"),
     ]
-    for (const pattern of patterns) {
-      for (const options of [{}, { onlyFiles: false }, { dot: true }]) {
-        const expected = [...new Bun.Glob(pattern).scanSync({ cwd: root, ...options })].map((path) => path.replaceAll("\\", "/")).toSorted()
-        expect({ pattern, options, paths: (await scan(root, pattern, options)).map((path) => path.replaceAll("\\", "/")) }).toEqual({ pattern, options, paths: expected })
-      }
-    }
+    // Each scan starts one process, which takes a tenth of a second on Windows, so the scans of a pattern run together.
+    for (const pattern of patterns) await Promise.all([{}, { onlyFiles: false }, { dot: true }].map(async (options) => {
+      const expected = [...new Bun.Glob(pattern).scanSync({ cwd: root, ...options })].map((path) => path.replaceAll("\\", "/")).toSorted()
+      expect({ pattern, options, paths: (await scan(root, pattern, options)).map((path) => path.replaceAll("\\", "/")) }).toEqual({ pattern, options, paths: expected })
+    }))
   })
 
   it("come from one walk, however many match and however deep they are", async () => {

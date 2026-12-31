@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
-import { followTranscriptLayout, publishPaneHeight } from "./transcript-scroll.js"
-import { mountToolGroup } from "./render-ownership-loader-fixture.js"
-import { createTranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
-import { SESSION, blocks as textBlocks, fakeConnection, settle as settleReads, textBlock } from "../../../../tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.js"
-import { layOutRows } from "./row-layout-fixture.js"
-import { createReadingPlaces } from "../../client/reading/reading-place.js"
-import { memoryStorage } from "../../test-support/browser-storage-fixture.js"
+import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { followTranscriptLayout, publishPaneHeight } from "../transcript-scroll.js"
+import { mountToolGroup } from "../render-ownership-loader-fixture.js"
+import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { SESSION, blocks as textBlocks, fakeConnection, settle as settleReads, textBlock } from "../../../../../tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.js"
+import { layOutRows } from "../row-layout-fixture.js"
+import { createReadingPlaces } from "../../../client/reading/reading-place.js"
+import { memoryStorage } from "../../../test-support/browser-storage-fixture.js"
 
 describe("opening a waiting question from the list", () => {
   const ask = { kind: "question" as const, toolUseId: "ask", timestamp: 10, questions: [{ question: "Which?", choices: [], multiSelect: false }] }
@@ -169,7 +169,7 @@ describe("opening a waiting question from the list", () => {
   })
 })
 
-const css = await Bun.file(new URL("../../styles/transcript.css", import.meta.url)).text()
+const css = await Bun.file(new URL("../../../styles/transcript.css", import.meta.url)).text()
 
 describe("transcript scroll clearance", () => {
   test("a question tap returns an already open transcript to newest output once per tap", async () => {

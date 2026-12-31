@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
+import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 
 test("sent text leaves nothing for iOS to undo, and typing keeps its undo history (PI-INTERACTION-310)", async () => {
   const mounted = mountComposerSubmission({ touch: true })

@@ -538,7 +538,7 @@ class Win32ContainedDirectory implements ContainedDirectory {
       if (isMissing(error)) return false;
       throw error;
     }
-    requireRegularFile(stats, "private file");
+    requireRegularFile(stats, `private file ${name}`);
     return true;
   }
 

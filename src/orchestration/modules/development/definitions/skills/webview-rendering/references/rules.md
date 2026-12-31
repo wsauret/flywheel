@@ -31,7 +31,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):not([aria-disabled="true"]
 
 The same rule applies to a row whose kind is fixed by its key. In `webview/src/app/transcript/transcript.tsx` each keyed row computes `run()`, `block()`, and `turn()`, and only one of them is ever defined for that key, so the branch that mounts never flips.
 
-Guards: "a queued workflow phase retains its row and cells when its agent starts" in `transcript/render-continuity.test.ts`, and "the full-size card's phases and agents keep DOM identity across equal replacements" in `webview/src/test-support/stability.test.ts`.
+Guards: "a queued workflow phase retains its row and cells when its agent starts" in `transcript/tests/render-continuity.test.ts`, and "the full-size card's phases and agents keep DOM identity across equal replacements" in `webview/src/test-support/stability.test.ts`.
 
 ## 2. Key lists by stable identity
 
@@ -67,7 +67,7 @@ Correct, from `webview/src/app/transcript/transcript.tsx`. The rows are keyed by
 
 A key must also survive paging and recovery. A tool group renders under the key of the block that opened its stretch. `createWebTranscript` in `webview/src/client/session/residents/tool-runs.ts` keeps that key when older calls arrive or recovery changes coordinates. Its owner lives in the resident `SessionMemory` (`webview/src/client/session/residents/session-residents.ts`), alongside `createTurnFolds`. Returning to a resident session resumes that presentation. A coordinate revision never starts a new presentation lifetime.
 
-Guards: "workflow summary publications keep their live subscription and label nodes" in `transcript/render-continuity.test.ts`, "a growing tool stretch retains its wrapper and call nodes through completed-call gaps" in `transcript/blocks/tools/tool-stretch-ownership.test.ts`, "session notices keep DOM identity across equal frame replacements" in `webview/src/test-support/stability.test.ts`, and "a group keeps the key it rendered under as older calls of its stretch arrive" in `webview/src/client/session/residents/tool-runs.test.ts`.
+Guards: "workflow summary publications keep their live subscription and label nodes" in `transcript/tests/render-continuity.test.ts`, "a growing tool stretch retains its wrapper and call nodes through completed-call gaps" in `transcript/blocks/tools/tool-stretch-ownership.test.ts`, "session notices keep DOM identity across equal frame replacements" in `webview/src/test-support/stability.test.ts`, and "a group keeps the key it rendered under as older calls of its stretch arrive" in `webview/src/client/session/residents/tool-runs.test.ts`.
 
 ## 3. Know which `Show` patterns remount
 
@@ -133,7 +133,7 @@ const presentFrame = (frame: ClientViewState, window: PresentedWindow) => batch(
 })
 ```
 
-Guard: "workflow summary publications keep their live subscription and label nodes" in `transcript/render-continuity.test.ts`. It counts subscriptions and releases across token updates.
+Guard: "workflow summary publications keep their live subscription and label nodes" in `transcript/tests/render-continuity.test.ts`. It counts subscriptions and releases across token updates.
 
 ## 5. Patch rendered Markdown and HTML in place
 
@@ -156,7 +156,7 @@ patchMarkdownChildren(element, [...settled.content.childNodes, ...tail.content.c
 settledNodes += settledCount
 ```
 
-Guards: "Markdown retains its parsed nodes across equal publications and live text growth" and "Markdown retains nested elements and text while patching hand-built DOM trees" in `transcript/render-continuity.test.ts`.
+Guards: "Markdown retains its parsed nodes across equal publications and live text growth" and "Markdown retains nested elements and text while patching hand-built DOM trees" in `transcript/tests/render-continuity.test.ts`.
 
 ## 6. Reserve layout for content that comes and goes
 
@@ -204,7 +204,7 @@ Rules for any scroll owner:
 - Page back only on a reader gesture. A scroll event that the pin to the tail causes must not page history in.
 - A restore of a saved reading place asks for the next older page only after the previous page has rendered (`createReadingRestore`).
 
-Guards: "moves a prepended page above the reader instead of leaving the load trigger active", "holds one paging operation through tail output and restores after a regrouped prepend", and "reads a restore's older pages back only as each page renders" in `transcript/reader-expansion-scroll.test.ts`.
+Guards: "moves a prepended page above the reader instead of leaving the load trigger active", "holds one paging operation through tail output and restores after a regrouped prepend", and "reads a restore's older pages back only as each page renders" in `transcript/tests/reader-expansion-scroll.test.ts`.
 
 ## 8. Write no scroll position while something scrolls
 
@@ -236,7 +236,7 @@ An iOS before 26.2 has no `scrollend`, and a tap sends none. One second without 
 
 Check a change here in the iOS Simulator with quick flicks. Neither the memory DOM nor Chromium has a momentum that paints over a write.
 
-Guards: "keeps the reader's row and writes no position in a frame without a scroll event, until the scroll ends" and "a finger that rests after an ended scroll still owns the position" in `transcript/transcript-window-ownership.test.ts`, and "a reader who leaves the live end while output arrives" in `transcript/leaving-live-end.test.ts`.
+Guards: "keeps the reader's row and writes no position in a frame without a scroll event, until the scroll ends" and "a finger that rests after an ended scroll still owns the position" in `transcript/tests/transcript-window-ownership.test.ts`, and "a reader who leaves the live end while output arrives" in `transcript/tests/leaving-live-end.test.ts`.
 
 ## 9. Remember disclosure state by stable identity
 
@@ -260,7 +260,7 @@ const choiceKey = createMemo(() => props.disclosure.chosenKey(props.sessionId, t
 const open = () => props.disclosure.state(props.sessionId, choiceKey())().open
 ```
 
-Guards: the tests under "a window that opened inside a turn" and "an opened tool stretch" in `transcript/transcript-window-ownership.test.ts`, and "the choices of a session are the rows and files the reader opened or closed there, and restore as they were" in `transcript/blocks/block-disclosure.test.ts`.
+Guards: the tests under "a window that opened inside a turn" and "an opened tool stretch" in `transcript/tests/transcript-window-ownership.test.ts`, and "the choices of a session are the rows and files the reader opened or closed there, and restore as they were" in `transcript/blocks/block-disclosure.test.ts`.
 
 ## 10. Connection state never decides whether a surface exists
 
@@ -268,7 +268,7 @@ A surface mounts from the identity of the thing it shows, never from connection 
 
 The question dock in `webview/src/app/composer/composer.tsx` mounts by session and the newest unanswered question's `toolUseId`. A non-current window holds its Answer and Skip actions, not its form. A slash command hides the dock without disposing it. Question rows use the question text, which also keys their answers, and choice rows use their stable option ids. Attention expands the dock only on a new request, with `on(..., { defer: true })`, never from the request already present at mount.
 
-Guard: "the mounted question dock keeps its nodes and local choices through recovery" in `transcript/render-continuity.test.ts`, including attention present at mount. It checks the dock and choice-row identity, minimized state, picks, drafts, held actions, slash entry, and return to the session.
+Guard: "the mounted question dock keeps its nodes and local choices through recovery" in `transcript/tests/render-continuity.test.ts`, including attention present at mount. It checks the dock and choice-row identity, minimized state, picks, drafts, held actions, slash entry, and return to the session.
 
 App mounts the rail, its resizer, the phone session screen, and a selected docked workspace from the held project identity and the person's layout choices. Provider expiry and offline or dormant placement reports do not remove those owners. Before the first project snapshot, runtime and loading stages fill the pane, except for waiting messages: a reload or a reopened tab that took over messages its predecessor had not delivered opens their chat at once, and the chat shows them queued instead of the loading screen. Once the project is known, the same stages are advisory content inside the pane. They do not make the resident conversation inert or move its focus. The machine list of a known project shows only with the connection's fault notice, so a presence report alone, such as during a short freeze of the machine, changes nothing on screen.
 

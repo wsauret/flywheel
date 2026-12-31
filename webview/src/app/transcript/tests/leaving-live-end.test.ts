@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
-import { mountToolGroup } from "./render-ownership-loader-fixture.js"
-import { layOutRows } from "./row-layout-fixture.js"
+import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { mountToolGroup } from "../render-ownership-loader-fixture.js"
+import { layOutRows } from "../row-layout-fixture.js"
 
 describe("a reader who leaves the live end while output arrives", () => {
   const text = (id: string): FrontendOutputBlock => ({ kind: "text", id, content: id, timestamp: 1000 })

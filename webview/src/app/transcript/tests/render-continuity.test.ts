@@ -1,24 +1,24 @@
-import { currentHeld } from "../../../../tests/helpers/current-held.js"
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { mountComposerSubmission } from "../composer/composer-submission-loader-fixture.js"
-import { importBuiltModule } from "../../test-support/import-built-module.js"
-import { loadSolidFixture } from "../../test-support/solid-transform.js"
+import { mountComposerSubmission } from "../../composer/composer-submission-loader-fixture.js"
+import { importBuiltModule } from "../../../test-support/import-built-module.js"
+import { loadSolidFixture } from "../../../test-support/solid-transform.js"
 
-import { workflowCard } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
-import { workflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
-import { plainAgentTree } from "../../../../tests/helpers/workflow-view.js"
-import { fanoutView, REVIEW_KEYS, type AgentFixture, type FanoutFixture } from "../../../../tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.js"
-import type { WorkflowReading } from "../../modules/workflows/inspection.js"
-import type { WorkflowSurface } from "../../../../src/protocol/client/work/workflow/workflow-surface.js"
-import { mountMarkdown, mountToolGroup } from "./render-ownership-loader-fixture.js"
-import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
-import { createElement, createTextNode, MemoryElement, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
-import { patchMarkdownChildren } from "../controls/markdown-dom.js"
-import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
-import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
-import type { ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"
+import { workflowCard } from "../../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowOutline } from "../../../../../src/protocol/client/work/workflow/workflow-outline.js"
+import { plainAgentTree } from "../../../../../tests/helpers/workflow-view.js"
+import { fanoutView, REVIEW_KEYS, type AgentFixture, type FanoutFixture } from "../../../../../tests/unit/protocol/client/work/workflow/_workflow-card-fixtures.js"
+import type { WorkflowReading } from "../../../modules/workflows/inspection.js"
+import type { WorkflowSurface } from "../../../../../src/protocol/client/work/workflow/workflow-surface.js"
+import { mountMarkdown, mountToolGroup } from "../render-ownership-loader-fixture.js"
+import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { createElement, createTextNode, MemoryElement, nodes, textContent } from "../../../test-support/render-ownership-host-fixture.js"
+import { patchMarkdownChildren } from "../../controls/markdown-dom.js"
+import type { FrontendQuestionBlock } from "../../../client/questions/question-answer.js"
+import type { LocalChatSubmission } from "../../../../../src/protocol/client/chat/chat-submissions.js"
+import type { ComposerCheckpoint } from "../../../client/input/input-reload-checkpoint.js"
 
 test("a personal command stays outside folded work and patches its output, controls and time in place", () => {
   const launch: FrontendToolEntry = {
@@ -251,7 +251,7 @@ test("replacement adopts question text, picks, Other, and minimization without s
 })
 
 const build = await Bun.build({
-  entrypoints: [fileURLToPath(new URL("../../modules/workflows/activity-fixture.tsx", import.meta.url))],
+  entrypoints: [fileURLToPath(new URL("../../../modules/workflows/activity-fixture.tsx", import.meta.url))],
   target: "bun", conditions: ["browser"], format: "esm",
   plugins: [{ name: "module-activity-memory-host", setup(builder) {
     builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
@@ -261,7 +261,7 @@ const build = await Bun.build({
 if (!build.success) throw new Error(build.logs.map(String).join("\n"))
 const output = build.outputs.find(candidate => candidate.kind === "entry-point")
 if (!output) throw new Error("Activity fixture build produced no JavaScript")
-const { mountWorkflowActivity }: typeof import("../../modules/workflows/activity-fixture.js") = await importBuiltModule(output)
+const { mountWorkflowActivity }: typeof import("../../../modules/workflows/activity-fixture.js") = await importBuiltModule(output)
 
 test("a queued workflow phase retains its row and cells when its agent starts", () => {
   const card = (started: boolean) => workflowCard(workflowOutline(fanoutView({

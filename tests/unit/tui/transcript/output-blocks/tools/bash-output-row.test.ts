@@ -478,8 +478,7 @@ describe("bash output rows", () => {
       await result.renderOnce()
       const frame = result.captureCharFrame()
       expect(frame).toContain("Detach")
-      expect(frame).not.toContain("Stop")
-      expect(frame).not.toContain("server ready")
+      expect(frame).not.toMatch(/Stop|server ready/)
       const lines = frame.split("\n")
       const controlRow = lines.findIndex((line) => line.includes("Detach"))
       const controlColumn = lines[controlRow]?.indexOf("Detach") ?? -1
@@ -488,6 +487,8 @@ describe("bash output rows", () => {
       await result.mockMouse.click(controlColumn + 1, controlRow)
       expect(detach).toHaveBeenCalledTimes(1)
       expect(detach).toHaveBeenCalledWith(tool.id)
+      // A press can leave a frame in flight, and no capture can read during a frame.
+      await result.renderOnce()
       expect(result.captureCharFrame()).not.toContain("server ready")
     } finally {
       result.renderer.destroy()

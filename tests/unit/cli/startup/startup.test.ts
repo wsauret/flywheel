@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 import * as fs from "node:fs"
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, normalize } from "node:path"
 
 import { prepareCliStartup, publishFailedHeadlessTerminal, type StartupBoundaries } from "../../../../src/cli/startup/startup.js"
 import { keepServiceErrorLogBounded } from "../../../../src/cli/account-service/service-error-log.js"
@@ -20,11 +20,13 @@ import { startLogWriter } from "../../../../src/infra/process/workers/log-writer
 import { DebugLog } from "../../../../src/infra/diagnostics/debug-log.js"
 import { projectAt, temporaryDirectories, projectFolders } from "../../../helpers/directories.js"
 
+// The CLI selects paths in the spelling of the platform.
+const SCRATCH = normalize("/scratch/flywheel-startup-test")
 const DIRECTORIES: StartupDirectories = {
-  userDataRoot: "/scratch/flywheel-startup-test/home/.flywheel",
-  accountHome: "/scratch/flywheel-startup-test/home",
-  ...projectFolders("/scratch/flywheel-startup-test/project"),
-  executionCwd: "/scratch/flywheel-startup-test/project",
+  userDataRoot: join(SCRATCH, "home", ".flywheel"),
+  accountHome: join(SCRATCH, "home"),
+  ...projectFolders(join(SCRATCH, "project")),
+  executionCwd: join(SCRATCH, "project"),
 }
 
 const PROJECT: RecordedProject = {

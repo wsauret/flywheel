@@ -64,6 +64,8 @@ describe("AuthModal capability detail", () => {
       const prepaidLine = initialFrame.split("\n").findIndex((line) => line.includes("Use prepaid credits"))
       await result.mockMouse.click(initialFrame.split("\n")[prepaidLine]!.indexOf("Use prepaid credits"), prepaidLine)
       expect(toggles).toEqual([])
+      // A press can leave a frame in flight, and no capture can read during a frame.
+      await result.renderOnce()
       const mutedRow = result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("Use prepaid credits"))
       expect(mutedRow?.fg.equals(resolveTheme(flywheelTheme, "dark").textMuted)).toBe(true)
       setConsentState(consent)

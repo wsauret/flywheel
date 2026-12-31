@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import net from "node:net"
 import { tmpdir } from "node:os"
-import { basename, dirname, join, relative } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { afterAll, beforeAll, test, mock } from "bun:test"
 import type { HostMessage, ViewMessage } from "../../../src/protocol/client/host/editor-host.js"
 import type { ClientSummary } from "../../../src/protocol/client/host/host-contract.js"
@@ -332,6 +332,7 @@ test("a reloaded page gets its own channels, and the old page's streams close", 
 })
 
 /** A project whose data the runtime moved into the Flywheel folder, with a panel on it. */
+let movedProjects = 0
 async function movedProject({ knowsDataFolders = true } = {}) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "flywheel-open-file-")))
   const save = (path: string): string => {
@@ -346,7 +347,8 @@ async function movedProject({ knowsDataFolders = true } = {}) {
   const renamedFrom = join(home, "code", "before")
   /** What the runtime was asked after it named its client. */
   const questions: unknown[] = []
-  const socketPath = join(directory, `moved-${basename(home)}.sock`)
+  // A socket path has room for about 100 bytes, which a long temporary directory takes up almost alone.
+  const socketPath = join(directory, `moved-${++movedProjects}.sock`)
   const service = net.createServer(socket => {
     socket.on("error", () => {})
     socket.once("data", (bytes) => {

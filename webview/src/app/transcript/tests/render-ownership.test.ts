@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { jest, spyOn } from "bun:test"
-import { mutationEvidenceFixture } from "../../../../tests/fixtures/mutation-evidence-fixture.js"
+import { mutationEvidenceFixture } from "../../../../../tests/fixtures/mutation-evidence-fixture.js"
 import hljs from "highlight.js/lib/common"
 
-import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
-import * as markdown from "./blocks/text/markdown.js"
+import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
+import * as markdown from "../blocks/text/markdown.js"
 
-import { mountTimedRows, mountUserMessage, mountTool, mountToolGroup, mountAgentGroup } from "./render-ownership-loader-fixture.js"
+import { mountTimedRows, mountUserMessage, mountTool, mountToolGroup, mountAgentGroup } from "../render-ownership-loader-fixture.js"
 
 function tool(content: string): FrontendToolEntry {
   return {

@@ -470,7 +470,10 @@ export const use: typeof renderer.use = (ref, element, argument) => batch(() => 
 })
 
 export function nodes(root: Node): Node[] {
-  return [root, ...root.children.flatMap(nodes)]
+  const found: Node[] = []
+  const visit = (node: Node): void => { found.push(node); for (const child of node.children) visit(child) }
+  visit(root)
+  return found
 }
 
 export function textContent(root: Node): string {

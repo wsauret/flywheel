@@ -2,10 +2,10 @@ name: ci
 
 # Runs the contributor gates on every pull request and every push to main:
 # `bun run lint`, `bun run test`, and `bun run check:boundaries`, the three
-# commands that CONTRIBUTING.md and the pull request template require. A run
-# on main gives main its own status. The standard runners of a public
-# repository cost nothing, and anyone can start a run by hand from the
-# Actions tab.
+# commands that CONTRIBUTING.md and the pull request template require, and
+# `bun run check:architecture`. A run on main gives main its own status. The
+# standard runners of a public repository cost nothing, and anyone can start a
+# run by hand from the Actions tab.
 #
 # Every pull request also checks its title against the changelog contract of
 # AGENTS.md. A squash merge makes the title the commit header, and release
@@ -109,7 +109,10 @@ jobs:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
       - name: Install dependencies
+        id: install
         run: bun install --frozen-lockfile
+      # Each gate below runs and reports also when an earlier gate failed, so
+      # one finding never hides another. A failed gate still fails the job.
       # The validation lane (scripts/validation-lane.ts) limits the gates that
       # run at the same time through ticket files in the temporary directory.
       # Each runner is a new machine and the steps run in order, so every gate
@@ -118,20 +121,20 @@ jobs:
       # differ from origin/main and their importers, which on a push to main is
       # no file.
       - name: Lint
-        if: matrix.lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.lint }}
         run: bun run lint --all
       - name: Layer boundaries
-        if: matrix.lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.lint }}
         run: bun run check:boundaries
       # Its own step, not a part of lint: the compiler process that it starts
       # needs about 6 GB beside the check, which lint's peak leaves no room for.
       - name: Architecture
-        if: matrix.lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.lint }}
         run: bun run check:architecture
       # Real-time scanning on the hosted Windows image slows each file that
       # the unit suite reads and each process that it starts.
       - name: Stop real-time scanning
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && runner.os == 'Windows' }}
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
       # The hosted Windows image keeps the user profile, and TEMP inside it,
@@ -141,7 +144,7 @@ jobs:
       # Windows lays out every profile, with TEMP inside it: a test can name
       # a file in TEMP from the home directory, as `~/...`.
       - name: Move the user profile to the work disk
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && runner.os == 'Windows' }}
         shell: pwsh
         run: |
           $userProfile = Join-Path $env:RUNNER_TEMP "profile"
@@ -152,4 +155,5 @@ jobs:
           "TEMP=$temp" >> $env:GITHUB_ENV
           "TMP=$temp" >> $env:GITHUB_ENV
       - name: Unit tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run test

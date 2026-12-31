@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import { TextRenderable, type Renderable } from "@opentui/core"
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { moduleProtocolRows } from "../../../../../src/orchestration/module-contract/module-catalog.js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import type { RuntimeQuery } from "../../../../../src/protocol/runtime/app-service-types.js"
+import * as liveness from "../../../../../src/protocol/runtime-liveness.js"
 import { publishedCommands } from "../../../../helpers/command-catalog.js"
 import { lateAnswers } from "../../../../helpers/late-answers.js"
 import { answersOf } from "../../../../helpers/scoped-answers.js"
@@ -37,6 +38,9 @@ const UNOPENED = ["unopened a", "unopened work", "unopened b"]
 const scopeOf = (id: string | undefined): Scope => CHATS.find((chat) => chat === id) ?? "a"
 const SPENT = { a: 1, b: 2, work: 3 } as const
 const CHAT = { kind: "role", roleId: "chat" } as const
+/** Keeps a failure on the screen: a live reading reads again by itself within a second, which a busy machine takes to
+ *  draw the failure. */
+const withoutRereads = () => spyOn(liveness, "reconnectBackoffMs").mockReturnValue(3_600_000)
 /** Chats `a` and `b` share a profile, and `work` has another. */
 const profileOf = (scope: string | undefined) => scope === "work" ? "Work" : "Home"
 const PROFILES = ["Home", "Work"].map((id) => ({ id, displayName: id }))
@@ -224,6 +228,7 @@ for (const { surface, open, read, what, says, line, leaves, act, besideFigures, 
   })
 
   shared("a first read that fails says why, offers Retry and moves nothing that stays", async (t, places) => {
+    using _backoff = withoutRereads()
     const before = places()
     t.late.held.add(read)
     await t.asks(read, () => change(t, "work"))
@@ -238,6 +243,7 @@ for (const { surface, open, read, what, says, line, leaves, act, besideFigures, 
   })
 
   shared("a reread that fails keeps the content and says why, and an equal answer keeps every node", async (t) => {
+    using _backoff = withoutRereads()
     const [shown, nodes] = [t.screen(), content(t)]
     t.late.held.add(read)
     await t.asks(read, () => t.alpha.openLane())

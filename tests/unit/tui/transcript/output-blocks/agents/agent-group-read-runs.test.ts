@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import type { WorkflowCards } from "../../../../../../src/tui/modules/workflows/cards.js"
 import { workflowDetail } from "../../../../../helpers/runtime-views.js"
 import type { ToolEntry, AgentGroupBlock as AgentGroupBlockType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
@@ -308,6 +308,8 @@ describe("AgentGroupBlock read runs", () => {
 
   // The run belongs to the chat that the fork copied, so its row admits nothing here.
   it.each(["error", "interrupted"] as const)("draws a forked chat's copy of a %s card from its block alone, with Open only while the run exists", async (status) => {
+    // The two drawings of the copy are equal only at one time.
+    using _clock = spyOn(Date, "now").mockReturnValue(Date.now())
     const row = workflowDetail({ workflowId: "workflow-session", admittedActions: ["workflow.resume", "workflow.stop", "workflow.delete"] })
     const processControls: RowProcessControls = { status: () => undefined, onDetach: () => {}, onStop: () => {}, onStopChild: () => {} }
     const source = workflowCard(status, cardOf(FANOUT.reviews, status === "error", "interrupted"))

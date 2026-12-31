@@ -1,9 +1,9 @@
-import { currentHeld } from "../../../../tests/helpers/current-held.js"
+import { currentHeld } from "../../../../../tests/helpers/current-held.js"
 import { strict as assert } from "node:assert"
 import { test } from "node:test"
 
-import { authView, provider } from "../../test-support/session-connection-fixture.js"
-import { mountComposerSubmission } from "./composer-submission-loader-fixture.js"
+import { authView, provider } from "../../../test-support/session-connection-fixture.js"
+import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 
 test("the model button names the effort that the model takes, says fast while the seat runs fast, and stays the same button when either changes", () => {
   const mounted = mountComposerSubmission({ activeModel: { model: "session-model", effort: "low", runsFast: true } })

@@ -8,7 +8,7 @@ import { CONFIG_DEFAULTS, type FlywheelConfig } from "../../../../../src/orchest
 import type { AgentFactory, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types";
 import type { PrepareWorkflowDepsInput } from "../../../../../src/orchestration/agent-runtime/runner/workflow-deps";
 import { breadcrumbPassOf } from "../../../../helpers/breadcrumb-pass.js";
-import { fixtureDefinitions, repoDefinitions } from "../../../../helpers/project-definitions.js";
+import { fixtureDefinitions, fixtureWorkflowProject, repoDefinitions } from "../../../../helpers/project-definitions.js";
 import type { AccountDirectories } from "../../../../../src/infra/platform/files/directory-authorities.js";
 import { testDirectories, projectFolders } from "../../../../helpers/directories.js";
 import { captureProviderConnection } from "../../../../../src/infra/providers/auth/auth-context.js";
@@ -214,7 +214,8 @@ describe("prepareWorkflowDeps", () => {
   it("asks the project runtime's breadcrumb owner when a run ends, and sweeps on the calling thread only without one", async () => {
     const endRun = async (owned: boolean) => {
       const { createAgent: _fake, ...overrides } = makeOverrides()
-      const definitions = fixtureDefinitions()
+      // A run of an earlier case can still sweep the project that the cases share.
+      const definitions = { ...fixtureDefinitions(), ...projectFolders(fixtureWorkflowProject()) }
       const aged = join(definitions.projectRoot, ".flywheel", "agent-outputs", "session-aged", "search_2026-01-01T00-00-00-000Z_abc123.txt")
       mkdirSync(join(aged, ".."), { recursive: true })
       writeFileSync(aged, "full output")

@@ -63,7 +63,7 @@ describe("createMemoryStoreConfig", () => {
   it("anchors each store at its trusted project or home root", () => {
     const resolved = createMemoryStoreConfig(projectStateDir("/some/project"), "/home/someone");
     expect(resolved.locations).toEqual({
-      project: { baseDir: "/some/project", relativePath: ".flywheel/memory/MEMORY.json" },
+      project: { baseDir: join("/some/project"), relativePath: ".flywheel/memory/MEMORY.json" },
       global: { baseDir: "/home/someone", relativePath: ".flywheel/memory/USER.json" },
     });
     expect(memoryStorePath(resolved, "project")).toBe(join("/some/project", ".flywheel", "memory", "MEMORY.json"));

@@ -16,12 +16,13 @@ export function layOutRows(mounted: Mounted, { row, gap = 0, screen }: { readonl
   const content = () => mounted.elements().find(node => node.properties.class === "transcript-content")
   const margin = (side: "top" | "bottom") => Number(String(content()?.properties[`style:margin-${side}`] ?? "0").replace("px", ""))
   const fromEnd = () => String(viewport.properties.class).split(" ").includes("from-end")
-  let order = new Map<RowNode, number>()
+  /** The rendered rows as they were last placed. */
+  let order = new Map<RowNode, { readonly index: number; readonly id: string }>()
   const grown = new Map<string, number>()
   let offset = 0
   let measures = 0
   /** How much the first `count` rows are taller than they were. */
-  const extra = (count: number) => mounted.rows().slice(0, count).reduce((sum, { id }) => sum + (grown.get(id) ?? 0), 0)
+  const extra = (count: number) => grown.size === 0 ? 0 : order.values().take(count).reduce((sum, { id }) => sum + (grown.get(id) ?? 0), 0)
   const height = () => Math.max(screen, order.size * pitch + extra(order.size) + margin("top") + margin("bottom"))
   const bounded = (next: number) => {
     const range = height() - screen
@@ -37,14 +38,14 @@ export function layOutRows(mounted: Mounted, { row, gap = 0, screen }: { readonl
   viewport.properties.rectHeight = screen
   const rectOf = (node: RowNode) => {
     measures += 1
-    const index = order.get(node) ?? 0
+    const index = order.get(node)?.index ?? 0
     const rowTop = index * pitch + extra(index) - top()
     const tall = row + extra(index + 1) - extra(index)
     return { top: rowTop, bottom: rowTop + tall, height: tall, width: 100, left: 0, right: 100 }
   }
   /** Gives each rendered row its place in the stack. */
   const place = () => {
-    order = new Map(mounted.rows().map(({ node }, index) => [node, index]))
+    order = new Map(mounted.rows().map(({ id, node }, index) => [node, { index, id }]))
     for (const node of order.keys()) Object.assign(node, { getBoundingClientRect: () => rectOf(node) })
   }
   const reported = () => {

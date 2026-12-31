@@ -278,6 +278,8 @@ describe("child session viewer input owner", () => {
     await render.mockMouse.pressDown(x + 1, y)
     await render.mockMouse.release(x + 1, y)
     expect(openModel).toHaveBeenCalledTimes(1)
+    // A press can leave a frame in flight, and no capture can read during a frame.
+    await render.renderOnce()
     expect(render.captureCharFrame()).not.toContain("ctrl+n")
     expect(render.captureCharFrame()).not.toContain("sessions")
   })

@@ -269,11 +269,12 @@ const SCRATCH_IDLE_DAYS = 3
 const GIT_TIMEOUT_MS = 30_000
 
 /** When one scratch entry is removed: once nobody wrote to it for `idleMs`,
- *  if it holds more than `limitBytes`. */
+ *  if it holds more than `limitBytes`. Without a limit its size does not
+ *  matter: an empty folder has a size on POSIX and none on Windows. */
 interface ScratchRetention {
   readonly kind: "idle" | "orphaned-copy" | "mutation-git"
   readonly idleMs: number
-  readonly limitBytes: number
+  readonly limitBytes?: number
 }
 
 const IDLE_ENTRY: ScratchRetention = { kind: "idle", idleMs: SCRATCH_IDLE_DAYS * 24 * 60 * 60 * 1000, limitBytes: SCRATCH_ENTRY_LIMIT_BYTES }
@@ -284,7 +285,7 @@ const IDLE_ENTRY: ScratchRetention = { kind: "idle", idleMs: SCRATCH_IDLE_DAYS *
  *  not remove its files. Taking a copy writes continuously, so an hour without
  *  a write is never a copy still being taken. A refresh of a reused copy also
  *  removes the record first and writes to the home from its start. */
-const ORPHANED_COPY: ScratchRetention = { kind: "orphaned-copy", idleMs: 60 * 60 * 1000, limitBytes: 0 }
+const ORPHANED_COPY: ScratchRetention = { kind: "orphaned-copy", idleMs: 60 * 60 * 1000 }
 
 /** A runtime's mutation Git shim folder is written once at install and only read after, so its idle age counts
  *  from install even while commands use it. The sweep therefore keeps the current runtime's folder, and the folder
@@ -292,7 +293,7 @@ const ORPHANED_COPY: ScratchRetention = { kind: "orphaned-copy", idleMs: 60 * 60
  *  that build's shim on its PATH, and build collection removes a build only once nothing runs it. A folder whose
  *  runtime is gone, or which predates the runtime record, goes once idle. A runtime whose folder was removed
  *  installs it again at its next command. */
-const MUTATION_GIT: ScratchRetention = { kind: "mutation-git", idleMs: SCRATCH_IDLE_DAYS * 24 * 60 * 60 * 1000, limitBytes: 0 }
+const MUTATION_GIT: ScratchRetention = { kind: "mutation-git", idleMs: SCRATCH_IDLE_DAYS * 24 * 60 * 60 * 1000 }
 
 /** Spreads the file events of removing a backlog of shim folders over several passes. */
 const MUTATION_GIT_REMOVALS_PER_SWEEP = 200
@@ -338,7 +339,7 @@ export async function sweepIdleScratch(input: { readonly stateDir: ProjectStateD
       log.debug("scratch entry could not be measured", { sessionId, entry, error: errorMessage(err) })
       return false
     }
-    if (!use || use.bytes <= retention.limitBytes) return false
+    if (!use || (retention.limitBytes !== undefined && use.bytes <= retention.limitBytes)) return false
     for (const worktree of use.worktrees) await removeLinkedWorktree(worktree, input.runGit, sessionId)
     try {
       remove()

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test"
+import { join, resolve, sep } from "node:path"
 import { createRoot } from "solid-js"
 
 import type { ProjectRefusal } from "../../../../../../../src/protocol/runtime/project-acts.js"
@@ -8,13 +9,13 @@ import { useProjectsModal } from "../../../../../../../src/tui/hooks/overlays/mo
 import { fakeAccountProjects, projectRow } from "../../../../../../helpers/account-projects.js"
 import { pressCtrl } from "../../../_session-modal-fixtures.js"
 
-function createView() {
+function createView(accountHome: string) {
   const account = fakeAccountProjects()
   const modals = createModalStack()
   const toasts: string[] = []
   const started: string[] = []
   const view = useProjectsModal({
-    modal: modals, renderModal: () => "projects", now: () => 1_000_000, projects: account.service, accountHome: "/home/me",
+    modal: modals, renderModal: () => "projects", now: () => 1_000_000, projects: account.service, accountHome,
     newChat: async (project) => { started.push(project) },
     showToast: ({ message, variant }) => { toasts.push(`${variant}: ${message}`) },
   })
@@ -31,9 +32,9 @@ function createView() {
   }
 }
 
-async function withView(run: (t: ReturnType<typeof createView>) => Promise<void> | void): Promise<void> {
+async function withView(run: (t: ReturnType<typeof createView>) => Promise<void> | void, accountHome = "/home/me"): Promise<void> {
   await createRoot(async (dispose) => {
-    try { await run(createView()) } finally { dispose() }
+    try { await run(createView(accountHome)) } finally { dispose() }
   })
 }
 
@@ -280,11 +281,15 @@ describe("the Projects view", () => {
   })
 
   describe("Give it another folder", () => {
+    // The view sends whole paths of the platform, which have a drive on Windows.
+    const home = resolve("/home/me")
+    const fresh = resolve("/new")
+
     it.each([
-      { typed: "/new/place/", folder: "/new/place" },
-      { typed: "~/new place", folder: "/home/me/new place" },
-      { typed: "~", folder: "/home/me" },
-    ])("sends $typed as $folder", async ({ typed, folder }) => {
+      { typed: "/new/place/", folder: resolve("/new/place"), shown: resolve("/new/place") },
+      { typed: "~/new place", folder: join(home, "new place"), shown: `~${sep}new place` },
+      { typed: "~", folder: home, shown: "~" },
+    ])("sends $typed as $folder", async ({ typed, folder, shown }) => {
       await withView(async (t) => {
         t.list(alpha)
         t.ctrl("r")
@@ -298,8 +303,8 @@ describe("the Projects view", () => {
         expect([t.folder()?.text, t.requests.length]).toEqual([typed, 1])
         await t.answer({ kind: "done", project: "alpha" })
         expect(t.view.pane()).toBeUndefined()
-        expect(t.toasts).toEqual([`success: alpha now has the folder ${folder === "/home/me" ? "~" : folder.replace("/home/me", "~")}.`])
-      })
+        expect(t.toasts).toEqual([`success: alpha now has the folder ${shown}.`])
+      }, home)
     })
 
     it("opens with Enter for a project whose folder is gone, and takes a folder that the terminal drops", async () => {
@@ -307,8 +312,9 @@ describe("the Projects view", () => {
         t.list(gone)
         t.press("return")
         expect(t.folder()).toEqual({ text: "", problem: undefined, sending: false })
-        t.modals.paste("/home/me/my\\ project ")
-        expect(t.folder()?.text).toBe("/home/me/my project")
+        // A POSIX terminal escapes the space. On Windows a backslash separates names.
+        t.modals.paste(sep === "/" ? "/home/me/my\\ project " : "C:\\home\\me\\my project")
+        expect(t.folder()?.text).toBe(sep === "/" ? "/home/me/my project" : "C:\\home\\me\\my project")
         expect(t.started).toEqual([])
       })
     })
@@ -361,7 +367,7 @@ describe("the Projects view", () => {
         t.press("tab")
         expect(t.question()?.choice).toBe("confirm")
         t.press("return")
-        expect(t.requests.at(-1)).toEqual({ kind: "place", project: "alpha", folder: "/new", joins: true })
+        expect(t.requests.at(-1)).toEqual({ kind: "place", project: "alpha", folder: fresh, joins: true })
         expect(t.requests).toHaveLength(3)
         expect(t.folder()?.sending).toBe(true)
         await t.answer({ kind: "refused", refusal: { kind: "open-here", label: "fresh" } })
@@ -385,8 +391,8 @@ describe("the Projects view", () => {
         expect(t.folder()).toEqual({ text: "", problem: undefined, sending: false })
         expect(t.toasts).toEqual([
           "warning: Could not give alpha another folder. An agent or a command works in alpha. Wait until it ends, or stop it first.",
-          "warning: alpha keeps its folder, because /new already has sessions of fresh.",
-          "success: alpha now has the folder /new.",
+          `warning: alpha keeps its folder, because ${fresh} already has sessions of fresh.`,
+          `success: alpha now has the folder ${fresh}.`,
         ])
       })
     })

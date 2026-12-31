@@ -406,6 +406,9 @@ describe("scoped totals during a session summary rebuild", () => {
   test("a rebuild that ends ends the folds of open sessions, in its owner and in a process that hears of it", async () => {
     const file = dbFile()
     const facts = familyHistory()
+    // A page that uses up its time budget ends in parts, and between two parts the replay waits for the fold that this
+    // case holds back. The clock stands still, so the page ends the rebuild in one part on a slow machine too.
+    using _clock = spyOn(performance, "now").mockReturnValue(performance.now())
     for (const rebuilds of [true, false]) {
       const history = sourceFor(facts, 100)
       const whole = heldPages(history.source, ofWholeHistory)

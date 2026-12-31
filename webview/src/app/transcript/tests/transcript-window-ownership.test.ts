@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 
-import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/protocol/runtime/app-service-types.js"
-import { createTranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
-import { outputCursor } from "../../../../src/protocol/transcript/output-protocol-types.js"
-import { mutationEvidenceFixture } from "../../../../tests/fixtures/mutation-evidence-fixture.js"
-import { SESSION, blocks as textBlocks, fakeConnection, historyWindow, settle as settleReads, textBlock } from "../../../../tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.js"
-import { mountToolGroup } from "./render-ownership-loader-fixture.js"
-import { layOutRows } from "./row-layout-fixture.js"
+import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { createTranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
+import { outputCursor } from "../../../../../src/protocol/transcript/output-protocol-types.js"
+import { mutationEvidenceFixture } from "../../../../../tests/fixtures/mutation-evidence-fixture.js"
+import { SESSION, blocks as textBlocks, fakeConnection, historyWindow, settle as settleReads, textBlock } from "../../../../../tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.js"
+import { mountToolGroup } from "../render-ownership-loader-fixture.js"
+import { layOutRows } from "../row-layout-fixture.js"
 
 const tool = (id: string): FrontendToolEntry => ({
   kind: "tool", id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: id },
