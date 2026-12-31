@@ -8,7 +8,8 @@ import { buildMemoryHostFixture } from "../../test-support/budget-render-test-lo
 
 const fixture: Promise<typeof import("./usage-render-fixture.js")> = buildMemoryHostFixture(new URL("usage-render-fixture.tsx", import.meta.url))
 type SpendSources = Extract<NonNullable<UsageAccountsResult["sources"][number]["observation"]>, { state: "supported" }>["spendSources"]
-const time = new Date(usageAccounts.asOf).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+const readAt = new Date(usageAccounts.asOf)
+const time = `${readAt.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${readAt.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
 
 test("Usage updates the rendered allowance and its color in place", async () => {
   const { mountUsageSheet } = await fixture
