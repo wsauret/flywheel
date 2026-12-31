@@ -1,0 +1,50 @@
+webview/phone/placement-client.test.ts
+  h_4b47e9e4a8b456 6-8,19-21,38,42,56,58,62,67,72,103-105,135,144,183,190,224,226
+webview/src/modules/remote/rows/continuity.test.ts
+  h_4b47e9e4a8b456 113-153
+webview/src/client/session/navigation/session-navigation-fixture.ts
+  h_4b47e9e4a8b456 70,96-101,159-160
+webview/phone/project-departure.test.ts
+  h_4b47e9e4a8b456 1-221
+webview/src/client/session/residents/session-holds.ts
+  h_4b47e9e4a8b456 55-61,71,136-151,159-160
+webview/src/modules/remote/menu.test.ts
+  h_4b47e9e4a8b456 56,61
+webview/src/client/input/exit-document-fixture.ts
+  h_4b47e9e4a8b456 1-34
+webview/phone/placement-client.ts
+  h_4b47e9e4a8b456 3,40,103-108
+webview/src/client/input/input-reload-retry.test.ts
+  h_4b47e9e4a8b456 184-203
+webview/src/modules/remote/push-registration.test.ts
+  h_4b47e9e4a8b456 255,260
+webview/phone/relay-host.ts
+  h_4b47e9e4a8b456 209
+webview/src/host.ts
+  h_4b47e9e4a8b456 232-236
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 14,161
+webview/src/modules/remote/rows/semantic-rows-fixture.tsx
+  h_4b47e9e4a8b456 5,13,38
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 4,97-99,474-475,477,689
+webview/src/index.ts
+  h_4b47e9e4a8b456 20,60-61,89-93,110,159-161,167,178-179,276-281,285,314,316,320-321,346,348-355
+webview/src/client/session/navigation/unused-session.test.ts
+  h_4b47e9e4a8b456 135-181
+webview/src/client/input/input-reload.ts
+  h_4b47e9e4a8b456 9-17,36-37,42-43,50-51,97,100,102,110,113,115-116,118,131-132,135,145-148,151-152,159-160
+webview/phone/relay-host.test.ts
+  h_4b47e9e4a8b456 86,177,231
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "281b19c045ccc50272d1a8a473d5ffae0a0abe44",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
