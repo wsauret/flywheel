@@ -1,6 +1,6 @@
 import type { ProjectControl, RemoteRuntimeSummary } from "./machine-picker.js"
 import { consumeProjectOffer, controlProject, discoverReleasedProjects, offerProject, ProjectControlFailure, type ProjectAction, type ProjectState, isMachinePlacement } from "./project-creation.js"
-import type { DeviceIdentity } from "./relay-channel.js"
+import type { DeviceIdentity, RelayRefusal } from "./relay-channel.js"
 import type { PairedRuntime, RemoteSelection } from "./relay-device.js"
 import type { Placement } from "./relay-protocol.js"
 
@@ -18,12 +18,14 @@ export interface ControlledMachine {
 
 /** Keep project actions on the paired machine, independent of which project
  *  the host shows. Only confirmed removal can invalidate the selection. */
-export function createProjectControls({ runtimes, identity, isClosed, publish, untracked }: {
+export function createProjectControls({ runtimes, identity, isClosed, publish, untracked, unpaired }: {
   readonly runtimes: ReadonlyMap<string, ControlledMachine>
   readonly identity: DeviceIdentity
   readonly isClosed: () => boolean
   readonly publish: () => void
   readonly untracked: (selection: RemoteSelection) => void
+  /** Called when a machine refuses a request because it unpaired this device. */
+  readonly unpaired: (state: ControlledMachine, refusal: RelayRefusal) => void
 }) {
   function placementOf(selection: RemoteSelection): Placement | undefined {
     return runtimes.get(selection.runtimeId)?.placements.find((placement) => placement.id === selection.placementId)
@@ -39,7 +41,7 @@ export function createProjectControls({ runtimes, identity, isClosed, publish, u
 
   function machineAddress(state: ControlledMachine) {
     const { relay, runtimeId, publicKey } = state.paired
-    return { relay, runtimeId, runtimePublicKey: publicKey, device: identity }
+    return { relay, runtimeId, runtimePublicKey: publicKey, device: identity, onUnpaired: (refusal: RelayRefusal) => unpaired(state, refusal) }
   }
 
   async function refreshTransfers(runtimeId: string): Promise<void> {

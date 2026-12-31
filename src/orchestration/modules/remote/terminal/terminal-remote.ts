@@ -94,6 +94,7 @@ async function fittedChoice(client: RelayClient, selected: (snapshot: MachinePic
     const selection = selected(snapshot)
     const runtime = snapshot.runtimes.find((candidate) => candidate.runtimeId === selection.runtimeId)
     if (runtime === undefined) throw new Error("The chosen machine is no longer paired with this terminal.")
+    if (runtime.presence === "unpaired") throw new Error(`${runtime.label} unpaired this terminal. Pair again from the machine.`)
     const placement = projectPlacements(runtime).find((candidate) => candidate.id === selection.placementId)
     if (placement === undefined) {
       // A project this terminal created is starting, as the creation's last
@@ -161,7 +162,7 @@ export function pickerView(snapshot: MachinePickerSnapshot): PickerView {
   for (const runtime of snapshot.runtimes) {
     const status = machineStatus(runtime)
     if (status.kind !== "awake") {
-      lines.push(`  ${runtime.label}: ${status.kind === "checking" ? "checking" : "offline"}`)
+      lines.push(`  ${runtime.label}: ${status.kind === "unpaired" ? "unpaired this terminal, pair again from the machine" : status.kind}`)
       continue
     }
     lines.push(`  ${runtime.label}:`)

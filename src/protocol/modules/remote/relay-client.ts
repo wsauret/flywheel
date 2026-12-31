@@ -120,6 +120,8 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
   let selectionLifetime = new AbortController()
   let pairing: RemotePairing = { status: "idle" }
   let start: RemoteStart | undefined
+  /** The start that an attach last asked for, unlike one that a creation began. */
+  let waking: RemoteStart | undefined
   let creation: RemoteCreation | undefined
   let closed = false
   // Attach attempts parked on a placement its machine is starting; presence
@@ -175,6 +177,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       publish()
       if (leaving) for (const listener of selectionListeners) listener(true)
     },
+    unpaired: endPairing,
   })
   const { machineAddress, machinePlacement, placementOf, supportsControl } = projects
 
@@ -191,12 +194,32 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     return state
   }
 
-  function stopWatching(state: RuntimeState): void {
-    state.lifetime.abort()
+  /** Ends one pairing's watch, checks and actions. An action that still runs never settles after it. */
+  function stopWatching(state: RuntimeState, reason?: RelayRefusal): void {
+    state.lifetime.abort(reason)
     state.watch?.close()
     clearTimeout(state.retry)
     for (const check of state.checks.values()) clearTimeout(check.timer)
     state.checks.clear()
+    for (const [id, { status }] of state.controls) {
+      if (status === "request" || status === "cancel" || status === "status" || status === "open") state.controls.delete(id)
+    }
+  }
+
+  /** Records that the machine unpaired this device. The relay answers every
+   *  later dial the same way, so nothing dials the machine again until this
+   *  device pairs with it again. A refusal of an earlier pairing says nothing
+   *  about the one that replaced it. */
+  function endPairing(refused: ControlledMachine, refusal: RelayRefusal): void {
+    const { runtimeId } = refused.paired
+    const state = runtimes.get(runtimeId)
+    if (!state || state !== refused || state.presence === "unpaired") return
+    stopWatching(state, refusal)
+    state.placements = []
+    state.presence = "unpaired"
+    for (const waiter of awaitingLive) if (waiter.selection.runtimeId === runtimeId) waiter.reject(refusal)
+    if (start?.selection.runtimeId === runtimeId) start = undefined
+    publish()
   }
 
   /** Resolves once the selected placement reports live. After the start
@@ -249,16 +272,16 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       }
       publish()
     }, (reason) => {
+      if (reason === "device_not_paired") {
+        endPairing(state, new RelayRefusal(reason))
+        return
+      }
       // A lost presence socket says nothing about the machine's availability.
       // Keep its last report while reconnecting; only a relay reply can replace it.
       if (reason !== "closed" && reason !== "error") {
         state.placements = []
         state.presence = "offline"
         publish()
-      }
-      if (reason === "device_not_paired") {
-        state.lifetime.abort(new RelayRefusal(reason))
-        return
       }
       if (closed || !runtimes.has(state.paired.runtimeId)) return
       state.retry = setTimeout(() => watch(state), reconnectBackoffMs(state.attempt))
@@ -341,12 +364,11 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     const existing = runtimes.get(paired.runtimeId)
     if (existing) stopWatching(existing)
     // A machine that is paired again is the same machine: what it last offered stays until it reports, as it does while
-    // a lost presence socket is dialled again. An action that ran on the earlier pairing never settles on this one.
-    const settled = [...existing?.controls ?? []].filter(([, { status }]) => status !== "request" && status !== "cancel" && status !== "status" && status !== "open")
-    const state: RuntimeState = { paired, lifetime: new AbortController(), controls: new Map(settled), checks: new Map(), placements: existing?.placements ?? [], presence: "watching", watch: undefined, attempt: 0, retry: undefined }
+    // a lost presence socket is dialled again.
+    const state: RuntimeState = { paired, lifetime: new AbortController(), controls: new Map(existing?.controls), checks: new Map(), placements: existing?.placements ?? [], presence: "watching", watch: undefined, attempt: 0, retry: undefined }
     runtimes.set(paired.runtimeId, state)
     watch(state)
-    for (const [, { selection }] of settled) void projects.actions.refreshRelease(selection)
+    for (const { selection } of state.controls.values()) void projects.actions.refreshRelease(selection)
   }
 
   for (const paired of await store.runtimes()) adopt(paired)
@@ -386,20 +408,26 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
    *  A placement this device already knows is starting, such as a project its
    *  machine just created and opened, is waited for before the attach, since
    *  presence may not list it yet. Any other placement is waited for until
-   *  presence lists it. */
-  async function attach(state: RuntimeState, current: RemoteSelection) {
-    const signal = selectionLifetime.signal
+   *  presence lists it. So is one that an interrupted attach was starting: its
+   *  channel closed, and only a new one hears that the start failed.
+   *
+   *  `attempt` aborts when the client gives this attach up. It alone closes the
+   *  channel, because the person can choose the attached project again, which
+   *  ends the selection's lifetime but not its lane. */
+  async function attach(state: RuntimeState, current: RemoteSelection, attempt: AbortSignal) {
+    const signal = AbortSignal.any([selectionLifetime.signal, attempt])
     if (closed || selected !== current) throw new Error("the selected project changed")
-    if (start?.status === "starting" && start.selection === current) await whenLive(current, signal)
+    if (start?.status === "starting" && start.selection === current && start !== waking) await whenLive(current, signal)
     else await whenListed(current, signal)
     if (start?.selection === current && start.message) throw new Error(start.message)
     try {
       const channel = await attachDeviceChannel(state.paired.relay, current.runtimeId, current.placementId, identity, (wakeSignal) => {
         signal.throwIfAborted()
-        start = { selection: current, status: "starting" }
+        waking = { selection: current, status: "starting" }
+        start = waking
         publish()
         return whenLive(current, AbortSignal.any([signal, wakeSignal]))
-      })
+      }, attempt)
       if (start?.selection === current) {
         start = undefined
         publish()
@@ -424,11 +452,12 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       }
       if (cause.reason !== "runtime_starting") throw cause
       if (placementOf(current)?.state !== "live") {
-        start = { selection: current, status: "starting" }
+        waking = { selection: current, status: "starting" }
+        start = waking
         publish()
         await whenLive(current, signal)
       }
-      return await attachDeviceChannel(state.paired.relay, current.runtimeId, current.placementId, identity)
+      return await attachDeviceChannel(state.paired.relay, current.runtimeId, current.placementId, identity, undefined, attempt)
     }
   }
 
@@ -441,7 +470,10 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     const openFailure = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) })
     if (!state) return yield* Socket.fromTransformStream(Effect.fail(openFailure(new Error("the selected machine is no longer paired"))))
     const inner = yield* Socket.fromTransformStream(Effect.tryPromise({
-      try: () => attach(state, current),
+      try: (attempt) => attach(state, current, attempt).catch((cause: unknown) => {
+        if (cause instanceof RelayRefusal && cause.reason === "device_not_paired") endPairing(state, cause)
+        throw cause
+      }),
       catch: openFailure,
     }).pipe(Effect.map((channel) => channel.streams)))
     return sealedSocket(inner, { role: "device", publicKey: store.device.publicKey, sign: identity.sign }, { kind: "paired", publicKey: fromBase64Url(state.paired.publicKey) }).socket
@@ -481,10 +513,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       } catch (cause) {
         if (signal.aborted) return
         const reason = lifetime.aborted ? lifetime.reason : cause
-        if (reason instanceof RelayRefusal && reason.reason === "device_not_paired") {
-          state.lifetime.abort(reason)
-          onRevoked?.()
-        }
+        if (reason instanceof RelayRefusal && reason.reason === "device_not_paired") onRevoked?.()
         throw cause
       }
     },

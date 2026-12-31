@@ -130,6 +130,9 @@ interface MachineChannelAddress {
   /** The machine's key as pairing recorded it; the channel is sealed to it. */
   readonly runtimePublicKey: string
   readonly device: DeviceIdentity
+  /** The relay refused this pairing: the machine unpaired this device. The
+   *  request then rejects with the same refusal. */
+  readonly onUnpaired?: (refusal: RelayRefusal) => void
 }
 
 export interface ProjectCreationRequest extends MachineChannelAddress {
@@ -266,7 +269,10 @@ function transfer<A extends TransferSuccess, T>(address: MachineChannelAddress, 
  *  answer's bytes and settles the outcome; an answer it cannot decode fails
  *  the exchange, and a channel that ends first fails it with `ended`. */
 async function machineExchange<A>(address: MachineChannelAddress, ask: MachineRequest, ended: string, read: (bytes: Uint8Array, settle: (outcome: Effect.Effect<A, Error>) => void) => void, signal?: AbortSignal): Promise<A> {
-  const channel = await attachDeviceChannel(address.relay, address.runtimeId, machinePlacementId(address.runtimeId), address.device, undefined, signal)
+  const channel = await attachDeviceChannel(address.relay, address.runtimeId, machinePlacementId(address.runtimeId), address.device, undefined, signal).catch((cause: unknown) => {
+    if (cause instanceof RelayRefusal && cause.reason === "device_not_paired") address.onUnpaired?.(cause)
+    throw cause
+  })
   try {
     const exchange = Effect.scoped(Effect.gen(function*() {
       const inner = yield* Socket.fromTransformStream(Effect.succeed(channel.streams))

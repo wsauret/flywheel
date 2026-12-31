@@ -44,6 +44,9 @@ interface RemoteReach {
   /** The relay reports the machine offline: it is asleep, or no Flywheel
    *  service runs on it. The machine list says asleep at the same time. */
   readonly offline?: boolean
+  /** The machine unpaired this device, so no attach succeeds until the
+   *  person pairs it again. The machine list says so at the same time. */
+  readonly unpaired?: boolean
   /** The chosen project, while the awake machine shows it as not open:
    *  asleep, starting, or failed to start, as its row in the machine list
    *  says at the same time, or unlisted while the list shows no row for it. */
@@ -307,6 +310,7 @@ export function runtimeFaultCopy(health: Exclude<RuntimeHealth, { kind: "healthy
       }
     }
     case "faulted": {
+      if (typeof reach === "object" && reach.unpaired === true) return { tone: "fault", title: `${reach.machine} unpaired this device.`, remedy: "Pair again from the machine." }
       if (health.refusal?.kind === "protocol-mismatch") return protocolRefusalCopy(health.refusal, reach)
       if (health.refusal?.kind === "project-open") return { ...projectOpenCopy(firstLine(health.cause)), detail: faultDetail(reach) }
       if (health.refusal !== undefined) {

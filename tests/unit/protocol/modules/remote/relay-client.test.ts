@@ -189,13 +189,60 @@ describe("relay client presence recovery", () => {
     expect(revoked).toHaveBeenCalledTimes(1)
     expect(attach).toHaveBeenCalledTimes(1)
     expect(needsRuntime(client.snapshot())).toBe(true)
-    expect(client.snapshot().runtimes[0]?.placements).toEqual([])
+    expect(client.snapshot().runtimes[0]).toMatchObject({ presence: "unpaired", placements: [] })
     await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
     expect(watches).toHaveLength(1)
+  })
+
+  test.each(["attach", "account feed"] as const)("a refused %s says that the machine unpaired this device while presence still lists it, until the device pairs again", async (refused) => {
+    const closed = mock(() => {})
+    const { client } = await openClient(selected, {}, closed)
+    watches[0]![3]([live])
+    using attach = spyOn(channel, "attachDeviceChannel").mockRejectedValue(new channel.RelayRefusal("device_not_paired"))
+    if (refused === "attach") expect(Exit.isFailure(await runSocket(client))).toBe(true)
+    else await expect(client.connectAccountFeed("machine", () => {}, new AbortController().signal)).rejects.toThrow()
+    expect(client.snapshot().runtimes[0]).toMatchObject({ presence: "unpaired", placements: [] })
+    expect(client.pairingLifetime("machine")?.aborted).toBe(true)
+    expect(closed).toHaveBeenCalledTimes(1)
+    // The client's next attempt waits for a new pairing instead of asking again.
+    const parked = runSocket(client)
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+    expect(attach).toHaveBeenCalledTimes(1)
+    attach.mockResolvedValue(endedChannel())
+    using _pair = spyOn(pairing, "pairDevice").mockResolvedValue(paired)
+    await client.pair("https://remote.example/#p=code")
+    watches.at(-1)![3]([live])
+    expect(client.snapshot().runtimes[0]?.presence).toBe("online")
+    expect(client.pairingLifetime("machine")?.aborted).toBe(false)
+    await parked
+    expect(attach).toHaveBeenCalledTimes(2)
   })
 })
 
 describe("relay client pairing", () => {
+  test("a request to a machine that is not selected ends only that machine's pairing when it is refused, in words, and dials it no more", async () => {
+    const { client } = await openClient(selected)
+    using _pair = spyOn(pairing, "pairDevice").mockResolvedValue({ ...paired, runtimeId: "other", label: "Other" })
+    using attach = spyOn(channel, "attachDeviceChannel").mockImplementation(async () => { throw new channel.RelayRefusal("device_not_paired") })
+    const dormant = { runtimeId: "other", placementId: "asleep" }
+    const words = "This device is not paired with the machine. Pair it again."
+    try {
+      for (const act of [() => client.openProject(dormant), () => client.createProject("other", "owner/tool")]) {
+        attach.mockClear()
+        await client.pair("https://remote.example/#p=code")
+        watches[0]![3]([live])
+        watches.at(-1)![3]([{ ...live, id: "other", protocolVersion: 138 }, { ...live, id: "asleep", state: "dormant" }])
+        await expect(act()).rejects.toThrow(words)
+        expect(attach.mock.calls.map((call) => call[1])).toEqual(["other"])
+        expect(client.snapshot().runtimes.map(({ runtimeId, presence }) => [runtimeId, presence])).toEqual([["machine", "online"], ["other", "unpaired"]])
+        await expect(client.openProject(dormant)).rejects.toThrow()
+        expect(attach).toHaveBeenCalledTimes(1)
+        expect(client.snapshot().controls).toBeUndefined()
+      }
+      expect(client.snapshot().creation).toMatchObject({ status: "failed", message: words })
+    } finally { await client.forget("other") }
+  })
+
   test("pairs a second machine, watches both and persists their simultaneous name changes", async () => {
     const { client, stored } = await openClient(selected)
     const other: PairedRuntime = { ...paired, runtimeId: "other", label: "Other" }
@@ -300,6 +347,7 @@ describe("picker states", () => {
   test("names a machine checking, offline, or awake with its open projects", () => {
     expect(machineStatus(machine({ presence: "watching" }))).toEqual({ kind: "checking" })
     expect(machineStatus(machine({ presence: "offline" }))).toEqual({ kind: "offline" })
+    expect(machineStatus(machine({ presence: "unpaired" }))).toEqual({ kind: "unpaired" })
     expect(machineStatus(machine({ placements: [{ ...open, state: "dormant" }] }))).toEqual({ kind: "awake", open: 0 })
     expect(machineStatus(machine({ placements: [open, { ...open, id: "p2" }, { ...open, id: "p3", state: "dormant" }] }))).toEqual({ kind: "awake", open: 2 })
   })
@@ -310,6 +358,7 @@ describe("picker states", () => {
     expect(selectedMachine(snapshot({ selected: pick, runtimes: [machine({ placements: [open] })] }))).toEqual({ machine: "desk", offline: false })
     expect(selectedMachine(snapshot({ selected: pick, runtimes: [machine({ presence: "offline" })] }))).toEqual({ machine: "desk", offline: true })
     expect(selectedMachine(snapshot({ selected: pick, runtimes: [machine({ presence: "watching" })] }))).toEqual({ machine: "desk", offline: false })
+    expect(selectedMachine(snapshot({ selected: pick, runtimes: [machine({ presence: "unpaired" })] }))).toEqual({ machine: "desk", offline: false, unpaired: true })
     expect(selectedMachine(snapshot({ runtimes: [machine({ placements: [open] })] }))).toBeUndefined()
   })
 

@@ -21,8 +21,10 @@ export interface RemoteRuntimeSummary {
   readonly placements: readonly Placement[]
   /** This machine can release and remove a listing without attaching. */
   readonly stopTracking?: true
-  /** `watching` until the relay first answers for the machine. */
-  readonly presence: "watching" | "online" | "offline"
+  /** `watching` until the relay first answers for the machine, and
+   *  `unpaired` from its answer that the machine unpaired this device until
+   *  this device pairs again. */
+  readonly presence: "watching" | "online" | "offline" | "unpaired"
 }
 
 /** A dormant placement the person chose: its machine's account service is
@@ -119,6 +121,11 @@ export function selectionServed(snapshot: Pick<MachinePickerSnapshot, "selected"
   return selected !== undefined && runtime !== undefined && runtime.placements.some((placement) => placement.id === selected.placementId && placement.state === "live")
 }
 
+/** Whether choosing `selection` leaves a chosen project, which the first choice and the same choice again do not. */
+export function leavesProject({ selected }: Pick<MachinePickerSnapshot, "selected">, selection: RemoteSelection): boolean {
+  return selected !== undefined && (selected.runtimeId !== selection.runtimeId || selected.placementId !== selection.placementId)
+}
+
 /** The machine's projects, as its picker lists them: every placement but the
  *  machine placement. */
 export function projectPlacements(runtime: Pick<RemoteRuntimeSummary, "runtimeId" | "placements">): readonly Placement[] {
@@ -133,32 +140,35 @@ export function canCreateProject(runtime: Pick<RemoteRuntimeSummary, "runtimeId"
 
 /** What a paired machine is doing, as its picker row states it: the relay has
  *  not answered yet, the relay reports it offline (asleep, or with no account
- *  service to offer projects), or it is awake with some number of projects
- *  open. */
-type MachineStatus = { readonly kind: "checking" } | { readonly kind: "offline" } | { readonly kind: "awake"; readonly open: number }
+ *  service to offer projects), the machine unpaired this device, or it is
+ *  awake with some number of projects open. */
+type MachineStatus = { readonly kind: "checking" } | { readonly kind: "offline" } | { readonly kind: "unpaired" } | { readonly kind: "awake"; readonly open: number }
 
 export function machineStatus(runtime: RemoteRuntimeSummary): MachineStatus {
   if (runtime.presence === "watching") return { kind: "checking" }
+  if (runtime.presence === "unpaired") return { kind: "unpaired" }
   if (runtime.placements.length === 0) return { kind: "offline" }
   return { kind: "awake", open: projectPlacements(runtime).filter((placement) => placement.state === "live").length }
 }
 
 /** The machine of the chosen project, as a fault notice names it: its name,
- *  whether the relay reports it offline, which its row shows as asleep, and
- *  the chosen project's state when no runtime serves it: its row's state by
- *  the same rule (`projectStatus`), or `unlisted` while the awake machine
- *  shows no row for it, as between the stop and the start of the machine's
- *  service. Nothing while no machine is chosen. */
+ *  whether the relay reports it offline, which its row shows as asleep,
+ *  whether it unpaired this device, and the chosen project's state when no
+ *  runtime serves it: its row's state by the same rule (`projectStatus`), or
+ *  `unlisted` while the awake machine shows no row for it, as between the
+ *  stop and the start of the machine's service. Nothing while no machine is
+ *  chosen. */
 export function selectedMachine(snapshot: Pick<MachinePickerSnapshot, "runtimes" | "selected" | "start">): {
   readonly machine: string
   readonly offline: boolean
+  readonly unpaired?: true
   readonly project?: { readonly name: string; readonly status: Exclude<ProjectStatus, "open"> } | { readonly status: "unlisted" }
 } | undefined {
   const selected = snapshot.selected
   const runtime = snapshot.runtimes.find((candidate) => candidate.runtimeId === selected?.runtimeId)
   if (selected === undefined || runtime === undefined) return undefined
   const machine = machineStatus(runtime)
-  const reach = { machine: runtime.label, offline: machine.kind === "offline" }
+  const reach = { machine: runtime.label, offline: machine.kind === "offline", ...(machine.kind === "unpaired" ? { unpaired: true as const } : {}) }
   const placement = runtime.placements.find((candidate) => candidate.id === selected.placementId)
   if (placement === undefined) return machine.kind === "awake" ? { ...reach, project: { status: "unlisted" } } : reach
   const status = projectStatus(snapshot, runtime.runtimeId, placement)

@@ -188,6 +188,14 @@ describe("runtime notice copy", () => {
     })
   })
 
+  test("a machine that unpaired this device says so and never asks the person to wake it", () => {
+    expect(runtimeFaultCopy({ kind: "faulted", since: 1 }, { machine: "box", offline: false, unpaired: true })).toEqual({
+      tone: "fault",
+      title: "box unpaired this device.",
+      remedy: "Pair again from the machine.",
+    })
+  })
+
   // The machine list says the chosen project is asleep, starting, or could
   // not start, so the notice says the same thing and not that the machine
   // does not answer.

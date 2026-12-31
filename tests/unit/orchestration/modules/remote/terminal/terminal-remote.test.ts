@@ -6,7 +6,7 @@ import { createAccountProjectRegistry } from "../../../../../../src/orchestratio
 import { runMachines } from "../../../../../../src/orchestration/modules/remote/cli/machines.js"
 import { createRemoteAccess, type RemoteAccess } from "../../../../../../src/orchestration/modules/remote/remote-access.js"
 import { openTerminalDeviceStore } from "../../../../../../src/orchestration/modules/remote/terminal/terminal-device-store.js"
-import { terminalRemote } from "../../../../../../src/orchestration/modules/remote/terminal/terminal-remote.js"
+import { pickerView, terminalRemote } from "../../../../../../src/orchestration/modules/remote/terminal/terminal-remote.js"
 import type { ReleaseSide, TerminalRemoteChoice } from "../../../../../../src/orchestration/module-contract/terminal-remote.js"
 import * as channel from "../../../../../../src/protocol/modules/remote/relay-channel.js"
 import * as creating from "../../../../../../src/protocol/modules/remote/project-creation.js"
@@ -228,6 +228,7 @@ describe("creating a project on a paired machine from the terminal", () => {
   /** Reports the machine's placements to the terminal, as the relay does. */
   let initialProject: Placement
   let report: (placements: readonly Placement[]) => void
+  let endWatch: Parameters<typeof channel.watchPresence>[4]
 
   beforeEach(async () => {
     laptop = join(temporary("fw-laptop-"), ".flywheel")
@@ -236,8 +237,9 @@ describe("creating a project on a paired machine from the terminal", () => {
     // The terminal opened a project before, so the picker remembers one.
     await store.setSelection({ runtimeId, placementId: project.id })
     initialProject = project
-    const watch = spyOn(channel, "watchPresence").mockImplementation((_relay, _runtime, _device, onPlacements) => {
+    const watch = spyOn(channel, "watchPresence").mockImplementation((_relay, _runtime, _device, onPlacements, onEnd) => {
       report = onPlacements
+      endWatch = onEnd
       queueMicrotask(() => onPlacements([machinePlacement, initialProject]))
       return { close() {} }
     })
@@ -282,6 +284,15 @@ describe("creating a project on a paired machine from the terminal", () => {
     expect(request).not.toHaveBeenCalled()
     expect(await pick({ version: "0.2.0", protocolVersion: RUNTIME_PROTOCOL_VERSION - 1 })).toMatchObject({ kind: "install", handoff: "machine.project" })
     expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  test("a terminal that waits for the machine's release stops waiting once the machine unpaired it", async () => {
+    initialProject = { ...project, version: "0.1.0" }
+    const waiting = terminalRemote.choose({
+      userDataRoot: laptop, terminal: { ...terminalRelease, version: "0.2.0" }, handed: `${runtimeId}.${project.id}`, prompt: async () => "",
+      print: () => { queueMicrotask(() => { endWatch("device_not_paired") }) },
+    })
+    await expect(waiting).rejects.toThrow("box unpaired this terminal. Pair again from the machine.")
   })
 
   test("names a repository, shows the clone and the start as the phone does, and opens the new project once the machine reports it open", async () => {
@@ -382,4 +393,10 @@ describe("creating a project on a paired machine from the terminal", () => {
     expect(choice.attach.placementId).toBe(project.id)
     expect(readFileSync(join(remoteProjectStateRoot(laptop, runtimeId, project.id), "history"), "utf8")).toBe("kept")
   })
+})
+
+test("the picker says that a machine unpaired this terminal, not that it is offline", () => {
+  const lines = (presence: "offline" | "unpaired") => pickerView({ deviceLabel: "laptop", selected: undefined, pairing: { status: "idle" }, runtimes: [{ runtimeId: "box", label: "box", relay: "", presence, placements: [] }] }).lines
+  expect(lines("offline")).toEqual(["  box: offline"])
+  expect(lines("unpaired")).toEqual(["  box: unpaired this terminal, pair again from the machine"])
 })

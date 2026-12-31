@@ -4,7 +4,7 @@ import { Key } from "@solid-primitives/keyed"
 import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
 import { AddProjectSheet } from "../../app/sessions/rows/add-project.js"
 import { lingerNotice } from "../../../../src/protocol/client/copy/process-initiation-copy.js"
-import { canCreateProject, creationDetail, creationOn, machineStatus, projectPlacements, projectStatus, type ProjectControl, type RemoteRuntimeSummary } from "../../../../src/protocol/modules/remote/machine-picker.js"
+import { canCreateProject, creationDetail, creationOn, leavesProject, machineStatus, projectPlacements, projectStatus, type ProjectControl, type RemoteRuntimeSummary } from "../../../../src/protocol/modules/remote/machine-picker.js"
 import type { RelayClient } from "../../../../src/protocol/modules/remote/relay-client.js"
 import type { Placement } from "../../../../src/protocol/modules/remote/relay-protocol.js"
 import type { RemoteHostCapability, RemoteHostSnapshot } from "../../host.js"
@@ -37,6 +37,7 @@ function presenceLabel(runtime: RemoteRuntimeSummary): string {
   const status = machineStatus(runtime)
   if (status.kind === "checking") return "checking"
   if (status.kind === "offline") return "asleep"
+  if (status.kind === "unpaired") return "unpaired"
   if (status.open === 0) return "awake, nothing open"
   return status.open === 1 ? "1 project open" : `${status.open} projects open`
 }
@@ -273,9 +274,20 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
       for (const runtime of props.snapshot.runtimes) void refreshTransfers(runtime.runtimeId)
     }))
   }
-  let lastChoice = 0
+  // The latest choice decides. A closed list or an opened menu drops one that still waits.
+  let choice = new AbortController()
+  /** The row whose choice waits until this project's input is saved. */
+  const [leavingFor, setLeavingFor] = createSignal<string>()
+  const rowKey = (runtime: RemoteRuntimeSummary, placement: Placement) => `${runtime.runtimeId}.${placement.id}`
+  const dropChoice = () => {
+    choice.abort()
+    setLeavingFor(undefined)
+  }
+  onCleanup(dropChoice)
   const open = async (runtime: RemoteRuntimeSummary, placement: Placement, transfer?: RelayClient["openInOtherLane"]) => {
-    const choice = ++lastChoice
+    dropChoice()
+    choice = new AbortController()
+    const { signal } = choice
     let selection = { runtimeId: runtime.runtimeId, placementId: placement.id }
     try {
       if (transfer) selection = await transfer(selection)
@@ -284,9 +296,15 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
       // The placement row keeps the reason and offers another attempt.
       return
     }
-    if (controller.signal.aborted || choice !== lastChoice) return
-    props.remote.select(selection)
-    props.onSelected?.()
+    if (signal.aborted) return
+    const choose = () => {
+      props.remote.select(selection)
+      props.onSelected?.()
+    }
+    if (!client.leaveProject || !leavesProject(props.snapshot, selection)) return choose()
+    setLeavingFor(rowKey(runtime, placement))
+    await client.leaveProject(choose, signal)
+    if (!signal.aborted) setLeavingFor(undefined)
   }
   // Forgetting works from the confirmation until the machine or the runtime answers.
   const forgetKey = (runtime: RemoteRuntimeSummary) => actionKey("remote.forget-machine", runtime.runtimeId)
@@ -310,7 +328,7 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
                 <Icon path={ICONS.close} size={13} />
               </button>
             </div>
-            <Show when={runtime().placements.length === 0}><p class="runtime-note">Wake the machine, or open Flywheel on it, and it appears here. With Remote process initiation on in Flywheel's Remote view, an awake machine lists its projects here even when Flywheel is closed.</p></Show>
+            <Show when={runtime().placements.length === 0}><p class="runtime-note">{machineStatus(runtime()).kind === "unpaired" ? "This machine unpaired this device. Pair again from the machine." : "Wake the machine, or open Flywheel on it, and it appears here. With Remote process initiation on in Flywheel's Remote view, an awake machine lists its projects here even when Flywheel is closed."}</p></Show>
             <div class="placement-list">
               <Key each={projectPlacements(runtime())} by="id">
                 {(placement) => {
@@ -325,14 +343,14 @@ function RuntimeList(props: { readonly onAdd?: ((runtime: string, offers: Projec
                   return (
                     <div class="placement-row">
                       <div class="placement-group" classList={{ selected: selected(), dormant: placement().state === "dormant" }}>
-                        <button class="placement" aria-disabled={busy() || undefined} onClick={() => { if (!busy()) void open(runtime(), placement()) }}>
+                        <button class="placement" aria-disabled={busy() || undefined} aria-busy={leavingFor() === rowKey(runtime(), placement()) || undefined} onClick={() => { if (!busy()) void open(runtime(), placement()) }}>
                           <span class="placement-name">{placement().projectLabel}</span>
                           <span class="placement-detail" role="status" classList={{ warn: detail().warn, plain: placement().state === "dormant" || !!control() }}>{detail().text}</span>
                           <span class="placement-version">{placement().state === "live" ? placement().version : "asleep"}</span>
                         </button>
                         <ProjectActions runtime={runtime()} placement={placement()} control={control()} projects={props.remote.projects}
                           snapshot={props.snapshot}
-                          attached={attachedTo(runtime()) !== undefined} busy={busy()} onMenuOpen={() => { lastChoice++ }} />
+                          attached={attachedTo(runtime()) !== undefined} busy={busy()} onMenuOpen={dropChoice} />
                       </div>
                       <Show when={props.remote.projects?.openInOtherLane && placement().state === "dormant" && control()?.destination}>
                         {(destination) => (

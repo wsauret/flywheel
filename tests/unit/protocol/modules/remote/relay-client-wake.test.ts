@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, mock, spyOn, test } from "bun:test"
-import { Exit } from "effect"
+import { Effect, Exit, Fiber, Stream } from "effect"
+import { Socket } from "effect/socket"
 
 import * as channel from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { creationOn, projectStatus } from "../../../../../src/protocol/modules/remote/machine-picker.js"
@@ -327,6 +328,45 @@ describe("relay client wake", () => {
     expect(attach).toHaveBeenCalledTimes(2)
     expect(attach.mock.calls[1]?.slice(0, 3)).toEqual(["wss://relay.example", "machine", "project"])
     expect(client.snapshot().start).toBeUndefined()
+  })
+
+  test("an interrupted wake closes its channel, and choosing the attached project again keeps the healthy one", async () => {
+    const { client } = await openClient(selected)
+    watches[0]![3]([{ ...live, state: "dormant" }])
+    const signals: (AbortSignal | undefined)[] = []
+    let refuse = false
+    const waking = Promise.withResolvers<void>()
+    const dialledAgain = Promise.withResolvers<void>()
+    using _attach = spyOn(channel, "attachDeviceChannel").mockImplementation(async (...args) => {
+      signals.push(args[5])
+      if (signals.length === 3) dialledAgain.resolve()
+      if (signals.length === 1) {
+        waking.resolve()
+        await args[4]!(new AbortController().signal)
+      }
+      if (refuse) throw new channel.RelayRefusal("runtime_unavailable")
+      return { ...endedChannel(), streams: { ...endedChannel().streams, readable: new ReadableStream() } }
+    })
+    const attempt = () => Effect.runFork(Effect.gen(function*() {
+      yield* Stream.runDrain(Socket.toStream(yield* Socket.Socket))
+    }).pipe(Effect.provide(client.socket)))
+    const first = attempt()
+    await waking.promise
+    await Effect.runPromise(Fiber.interrupt(first))
+    expect(signals[0]?.aborted).toBe(true)
+    // The next attempt dials again, so it hears at once that the start failed.
+    refuse = true
+    expect(Exit.isFailure(await runSocket(client))).toBe(true)
+    expect(client.snapshot().start?.status).toBe("failed")
+    refuse = false
+    watches[0]![3]([live])
+    const second = attempt()
+    try {
+      await dialledAgain.promise
+      await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      client.select(selected)
+      expect(signals[2]?.aborted).toBe(false)
+    } finally { await Effect.runPromise(Fiber.interrupt(second)) }
   })
 
   test("a project the machine could not start after starting says so, and choosing it again clears the failure", async () => {
