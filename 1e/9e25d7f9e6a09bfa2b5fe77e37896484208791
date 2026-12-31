@@ -1,0 +1,164 @@
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 104,144
+webview/src/app/transcript/blocks/text/link-destination.ts
+  h_4b47e9e4a8b456 1-71
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 142,305,331,690
+tests/unit/orchestration/app-service/web-static-serving.test.ts
+  h_4b47e9e4a8b456 4,72-105
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 30-31,199,418,685
+tests/unit/orchestration/app-service/projections/session-detail-projection.test.ts
+  h_4b47e9e4a8b456 3,35-36,243-274
+webview/src/app/transcript/blocks/text/markdown-view.test.ts
+  h_4b47e9e4a8b456 1-29
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 173,185,312
+webview/src/app/transcript/blocks/text/markdown.ts
+  h_4b47e9e4a8b456 5-6,13-18,20-22,29,44-53,66-114,116-117,145-146
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 14,89,142
+src/protocol/transcript/linked-file-protocol-types.ts
+  h_4b47e9e4a8b456 1-45
+docs/product-intent/capabilities.md
+  h_4b47e9e4a8b456 144-147
+webview/src/styles/viewer.css
+  h_4b47e9e4a8b456 1,22-23,28-40
+tests/unit/orchestration/session/transcript-projection-restore.test.ts
+  h_4b47e9e4a8b456 37-65
+src/orchestration/app-service/projections/files/linked-files.ts
+  h_4b47e9e4a8b456 1-103
+tests/unit/orchestration/modules/remote/relay-socket-rpc.test.ts
+  h_4b47e9e4a8b456 2-3,16-20,31-32,37,43-45,47,176-201
+webview/src/client/input/touch-activation.test.ts
+  h_4b47e9e4a8b456 17-18,117
+src/orchestration/app-service/projections/session-detail-projection.ts
+  h_4b47e9e4a8b456 7,54-56,204-211,225
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 236-239
+webview/src/app/sessions/copy/session-copy-interaction.test.ts
+  h_4b47e9e4a8b456 17
+tests/unit/orchestration/app-service/projections/output/kept-output-projection.test.ts
+  h_4b47e9e4a8b456 35
+src/orchestration/session/conversation/transcript/branch-history-builder.ts
+  h_4b47e9e4a8b456 40-42
+webview/src/app/files/page-frame.tsx
+  h_4b47e9e4a8b456 1-34
+tests/unit/workflows/definitions/skill-corpus-boundary.test.ts
+  h_4b47e9e4a8b456 63
+tests/unit/orchestration/app-service/projections/output/transcript-projection-cache.test.ts
+  h_4b47e9e4a8b456 49,205
+tests/unit/orchestration/app-service/projections/catalog/status-projection.test.ts
+  h_4b47e9e4a8b456 350
+webview/src/host.ts
+  h_4b47e9e4a8b456 155-157
+webview/src/app/files/image-zoom.ts
+  h_4b47e9e4a8b456 19
+src/protocol/client/host/page-frame.ts
+  h_4b47e9e4a8b456 1-66
+webview/src/app/transcript/blocks/message/image-boxes.tsx
+  h_4b47e9e4a8b456 4
+webview/src/app/transcript/blocks/message/question-image.tsx
+  h_4b47e9e4a8b456 7
+tests/unit/scripts/build-claude-plugin.test.ts
+  h_4b47e9e4a8b456 84
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 9,480-481,485-492,499-514
+src/orchestration/app-service/projections/frontend-projections.ts
+  h_4b47e9e4a8b456 5-7,38,55-56,113-114
+src/orchestration/modules/provider-claude-agent-sdk/upstream-ledger.json
+  h_4b47e9e4a8b456 10,12-101,104-163,179-184,213-222,256-260,293-297,345-351,377-446,484-485,554-560,606,611,628,918-932,936,1002,1004-1005
+tests/unit/orchestration/app-service/projections/files/linked-files.test.ts
+  h_4b47e9e4a8b456 1-125
+src/orchestration/app-service/app-service.ts
+  h_4b47e9e4a8b456 22-23,153-154,268
+webview/src/app/files/file-viewer-fixture.tsx
+  h_4b47e9e4a8b456 1-75
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 482-483,485
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 439-442
+webview/src/styles/markdown.css
+  h_4b47e9e4a8b456 17-19
+webview/src/app/controls/control-css.test.ts
+  h_4b47e9e4a8b456 36,38,91
+webview/src/app/transcript/blocks/text/markdown.test.ts
+  h_4b47e9e4a8b456 22-24,27,46,56-108,111,116,125-127,131,141,146,154,163,165,172,183,204-205,217
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 45
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 323-324
+src/orchestration/app-service/projections/files/project-files.ts
+  h_4b47e9e4a8b456 4-5
+src/orchestration/app-service/supervisor/runtime-chat-kernel.ts
+  h_4b47e9e4a8b456 3,97,124
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 48
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 5,99-100
+tests/unit/orchestration/app-service/projections/files/project-files.test.ts
+  h_4b47e9e4a8b456 3
+webview/src/modules/side-question/sheet.tsx
+  h_4b47e9e4a8b456 173
+webview/src/app/files/image-viewer.tsx
+  h_4b47e9e4a8b456 1-3,10-18,34-63,66-68
+webview/src/client/input/touch-activation.ts
+  h_4b47e9e4a8b456 1
+src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/references/claude-frame.md
+  h_4b47e9e4a8b456 1-32
+webview/src/app/files/file-viewer.test.ts
+  h_4b47e9e4a8b456 1-185
+webview/src/app/files/linked-file.test.ts
+  h_4b47e9e4a8b456 1-111
+src/orchestration/app-service/executor/execution/project-execution-composition.ts
+  h_4b47e9e4a8b456 8,30
+src/orchestration/app-service/account/web-serving/control-ui-static.ts
+  h_4b47e9e4a8b456 6-7,186-191
+webview/local/main.tsx
+  h_4b47e9e4a8b456 5,105
+tests/unit/orchestration/modules/provider-claude-agent-sdk/artifact-page-design-upstream-drift.test.ts
+  h_4b47e9e4a8b456 35,160-165,177,181,196,217-219,260,263-268,279,281-296,298-299
+src/orchestration/app-service/account/web-serving/control-ui-csp.ts
+  h_4b47e9e4a8b456 1-2,7-9,16,38-47
+webview/src/styles/base.css
+  h_4b47e9e4a8b456 84,93
+src/orchestration/modules/provider-claude-agent-sdk/definitions/skills/claude-artifact/SKILL.md
+  h_4b47e9e4a8b456 2,9,16-17
+src/agent-skills/page-design/references/method.md
+  h_4b47e9e4a8b456 1,3,13,29,31,35,37,49,55,65,713,723
+src/orchestration/session/conversation/transcript/display-sources.ts
+  h_4b47e9e4a8b456 74-75,104-111,150,171,175,216,301,327,348-354,358-364
+scripts/build-claude-plugin.ts
+  h_4b47e9e4a8b456 11,168
+webview/src/app/files/file-viewer.tsx
+  h_4b47e9e4a8b456 1-98
+src/orchestration/app-service/executor/project-executor-generations.ts
+  h_4b47e9e4a8b456 136
+src/agent-skills/page-design/SKILL.md
+  h_4b47e9e4a8b456 1-31
+webview/src/app/files/viewer-dialog.tsx
+  h_4b47e9e4a8b456 1-47
+src/orchestration/session/conversation/transcript/transcript-projection.ts
+  h_4b47e9e4a8b456 71-73,434-437
+webview/src/app/files/linked-file.ts
+  h_4b47e9e4a8b456 1-94
+src/protocol/rpc/runtime-client-deadlines.ts
+  h_4b47e9e4a8b456 33
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 124
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 21,417,560,603
+webview/src/app/transcript/blocks/text/markdown-view.tsx
+  h_4b47e9e4a8b456 1,4-5,16-26,30-37,39,48-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1e9e25d7f9e6a09bfa2b5fe77e37896484208791",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
