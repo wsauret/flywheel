@@ -1,0 +1,264 @@
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 3,86-87
+tests/unit/tui/hooks/create-output-transcript-cache-streamed-count.test.ts
+  h_4b47e9e4a8b456 53
+webview/src/app/composer/menus/command-panel-controls.test.ts
+  h_4b47e9e4a8b456 29-30,134,253-254,266-279
+tests/unit/tui/chat-default-landing.test.ts
+  h_4b47e9e4a8b456 24
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 3,20-22,72-73
+tests/unit/tui/commands/command-registration.test.ts
+  h_4b47e9e4a8b456 239
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 467-523
+src/orchestration/modules/subagents/history/subagent-run-types.ts
+  h_4b47e9e4a8b456 177-178
+webview/src/modules/remote/sheet.test.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/app-service/background/background-index-publisher.ts
+  h_4b47e9e4a8b456 12,14,24-26,47-48,75-76,179-181,248-250,293,302-303,305,317,329,336
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 7
+src/tui/components/chrome/agents-count.tsx
+  h_4b47e9e4a8b456 1-34
+tests/unit/orchestration/app-service/background/_background-index-fixtures.ts
+  h_4b47e9e4a8b456 33,94,103,174-177,241-242,245,247,259,276,279,282,286,288
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 1,128-134
+webview/src/modules/workflows/inspection.test.ts
+  h_4b47e9e4a8b456 534-574
+webview/src/app/sheets/session-switch/surfaces-in-place.test.ts
+  h_4b47e9e4a8b456 78
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 2,9,19,63-66,86-97,100-103,107,109,111,113-123,126-132,141,143,150,158,162,168,174,180,182-184,187-188,190-199,202-232,258,267-269,272,274,332-334,337,345,353,359,374-377,400,403-410,413,415,421,423-425,427-430,441,448,450,452-456,465,483-512,516,523,526
+webview/src/modules/workflows/card.tsx
+  h_4b47e9e4a8b456 5-8,48-57
+src/tui/components/modal/modal-copy.ts
+  h_4b47e9e4a8b456 42-52,56
+src/tui/hooks/state/sessions/create-session-surface.ts
+  h_4b47e9e4a8b456 11
+webview/src/client/session/residents/session-residency.test.ts
+  h_4b47e9e4a8b456 11,89-114
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 8-9,94-98,214-223
+docs/terminology.md
+  h_4b47e9e4a8b456 98
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 208
+src/infra/substrate/runtime-facts/runtime-fact-types.ts
+  h_4b47e9e4a8b456 288,300
+src/orchestration/modules/subagents/history/subagent-run-projection.ts
+  h_4b47e9e4a8b456 6-7,14-17,45-47,50-51,53,59,61-66,76,314
+webview/src/app/sheets/workspace/command-row.tsx
+  h_4b47e9e4a8b456 1-85
+webview/src/modules/workflows/screen/card-screen.tsx
+  h_4b47e9e4a8b456 16
+src/protocol/commands/command-catalog-protocol-types.ts
+  h_4b47e9e4a8b456 10
+webview/src/app/sheets/session-switch/session-switch-fixture.tsx
+  h_4b47e9e4a8b456 249
+tests/unit/tui/components/activity/spinner-status-display-activity.test.ts
+  h_4b47e9e4a8b456 11
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 1,3,8-12,15,19,21,27-35,47-48,59-60,65-68,70,81-83,88-90,98,104-124,127-133,135-139,141,143-144,147-157,162-163,169-181,209,216-217,219,226-232,234-236,239,244,246-247,251-256,261,264,266,269,271,276-277,297,299,303-304,310-311,315-323,326,328
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 5,500-534
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 26-28,67-68,114
+src/protocol/session/background-index-protocol-types.ts
+  h_4b47e9e4a8b456 26-28,55-56,63-64,74
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 6-9,11,18-24,26-78,83-117,120-133,137-150,153-167,170-177,180-208,211-225,228-244
+webview/src/app/sheets/workspace/background-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 2,9,11,14-15,21,25,30-33,37-47,60,65-66,68-69,92,94-95,107,110,115,123-125,127,131-134,136-141,148-149,157-168,179-180,182-214,229-230,232
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 170-171
+src/tui/components/activity/spinner-status-model.ts
+  h_4b47e9e4a8b456 7
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 31
+tests/unit/orchestration/workflow-host/_workflow-host-fixtures.ts
+  h_4b47e9e4a8b456 35-36,67
+src/tui/modals/background-list.ts
+  h_4b47e9e4a8b456 1-27
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 154-155,160,169,173,182,211,214,219-220,229,438-449,452-454
+src/tui/components/modal/scroll/modal-scroll-controller.ts
+  h_4b47e9e4a8b456 18-19,22,38,114-117,220
+docs/architecture-intent/README.md
+  h_4b47e9e4a8b456 24
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 71,522
+tests/unit/orchestration/app-service/definitions/commands/kernel-commands.test.ts
+  h_4b47e9e4a8b456 28
+webview/src/app/composer/menus/command-panel.tsx
+  h_4b47e9e4a8b456 62
+webview/src/app/sheets/workspace/workspace-surface.tsx
+  h_4b47e9e4a8b456 17-20,23
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 67,198,513
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 95
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 12-13,65-68,73
+tests/unit/tui/commands/command-dispatch.test.ts
+  h_4b47e9e4a8b456 15
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 8,34-75
+tests/unit/orchestration/workflow-host/worker-callback.test.ts
+  h_4b47e9e4a8b456 34,68
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 3,7-8,82,84,86-87,104,136-141,149,165-168,191
+src/orchestration/app-service/background/background-index.ts
+  h_4b47e9e4a8b456 9-10,31-33,39-40,43-44,64-65,70-71,92-94,130-131,134-137,176-177,182-183,192-194,197-201,203-235,238-258,262-265,269-274,362-363,366-367,378,380,419,422,457-458,466-467,469,475,481,494-496,501-503,530-537,571,602-607
+webview/src/app/work/card-press.test.ts
+  h_4b47e9e4a8b456 2
+webview/src/app/sheets/workspace/background-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 2,32-34,36,38-40,42-46,48-49,52,56,58-79,81-114,116-120,123-201,204-230,232,234-251,253-295,297,299-365,368-375
+tests/unit/tui/hooks/spinner-status.test.ts
+  h_4b47e9e4a8b456 6,40,44,56,66,148,154,159,162,165,176,179,181,261,307
+webview/src/app/controls/icons.tsx
+  h_4b47e9e4a8b456 46-47,51-52
+src/workflows/docs/commands.md
+  h_4b47e9e4a8b456 12
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 59,151,203,521,523,525,527,529,531,533,535,537,539,541,543,545,547-555,571,625,801
+webview/src/app/work/subagent-control.ts
+  h_4b47e9e4a8b456 1-31
+webview/src/app/composer/menus/command-panel-controls-fixture.tsx
+  h_4b47e9e4a8b456 5,72-73,80,122,231
+src/tui/shell/shell-header.tsx
+  h_4b47e9e4a8b456 5,39-41,48,50,84-94
+webview/src/app/tests/action-owner-fixture.ts
+  h_4b47e9e4a8b456 1-3
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1444-1445
+src/orchestration/session/control/owed-work.ts
+  h_4b47e9e4a8b456 102-108
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 101
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 356-385,398-399
+webview/src/app/work/card-action-header.tsx
+  h_4b47e9e4a8b456 2,19-20,40-47,50,53-54,61,72,91-94,100,108-115,123-124,128,141,143,152,156,166,168-170,173-175,178-188
+webview/src/modules/workflows/workflow-agent.test.ts
+  h_4b47e9e4a8b456 125-141
+src/tui/hooks/composer/create-composer-border-layout.ts
+  h_4b47e9e4a8b456 81-82
+webview/src/modules/mcp/sheet.test.ts
+  h_4b47e9e4a8b456 3
+webview/src/app/tests/card-cover.test.ts
+  h_4b47e9e4a8b456 1-72
+tests/unit/tui/shell/terminal/surfaces-in-place.test.tsx
+  h_4b47e9e4a8b456 31
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 28,222,322
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 40-41,126-127,142,192
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 69,71
+tests/unit/tui/components/activity/spinner-status-animation.test.ts
+  h_4b47e9e4a8b456 45,142,146,269,272,282-283,307,309
+src/protocol/commands/command-names.ts
+  h_4b47e9e4a8b456 15
+webview/src/app/sheets/commands/surfaces.ts
+  h_4b47e9e4a8b456 5,44-50,58
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 19
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 20,120
+src/orchestration/app-service/definitions/commands/kernel-commands.ts
+  h_4b47e9e4a8b456 32
+webview/src/app/sessions/rows/row-swipe.ts
+  h_4b47e9e4a8b456 1
+tests/unit/tui/components/composer/prompt-area-fixture.ts
+  h_4b47e9e4a8b456 57
+tests/unit/orchestration/app-service/workflow-view-protocol-projection.test.ts
+  h_4b47e9e4a8b456 23,66,153,199,242
+webview/src/client/reading/agents-tab.ts
+  h_4b47e9e4a8b456 1-36
+webview/src/modules/workflows/navigation.ts
+  h_4b47e9e4a8b456 175-176,241-243
+src/orchestration/modules/workflows/protocol/protocol.ts
+  h_4b47e9e4a8b456 31,45,72,297
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 29,310-311
+src/tui/hooks/overlays/create-modals.tsx
+  h_4b47e9e4a8b456 26,310-311,315,317,327,533
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 20,214
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 171,181-182
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 1,7-9,11-13,20,22-23,38-62,67-68,71,73-99,104-132,134-153,155-161,163-164,166-173,175-177,179-182
+src/tui/components/activity/spinner-status-animation.ts
+  h_4b47e9e4a8b456 34,37,41-48,82,161,164,167,169,179,193
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 3,15,31-54,56-57,59-62,65-73,75-79,82-98,100-158,180-256,260,264,269-279,282,284-285,289-290,293,297,303-307
+src/orchestration/app-service/executor/execution/project-execution-ownership.ts
+  h_4b47e9e4a8b456 61-62
+webview/src/app/sheets/workspace/agent-row.tsx
+  h_4b47e9e4a8b456 1-108
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 38,52
+tests/unit/tui/shell/shell-header.test.tsx
+  h_4b47e9e4a8b456 93
+src/tui/components/modal/scroll/use-list-selection-reveal.ts
+  h_4b47e9e4a8b456 11-12,60
+webview/src/styles/workspace-panel.css
+  h_4b47e9e4a8b456 27
+webview/src/app/work/work-mark.tsx
+  h_4b47e9e4a8b456 1-16
+webview/src/modules/workflows/activity.tsx
+  h_4b47e9e4a8b456 4,11-12,17,73-74
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 9-11,16-18,21,27,32,45,50-51,53,56-65
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 61,320-323,597
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 49,400
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 19,39,46,88-89,146
+tests/unit/protocol/client/work/background-index.test.ts
+  h_4b47e9e4a8b456 6-8,10-11,13,46-60,62-64,67-70,72-74,76-77,79-86,89-95,98-107,109-119,121-122,128-130,132,134,137-141,143-153,156
+webview/src/client/session/residents/resident-connection-fixture.ts
+  h_4b47e9e4a8b456 5,34-35,96,147-150
+src/tui/components/activity/create-spinner-status.ts
+  h_4b47e9e4a8b456 25-26,150
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 206-207
+tests/unit/orchestration/app-service/background/background-index.test.ts
+  h_4b47e9e4a8b456 6-7,10,16-27,30,55-67,71,118-119,124-144,162-165,175,182,196,220,228,233,238-239,345-504,509,514,528-532,541
+src/orchestration/workflow-host/started-agent-states.ts
+  h_4b47e9e4a8b456 8,13-24,96,99-100,173-175
+webview/src/client/session/residents/session-residents.ts
+  h_4b47e9e4a8b456 78,138-140,144,159
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 73-74,626-633,648,650
+src/tui/hooks/state/create-background-index.ts
+  h_4b47e9e4a8b456 29
+tests/unit/orchestration/app-service/runtime-supervisor-workflow-stop.test.ts
+  h_4b47e9e4a8b456 17,282
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 5-6,9,13,17-18,21,24-26,33,36,40-59,81-83,85-91,98-101,103-107,118,124-209,211-226,228,231-242
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 91
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 4,14-15,119-135
+src/tui/child-viewer/child-session-viewer.tsx
+  h_4b47e9e4a8b456 14-15,358
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 10,20,35,105-108,676-678,698,712-713
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "640aec8df5fdbb8bed37dbc501b393411a8a6575",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
