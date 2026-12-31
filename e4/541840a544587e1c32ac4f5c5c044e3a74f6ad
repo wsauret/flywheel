@@ -1,0 +1,20 @@
+package.json
+  h_4b47e9e4a8b456 38
+scripts/perf-gate.ts
+  h_4b47e9e4a8b456 158-161,170
+tests/release/scenarios/executor-responsiveness.ts
+  h_4b47e9e4a8b456 164-167,169-175
+tests/unit/scripts/perf-gate.test.ts
+  h_4b47e9e4a8b456 93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e4541840a544587e1c32ac4f5c5c044e3a74f6ad",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
