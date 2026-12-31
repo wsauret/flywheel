@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   createWin32ContainedDirectoryBackend,
   win32ContainedDirectoryBackend,
 } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-win32.js";
-import { ContainedPathError, type ContainedDirectory, type ContainedDirectoryBackend } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
+import { ContainedFileChangedError, ContainedFileTooLargeError, ContainedPathError, type ContainedDirectory, type ContainedDirectoryBackend } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 import type { NativeWindowsDirectory } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-win32-native.js";
 import { pathError } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-win32-path.js";
 
@@ -252,6 +252,43 @@ describe("Windows contained directory operations", () => {
     });
   });
 
+  // On Windows the second case reads through the retained native handles.
+  it.each([
+    ["path-held", () => pathBackend()],
+    ["platform", () => process.platform === "win32" ? win32ContainedDirectoryBackend : pathBackend()],
+  ] as const)("reads one range with the size and version of the whole file (%s)", (_name, backend) => {
+    for (const name of ["record", "other"]) {
+      writeFileSync(join(base, name), name.padEnd(10, "."));
+      utimesSync(join(base, name), 1, 1);
+    }
+    mkdirSync(join(base, "folder"));
+    symlinkSync(outside, join(base, "linked"), "junction");
+    const whole = { offset: 0, length: 64, maxBytes: 64 };
+    withDirectory(backend(), (directory) => {
+      const range = directory.readFileRange("record", { offset: 4, length: 3, maxBytes: 10 });
+      expect(range).toMatchObject({ content: Buffer.from("rd."), size: 10 });
+      expect(directory.readFileRange("record", whole)?.version).toBe(range?.version ?? "");
+      expect(directory.readFileRange("absent", whole)).toBeUndefined();
+      expect(() => directory.readFileRange("record", { offset: 0, length: 1, maxBytes: 9 })).toThrow(ContainedFileTooLargeError);
+      for (const name of ["folder", "linked"]) expect(() => directory.readFileRange(name, whole)).toThrow(ContainedPathError);
+      renameSync(join(base, "other"), join(base, "record"));
+      expect(directory.readFileRange("record", whole)?.version).not.toBe(range?.version ?? "");
+    });
+  });
+
+  it("refuses the bytes of a file that took the name after the entry was checked", () => {
+    writeFileSync(join(base, "record"), "inside");
+    writeFileSync(join(outside, "record"), "secret");
+    const original = fs.openSync;
+    using _open = spyOn(fs, "openSync").mockImplementationOnce((path, flags) => {
+      renameSync(join(outside, "record"), join(base, "record"));
+      return original(path, flags);
+    });
+    withDirectory(pathBackend(), (directory) => {
+      expect(() => directory.readFileRange("record", { offset: 0, length: 64, maxBytes: 64 })).toThrow(ContainedFileChangedError);
+    });
+  });
+
   it("bounds stream writes and removes partial output", async () => {
     const backend = pathBackend();
     async function* bytes(): AsyncIterable<Uint8Array> {
@@ -336,6 +373,7 @@ describe("Windows native retained child creation", () => {
         { name: "junction", kind: "reparse", createdAt: 500, updatedAt: 600 },
       ],
       readFileSnapshot: () => ({ content: Buffer.from("native"), identity: "file", linkCount: 1, dacl: Buffer.from("acl") }),
+      readFileRange: (name, { offset }) => ({ content: Buffer.from(`${name}@${offset}`), size: 9, version: "native-version" }),
       publishFileBytes: () => ({ status: "published" }),
       deleteFile: () => ({ status: "published" }),
       renameInto: (name, target, targetName) => { renames.push({ name, target, targetName }); },
@@ -356,6 +394,7 @@ describe("Windows native retained child creation", () => {
       expect(directory.directoryEntryNames()).toEqual(["child"]);
       expect(directory.regularFileEntries()).toEqual([{ name: "claim", createdAt: 100, updatedAt: 200 }]);
       expect(directory.readOwnedFile("claim", 64)).toEqual({ content: Buffer.from("native"), linkCount: 1, executable: false });
+      expect(directory.readFileRange("claim", { offset: 3, length: 4, maxBytes: 9 })).toEqual({ content: Buffer.from("claim@3"), size: 9, version: "native-version" });
       directory.renameInto("claim", target, "moved");
       expect(renames).toEqual([{ name: "claim", target: native, targetName: "moved" }]);
       expect(() => directory.renameInto("../claim", target, "moved")).toThrow();
@@ -385,6 +424,7 @@ describe("Windows native retained child creation", () => {
       identity: () => "native-directory",
       entries: () => [],
       readFileSnapshot: () => undefined,
+      readFileRange: () => undefined,
       publishFileBytes: () => ({ status: "published" }),
       deleteFile: () => ({ status: "published" }),
       renameInto: () => {},
@@ -418,6 +458,7 @@ describe("Windows native retained child creation", () => {
           identity: () => identity,
           entries: () => [],
           readFileSnapshot: () => undefined,
+          readFileRange: () => undefined,
           publishFileBytes: () => ({ status: "published" }),
           deleteFile: () => ({ status: "published" }),
           renameInto: () => {},

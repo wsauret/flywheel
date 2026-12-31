@@ -74,8 +74,8 @@ export function isLinkEntry(stats: fs.Stats): boolean {
 }
 
 /** Refuses anything at this name that is not the regular file the container owns, and names a link as a link. */
-export function requireRegularFile(stats: fs.Stats, subject: string): void {
-  if (isLinkEntry(stats)) throw pathError(`the contained ${subject} is a symlink or junction`);
+export function requireRegularFile(stats: Pick<fs.Stats, "isFile" | "isSymbolicLink">, subject: string): void {
+  if (stats.isSymbolicLink()) throw Object.assign(pathError(`the contained ${subject} is a symlink or junction`), { code: "ELOOP" });
   if (!stats.isFile()) throw pathError(`the contained ${subject} is not a regular file`);
 }
 
@@ -107,7 +107,7 @@ export function removeTreePath(entryPath: string): void {
 function openDirectoryPath(directoryPath: string, noFollow: boolean): string {
   const absolute = path.resolve(directoryPath);
   const named = fs.lstatSync(absolute);
-  if (noFollow && isReparse(named)) throw pathError(`the contained directory is a symlink or junction: ${absolute}`);
+  if (noFollow && isReparse(named)) throw Object.assign(pathError(`the contained directory is a symlink or junction: ${absolute}`), { code: "ELOOP" });
   const actual = fs.statSync(absolute);
   if (!actual.isDirectory()) throw Object.assign(pathError(`the contained path is not a directory: ${absolute}`), { code: "ENOTDIR" });
   return fs.realpathSync(absolute);

@@ -1,6 +1,7 @@
-import { describe, expect, test } from "bun:test"
-import { appendFileSync, mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { describe, expect, spyOn, test } from "bun:test"
+import { appendFileSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync, type BufferEncodingOption, type ObjectEncodingOptions, type PathLike } from "node:fs"
+import * as fsPromises from "node:fs/promises"
+import { dirname, join, relative } from "node:path"
 
 import { stateInEntry, projectEntryDir, projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 import { createLinkedFiles } from "../../../../../../src/orchestration/app-service/projections/files/linked-files.js"
@@ -115,6 +116,48 @@ describe("the files that a reply links", () => {
     // A writer that replaces the file can leave nothing there for a moment.
     rmSync(path)
     expect(await f.read("big.bin", { offset: LINKED_FILE_PIECE_BYTES, version })).toEqual(refused("changed"))
+  })
+
+  test("another file with the same size and time in the place of the first is a change", async () => {
+    const f = fixture()
+    const path = put(join(f.projectRoot, "data.bin"), "first")
+    const other = put(join(f.projectRoot, "other.bin"), "other")
+    for (const file of [path, other]) utimesSync(file, 1, 1)
+    const first = await f.read("data.bin")
+    if (first.kind !== "piece") throw new Error("refused")
+    renameSync(other, path)
+    expect(await f.read("data.bin", { version: first.version })).toEqual(refused("changed"))
+  })
+
+  test.each([
+    ["file", "project", "out/a.txt"],
+    ["folder", "project", "out"],
+    ["admitted folder", "project", "."],
+    ["scratch folder", "state", `sessions/${SESSION}/scratch`],
+  ] as const)("%s: a link that takes its place after the real path is known sends nothing from outside", async (_place, root, entry) => {
+    const f = fixture()
+    const admitted = root === "state" ? f.stateDir : f.projectRoot
+    const path = put(root === "state" ? f.scratch(SESSION, "a.txt") : join(f.projectRoot, "out/a.txt"), "inside")
+    const replaced = join(admitted, entry)
+    const outside = join(f.root, "outside")
+    const former = join(f.root, "former")
+    put(join(outside, relative(replaced, path)), "secret")
+    // The reader resolves the folder last, so this link lands between that answer and the open.
+    const original = fsPromises.realpath
+    function resolveThenSwap(asked: PathLike, options?: ObjectEncodingOptions | BufferEncoding | null): Promise<string>
+    function resolveThenSwap(asked: PathLike, options: BufferEncodingOption): Promise<NonSharedBuffer>
+    function resolveThenSwap(asked: PathLike, options?: ObjectEncodingOptions | BufferEncoding | null): Promise<string | NonSharedBuffer>
+    async function resolveThenSwap(asked: PathLike): Promise<string | NonSharedBuffer> {
+      const real = await original(asked)
+      if (asked === admitted) {
+        renameSync(replaced, former)
+        symlinkSync(outside, replaced, entry === "out/a.txt" ? "file" : "junction")
+      }
+      return real
+    }
+    using _realpath = spyOn(fsPromises, "realpath").mockImplementation(resolveThenSwap)
+    expect(await f.read(path)).toEqual(refused("changed"))
+    expect(existsSync(former)).toBe(true)
   })
 
   test("an empty file is one empty piece", async () => {

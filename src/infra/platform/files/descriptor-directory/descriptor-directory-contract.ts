@@ -14,6 +14,9 @@ export interface ContainedDirectoryOptions {
   readonly defaultPermissions?: boolean;
   /** Refuse a symlink at the base's own final component. */
   readonly noFollowBase?: boolean;
+  /** The caller only reads, so a Windows volume that cannot carry a retained
+   *  publication, such as a network share or a FAT drive, is admitted too. */
+  readonly readOnly?: boolean;
 }
 
 export interface ContainedStreamOptions {
@@ -42,6 +45,23 @@ export interface ContainedFileSnapshot extends ContainedOwnedFile {
   readonly metadata: ContainedFileMetadata;
 }
 
+export interface ContainedRangeRequest {
+  readonly offset: number;
+  /** The most bytes to return. The range ends at the end of the file. */
+  readonly length: number;
+  /** The most that the whole file may hold, not the range alone. */
+  readonly maxBytes: number;
+}
+
+export interface ContainedFileRange {
+  readonly content: Buffer;
+  /** The size of the whole file. */
+  readonly size: number;
+  /** Equal for two reads only when they opened the same object with the same size and the same modification time, at
+   *  the full precision of the file system. */
+  readonly version: string;
+}
+
 /**
  * Metadata read from the same no-follow file authority used to classify one directory entry. `createdAt` and
  * `updatedAt` are Unix milliseconds equal to the `birthtimeMs` and `mtimeMs` that `fs.lstatSync` reports.
@@ -63,6 +83,11 @@ export interface ContainedDirectory {
   readFile(name: string, maxBytes: number): Buffer | undefined;
   readOwnedFile(name: string, maxBytes: number): ContainedOwnedFile | undefined;
   readFileSnapshot(name: string, maxBytes: number): ContainedFileSnapshot | undefined;
+  /** One range of the regular file at `name`, or undefined when nothing is there. Opens the entry once, never a link,
+   *  and never waits for the writer of a named pipe. Throws `ContainedFileTooLargeError` for a file over `maxBytes`,
+   *  `ContainedFileChangedError` for one that changed during the read, and `ContainedPathError` for an entry that is
+   *  no regular file, with the code `ELOOP` when it is a link. */
+  readFileRange(name: string, request: ContainedRangeRequest): ContainedFileRange | undefined;
   /** The symbolic link at `name` itself, never what it names, or undefined when no link is there. A backend that
    *  publishes no links always answers undefined. */
   readLinkSnapshot(name: string): ContainedFileSnapshot | undefined;
@@ -148,6 +173,14 @@ export class ContainedFileTooLargeError extends Error {
   constructor(maxBytes: number) {
     super(`the contained file exceeds its ${maxBytes}-byte read limit`);
     this.name = "ContainedFileTooLargeError";
+  }
+}
+
+/** A contained file changed while a range of it was read, so the bytes belong to no one version. */
+export class ContainedFileChangedError extends Error {
+  constructor() {
+    super("the contained file changed while it was read");
+    this.name = "ContainedFileChangedError";
   }
 }
 

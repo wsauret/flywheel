@@ -3,14 +3,16 @@
  *  file alone decides: the folder in effect for the reply, or the scratch
  *  folder of a session of this project. */
 
-import { constants } from "node:fs"
-import { open, realpath, stat, type FileHandle } from "node:fs/promises"
-import { basename, join, parse, relative, resolve, sep } from "node:path"
+import { realpath } from "node:fs/promises"
+import { join, parse, relative, resolve, sep } from "node:path"
 
 import { Log } from "../../../../infra/diagnostics/log.js"
+import { openExistingContainedDirectory } from "../../../../infra/platform/files/descriptor-directory.js"
+import { ContainedFileChangedError, ContainedFileTooLargeError, ContainedPathError, type ContainedFileRange } from "../../../../infra/platform/files/descriptor-directory/descriptor-directory-contract.js"
 import type { ProjectDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { resolveCanonicalPathWithMissingTail } from "../../../../infra/platform/files/canonical-path.js"
 import { sessionScratchRelativeDir } from "../../../../infra/platform/files/paths.js"
+import { errnoCode } from "../../../../infra/platform/files/system-error.js"
 import { isSessionId } from "../../../../infra/substrate/session-id.js"
 import { LINKED_FILE_LIMIT_BYTES, LINKED_FILE_PIECE_BYTES, type LinkedFileQuery, type LinkedFileRefusal, type LinkedFileResult } from "../../../../protocol/transcript/linked-file-protocol-types.js"
 import { movedPathOf, within } from "../../../agent-runtime/tools/files/tool-paths.js"
@@ -28,8 +30,9 @@ interface LinkedFilesDeps {
 }
 
 export function createLinkedFiles({ directories, directoryOf }: LinkedFilesDeps): LinkedFilesService {
-  /** The real path of the file that `path` names from `directory`, or the refusal. */
-  async function locate(directory: string, path: string): Promise<{ readonly real: string } | LinkedFileRefusal> {
+  /** The real path of the file that `path` names from `directory`, with the real folder that its walk starts at, or
+   *  the refusal. */
+  async function locate(directory: string, path: string): Promise<{ readonly base: string; readonly real: string } | LinkedFileRefusal> {
     // The file system refuses a NUL byte as an argument error.
     if (path.includes("\0")) return "missing"
     const named = resolve(directory, path)
@@ -39,36 +42,39 @@ export function createLinkedFiles({ directories, directoryOf }: LinkedFilesDeps)
     try {
       real = await realpath(await movedPathOf(directories, named) ?? named)
     } catch (cause) {
-      if (isMissing(cause)) return "missing"
+      const code = errnoCode(cause)
+      if (code === "ENOENT" || code === "ENOTDIR") return "missing"
       throw cause
     }
-    if (within(real, await resolveCanonicalPathWithMissingTail(directory))) return { real }
+    const folder = await resolveCanonicalPathWithMissingTail(directory)
+    if (within(real, folder)) return { base: folder, real }
     const state = await resolveCanonicalPathWithMissingTail(directories.stateDir)
     const sessionId = relative(state, real).split(sep)[1]
-    return sessionId !== undefined && isSessionId(sessionId) && within(real, join(state, sessionScratchRelativeDir(sessionId))) ? { real } : "outside"
+    return sessionId !== undefined && isSessionId(sessionId) && within(real, join(state, sessionScratchRelativeDir(sessionId))) ? { base: state, real } : "outside"
   }
 
-  /** Nothing at the path of a file whose transfer began is a change of that file. */
-  const absent = (version: string | undefined): LinkedFileRefusal => version === undefined ? "missing" : "changed"
-
   async function piece({ sessionId, blockId, path, offset, version }: LinkedFileQuery): Promise<LinkedFileResult | LinkedFileRefusal> {
+    // A file whose transfer began was there and within the limit, so its absence or its new size is a change.
+    const unlessBegun = (reason: LinkedFileRefusal): LinkedFileRefusal => version === undefined ? reason : "changed"
     const located = await locate(await directoryOf(sessionId, blockId), path)
-    if (typeof located === "string") return located === "missing" ? absent(version) : located
-    const { real } = located
+    if (typeof located === "string") return located === "missing" ? unlessBegun(located) : located
+    const { base, real } = located
+    const folders = relative(base, real).split(sep)
+    const name = folders.pop()
+    // The link names the admitted folder itself.
+    if (!name) return "not-a-file"
     try {
-      // Opening a pipe or a device can wait or act, so only a regular file is opened.
-      if (!(await stat(real)).isFile()) return "not-a-file"
-      // A link that takes the file's place after the check is refused, where the system has the flag.
-      await using file = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-      const before = await versionOf(file)
-      if (version !== undefined && version !== before.version) return "changed"
-      if (before.size > LINKED_FILE_LIMIT_BYTES) return "too-large"
-      const bytes = await readRange(file, offset, Math.max(0, Math.min(LINKED_FILE_PIECE_BYTES, before.size - offset)))
-      if (bytes === undefined || (await versionOf(file)).version !== before.version) return "changed"
-      return { kind: "piece", name: basename(real), path: real, size: before.size, version: before.version, data: bytes.toString("base64") }
+      const range = readRange(base, folders, name, offset)
+      if (range === undefined) return unlessBegun("missing")
+      if (version !== undefined && version !== range.version) return "changed"
+      return { kind: "piece", name, path: real, size: range.size, version: range.version, data: range.content.toString("base64") }
     } catch (cause) {
-      if (isMissing(cause)) return absent(version)
-      throw cause
+      if (cause instanceof ContainedFileTooLargeError) return unlessBegun("too-large")
+      if (cause instanceof ContainedFileChangedError) return "changed"
+      if (!(cause instanceof ContainedPathError)) throw cause
+      // The real path held no link and only folders above the file, so either one came after it was resolved.
+      const code = errnoCode(cause)
+      return code === "ELOOP" || code === "ENOTDIR" ? "changed" : "not-a-file"
     }
   }
 
@@ -82,22 +88,12 @@ export function createLinkedFiles({ directories, directoryOf }: LinkedFilesDeps)
   }
 }
 
-async function versionOf(file: FileHandle): Promise<{ readonly size: number; readonly version: string }> {
-  const { size, mtimeNs } = await file.stat({ bigint: true })
-  return { size: Number(size), version: `${size}-${mtimeNs}` }
-}
-
-/** Exactly `length` bytes from `offset`, or undefined when the file ends before them. */
-async function readRange(file: FileHandle, offset: number, length: number): Promise<Buffer | undefined> {
-  const bytes = Buffer.alloc(length)
-  for (let filled = 0; filled < length;) {
-    const { bytesRead } = await file.read(bytes, filled, length - filled, offset + filled)
-    if (bytesRead === 0) return undefined
-    filled += bytesRead
+/** One piece of the file `name` in the folder at `folders` below `base`, or undefined when it is gone. */
+function readRange(base: string, folders: readonly string[], name: string, offset: number): ContainedFileRange | undefined {
+  const folder = openExistingContainedDirectory(base, folders, { noFollowBase: true, readOnly: true })
+  try {
+    return folder?.readFileRange(name, { offset, length: LINKED_FILE_PIECE_BYTES, maxBytes: LINKED_FILE_LIMIT_BYTES })
+  } finally {
+    folder?.close()
   }
-  return bytes
-}
-
-function isMissing(cause: unknown): boolean {
-  return cause instanceof Error && "code" in cause && (cause.code === "ENOENT" || cause.code === "ENOTDIR")
 }

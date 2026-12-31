@@ -16,7 +16,8 @@
  *  lazily and only on Windows. */
 
 import { dlopen, FFIType, ptr, type Pointer, toArrayBuffer } from "bun:ffi";
-import { ContainedFileTooLargeError, ContainedPathError } from "./descriptor-directory-contract.js";
+import { ContainedFileChangedError, ContainedFileTooLargeError, ContainedPathError, type ContainedFileRange, type ContainedRangeRequest } from "./descriptor-directory-contract.js";
+import { rangeLength } from "./descriptor-file-range.js";
 
 export interface NativeWindowsFileSnapshot {
   readonly content: Buffer;
@@ -42,6 +43,7 @@ export interface NativeWindowsDirectory {
   /** Enumerates the retained directory from the start, including reparse entries without following them. Throws on query failure or after close. */
   entries(): readonly NativeWindowsDirectoryEntry[];
   readFileSnapshot(name: string, maxBytes: number): NativeWindowsFileSnapshot | undefined;
+  readFileRange(name: string, request: ContainedRangeRequest): ContainedFileRange | undefined;
   publishFileBytes(pending: string, name: string, content: Buffer, expected?: NativeWindowsFileSnapshot, dacl?: Buffer): NativeWindowsMutationAttemptResult;
   deleteFile(name: string, expected: NativeWindowsFileSnapshot): NativeWindowsMutationAttemptResult;
   /** Moves a file or directory between retained parents; refuses reparse points and throws ENOENT for an absent source. */
@@ -59,7 +61,7 @@ export interface Kernel32FileSymbols {
   GetLastError(): number;
   GetFileInformationByHandle(handle: bigint, information: Pointer): number;
   GetFileInformationByHandleEx(handle: bigint, informationClass: number, information: Pointer, length: number): number;
-  ReadFile(handle: bigint, buffer: Pointer, bytes: number, read: Pointer, overlapped: null): number;
+  ReadFile(handle: bigint, buffer: Pointer, bytes: number, read: Pointer, overlapped: Pointer | null): number;
   WriteFile(handle: bigint, buffer: Pointer, bytes: number, written: Pointer, overlapped: null): number;
   FlushFileBuffers(handle: bigint): number;
   LocalFree(memory: bigint): bigint;
@@ -112,6 +114,7 @@ const FILE_FS_ATTRIBUTE_INFORMATION_CLASS = 5;
 const FILE_ID_BOTH_DIRECTORY_INFO_CLASS = 10;
 const FILE_ID_BOTH_DIRECTORY_RESTART_INFO_CLASS = 11;
 const ERROR_NO_MORE_FILES = 18;
+const ERROR_HANDLE_EOF = 38;
 const OPEN_EXISTING = 3;
 const FILE_FLAG_BACKUP_SEMANTICS = 0x0200_0000;
 const FILE_FLAG_OPEN_REPARSE_POINT = 0x0020_0000;
@@ -131,7 +134,8 @@ export const WIN32_LAYOUT = {
   unicodeString: { size: 16, length: 0, maximumLength: 2, buffer: 8 },
   objectAttributes: { size: 48, length: 0, rootDirectory: 8, objectName: 16, attributes: 24, securityDescriptor: 32, securityQualityOfService: 40 },
   ioStatusBlock: { size: 16, status: 0, information: 8 },
-  byHandleFileInformation: { size: 52, attributes: 0, volumeSerial: 28, sizeHigh: 32, sizeLow: 36, links: 40, indexHigh: 44, indexLow: 48 },
+  overlapped: { size: 32, offset: 16 },
+  byHandleFileInformation: { size: 52, attributes: 0, lastWriteTime: 20, volumeSerial: 28, sizeHigh: 32, sizeLow: 36, links: 40, indexHigh: 44, indexLow: 48 },
   fileIdBothDirectoryInformation: { nextEntryOffset: 0, creationTime: 8, lastWriteTime: 24, attributes: 56, fileNameLength: 60, fileName: 104 },
   fileFsDeviceInformation: { size: 8, deviceType: 0, characteristics: 4 },
   fileFsAttributeInformation: { size: 76, attributes: 0, maximumComponentNameLength: 4, filesystemNameLength: 8, filesystemName: 12 },
@@ -142,6 +146,8 @@ export const WIN32_LAYOUT = {
 
 interface FileInformation {
   readonly attributes: number;
+  /** A FILETIME: 100 ns intervals since 1601. */
+  readonly lastWriteTime: bigint;
   readonly volumeSerial: number;
   readonly size: number;
   readonly links: number;
@@ -225,6 +231,7 @@ export function fileInformationFrom(buffer: Uint8Array): FileInformation {
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   return {
     attributes: view.getUint32(layout.attributes, true),
+    lastWriteTime: view.getBigUint64(layout.lastWriteTime, true),
     volumeSerial: view.getUint32(layout.volumeSerial, true),
     size: view.getUint32(layout.sizeHigh, true) * 0x1_0000_0000 + view.getUint32(layout.sizeLow, true),
     links: view.getUint32(layout.links, true),
@@ -253,6 +260,10 @@ function unixMillisecondsOf(fileTime: bigint): number {
 
 function identityOf(information: FileInformation): string {
   return `${information.volumeSerial}:${information.indexHigh.toString(16).padStart(8, "0")}${information.indexLow.toString(16).padStart(8, "0")}`;
+}
+
+function versionOf(information: FileInformation): string {
+  return `${identityOf(information)}-${information.size}-${information.lastWriteTime}`;
 }
 
 function address(buffer: Uint8Array | BigUint64Array | Uint32Array): bigint {
@@ -393,6 +404,28 @@ export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries) {
     return { content: Buffer.from(content.subarray(0, offset)), identity: identityOf(information), linkCount: information.links, dacl: readDacl(handle) };
   };
 
+  /** Each read carries its own position in an `OVERLAPPED`. The handle is synchronous, so the call still returns only
+   *  when the bytes are there, and no event is needed. */
+  const readRange = (handle: Handle, request: ContainedRangeRequest): ContainedFileRange => {
+    const information = fileInformation(handle);
+    if (information.size > request.maxBytes) throw new ContainedFileTooLargeError(request.maxBytes);
+    const content = new Uint8Array(rangeLength(information.size, request));
+    const transferred = new Uint32Array(1);
+    const overlapped = new Uint8Array(WIN32_LAYOUT.overlapped.size);
+    const position = new DataView(overlapped.buffer);
+    for (let filled = 0; filled < content.byteLength;) {
+      position.setBigUint64(WIN32_LAYOUT.overlapped.offset, BigInt(request.offset + filled), true);
+      const done = kernel32.ReadFile(handle, ptr(content, filled), content.byteLength - filled, ptr(transferred), ptr(overlapped)) !== 0;
+      if (!done && lastError() !== ERROR_HANDLE_EOF) throw win32Failure("ReadFile");
+      const read = done ? transferred[0] ?? 0 : 0;
+      if (read === 0) throw new ContainedFileChangedError();
+      filled += read;
+    }
+    const version = versionOf(information);
+    if (versionOf(fileInformation(handle)) !== version) throw new ContainedFileChangedError();
+    return { content: Buffer.from(content.buffer), size: information.size, version };
+  };
+
   const writeAll = (handle: Handle, content: Uint8Array): void => {
     const transferred = new Uint32Array(1);
     let offset = 0;
@@ -471,6 +504,11 @@ export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries) {
       return file === undefined ? undefined : withHandle(file, (handle) => readSnapshot(handle, maxBytes));
     }
 
+    readFileRange(name: string, request: ContainedRangeRequest): ContainedFileRange | undefined {
+      const file = openRelativeOptional(this.#held(), name, FILE_READ_DATA | FILE_READ_ATTRIBUTES, false);
+      return file === undefined ? undefined : withHandle(file, (handle) => readRange(handle, request));
+    }
+
     publishFileBytes(pending: string, name: string, content: Buffer, expected?: NativeWindowsFileSnapshot, dacl?: Buffer): NativeWindowsMutationAttemptResult {
       let published = false;
       try {
@@ -540,16 +578,17 @@ export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries) {
   }
 
   return {
-    /** Opens `baseDir` by path once, then every component of `dirs` relative to the previous handle. */
-    open(baseDir: string, dirs: readonly string[], noFollowBase: boolean): NativeWindowsDirectory {
+    /** Opens `baseDir` by path once, then every component of `dirs` relative to the previous handle. Only a `readOnly`
+     *  caller is admitted to a volume that cannot carry a publication. */
+    open(baseDir: string, dirs: readonly string[], noFollowBase: boolean, readOnly = false): NativeWindowsDirectory {
       const path = encodeWidePath(baseDir);
       const flags = FILE_FLAG_BACKUP_SEMANTICS | (noFollowBase ? FILE_FLAG_OPEN_REPARSE_POINT : 0);
       const base = kernel32.CreateFileW(ptr(path), DIRECTORY_ACCESS, FILE_SHARE_ALL, null, OPEN_EXISTING, flags, 0n);
       if (base === INVALID_HANDLE_VALUE) throw win32Failure("CreateFileW(base)");
       let current = base;
       try {
-        requireLocalSupportedVolume(current);
-        if (noFollowBase && (fileInformation(current).attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) throw failure("the base is a reparse point");
+        if (!readOnly) requireLocalSupportedVolume(current);
+        if (noFollowBase && (fileInformation(current).attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) throw reparsePointFailure();
         for (const component of dirs) {
           const next = openRelative(current, component, DIRECTORY_ACCESS, FILE_OPEN, true);
           closeHandle(current);
@@ -594,7 +633,7 @@ let api: Win32NativeDirectoryApi | undefined;
 let loadFailure: Error | undefined;
 
 /** Opens the Windows-only retained directory authority. The libraries bind on first use and stay bound. */
-export function openNativeWindowsDirectory(baseDir: string, dirs: readonly string[], noFollowBase = false): NativeWindowsDirectory {
+export function openNativeWindowsDirectory(baseDir: string, dirs: readonly string[], noFollowBase = false, readOnly = false): NativeWindowsDirectory {
   if (process.platform !== "win32") throw new Error("the retained Windows directory authority is available only on Windows");
   if (loadFailure) throw new Error(loadFailure.message, { cause: loadFailure });
   if (api === undefined) {
@@ -606,5 +645,5 @@ export function openNativeWindowsDirectory(baseDir: string, dirs: readonly strin
       throw failed;
     }
   }
-  return api.open(baseDir, dirs, noFollowBase);
+  return api.open(baseDir, dirs, noFollowBase, readOnly);
 }

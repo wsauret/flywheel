@@ -8,11 +8,13 @@ import { join, resolve } from "node:path";
 import { bindLibc, libcError, NO_LIBC_REASON } from "../../libc.js";
 import { entryLocksOver } from "./entry-locks.js";
 import { openAt } from "./open-at.js";
-import { readDirAt, type DirectoryEntry } from "./read-dir-at.js";
-import { ContainedFileTooLargeError, ContainedPathError, sameFileMetadata, sameFileSnapshot, validateComponent, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult, type LentDirectory } from "./descriptor-directory-contract.js";
+import { readDirAt } from "./read-dir-at.js";
+import { ContainedFileTooLargeError, ContainedPathError, sameFileMetadata, sameFileSnapshot, validateComponent, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileRange, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRangeRequest, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult, type LentDirectory } from "./descriptor-directory-contract.js";
+import { DIRECTORY_FLAGS, EXISTING_ENTRY_FLAGS, isDirectoryEntryAt, regularFileEntryAt } from "./descriptor-directory-posix-entries.js";
 import { componentBuffer } from "./descriptor-directory-posix-component.js";
 import { escapeFailure, isErrnoCode } from "./descriptor-directory-posix-errors.js";
 import { writeAll, writeAndClose } from "./descriptor-directory-posix-write.js";
+import { readDescriptorRange } from "./descriptor-file-range.js";
 
 /** The base is opened as a directory and read-only; a symlink at its own final
  * component is followed. */
@@ -21,17 +23,9 @@ const BASE_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY;
 /** A base whose own final component Flywheel owns: a directory, and never a link. */
 const BASE_NOFOLLOW_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
-/** Every component below the base: a directory, and never a link. */
-const DIRECTORY_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_DIRECTORY;
-
 /** A file this module creates: by this call or not at all, and never through a
  * link. */
 const NEW_FILE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
-
-/** Every open of an existing entry this module admits: the entry itself, never
- * a link at its name, and never a wait for the writer of a named pipe put in its
- * place. */
-const EXISTING_ENTRY_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
 const DIRECTORY_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -106,40 +100,6 @@ function openExistingDirectoryAt(parent: number, name: string, privateDirectory:
   } catch (err) {
     if (isErrnoCode(err, "ENOENT")) return undefined;
     throw escapeFailure(err, "open-existing-child");
-  }
-}
-
-/** Resolve filesystem entries whose directory stream reports no useful type. */
-export function isDirectoryEntryAt(parent: number, entry: DirectoryEntry): boolean {
-  if (entry.type === "directory") return true;
-  if (entry.type !== "other") return false;
-  let fd: number;
-  try {
-    fd = openAt(parent, entry.name, DIRECTORY_FLAGS);
-  } catch (err) {
-    if (isErrnoCode(err, "ENOENT") || isErrnoCode(err, "ENOTDIR") || isErrnoCode(err, "ELOOP")) return false;
-    throw escapeFailure(err, "classify-directory-entry");
-  }
-  closeSync(fd);
-  return true;
-}
-
-function regularFileEntryAt(parent: number, entry: DirectoryEntry): ContainedRegularFileEntry | undefined {
-  if (entry.type === "directory" || entry.type === "symlink") return undefined;
-  let fd: number;
-  try {
-    fd = openAt(parent, entry.name, EXISTING_ENTRY_FLAGS);
-  } catch (err) {
-    if (isErrnoCode(err, "ENOENT") || isErrnoCode(err, "ENOTDIR") || isErrnoCode(err, "ELOOP")) return undefined;
-    throw escapeFailure(err, "classify-regular-file-entry");
-  }
-  try {
-    const stats = fstatSync(fd);
-    return stats.isFile()
-      ? { name: entry.name, createdAt: stats.birthtimeMs, updatedAt: stats.mtimeMs }
-      : undefined;
-  } finally {
-    closeSync(fd);
   }
 }
 
@@ -262,6 +222,23 @@ class PosixContainedDirectory implements ContainedDirectory {
         executable: (stats.mode & 0o111) !== 0,
         metadata: { kind: "posix", mode: stats.mode & 0o777 },
       };
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  readFileRange(name: string, request: ContainedRangeRequest): ContainedFileRange | undefined {
+    let fd: number | undefined;
+    try {
+      fd = this.#openExisting(name);
+    } catch (err) {
+      // A socket has no open at all: Linux answers ENXIO and darwin EOPNOTSUPP.
+      if (isErrnoCode(err, "ENXIO") || isErrnoCode(err, "EOPNOTSUPP")) throw new ContainedPathError("the contained read target is not a regular file", { cause: err });
+      throw err;
+    }
+    if (fd === undefined) return undefined;
+    try {
+      return readDescriptorRange(fd, request);
     } finally {
       closeSync(fd);
     }

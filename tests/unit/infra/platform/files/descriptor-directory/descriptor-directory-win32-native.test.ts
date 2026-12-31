@@ -16,6 +16,7 @@ import {
   renameInformationFor,
   WIN32_LAYOUT,
 } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-win32-native.js";
+import { ContainedFileChangedError, ContainedFileTooLargeError } from "../../../../../../src/infra/platform/files/descriptor-directory/descriptor-directory-contract.js";
 
 // Windows x64 and arm64 are both little-endian LLP64: one layout, checked as literal bytes.
 const ROOT_HANDLE = 0x0000_0000_0000_01c4n;
@@ -67,13 +68,15 @@ describe("win32 structure layouts", () => {
     const buffer = new Uint8Array(WIN32_LAYOUT.byHandleFileInformation.size);
     const view = new DataView(buffer.buffer);
     view.setUint32(0, 0x400, true);
+    view.setUint32(20, 0x9abc_def0, true);
+    view.setUint32(24, 0x01dc_0000, true);
     view.setUint32(28, 7, true);
     view.setUint32(32, 1, true);
     view.setUint32(36, 5, true);
     view.setUint32(40, 2, true);
     view.setUint32(44, 0x1000, true);
     view.setUint32(48, 0x2000, true);
-    expect(fileInformationFrom(buffer)).toEqual({ attributes: 0x400, volumeSerial: 7, size: 0x1_0000_0005, links: 2, indexHigh: 0x1000, indexLow: 0x2000 });
+    expect(fileInformationFrom(buffer)).toEqual({ attributes: 0x400, lastWriteTime: 0x01dc_0000_9abc_def0n, volumeSerial: 7, size: 0x1_0000_0005, links: 2, indexHigh: 0x1000, indexLow: 0x2000 });
     expect(WIN32_LAYOUT.byHandleFileInformation.size).toBe(52);
     expect(WIN32_LAYOUT.fileFsDeviceInformation).toEqual({ size: 8, deviceType: 0, characteristics: 4 });
     expect(WIN32_LAYOUT.fileFsAttributeInformation).toEqual({ size: 76, attributes: 0, maximumComponentNameLength: 4, filesystemNameLength: 8, filesystemName: 12 });
@@ -103,11 +106,12 @@ interface FakeFile {
   identity: number;
   links: number;
   dacl: Buffer;
+  lastWriteTime?: bigint;
   reparse?: boolean;
   directory?: boolean;
 }
 
-function fakeLibraries(files: Map<string, FakeFile>, script: { readonly remote?: boolean; readonly filesystem?: string; readonly failRename?: boolean; readonly failFlush?: boolean; readonly failInstalledOpen?: boolean; readonly maxTransferBytes?: number; readonly installedChange?: Partial<FakeFile>; readonly directoryPages?: readonly Buffer[]; readonly enumerationError?: number } = {}) {
+function fakeLibraries(files: Map<string, FakeFile>, script: { readonly remote?: boolean; readonly filesystem?: string; readonly failRename?: boolean; readonly failFlush?: boolean; readonly failInstalledOpen?: boolean; readonly maxTransferBytes?: number; readonly installedChange?: Partial<FakeFile>; readonly directoryPages?: readonly Buffer[]; readonly enumerationError?: number; readonly beforeRead?: () => void } = {}) {
   const calls: string[] = [];
   const opens: { root: bigint; name: string; access: number; options: number }[] = [];
   const renames: { root: bigint; handle: bigint; target: string }[] = [];
@@ -177,18 +181,28 @@ function fakeLibraries(files: Map<string, FakeFile>, script: { readonly remote?:
       const { file } = held(handle);
       const view = new DataView(toArrayBuffer(information, 0, WIN32_LAYOUT.byHandleFileInformation.size));
       view.setUint32(0, file.reparse ? 0x400 : 0, true);
+      view.setBigUint64(20, file.lastWriteTime ?? 0n, true);
       view.setUint32(28, 7, true);
       view.setUint32(36, file.content.byteLength, true);
       view.setUint32(40, file.links, true);
       view.setUint32(48, file.identity, true);
       return 1;
     },
-    ReadFile: (handle, buffer, bytes, read) => {
+    ReadFile: (handle, buffer, bytes, read, overlapped) => {
+      script.beforeRead?.();
       const entry = held(handle);
+      if (overlapped !== null) {
+        const position = new DataView(toArrayBuffer(overlapped, 0, 32));
+        entry.cursor = position.getUint32(16, true) + position.getUint32(20, true) * 0x1_0000_0000;
+      }
       ioCalls.push({ operation: "read", handle, name: entry.name, access: entry.access, cursor: entry.cursor });
       new Uint32Array(toArrayBuffer(read, 0, 4))[0] = 0;
       if ((entry.access & 0x8000_0001) === 0) {
         lastError = 5;
+        return 0;
+      }
+      if (overlapped !== null && entry.cursor >= entry.file.content.byteLength) {
+        lastError = 38;
         return 0;
       }
       const target = new Uint8Array(toArrayBuffer(buffer, 0, bytes));
@@ -448,6 +462,44 @@ describe("win32 native directory authority over scripted libraries", () => {
     expect(() => directory.readFileSnapshot("open.txt", 16)).toThrow("a null DACL is not admissible");
     expect(directory.openChild("missing", false)).toBeUndefined();
     expect(directory.openChild("made", true)?.identity()).toMatch(/^7:/);
+  });
+
+  it("reads a range at its own positions through one handle, and refuses a file that changes or is over the limit", () => {
+    const record: FakeFile = { content: Buffer.from("0123456789"), identity: 5, links: 1, dacl: Buffer.alloc(0), lastWriteTime: 1n };
+    const files = new Map<string, FakeFile>([
+      ["record", record],
+      ["link", { ...record, reparse: true }],
+    ]);
+    let change = () => {};
+    const { api, handles, ioCalls, opens } = fakeLibraries(files, { maxTransferBytes: 3, beforeRead: () => { change(); } });
+    const directory = api.open("C:\\", [], false);
+    const range = directory.readFileRange("record", { offset: 4, length: 5, maxBytes: 10 });
+    expect(range).toMatchObject({ content: Buffer.from("45678"), size: 10 });
+    expect(ioCalls.map(({ cursor }) => cursor)).toEqual([4, 7]);
+    expect(opens).toHaveLength(1);
+    const whole = { offset: 0, length: 64, maxBytes: 64 };
+    expect(directory.readFileRange("record", whole)?.version).toBe(range?.version ?? "");
+    expect(directory.readFileRange("absent", whole)).toBeUndefined();
+    expect(() => directory.readFileRange("record", { ...whole, maxBytes: 9 })).toThrow(ContainedFileTooLargeError);
+    expect(() => directory.readFileRange("link", whole)).toThrow(expect.objectContaining({ code: "ELOOP" }));
+    change = () => { record.lastWriteTime = 2n; };
+    expect(() => directory.readFileRange("record", whole)).toThrow(ContainedFileChangedError);
+    change = () => { record.content = Buffer.from("01"); };
+    expect(() => directory.readFileRange("record", whole)).toThrow(ContainedFileChangedError);
+    change = () => {};
+    const before = directory.readFileRange("record", whole)?.version;
+    record.identity = 6;
+    expect(directory.readFileRange("record", whole)?.version).not.toBe(before);
+    expect(handles.size).toBe(1);
+    directory.close();
+    expect(handles.size).toBe(0);
+  });
+
+  it.each([{ remote: true }, { filesystem: "FAT32" }])("admits a volume that cannot publish to a caller that only reads (%o)", (volume) => {
+    const files = new Map<string, FakeFile>([["record", { content: Buffer.from("bytes"), identity: 5, links: 1, dacl: Buffer.alloc(0) }]]);
+    const directory = fakeLibraries(files, volume).api.open("C:\\", [], true, true);
+    expect(directory.readFileRange("record", { offset: 0, length: 64, maxBytes: 64 })?.content.toString()).toBe("bytes");
+    directory.close();
   });
 
   it("publishes only while the target still matches, applies the DACL, and verifies the installed file", () => {

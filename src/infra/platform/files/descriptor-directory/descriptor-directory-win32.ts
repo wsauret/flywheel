@@ -9,7 +9,7 @@ import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { renameThroughSharing, replaceFileOnWindows } from "../windows/windows-file-replacement.js";
-import { ContainedFileTooLargeError, ContainedPathError, sameFileSnapshot, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult } from "./descriptor-directory-contract.js";
+import { ContainedFileChangedError, ContainedFileTooLargeError, ContainedPathError, sameFileSnapshot, type ContainedDirectory, type ContainedDirectoryBackend, type ContainedDirectoryOptions, type ContainedFileMetadata, type ContainedFileRange, type ContainedFileSnapshot, type ContainedOwnedFile, type ContainedRangeRequest, type ContainedRegularFileEntry, type ContainedStreamOptions, type FileMutationAttemptResult } from "./descriptor-directory-contract.js";
 import { errnoCode } from "../system-error.js";
 import { applyWindowsPrivateDirectoryAcl, type WindowsPrivateDirectoryAclPort } from "../windows/windows-private-directory-acl.js";
 import { openNativeWindowsDirectory, type NativeWindowsDirectory } from "./descriptor-directory-win32-native.js";
@@ -31,6 +31,7 @@ import {
   writeAll,
   writeAndClose,
 } from "./descriptor-directory-win32-path.js";
+import { fileVersion, readDescriptorRange } from "./descriptor-file-range.js";
 
 export interface Win32ContainedDirectoryOperations {
   /** Replaces a link's pointer by its pending one, with the bounded retry and
@@ -103,7 +104,7 @@ class Win32ContainedDirectory implements ContainedDirectory {
       current = child;
       if (options.privateDirectories === true) privateTree = true;
     }
-    const native = operations.retainedAuthority ? operations.openNativeDirectory(baseDir, dirs, options.noFollowBase) : undefined;
+    const native = operations.retainedAuthority ? operations.openNativeDirectory(baseDir, dirs, options.noFollowBase, options.readOnly) : undefined;
     return new Win32ContainedDirectory(current, operations, privateTree, native);
   }
 
@@ -121,7 +122,7 @@ class Win32ContainedDirectory implements ContainedDirectory {
       if (child === undefined) return undefined;
       current = child;
     }
-    const native = operations.retainedAuthority ? operations.openNativeDirectory(baseDir, dirs, options.noFollowBase) : undefined;
+    const native = operations.retainedAuthority ? operations.openNativeDirectory(baseDir, dirs, options.noFollowBase, options.readOnly) : undefined;
     return new Win32ContainedDirectory(current, operations, privateTree, native);
   }
 
@@ -212,6 +213,29 @@ class Win32ContainedDirectory implements ContainedDirectory {
     const content = fs.readFileSync(entryPath);
     if (content.byteLength > maxBytes) throw new ContainedFileTooLargeError(maxBytes);
     return { content, identity: `${stats.dev}:${stats.ino}`, linkCount: stats.nlink, executable: false, metadata: { kind: "win32", dacl: Buffer.alloc(0) } };
+  }
+
+  readFileRange(name: string, request: ContainedRangeRequest): ContainedFileRange | undefined {
+    if (this.#native !== undefined) return this.#native.readFileRange(name, request);
+    const entryPath = this.#entry(name);
+    let named: fs.BigIntStats;
+    let fd: number;
+    try {
+      named = fs.lstatSync(entryPath, { bigint: true });
+      requireRegularFile(named, "read target");
+      fd = fs.openSync(entryPath, "r");
+    } catch (error) {
+      if (isMissing(error)) return undefined;
+      throw error;
+    }
+    try {
+      const range = readDescriptorRange(fd, request);
+      // The open follows a link that took the name after the check, so the opened file must be the checked one.
+      if (range.version !== fileVersion(named)) throw new ContainedFileChangedError();
+      return range;
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   readLinkSnapshot(): undefined {
