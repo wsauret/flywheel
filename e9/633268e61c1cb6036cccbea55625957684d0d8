@@ -1,0 +1,81 @@
+src/orchestration/agent-runtime/tools/bash/git/created-worktrees.ts
+  h_4b47e9e4a8b456 2,15-18,44-45,79-84,87-89
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 3,32,40-42,48
+src/infra/substrate/runtime-facts/runtime-fact-types.ts
+  h_4b47e9e4a8b456 317-324,334-352
+  h_4b47e9e4a8b456 315-316
+tests/unit/orchestration/app-service/project-state/worker/cloned-project-state.test.ts
+  h_4b47e9e4a8b456 20,26-28,152-182
+  h_4b47e9e4a8b456 183-184
+src/orchestration/agent-runtime/background-execution/background-execution-owner.ts
+  h_4b47e9e4a8b456 95-96,123,152,160-164,225,236-237
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 29-30,155-159,186-187,411,525-527,530-532,540,546,861-862
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 310-341
+src/orchestration/session/control/background-work/background-work-processes.ts
+  h_4b47e9e4a8b456 34-40,58-60,81-91
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 16,19,22,43-49,52,63-64,68,71,229-232,237,240
+tests/unit/infra/substrate/output/projector/output-projection.test.ts
+  h_4b47e9e4a8b456 1,253-273
+  h_4b47e9e4a8b456 274-275
+src/orchestration/session/control/background-work/background-work-types.ts
+  h_4b47e9e4a8b456 107-108
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-watch.test.ts
+  h_4b47e9e4a8b456 90-113
+tests/unit/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.test.ts
+  h_4b47e9e4a8b456 199-200,216
+tests/unit/orchestration/agent-runtime/context/worktree-reminder.test.ts
+  h_4b47e9e4a8b456 22,24-25,34,155-172
+  h_4b47e9e4a8b456 173-174
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 241,246-247,253,257,266,268,279,281
+src/orchestration/session/conversation/transcript/tool-result-display-meta.ts
+  h_4b47e9e4a8b456 4,64
+src/orchestration/session/control/background-work/background-work-notifications.ts
+  h_4b47e9e4a8b456 179-180,186,201
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 14,245-255,257-273,302-303,423,510-515,536-537
+  h_4b47e9e4a8b456 516-517
+tests/unit/orchestration/agent-runtime/background-execution/lost-work.test.ts
+  h_4b47e9e4a8b456 1-73
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-background.test.ts
+  h_4b47e9e4a8b456 134,144
+src/infra/substrate/output/projector/output-projector.ts
+  h_4b47e9e4a8b456 93
+src/orchestration/app-service/project-state/worker/cloned-project-state.ts
+  h_4b47e9e4a8b456 6-7,12,14,27-28,56,88-106
+  h_4b47e9e4a8b456 107
+src/orchestration/session/control/background-work/background-scripts.ts
+  h_4b47e9e4a8b456 3-4,12-16,19,55-97,99-110
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 11,130,133-136,148,150-152,157-159,491-495,564
+  h_4b47e9e4a8b456 155-156
+tests/unit/orchestration/session/control/background-work/background-command-records.test.ts
+  h_4b47e9e4a8b456 2,7,134-169,177-182
+src/infra/substrate/output/projector/structured-output-builder.ts
+  h_4b47e9e4a8b456 18,423
+src/orchestration/modules/bash/protocol.ts
+  h_4b47e9e4a8b456 105-106,109
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 177-178
+src/orchestration/app-service/background/background-index.ts
+  h_4b47e9e4a8b456 27,511
+src/orchestration/agent-runtime/tools/bash/execution/bash-compressor.ts
+  h_4b47e9e4a8b456 92-93
+tests/unit/orchestration/session-store/output-session-phase-flush.test.ts
+  h_4b47e9e4a8b456 51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e9633268e61c1cb6036cccbea55625957684d0d8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
