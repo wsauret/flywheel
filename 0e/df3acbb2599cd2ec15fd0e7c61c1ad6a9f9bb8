@@ -1,0 +1,294 @@
+src/infra/providers/auth/auth-context.ts
+  h_4b47e9e4a8b456 21,24-32,42,62,74-75,77-79,82-83,85-96,108,120,309-311,314-315,321-323,326-332,349,364
+src/infra/providers/auth/resolve-key.ts
+  h_4b47e9e4a8b456 13-16,23-24,26-52,81-85,94-96,98-101,104-116,119-120,123,125-135
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 279-280
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 81-82,89,105-109,135,146,159,173
+src/infra/substrate/events/session-notice.ts
+  h_4b47e9e4a8b456 41-43
+src/infra/substrate/output/user-message-visibility.ts
+  h_4b47e9e4a8b456 1-17
+src/infra/substrate/runtime-facts/runtime-fact-types.ts
+  h_4b47e9e4a8b456 315-324
+src/infra/substrate/store/conversation-fts.ts
+  h_4b47e9e4a8b456 13-15,25-28,39-40,46,58-69,71,98-99,101-102,126-127,137,142,154,209,304,312,318,330,332-337,343-344,348,353-384
+src/infra/substrate/store/search/conversation-recall-search.ts
+  h_4b47e9e4a8b456 2,83-84,86-89,112-114,119-120,122-123,126,144,147,152,161-164,167-169,241,334-336,353-354,364
+src/orchestration/agent-runtime/background-execution/background-execution-owner.ts
+  h_4b47e9e4a8b456 95-96,123,152,160-164,225,236-237
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 157-158
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 19-20,428,519-521,525-528
+src/orchestration/agent-runtime/llm/routing/runtime-errors.ts
+  h_4b47e9e4a8b456 32-34
+src/orchestration/agent-runtime/loop/agent-loop-input-consumer.ts
+  h_4b47e9e4a8b456 250,254
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 55,187-195,199,516
+src/orchestration/agent-runtime/runner/failure-message.ts
+  h_4b47e9e4a8b456 64-65
+src/orchestration/agent-runtime/tools/bash/execution/bash-compressor.ts
+  h_4b47e9e4a8b456 92-93
+src/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.ts
+  h_4b47e9e4a8b456 14,245-255,257-273,302-303,423,510-517,536-537
+src/orchestration/agent-runtime/tools/bash/execution/managed-command.ts
+  h_4b47e9e4a8b456 11,130,133-136,148,150-152,155-159,491-495,564
+src/orchestration/agent-runtime/tools/bash/execution/shell-execution.ts
+  h_4b47e9e4a8b456 16,19,22,43-49,52,63-64,68,71,229-232,237,240
+src/orchestration/agent-runtime/tools/bash/git/created-worktrees.ts
+  h_4b47e9e4a8b456 2,15-18,44-45,79-84,87-89
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 554
+src/orchestration/agent-runtime/web-search/chatgpt.ts
+  h_4b47e9e4a8b456 19,45-47,50,52,56-72,76-77,87,96-97,104
+src/orchestration/agent-runtime/web-search/exa.ts
+  h_4b47e9e4a8b456 133,135
+src/orchestration/agent-runtime/web-search/select.ts
+  h_4b47e9e4a8b456 39-46,49,53
+src/orchestration/agent-runtime/web-search/types.ts
+  h_4b47e9e4a8b456 94-96
+src/orchestration/app-service/app-service.ts
+  h_4b47e9e4a8b456 164
+src/orchestration/app-service/auth/models/model-role-projection.ts
+  h_4b47e9e4a8b456 1-2,48-49
+src/orchestration/app-service/auth/publication/auth-attention-publisher.ts
+  h_4b47e9e4a8b456 136,198-200,203-204,206,209,219-220
+src/orchestration/app-service/definitions/commands/module-health.ts
+  h_4b47e9e4a8b456 4,18-19,22-32,41
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 625
+src/orchestration/app-service/projections/module-projection.ts
+  h_4b47e9e4a8b456 84-85
+src/orchestration/app-service/projections/runtime-config-projection.ts
+  h_4b47e9e4a8b456 178-179
+src/orchestration/auth/auth-actions.ts
+  h_4b47e9e4a8b456 15,178-179,187-192,198,226,230,241
+src/orchestration/chat/controls.ts
+  h_4b47e9e4a8b456 318,320
+src/orchestration/chat/lifecycle/chat-turn-failures.ts
+  h_4b47e9e4a8b456 1-35
+src/orchestration/chat/lifecycle/runner-lifecycle.ts
+  h_4b47e9e4a8b456 28,141-144,291-292,424,458,460,467,645,751,755
+src/orchestration/config/custom-providers.ts
+  h_4b47e9e4a8b456 65,78,88-90
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 145-146,158
+src/orchestration/config/models/provider-model-eligibility.ts
+  h_4b47e9e4a8b456 3,86
+src/orchestration/config/models/role-resolution.ts
+  h_4b47e9e4a8b456 4,13,61-64,165-171,176,181,193-207,211
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 90-91
+src/orchestration/config/runtime-config-owner.ts
+  h_4b47e9e4a8b456 8,28,539,556
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 166,169-170
+src/orchestration/modules/experiments/chat-observer.ts
+  h_4b47e9e4a8b456 30-31,71-78
+src/orchestration/modules/experiments/guards/tool-execution-gate.ts
+  h_4b47e9e4a8b456 20-25,41,44-48,56,60,64,67,74,80,82,87,94
+src/orchestration/modules/experiments/tools/experiment-schemas.ts
+  h_4b47e9e4a8b456 15,48
+src/orchestration/modules/experiments/upstream-ledger.json
+  h_4b47e9e4a8b456 299
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 17,207
+src/orchestration/modules/learning/cli/skills.ts
+  h_4b47e9e4a8b456 14,197-206,210,440-441
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.ts
+  h_4b47e9e4a8b456 6,36
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup.ts
+  h_4b47e9e4a8b456 52,86,153,169
+src/orchestration/modules/learning/maintenance/skill-prune.ts
+  h_4b47e9e4a8b456 1-4,38,70
+src/orchestration/modules/learning/skills/global-skill-mutation-protocol.ts
+  h_4b47e9e4a8b456 27,180,187
+src/orchestration/modules/learning/skills/learned-skill-eligibility.ts
+  h_4b47e9e4a8b456 20,24,28,40,42,44,47
+src/orchestration/modules/learning/skills/skill-mutation-plan.ts
+  h_4b47e9e4a8b456 358,727-728,739-740,754
+src/orchestration/modules/learning/skills/skill-mutation-publisher.ts
+  h_4b47e9e4a8b456 10-11,87-102
+src/orchestration/modules/learning/skills/skill-store.ts
+  h_4b47e9e4a8b456 23,26,36,89-90,117-127
+src/orchestration/modules/mcp/cli/mcp.ts
+  h_4b47e9e4a8b456 9,89,204-208,403
+src/orchestration/modules/papercuts/drain.ts
+  h_4b47e9e4a8b456 44
+src/orchestration/modules/provider-google-api/module.ts
+  h_4b47e9e4a8b456 21-26,77
+src/orchestration/modules/provider-openrouter/module.ts
+  h_4b47e9e4a8b456 76-81
+src/orchestration/modules/web-exa.ts
+  h_4b47e9e4a8b456 2,12-15
+src/orchestration/modules/web.ts
+  h_4b47e9e4a8b456 31
+src/orchestration/session-store/event-adapter.ts
+  h_4b47e9e4a8b456 8
+src/orchestration/session-store/nested-fact-projection.ts
+  h_4b47e9e4a8b456 1-4
+src/orchestration/session/control/background-work/background-scripts.ts
+  h_4b47e9e4a8b456 3-4,12-16,19,55-97,99-116
+src/orchestration/session/control/background-work/background-work-notifications.ts
+  h_4b47e9e4a8b456 179-180,186,201
+src/orchestration/session/control/background-work/background-work-processes.ts
+  h_4b47e9e4a8b456 51-53,74-84
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 29-30,155-159,410,860-861
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 43-44
+src/orchestration/session/conversation-records/transcript-search.ts
+  h_4b47e9e4a8b456 12-13,86-87,115
+src/orchestration/session/conversation/transcript/entry-rows.ts
+  h_4b47e9e4a8b456 11-12,149,176
+src/orchestration/session/conversation/turn-end-record.ts
+  h_4b47e9e4a8b456 340-353
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 64-65
+src/protocol/modules/project-notifications.ts
+  h_4b47e9e4a8b456 146
+src/protocol/settings/config-problem-copy.ts
+  h_4b47e9e4a8b456 1-6
+src/protocol/transcript/transcript-protocol-types.ts
+  h_4b47e9e4a8b456 135-136
+src/tui/hooks/overlays/modals/settings/settings-diagnostic-projection.ts
+  h_4b47e9e4a8b456 3
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 14,203-205,207-216
+tests/helpers/auth-context.ts
+  h_4b47e9e4a8b456 2,45-52
+tests/helpers/provider-authority.ts
+  h_4b47e9e4a8b456 27
+tests/unit/cli/skills-cli.test.ts
+  h_4b47e9e4a8b456 133,330-364
+tests/unit/infra/providers/auth/auth-context.test.ts
+  h_4b47e9e4a8b456 4,6,76-79,98-99
+tests/unit/infra/providers/auth/resolve-key.test.ts
+  h_4b47e9e4a8b456 125-127,129-135,137-140,142-145
+tests/unit/infra/providers/llm/access/model-listing-pagination.test.ts
+  h_4b47e9e4a8b456 2-3,25-42
+tests/unit/infra/providers/llm/catalog/openrouter-model-support.test.ts
+  h_4b47e9e4a8b456 33,50,57-77
+tests/unit/infra/substrate/store/tool-content-hydration.test.ts
+  h_4b47e9e4a8b456 3
+tests/unit/orchestration/agent-runtime/background-execution/lost-work.test.ts
+  h_4b47e9e4a8b456 1-73
+tests/unit/orchestration/agent-runtime/context/worktree-reminder.test.ts
+  h_4b47e9e4a8b456 22,24-25,34,155-174
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-opencode-go.test.ts
+  h_4b47e9e4a8b456 9-11,117-119,125-130,132-134,138-142
+tests/unit/orchestration/agent-runtime/loop/agent-loop-input-consumer.test.ts
+  h_4b47e9e4a8b456 349-369
+tests/unit/orchestration/agent-runtime/runner/failure-message.test.ts
+  h_4b47e9e4a8b456 45-49
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 197,205,276-291
+tests/unit/orchestration/agent-runtime/tools/bash/execution/bash-output-tail.test.ts
+  h_4b47e9e4a8b456 199-200,216
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 310-341
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-background.test.ts
+  h_4b47e9e4a8b456 134,144
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-watch.test.ts
+  h_4b47e9e4a8b456 90-113
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash.test.ts
+  h_4b47e9e4a8b456 241,246-247,253,257,266,268,279,281
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 613
+tests/unit/orchestration/agent-runtime/tools/web.test.ts
+  h_4b47e9e4a8b456 22,351,362-376
+tests/unit/orchestration/agent-runtime/web-search/exa.test.ts
+  h_4b47e9e4a8b456 121-130
+tests/unit/orchestration/app-service/auth/auth-status-projection.test.ts
+  h_4b47e9e4a8b456 191,193-195,197,200,259-260,262,264-266,281,448,462
+tests/unit/orchestration/app-service/auth/headless/headless-cached-catalog-ownership.test.ts
+  h_4b47e9e4a8b456 296,302-303,341-342,350-351,354,377-378,385,400
+tests/unit/orchestration/app-service/auth/models/model-role-projection.test.ts
+  h_4b47e9e4a8b456 31-42
+tests/unit/orchestration/app-service/auth/publication/auth-attention-publisher.test.ts
+  h_4b47e9e4a8b456 22-23,64-78
+tests/unit/orchestration/app-service/model-assignment-read-admission.test.ts
+  h_4b47e9e4a8b456 12,28,542,571-579,603
+tests/unit/orchestration/app-service/model-catalog-auth-eligibility.test.ts
+  h_4b47e9e4a8b456 5-6,151,169,190-191
+tests/unit/orchestration/app-service/module-health.test.ts
+  h_4b47e9e4a8b456 2-3,7-10,27,38-60
+tests/unit/orchestration/app-service/projections/module-projection.test.ts
+  h_4b47e9e4a8b456 77,89,115-124
+tests/unit/orchestration/app-service/projections/runtime-config-header.test.ts
+  h_4b47e9e4a8b456 73,75,155,158
+tests/unit/orchestration/app-service/projections/runtime-config-projection.test.ts
+  h_4b47e9e4a8b456 575-576
+tests/unit/orchestration/auth/auth-actions.test.ts
+  h_4b47e9e4a8b456 175-181,196
+tests/unit/orchestration/chat/chat-compact.test.ts
+  h_4b47e9e4a8b456 12,54-56,67,102,130
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 233-240
+tests/unit/orchestration/chat/chat-session-agent-runtime-reconnect.test.ts
+  h_4b47e9e4a8b456 23-24,474,534-535,539-540,547-594
+tests/unit/orchestration/chat/chat-session-agent-runtime-resume.test.ts
+  h_4b47e9e4a8b456 471-473,482,500-505,510,513-517,521-522
+tests/unit/orchestration/config/custom-providers-config.test.ts
+  h_4b47e9e4a8b456 81-92
+tests/unit/orchestration/config/runtime-config-owner.test.ts
+  h_4b47e9e4a8b456 208,247,251
+tests/unit/orchestration/modules/experiments/chat-observer.test.ts
+  h_4b47e9e4a8b456 53-58,60,67,146-161
+tests/unit/orchestration/modules/experiments/chat-runtime-persistence.test.ts
+  h_4b47e9e4a8b456 337
+tests/unit/orchestration/modules/experiments/guards/tool-execution-gate.test.ts
+  h_4b47e9e4a8b456 10,12,46-48,51,122-136
+tests/unit/orchestration/modules/experiments/tools/log-experiment.test.ts
+  h_4b47e9e4a8b456 76,105,110
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-campaign.test.ts
+  h_4b47e9e4a8b456 3,133-148
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.test.ts
+  h_4b47e9e4a8b456 2,6,13,66-87
+tests/unit/orchestration/modules/learning/maintenance/skill-prune.test.ts
+  h_4b47e9e4a8b456 21-22,161-172
+tests/unit/orchestration/modules/learning/skills/global-skill-consent-recovery.test.ts
+  h_4b47e9e4a8b456 233-265
+tests/unit/orchestration/modules/learning/skills/global-skill-consent.test.ts
+  h_4b47e9e4a8b456 169-185
+tests/unit/orchestration/modules/learning/skills/skill-store.test.ts
+  h_4b47e9e4a8b456 4,322-338,601
+tests/unit/orchestration/modules/mcp/cli/import.test.ts
+  h_4b47e9e4a8b456 67,77-85
+tests/unit/orchestration/session-store/nested-fact-projection.test.ts
+  h_4b47e9e4a8b456 2-4
+tests/unit/orchestration/session/control/background-work/background-command-records.test.ts
+  h_4b47e9e4a8b456 133,141-146
+tests/unit/orchestration/session/conversation-records/transcript-search.test.ts
+  h_4b47e9e4a8b456 13-18,118-151,217-222
+tests/unit/orchestration/session/transcript-projection-nested-rows.test.ts
+  h_4b47e9e4a8b456 3
+tests/unit/orchestration/session/workflow-session-publication.test.ts
+  h_4b47e9e4a8b456 9,96
+tests/unit/orchestration/workflow-host/worker-opening-turn.test.ts
+  h_4b47e9e4a8b456 20
+tests/unit/protocol/module-rows.test.ts
+  h_4b47e9e4a8b456 34-41
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 8,120,123-126,141,151-152
+tests/unit/tui/shell/terminal/terminal-shell.test.tsx
+  h_4b47e9e4a8b456 15,337-378
+webview/src/client/session-settings.test.ts
+  h_4b47e9e4a8b456 10,49-58
+webview/src/client/session-settings.ts
+  h_4b47e9e4a8b456 3,252
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0edf3acbb2599cd2ec15fd0e7c61c1ad6a9f9bb8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
