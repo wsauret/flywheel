@@ -1,0 +1,24 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 271
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 174,222,338-339,346-348,368-369,371,377,453,474,491,509-512,525,530-532,535-536
+webview/src/app/transcript/transcript-scroll.ts
+  h_4b47e9e4a8b456 567-570,585-588,594-597
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 219,239
+webview/src/app/transcript/reading/held-viewport.ts
+  h_4b47e9e4a8b456 14-17,26,28-29,38-39,48-50,57,94-97,119-120,130-131,143-144
+webview/src/app/transcript/leaving-live-end.test.ts
+  h_4b47e9e4a8b456 1-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e07ced91c5ca9279ef355a857522b7121f9ccb82",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
