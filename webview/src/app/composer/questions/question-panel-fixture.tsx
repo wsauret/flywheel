@@ -9,6 +9,9 @@ import { fakeClient, fakeClientActions } from "../../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { installFrameHost } from "../../../test-support/undo-history-fixture.js"
 
+/** The label of the row that takes the person's own words, when the agent named none. */
+const OWN = "Your own answer"
+
 type MemoryNode = ReturnType<typeof createElement>
 
 const settle = async (): Promise<void> => {
@@ -23,7 +26,6 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
     const root = createElement("root")
     const frames = installFrameHost()
     const [block, setBlock] = createSignal<FrontendQuestionBlock>({ kind: "question", toolUseId: "question", timestamp: 1, questions })
-    const [expand, setExpand] = createSignal<number>()
     const answers: unknown[] = []
     const cancels: string[] = []
     const connection = fakeRuntimeConnection(questionImage === undefined ? {} : { queries: { questionImage } })
@@ -32,10 +34,15 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
     // The image viewer watches its viewport's size; the memory host has none to report.
     const resizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver")
     Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class { observe() {} disconnect() {} } })
-    insert(root, createComponent(QuestionPanel, { block, expand, interactions: createQuestionInteractions(), sessionId: () => "chat" }))
+    insert(root, createComponent(QuestionPanel, { block, interactions: createQuestionInteractions(), sessionId: () => "chat" }))
     const row = (label: string) => {
-      const found = nodes(root).find((node) => node.properties.class === "question-choice-row" && textContent(node).startsWith(label))
+      const found = nodes(root).find((node) => node.properties.class === "question-choice-row" && nodes(node).some((part) => part.properties.class === "question-choice-title" && textContent(part) === label))
       if (!found) throw new Error(`No ${label} choice`)
+      return found
+    }
+    const own = () => {
+      const found = nodes(root).find((node) => node.properties.class === "question-own-entry")
+      if (!found) throw new Error("No own answer row")
       return found
     }
     const field = (label: string) => {
@@ -45,6 +52,7 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
     }
     const press = (node: MemoryNode) => {
       const handler = node.properties.onClick
+      if (node.properties.disabled === true) return
       if (typeof handler !== "function") throw new TypeError("The control has no click handler")
       handler()
     }
@@ -82,19 +90,23 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
       settle,
       /** Sends the pending question again, as an unrelated update of the client does. */
       publish: (next: FrontendQuestionBlock["questions"]) => setBlock((current) => ({ ...current, questions: next })),
-      attend: () => setExpand((previous) => (previous ?? 0) + 1),
       pick: (label: string) => press(row(label)),
       settleWith(label: "Answer" | "Skip") {
-        const control = nodes(root).find((node) => node.tag === "button" && textContent(node) === label)
+        const control = nodes(root).find((node) => node.tag === "button" && (textContent(node) === label || node.properties["aria-label"] === label))
         if (!control) throw new Error(`No ${label} control`)
         press(control)
       },
       text: () => textContent(root),
+      rowText: (node: MemoryNode) => textContent(node),
       row,
+      /** The titles of the shaded choices. */
+      shaded: () => nodes(root).filter((node) => node.properties["data-shaded"] === true).flatMap((choice) => nodes(choice).filter((node) => node.properties.class === "question-choice-title").map(textContent)),
       checked: (label: string) => row(label).properties["aria-checked"] === true,
+      /** The first question's row for the person's own answer. */
+      own,
       /** The mark a row draws, and whether it shows a check. */
       mark(label: string) {
-        const node = nodes(row(label)).find((candidate) => candidate.properties.class === "question-mark")
+        const node = nodes(label === OWN ? own() : row(label)).find((candidate) => candidate.properties.class === "question-mark")
         if (!node) throw new Error(`No ${label} mark`)
         return { node, checked: nodes(node).some((candidate) => candidate.tag === "svg") }
       },

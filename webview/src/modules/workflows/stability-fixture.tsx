@@ -214,13 +214,10 @@ export function mountQuestionOwnership() {
     Reflect.set(globalThis, "__flywheelStabilityTestClient", fakeClient({ actions: fakeClientActions({ answer() {}, cancelQuestion() {} }) }))
     insert(root, createComponent(QuestionPanel, { block, interactions: createQuestionInteractions(), sessionId: () => "chat" }))
     const input = () => nodes(root).find((node) => node.tag === "textarea")
-    const answer = () => nodes(root).find((node) => node.tag === "button" && textContent(node) === "Answer")
+    const answer = () => nodes(root).find((node) => node.properties["aria-label"] === "Answer")
     return {
       dispose() { disposeRoot(); Reflect.deleteProperty(globalThis, "__flywheelStabilityTestClient") },
       type(value: string) {
-        const other = nodes(root).find((node) => node.tag === "button" && textContent(node).includes("Other"))
-        const open = other?.properties.onClick
-        if (typeof open === "function") open()
         const field = input()
         const handler = field?.properties.onInput
         if (!field || typeof handler !== "function") throw new Error("Question input is unavailable")

@@ -147,4 +147,39 @@ describe("a reader who leaves the live end while output arrives", () => {
       assert.equal(atEnd(), true)
     } finally { mounted.dispose() }
   })
+
+  /** The status row collapses, which cuts the offset, and the question card then takes more room than the message box. */
+  const cardArrives = ({ page }: ReturnType<typeof following>) => {
+    page.grow("text:b3", -20)
+    page.top()
+    page.grow("text:b4", 160)
+  }
+
+  for (const pressed of [false, true]) test(`a question card that arrives while the status row collapses keeps a follower at the live end${pressed ? " after a press" : ""}`, () => {
+    const chat = following("browser", false)
+    const { mounted, page, viewport } = chat
+    try {
+      if (pressed) viewport.dispatch("pointerdown")
+      cardArrives(chat)
+      mounted.publishComposerHeight()
+      page.reported()
+      assert.equal(mounted.awayFromTail(), false)
+      assert.equal(page.top(), 1740)
+    } finally { mounted.dispose() }
+  })
+
+  test("a question card moves nothing for a reader who left the live end", () => {
+    const chat = following("browser", false)
+    const { mounted, page, viewport } = chat
+    try {
+      viewport.dispatch("wheel")
+      page.scroll(1000)
+      page.grow("text:b18", -20)
+      page.grow("text:b19", 160)
+      mounted.publishComposerHeight()
+      page.reported()
+      assert.equal(mounted.awayFromTail(), true)
+      assert.equal(page.top(), 1000)
+    } finally { mounted.dispose() }
+  })
 })

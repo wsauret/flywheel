@@ -248,7 +248,15 @@ A transcript with content never shows as empty. When Flywheel's view of a sessio
 
 ## PI-INTERACTION-009: A pending question docks at the prompt
 
-The explanation stays in history. The command menu at the prompt shows the question once, with distinct choices and descriptions. Web shows progress across questions. Folding preserves drafts and picks. Escape skips. Stale answers and skips explain why. Pending questions survive closing and restarting. Reopening restores the prompt, where answering continues the turn. Only after answering or skipping does the dock yield to nested Ask User tool results showing each question with its answer, Skipped or No answer. Long or multiline answers start below, aligned with the question, preserving lines and indentation.
+The explanation stays in history. The question takes the place of the message box once, with numbered choices, a shaded recommended choice and the person's own answer last. Web shows progress across questions. Escape skips. Stale answers and skips explain why. Pending questions survive closing and restarting. Reopening restores the question, where answering continues the turn. Only after answering or skipping does it yield to nested Ask User tool results showing each question with its answer, Skipped or No answer. Long or multiline answers start below, aligned with the question, preserving lines and indentation.
+
+## PI-INTERACTION-312: Folding a question keeps everything in reach
+
+A question folds to one line and opens again with its picks and typed answers as they were. On the web client, folding brings the message box back with its draft, attachments, commands and model, and Interrupt while work runs, and a message sent there waits behind the question. A question that arrives while the person writes a message starts folded. The draft and attachments also stay as they were while the question covers the message box.
+
+## PI-INTERACTION-313: One pick answers a simple question
+
+When an agent asks one question that takes one choice, picking a choice that needs no text sends the answer at once, by click, tap, Enter or number key. On the web client, several questions, a question that takes several choices, and an answer with text wait for an explicit send. In the terminal, a pick moves to the next question, and the last one sends.
 
 ## PI-INTERACTION-195: A question can show its choices as images
 
@@ -264,7 +272,7 @@ Ask User context appears immediately before its question entry as a normal assis
 
 ## PI-INTERACTION-010: Typing anywhere goes to the prompt
 
-A printable key pressed while no editable control or dialog has the keyboard goes to the prompt. So a slash opens the command menu and a letter starts a message from anywhere in the client, with no click first, as in the TUI. Shortcuts with a modifier, space, and keys inside an editable control or an open sheet stay where they landed.
+A printable key pressed while no editable control or dialog has the keyboard goes to the prompt. So a slash opens the command menu and a letter starts a message from anywhere in the client, with no click first, as in the TUI. While a question covers the web message box, a number key picks its choice, and any other printable key starts the person's own answer. Shortcuts with a modifier, space, and keys inside an editable control or an open sheet stay where they landed.
 
 ## PI-INTERACTION-011: The transcript follows new output until the user leaves the bottom
 
@@ -324,7 +332,7 @@ All links act as one interactive target, no matter how long they are: hovering a
 
 ## PI-INTERACTION-019: The model in use is always in view
 
-Every client keeps the displayed conversation's model and effort in view beside its prompt. The reading and its model controls name that conversation's serving choice, and in an agent view they name that agent, never its parent session. The prompt reading, the web model sheet, and Effort in every client's command menu all edit that one choice for the transcript in view, whether a session, a subagent, or a workflow agent. A model edit in an agent view changes only that agent.
+Every client keeps the displayed conversation's model and effort in view beside its message box. The reading and its model controls name that conversation's serving choice, and in an agent view they name that agent, never its parent session. The prompt reading, the web model sheet, and Effort in every client's command menu all edit that one choice for the transcript in view, whether a session, a subagent, or a workflow agent. A model edit in an agent view changes only that agent.
 
 ## PI-INTERACTION-020: Context shows progress toward compaction
 
@@ -903,7 +911,7 @@ The web header always shows the open session's title, shortened when space is sh
 
 ## PI-INTERACTION-058: The phone prompt and long messages stay compact
 
-The web prompt is one rounded card with text above a persistent row of controls, including on a phone before the keyboard opens. The row keeps separate commands and attachment controls, the model picker, and the send or run controls. On a phone, Return adds a line to a message and the Send button sends it. Context usage lives in the header, not the prompt. On every web pane a message from the person longer than eight lines shows those eight lines and a control that shows the rest.
+The web prompt is one rounded card with text above a persistent row of controls, including on a phone before the keyboard opens. The row keeps separate commands and attachment controls, the model picker, and the send or run controls. On a phone, Return adds a line to a message or a typed answer, and the Send button sends it. Context usage lives in the header, not the prompt. On every web pane a message from the person longer than eight lines shows those eight lines and a control that shows the rest.
 
 ## PI-INTERACTION-220: Autocorrect in the touch prompt
 

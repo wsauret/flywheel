@@ -23,4 +23,4 @@ export function isBareTypingKey(event: {
 
 /** Controls that own the keys landing in them: editable fields, and anything
  *  inside an open dialog or sheet, whose focus trap holds the keyboard. */
-export const CLAIMED_ELSEWHERE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="alertdialog"]'
+export const CLAIMED_ELSEWHERE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"], dialog, [role="dialog"], [role="alertdialog"]'

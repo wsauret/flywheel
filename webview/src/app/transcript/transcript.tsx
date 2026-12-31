@@ -468,7 +468,12 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       readVisibleWatches(target, watches(), changes)
     })
     observer.observe(target, { attributes: true, attributeFilter: ["aria-expanded", "data-expansion-pending", "data-watch-tool", "data-watch-lines", "inert"], childList: true, subtree: true, characterData: true })
-    for (let pane = target.parentElement; pane; pane = pane.parentElement) observer.observe(pane, { attributeFilter: ["inert"] })
+    // The pane's style holds the composer height, which moves the end with no
+    // change in here. A status row that collapses as the question card arrives
+    // cuts the offset, and the browser reports that scroll only after the card
+    // moved the end, so it would read as the reader leaving. The mutation is
+    // heard first, and the viewport is back at the end by then.
+    for (let pane = target.parentElement; pane; pane = pane.parentElement) observer.observe(pane, { attributeFilter: pane === target.closest(".pane-resident") ? ["inert", "style"] : ["inert"] })
     target.ownerDocument.addEventListener("visibilitychange", readWatches)
     readWatches()
     onCleanup(followTranscriptLayout(target, content, () => !expansionPending && untrack(following), followTail, () => { holdReader() }, () => { afterLayout(); readWatches() }))

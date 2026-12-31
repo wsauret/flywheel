@@ -6,11 +6,13 @@ import { useRenderer } from "@opentui/solid"
 import { useQuestionInput } from "./question-input.js"
 import { OpaqueBox } from "@tui/components/layout/opaque-box"
 import { useTheme } from "@tui/context/theme"
+import { blendToward } from "@tui/context/theme/color-contrast.js"
 import { useAttachmentImages, useQuestionImages } from "@tui/context/attachment-images.js"
 import { VerticalBarBorder } from "@tui/transcript/output-blocks/border"
 import { createMeasuredWidth } from "@tui/components/layout/create-measured-width"
 import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
+import { ownAnswerWords } from "../../../protocol/client/chat/questions/question-choices.js"
 import { markdownPreview } from "../../../protocol/client/work/markdown-preview.js"
 import type { AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
 import type { DraftCache } from "../../components/composer/create-draft-cache.js"
@@ -53,9 +55,12 @@ export interface QuestionDockProps {
 
 const NUMBER_SHORTCUT_CEILING = 9
 const QUESTION_DOCK_CHROME_WIDTH = 5
+const RECOMMENDED = "Recommended"
+/** The columns the word takes beside a title, with the gap before it. */
+const RECOMMENDED_WIDTH = RECOMMENDED.length + 2
 // An image previews under its question or choice, indented past the choice
-// glyph, and small enough that several choices fit in the dock's rows.
-const IMAGE_PREVIEW_INDENT = 2
+// number, and small enough that several choices fit in the dock's rows.
+const IMAGE_PREVIEW_INDENT = 3
 const IMAGE_PREVIEW_ROWS = 6
 
 // The blank rows that separate the dock's parts. The dock gives them back in
@@ -70,7 +75,7 @@ type SpacingSlot = typeof SPACING_SLOTS[number]
 // in reach, and it is the one row a folded dock keeps.
 const HEADER_ROWS = 1
 const DISCLOSURE_WIDTH = 2
-// A key hint shows only while the title keeps this many columns beside it.
+// A key hint, or the word at the end of a row that takes text, shows only while the title or the text keeps this many columns.
 const TITLE_MIN_WIDTH = 12
 
 /** The name a question goes by beside the others of its call. */
@@ -83,11 +88,11 @@ function imageChoice(choice: QuestionChoice | undefined): { choiceId: string; la
   return choice?.kind === "option" && choice.image && choice.choiceId !== undefined ? { choiceId: choice.choiceId, label: choice.label, image: choice.image } : undefined
 }
 
-/** The spacing slots the dock keeps when it gets `allottedRows` rows and its
- *  content without spacing needs `contentRows`. Only spare rows become blank
- *  rows. */
-function dockSpacing(allottedRows: number, contentRows: number): ReadonlySet<SpacingSlot> {
-  return new Set(SPACING_SLOTS.slice(0, Math.max(0, allottedRows - contentRows)))
+/** The spacing slots of `slots` the dock keeps when it gets `allottedRows` rows
+ *  and its content without spacing needs `contentRows`. Only spare rows become
+ *  blank rows. */
+function dockSpacing(slots: readonly SpacingSlot[], allottedRows: number, contentRows: number): ReadonlySet<SpacingSlot> {
+  return new Set(slots.slice(0, Math.max(0, allottedRows - contentRows)))
 }
 
 export function QuestionDock(props: QuestionDockProps) {
@@ -207,48 +212,55 @@ export function QuestionDock(props: QuestionDockProps) {
     return true
   }
 
+  /** A lone question that takes one choice sends its pick, so only the others mark one. */
+  const marked = () => form.multi() || form.total() > 1
+
   function choiceHeading(choice: QuestionChoice, choiceIndex: number) {
     const isCursor = form.cursor() === choiceIndex
     const picked = form.isPicked(choiceIndex)
     const glyph = form.multi()
       ? (picked ? "\u25A3" : "\u25A1")
       : (picked ? "\u25CF" : "\u25CB")
-    const shortcut = choiceIndex < NUMBER_SHORTCUT_CEILING ? `${choiceIndex + 1}. ` : ""
+    const number = choiceIndex < NUMBER_SHORTCUT_CEILING ? `${choiceIndex + 1}` : " "
+    const prefix = `${number}  ${marked() ? `${glyph} ` : ""}`
+    const words = choice.kind === "freeform" ? ownAnswerWords(choice) : { title: choice.label, placeholder: "" }
+    const title = words.title ?? ""
+    const recommended = choice.kind === "option" && choice.recommended === true
+    const typed = choice.kind === "option" && choice.requiresText ? TITLE_MIN_WIDTH : 0
     return {
-      glyph,
-      indicatorColor: picked || isCursor ? theme.primary : theme.textMuted,
-      labelColor: isCursor ? theme.textBright : theme.text,
-      shortcut: ` ${shortcut}`,
-      label: choice.label,
-      description: choice.kind === "option" && choice.description ? `  ${choice.description}` : "",
-      recommended: choice.kind === "option" && choice.recommended ? " (Recommended)" : "",
+      prefix,
+      indent: displayWidth(prefix),
+      prefixColor: picked || isCursor ? theme.primary : theme.textMuted,
+      titleColor: isCursor ? theme.textBright : theme.text,
+      title,
+      placeholder: words.placeholder,
+      description: choice.kind === "option" ? choice.description ?? "" : "",
+      recommended,
+      // The word stands at the right end of the title's row, or under a title that leaves it, and the text typed after the title, no room.
+      recommendedAside: recommended && displayWidth(prefix + title) + typed + RECOMMENDED_WIDTH <= headerWidth.width(),
       isCursor,
+      // The cursor's row has the stronger ground, because Enter takes it.
+      ground: isCursor ? theme.backgroundElement : recommended ? blendToward(theme.backgroundRaised, theme.backgroundElement, 0.5) : undefined,
     }
   }
+  type ChoiceHeading = ReturnType<typeof choiceHeading>
 
-  function optionPrefix({ indicatorColor, glyph, labelColor, shortcut, isCursor }: ReturnType<typeof choiceHeading>): StyledText {
-    const number = stFg(labelColor)(shortcut)
-    return new StyledText([stFg(indicatorColor)(glyph), isCursor ? stBold(number) : number])
+  function titleContent({ titleColor, title, isCursor }: ChoiceHeading): StyledText {
+    const name = stFg(titleColor)(title)
+    return new StyledText([isCursor ? stBold(name) : name])
   }
 
-  function optionRowContent({ labelColor, label, description, recommended, isCursor }: ReturnType<typeof choiceHeading>): StyledText {
-    const name = stFg(labelColor)(label)
-    const chunks = [isCursor ? stBold(name) : name]
-    if (description) chunks.push(stFg(theme.textMuted)(description))
-    if (recommended) chunks.push(stFg(theme.success)(recommended))
-    return new StyledText(chunks)
-  }
-
-  function EditableRow(rowProps: { heading: ReturnType<typeof choiceHeading>; choiceIndex: number }) {
-    const measured = createMeasuredWidth(() => props.width - QUESTION_DOCK_CHROME_WIDTH)
+  function EditableRow(rowProps: { heading: ChoiceHeading; choiceIndex: number }) {
+    const measured = createMeasuredWidth(() => headerWidth.width() - (rowProps.heading.recommendedAside ? RECOMMENDED_WIDTH : 0))
     let textElement: TextRenderable | undefined
     // One layout per change serves content, mouse hit testing, and the cursor placed on every frame.
     const layout = createMemo(() => {
       const style = rowProps.heading
       const presentation = form.editorPresentation(rowProps.choiceIndex)
+      const separator = !style.title ? "" : presentation.value ? ": " : style.isCursor || style.placeholder ? " " : ""
       const result = layoutQuestionDockEditor({
-        prefix: `${style.glyph}${style.shortcut}${style.label}${style.description}${style.recommended}${presentation.value ? ": " : style.isCursor ? " " : ""}`,
-        indent: displayWidth(style.glyph + style.shortcut),
+        prefix: style.prefix + style.title + separator,
+        indent: style.indent,
         value: presentation.value,
         cursor: presentation.cursor,
         selection: presentation.selection,
@@ -261,16 +273,10 @@ export function QuestionDock(props: QuestionDockProps) {
     const content = () => {
       const style = rowProps.heading
       const currentLayout = layout()
-      const labelEnd = style.glyph.length + style.shortcut.length + style.label.length
-      const descriptionEnd = labelEnd + style.description.length
-      const muted = style.description && currentLayout.prefixRange(labelEnd, descriptionEnd)
-      const recommended = style.recommended && currentLayout.prefixRange(descriptionEnd, descriptionEnd + style.recommended.length)
       const text = currentLayout.text
-      const boundaries = new Set([0, style.glyph.length, text.length])
-      const label = currentLayout.prefixRange(style.glyph.length, labelEnd)
-      if (label) boundaries.add(label.end)
-      if (muted) { boundaries.add(muted.start); boundaries.add(muted.end) }
-      if (recommended) { boundaries.add(recommended.start); boundaries.add(recommended.end) }
+      const boundaries = new Set([0, style.prefix.length, text.length])
+      const title = currentLayout.prefixRange(style.prefix.length, style.prefix.length + style.title.length)
+      boundaries.add(title.end)
       for (const selection of currentLayout.selections) { boundaries.add(selection.start); boundaries.add(selection.end) }
       const points = [...boundaries].sort((left, right) => left - right)
       const chunks: TextChunk[] = []
@@ -281,15 +287,12 @@ export function QuestionDock(props: QuestionDockProps) {
         if (!value) continue
         if (currentLayout.selections.some((selection) => start >= selection.start && end <= selection.end)) {
           chunks.push(stBg(theme.selectionBackground)(stFg(theme.selectionForeground)(value)))
-        } else if (muted && start >= muted.start && end <= muted.end) {
-          chunks.push(stFg(theme.textMuted)(value))
-        } else if (recommended && start >= recommended.start && end <= recommended.end) {
-          chunks.push(stFg(theme.success)(value))
         } else {
-          const chunk = stFg(start < style.glyph.length ? style.indicatorColor : style.labelColor)(value)
-          chunks.push(style.isCursor && label && start >= label.start && end <= label.end ? stBold(chunk) : chunk)
+          const chunk = stFg(start < style.prefix.length ? style.prefixColor : style.titleColor)(value)
+          chunks.push(style.isCursor && start >= title.start && end <= title.end ? stBold(chunk) : chunk)
         }
       }
+      if (!form.editorPresentation(rowProps.choiceIndex).value) chunks.push(stFg(theme.textMuted)(style.placeholder))
       return new StyledText(chunks)
     }
     const placeCursor = (event: MouseEvent) => {
@@ -314,7 +317,7 @@ export function QuestionDock(props: QuestionDockProps) {
           renderer.setCursorPosition(this.screenX + caret.column + 1, row + 1, true)
           renderer.setCursorStyle({ style: "block", blinking: true, color: themeContext.cursorColor })
         }
-      }} selectable={false} onMouseDown={placeCursor}>
+      }} flexGrow={1} flexShrink={1} flexBasis={0} selectable={false} onMouseDown={placeCursor}>
         <text ref={(element: TextRenderable) => {
           textElement = element
           createEffect(() => {
@@ -366,15 +369,17 @@ export function QuestionDock(props: QuestionDockProps) {
   // body stays mounted but leaves the layout, so the body keeps its last
   // measured height, and a dock that opens for the first time takes one
   // row more than its header while it measures, never zero rows.
+  // With the whole question in the header, the choices follow it, and the gap above them is the only one.
+  const slots = createMemo(() => inlineQuestion() && !form.currentQuestion()?.image ? SPACING_SLOTS.filter((slot) => slot !== "headerBottom") : SPACING_SLOTS)
   const [contentRows, setContentRows] = createSignal(0)
   let laidOutContentRows = 0
   const [allottedRows, setAllottedRows] = createSignal<number>()
   let laidOutRows: number | undefined
-  const rows = () => form.collapsed() ? HEADER_ROWS : contentRows() > 0 ? contentRows() + SPACING_SLOTS.length : undefined
+  const rows = () => form.collapsed() ? HEADER_ROWS : contentRows() > 0 ? contentRows() + slots().length : undefined
   const measured = createMemo((placed: boolean) => placed || rows() !== undefined, false)
   createEffect(() => props.onMeasured?.(measured()))
   onCleanup(() => props.onMeasured?.(false))
-  const spacing = createMemo(() => dockSpacing(allottedRows() ?? Number.POSITIVE_INFINITY, contentRows()))
+  const spacing = createMemo(() => dockSpacing(slots(), allottedRows() ?? Number.POSITIVE_INFINITY, contentRows()))
   const gap = (slot: SpacingSlot) => spacing().has(slot) ? 1 : 0
   // The top slot pads the header, outside the scrolling body.
   const bodyPadding = () => spacing().size - gap("top")
@@ -406,39 +411,51 @@ export function QuestionDock(props: QuestionDockProps) {
             let shown: BoxRenderable | undefined
             return (
             <>
+              <Show when={choice().kind === "freeform" && i() > 0}>
+                <text fg={theme.border} wrapMode="none" overflow="hidden" selectable={false}>{"\u2500".repeat(headerWidth.width())}</text>
+              </Show>
               <box ref={(element: BoxRenderable) => { shown = element }} flexDirection="column" flexShrink={0}>
-                <box backgroundColor={form.cursor() === i() ? theme.backgroundElement : undefined}>
-                  {editable()
-                    ? <EditableRow heading={heading()} choiceIndex={i()} />
-                    : (
-                      <box flexDirection="row">
-                        <text flexShrink={0} wrapMode="none" ref={(element: TextRenderable) => {
-                          createEffect(() => { element.content = optionPrefix(heading()) })
-                        }} />
-                        <text flexGrow={1} flexShrink={1} flexBasis={0}
-                          ref={(element: TextRenderable) => {
-                            createEffect(() => {
-                              element.content = optionRowContent(heading())
-                              if (form.cursor() === i() && shown) scroll.scrollIntoView(shown, { preferTop: true })
-                            })
-                          }}
-                          wrapMode="word"
-                        />
-                      </box>
-                    )}
+                <box flexDirection="column" backgroundColor={heading().ground}>
+                  <box flexDirection="row">
+                    {editable()
+                      ? <EditableRow heading={heading()} choiceIndex={i()} />
+                      : (
+                        <>
+                          <text flexShrink={0} fg={heading().prefixColor} wrapMode="none">{heading().prefix}</text>
+                          <text flexGrow={1} flexShrink={1} flexBasis={0}
+                            ref={(element: TextRenderable) => {
+                              createEffect(() => {
+                                element.content = titleContent(heading())
+                                if (form.cursor() === i() && shown) scroll.scrollIntoView(shown, { preferTop: true })
+                              })
+                            }}
+                            wrapMode="word"
+                          />
+                        </>
+                      )}
+                    <Show when={heading().recommendedAside}>
+                      <text flexShrink={0} fg={theme.textSubtle} wrapMode="none">{`  ${RECOMMENDED}`}</text>
+                    </Show>
+                  </box>
+                  <Show when={heading().recommended && !heading().recommendedAside}>
+                    <text marginLeft={heading().indent} fg={theme.textSubtle} wrapMode="none">{RECOMMENDED}</text>
+                  </Show>
+                  <Show when={heading().description}>
+                    {(description) => <text marginLeft={heading().indent} fg={theme.textMuted} wrapMode="word">{description()}</text>}
+                  </Show>
                 </box>
                 <Show when={imageChoice(choice())}>
                   {(option) => <ImagePreviewRow choiceId={option().choiceId} label={option().label} image={option().image} />}
                 </Show>
               </box>
               <Show when={form.editorError()?.choiceIndex === i() ? form.editorError() : undefined}>
-                {(error) => <text fg={theme.error}>{`  ${error().message}`}</text>}
+                {(error) => <text fg={theme.error}>{`${" ".repeat(IMAGE_PREVIEW_INDENT)}${error().message}`}</text>}
               </Show>
             </>
           )}}
         </Key>
         <Show when={form.editorError()?.choiceIndex === undefined ? form.editorError() : undefined}>
-          {(error) => <text fg={theme.error}>{`  ${error().message}`}</text>}
+          {(error) => <text fg={theme.error}>{`${" ".repeat(IMAGE_PREVIEW_INDENT)}${error().message}`}</text>}
         </Show>
       </box>
 

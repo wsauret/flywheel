@@ -24,7 +24,7 @@ describe("QuestionDock collapse", () => {
       for (const char of "Amber") input.input({ name: char.toLowerCase(), sequence: char, raw: char })
       input.input({ name: "left" })
       await result.renderOnce()
-      expect(cursorAt(result)).toEndWith("Other: Ambe")
+      expect(cursorAt(result)).toEndWith("2  Ambe")
       const open = result.captureCharFrame()
       expect(frameRow(result, "▾")).toContain("▾ Choose a color")
       expect(frameRow(result, "▾").trimEnd()).toEndWith("ctrl+t hide")
@@ -35,7 +35,7 @@ describe("QuestionDock collapse", () => {
       expect(dockRows(result)).toHaveLength(1)
       expect(dockRows(result)[0]).toContain("▸ Choose a color")
       expect(dockRows(result)[0]?.trimEnd()).toEndWith("ctrl+t")
-      expect(result.captureCharFrame()).not.toContain("Other: Amber")
+      expect(result.captureCharFrame()).not.toContain("Amber")
       expect(result.renderer.getCursorState().visible).toBe(false)
 
       // The hidden form takes no answer keys, pastes, or view keys.
@@ -48,7 +48,7 @@ describe("QuestionDock collapse", () => {
       await result.renderOnce()
       await result.renderOnce()
       expect(result.captureCharFrame()).toBe(open)
-      expect(cursorAt(result)).toEndWith("Other: Ambe")
+      expect(cursorAt(result)).toEndWith("2  Ambe")
       expect(onAnswer).not.toHaveBeenCalled()
 
       // Enter on the reopened form acts on it again.
@@ -77,11 +77,11 @@ describe("QuestionDock collapse", () => {
     const { result, setQuestion } = await renderQuestionDock({ docked: true, question: block })
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("1. Red")
+      expect(result.captureCharFrame()).toContain("1  Red")
       for (let i = 0; i < 10; i++) await result.mockMouse.scroll(5, 10, "up")
       await result.renderOnce()
       const open = result.captureCharFrame()
-      expect(open).not.toContain("1. Red")
+      expect(open).not.toContain("1  Red")
       expect(open).not.toContain("Patch")
 
       await press(result, "▾")
@@ -238,13 +238,13 @@ describe("QuestionDock collapse", () => {
       await result.renderOnce()
       await result.renderOnce()
       expect(frameRow(result, "Pick a size")).not.toContain("▸")
-      expect(result.captureCharFrame()).toContain("1. Red")
+      expect(result.captureCharFrame()).toContain("1  Red")
 
       setSessionId("session-a")
       setQuestion(question)
       await result.renderOnce()
       expect(frameRow(result, "▸")).toContain("Choose a color")
-      expect(result.captureCharFrame()).not.toContain("1. Red")
+      expect(result.captureCharFrame()).not.toContain("1  Red")
     } finally {
       result.renderer.destroy()
     }
@@ -264,8 +264,8 @@ describe("QuestionDock collapse", () => {
       expect(dockRows(second.result)[0]).toContain("▸ Choose a color")
       second.input.input({ name: "return" })
       for (let frame = 0; frame < 3; frame++) await second.result.renderOnce()
-      expect(second.result.captureCharFrame()).toContain("1. Red")
-      expect(cursorAt(second.result)).toEndWith("Other ")
+      expect(second.result.captureCharFrame()).toContain("1  Red")
+      expect(cursorAt(second.result)).toEndWith("2  ")
     } finally {
       second.result.renderer.destroy()
     }

@@ -44,7 +44,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
   const noop = () => {}
   const frames = new Map<number, FrameRequestCallback>()
   let frameId = 0
-  const mutationCallbacks = new Map<() => void, Set<HostNode>>()
+  const mutationCallbacks = new Map<() => void, Map<HostNode, readonly string[]>>()
   const resizes = new Set<() => void>()
   type HostRange = ReturnType<HostNode["ownerDocument"]["createRange"]>
   const highlights = new Map<string, Set<HostRange>>()
@@ -68,9 +68,9 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
     MutationObserver: class {
       constructor(private readonly callback: () => void) {}
       observe(target: HostNode, options: MutationObserverInit) {
-        const inertTargets = mutationCallbacks.get(this.callback) ?? new Set<HostNode>()
-        if (options.attributeFilter?.includes("inert")) inertTargets.add(target)
-        mutationCallbacks.set(this.callback, inertTargets)
+        const targets = mutationCallbacks.get(this.callback) ?? new Map<HostNode, readonly string[]>()
+        targets.set(target, options.attributeFilter ?? [])
+        mutationCallbacks.set(this.callback, targets)
       }
       disconnect() { mutationCallbacks.delete(this.callback) }
     },
@@ -86,6 +86,10 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
   }
   const originals = Object.keys(shims).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name, value] of Object.entries(shims)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  /** Only observers of an attribute of a node receive its change. */
+  const attributeChanged = (node: HostNode, attribute: string) => {
+    for (const [notify, targets] of mutationCallbacks) if (targets.get(node)?.includes(attribute)) notify()
+  }
   return createRoot(dispose => {
     const [state, setState] = createSignal(fakeViewState({
       sessionId: arrival?.sessionId ?? "render-ownership", blocks: "store" in initial ? [] : initial, roleAssignments: () => undefined,
@@ -221,11 +225,12 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
       resize() { for (const notify of resizes) notify() },
       /** Presses `node` as far as the transcript's own listener hears it. */
       press(node: HostNode) { withClass("transcript")[0]?.dispatch("click", { target: node }) },
-      /** Only observers of the containing pane receive its inert change. */
       setPaneInert(inert: boolean) {
         root.properties.inert = inert
-        for (const [notify, targets] of mutationCallbacks) if (targets.has(root)) notify()
+        attributeChanged(root, "inert")
       },
+      /** The composer publishes its height in the style of the containing pane. */
+      publishComposerHeight() { attributeChanged(root, "style") },
       /** Runs the animation frame callbacks requested so far. */
       frame() {
         const pending = [...frames.values()]

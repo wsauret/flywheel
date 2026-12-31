@@ -195,8 +195,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       recalls += 1
       return answered().then(() => answer)
     },
-    answer: async (toolUseId, answers) => { questionAnswers.push({ toolUseId, answers }) },
-    cancelQuestion: async (toolUseId) => { questionSkips.push(toolUseId) },
+    answer: async (toolUseId, answers) => { questionAnswers.push({ toolUseId, answers }); await answered(); if (questionRefusal !== undefined) throw new Error(questionRefusal) },
+    cancelQuestion: async (toolUseId) => { questionSkips.push(toolUseId); await answered() },
     interrupt: async (targets) => { interrupts.push(state().sessionId); interruptTargets.push(targets) },
     workspace: {
       recordCommandUse: async () => {},
@@ -204,6 +204,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       commands: roster,
     },
   })
+  let questionRefusal: string | undefined
   const shells: FrontendMutation[] = []
   let shellFailure: string | undefined
   const listeners = new Set<Parameters<RuntimeConnection["onStateChange"]>[0]>()
@@ -478,8 +479,28 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       /** The question projection settles the open session's question; the
        *  transcript, which did not receive the settlement, still shows it waiting. */
       settleOutsideTranscript: () => projectQuestion(listed().sessionId ?? "", undefined),
+      /** Opens the chat again after the page dropped it: its window is not
+       *  current yet, and its question reading has not answered. */
+      returnToDropped() {
+        projectQuestion("chat", undefined)
+        setState((current) => ({ ...current, sessionId: "chat", windowCurrent: false }))
+      },
       attend: () => setAttention((current) => ({ sessionId: "chat", sequence: (current?.sequence ?? 0) + 1 })),
       elements: () => nodes(root),
+      /** A control beside the composer, such as a session row. */
+      outside: createElement("button"),
+      /** The runtime refuses every later answer with this reason. */
+      refuseQuestion: (reason: string) => { questionRefusal = reason },
+      /** Whether the message box is laid out. */
+      boxShown: () => {
+        const style = field().parent?.properties.style
+        return !(typeof style === "object" && style !== null && "display" in style && style.display === "none")
+      },
+      questionField(fieldLabel: string) {
+        const found = nodes(root).find((node) => node.tag === "textarea" && node.properties["aria-label"] === fieldLabel)
+        if (!found) throw new Error("Question field is not mounted")
+        return found
+      },
       typeQuestion(fieldLabel: string, text: string) {
         const questionField = nodes(root).find((node) => node.tag === "textarea" && node.properties["aria-label"] === fieldLabel)
         if (!questionField) throw new Error("Question field is not mounted")
@@ -487,7 +508,8 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       },
       settle,
       clickQuestion(controlLabel: string) {
-        const control = nodes(root).find((node) => node.tag === "button" && (node.properties["aria-label"] === controlLabel || textContent(node) === controlLabel))
+        const control = nodes(root).find((node) => node.tag === "button" && (node.properties["aria-label"] === controlLabel || textContent(node) === controlLabel
+          || nodes(node).some((part) => part.properties.class === "question-choice-title" && textContent(part) === controlLabel)))
         if (!control) throw new Error(`No question control: ${controlLabel}`)
         dispatch(control, "onClick", {})
       },

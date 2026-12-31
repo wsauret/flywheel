@@ -61,7 +61,7 @@ describe("QuestionDock", () => {
     const { result, input, setQuestion } = await renderQuestionDock({ question: textQuestion })
     const descendants = (node: Renderable): Renderable[] => [node, ...node.getChildren().flatMap(descendants)]
     try {
-      const choices = descendants(result.renderer.root).filter(node => node instanceof TextRenderable && /Revise|Other/.test(node.plainText))
+      const choices = descendants(result.renderer.root).filter(node => node instanceof TextRenderable && /Revise|Type your own answer/.test(node.plainText))
       expect(choices.length).toBe(2)
       input.paste("draft")
       await result.renderOnce()
@@ -90,14 +90,14 @@ describe("QuestionDock", () => {
     try {
       await result.renderOnce()
       const frame = result.captureCharFrame()
-      expect(frame).toContain("1. Red")
+      expect(frame).toContain("1  Red")
       expect(frame).toContain("esc skip")
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("restores an Other draft after the question dock remounts", async () => {
+  it("restores an own answer after the question dock remounts", async () => {
     const draftCache = createDraftCache()
     const first = await renderQuestionDock({ draftCache })
 
@@ -108,7 +108,7 @@ describe("QuestionDock", () => {
 
     const second = await renderQuestionDock({ draftCache })
     try {
-      expect(second.result.captureCharFrame()).toContain("Other: Amber")
+      expect(second.result.captureCharFrame()).toContain("2  Amber")
     } finally {
       second.result.renderer.destroy()
     }
@@ -132,7 +132,7 @@ describe("QuestionDock", () => {
     }
   })
 
-  it("validates Other inline and tracks the caret as the person corrects the draft", async () => {
+  it("validates the own answer inline and tracks the caret as the person corrects the draft", async () => {
     const { result, input } = await renderQuestionDock()
 
     try {
@@ -141,7 +141,7 @@ describe("QuestionDock", () => {
       const red = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Red"))
       expect(red?.bg.equals(theme.backgroundElement)).toBe(true)
       expect((red?.attributes ?? 0) & createTextAttributes({ bold: true })).not.toBe(0)
-      expect(initialFrame).not.toContain("Other:")
+      expect(initialFrame).toContain("2  Type your own answer")
       expect(initialFrame).toContain("enter or 1-2 select")
 
       input.input({ name: "down" })
@@ -149,7 +149,7 @@ describe("QuestionDock", () => {
       await result.renderOnce()
 
       const invalidFrame = result.captureCharFrame()
-      expect(cursorAt(result)).toEndWith("Other ")
+      expect(cursorAt(result)).toEndWith("2  ")
       expect(invalidFrame).toContain("Enter a response")
       expect(invalidFrame).toContain("shift+enter newline · enter submit")
       expect(invalidFrame).not.toContain("enter or 1-2 select")
@@ -157,15 +157,15 @@ describe("QuestionDock", () => {
       for (const char of "abc") input.input({ name: char, sequence: char, raw: char })
       await result.renderOnce()
 
-      expect(result.captureCharFrame()).toContain("Other: abc")
-      expect(cursorAt(result)).toEndWith("Other: abc")
+      expect(result.captureCharFrame()).toContain("2  abc")
+      expect(cursorAt(result)).toEndWith("2  abc")
 
       input.input({ name: "left" })
       await result.renderOnce()
 
       // The cursor covers the letter it inserts before and adds no cell.
-      expect(result.captureCharFrame()).toContain("Other: abc")
-      expect(cursorAt(result)).toEndWith("Other: ab")
+      expect(result.captureCharFrame()).toContain("2  abc")
+      expect(cursorAt(result)).toEndWith("2  ab")
 
       input.input({ name: "up" })
       await result.renderOnce()
@@ -176,17 +176,16 @@ describe("QuestionDock", () => {
     }
   })
 
-  it("places the caret after the recommended title and validation below it", async () => {
+  it("puts typed text after the title, the description under it, and Recommended at the row's end", async () => {
     const { result, input } = await renderQuestionDock({ question: textQuestion })
     try {
-      const titleLine = result.captureCharFrame().split("\n").find((line) => line.includes("Revise"))
-      const recommended = result.captureSpans().lines
-        .flatMap((line) => line.spans)
-        .find((span) => span.text === " (Recommended)")
-
-      expect(titleLine).toContain("Revise  Name the revision (Recommended) ")
-      expect(cursorAt(result)).toEndWith("(Recommended) ")
-      expect(recommended?.fg.equals(theme.success)).toBe(true)
+      expect(cursorAt(result)).toEndWith("1  Revise ")
+      const titled = result.captureCharFrame().split("\n")
+      const title = titled.findIndex((line) => line.includes("1  Revise"))
+      expect(titled[title]?.trimEnd()).toEndWith("Recommended")
+      expect(titled[title + 1]?.indexOf("Name the revision")).toBe(titled[title]?.indexOf("Revise"))
+      expect(titled[title + 2]).toMatch(/^┃ +─+ *$/)
+      expect(titled[title + 3]).toContain("2  Type your own answer")
 
       input.input({ name: "return" })
       input.input({ name: "return" })
@@ -194,31 +193,43 @@ describe("QuestionDock", () => {
 
       const lines = result.captureCharFrame().split("\n")
       const message = lines.findIndex((line) => line.includes("Enter a response"))
-      const choice = lines.findIndex((line) => line.includes("1. Revise"))
+      const choice = lines.findIndex((line) => line.includes("1  Revise"))
       expect(choice).toBeGreaterThanOrEqual(0)
       expect(message).toBeGreaterThan(choice)
-      expect(message).toBeLessThan(lines.findIndex((line) => line.includes("2. Other")))
+      expect(message).toBeLessThan(lines.findIndex((line) => line.includes("2  Type your own answer")))
     } finally {
       result.renderer.destroy()
     }
   })
 
-  it("wraps the complete editable option at narrow widths", async () => {
+  it("keeps the recommended choice shaded, but weaker than the choice under the cursor", async () => {
+    const { result, input } = await renderQuestionDock({ question: textQuestion })
+    const ground = (text: string) => {
+      const span = result.captureSpans().lines.flatMap((line) => line.spans).find((candidate) => candidate.text.includes(text))
+      if (!span) throw new Error(`No ${text} span`)
+      return span.bg
+    }
+    try {
+      expect(ground("Revise").equals(theme.backgroundElement)).toBe(true)
+
+      input.input({ name: "down" })
+      await result.renderOnce()
+      expect(ground("Type your own answer").equals(theme.backgroundElement)).toBe(true)
+      expect(ground("Revise").equals(theme.backgroundElement)).toBe(false)
+      expect(ground("Revise").equals(ground("Describe the change"))).toBe(false)
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
+  it("moves Recommended under the title when the row leaves typed text no room", async () => {
     const { result } = await renderQuestionDock({ width: 29, question: textQuestion })
     try {
-      const frame = result.captureCharFrame()
-      const recommended = result.captureSpans().lines
-        .flatMap((line) => line.spans)
-        .filter((span) => span.fg.equals(theme.success))
-        .map((span) => span.text)
-        .join("")
-
-      expect(frame.replace(/\s*\n┃ +/g, "")).toContain("Revise  Name the revision (Recommended)")
-      const lines = frame.split("\n")
+      const lines = result.captureCharFrame().split("\n")
       const first = lines.findIndex(line => line.includes("Revise"))
-      expect(lines[first + 1]!.search(/[^┃ ]/)).toBe(lines[first]!.indexOf("Revise"))
-      expect(cursorAt(result)).toEndWith(") ")
-      expect(recommended.replaceAll(" ", "")).toBe("(Recommended)")
+      const column = lines[first]!.indexOf("Revise")
+      expect(lines.slice(first, first + 3).map(line => line.slice(column).trimEnd())).toEqual(["Revise", "Recommended", "Name the revision"])
+      expect(cursorAt(result)).toEndWith("Revise ")
     } finally {
       result.renderer.destroy()
     }
@@ -233,8 +244,8 @@ describe("QuestionDock", () => {
       await result.renderOnce()
 
       const frame = result.captureCharFrame()
-      expect(frame).toContain("● 1. Red")
-      expect(frame).toContain("2. Other")
+      expect(frame).toContain("1  ● Red")
+      expect(frame).toContain("2  ○ Type your own answer")
     } finally {
       result.renderer.destroy()
     }
@@ -308,7 +319,7 @@ describe("QuestionDock", () => {
 
       setCaptureFocus(true)
       await result.renderOnce()
-      expect(cursorAt(result)).toEndWith("Other ")
+      expect(cursorAt(result)).toEndWith("2  ")
     } finally {
       result.renderer.destroy()
     }
@@ -330,7 +341,7 @@ describe("QuestionDock", () => {
       const secondRow = lines.findIndex((line) => line.includes("second"))
       expect(firstRow).toBeGreaterThanOrEqual(0)
       expect(secondRow).toBe(firstRow + 1)
-      expect(lines[secondRow]!.indexOf("second")).toBe(lines[firstRow]!.indexOf("Other"))
+      expect(lines[secondRow]!.indexOf("second")).toBe(lines[firstRow]!.indexOf("first"))
 
       input.input({ name: "return" })
       expect(onAnswer).toHaveBeenCalledWith({
@@ -503,7 +514,7 @@ describe("QuestionDock", () => {
         heights.push(frameRows.transcript)
       }
       expect(heights.filter((height, frame) => frame > 0 && height !== heights[frame - 1])).toHaveLength(1)
-      expect(result.captureCharFrame()).toContain("1. Red")
+      expect(result.captureCharFrame()).toContain("1  Red")
       expect(rows().dock).toBeLessThan(12)
     } finally {
       result.renderer.destroy()
@@ -527,7 +538,7 @@ describe("QuestionDock", () => {
       const flat = result.captureCharFrame().replace(/[\s\u2503]+/g, " ")
       const description = result.captureSpans().lines.flatMap(line => line.spans).find(span => span.text.includes("Start"))
       const lines = result.captureCharFrame().split("\n")
-      const first = lines.findIndex(line => line.includes("1. Launch"))
+      const first = lines.findIndex(line => line.includes("1  Launch"))
       expect(lines[first + 1]!.search(/[^┃ ]/)).toBe(lines[first]!.indexOf("Launch"))
       expect(description?.fg.equals(theme.textMuted)).toBe(true)
       expect(flat).toContain("Start the implement workflow with the confirmed specification")

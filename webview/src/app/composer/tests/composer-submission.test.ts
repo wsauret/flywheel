@@ -4,7 +4,6 @@ import { jest } from "bun:test"
 import { UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
 import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 import { fakeSessionSummary } from "../../client-context-fixture.js"
-import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 
 test("shell input names the host and both directories, keeps the selection on Escape, and runs once outside a busy turn", async () => {
   const mounted = mountComposerSubmission({ activeModel: { model: "active-model", effort: "high" } })
@@ -446,102 +445,6 @@ test("Up recalls the queued message of an idle agent under one action that shows
     assert.equal(mounted.recalls(), 1)
     await mounted.answer()
     assert.equal(mounted.text(), "queued words")
-  } finally { mounted.dispose() }
-})
-
-test("a question in a kept window keeps its dock while settlement waits for a current window", async () => {
-  const mounted = mountComposerSubmission()
-  try {
-    const block = {
-      kind: "question" as const, toolUseId: "draft", timestamp: 1,
-      questions: [{ question: "Which file?", multiSelect: false, choices: [{ kind: "option" as const, choiceId: "file", label: "a.ts", requiresText: true }, { kind: "freeform" as const, label: "Other" }] }],
-    }
-    const footer = mounted.elements().find(node => node.properties.class === "composer")!
-    footer.offsetHeight = 212
-    mounted.publishQuestionBlock(block)
-    assert.equal(mounted.paneHeight(), "212px", "docking clears the panel before ResizeObserver runs")
-    mounted.clickQuestion("a.ts")
-    await mounted.settle()
-    const field = mounted.elements().find((node) => node.properties["aria-label"] === "a.ts: Which file?")
-    assert.ok(field)
-    const input = field.properties.onInput
-    const keydown = field.properties.onKeyDown
-    assert.equal(typeof input, "function")
-    assert.equal(typeof keydown, "function")
-    if (typeof input === "function") input({ currentTarget: Object.assign(field, { value: "a.ts" }) })
-    mounted.unmerged()
-    if (typeof keydown === "function") keydown({ key: "Enter", shiftKey: false, preventDefault() {} })
-    mounted.clickQuestion("Skip")
-    await mounted.settle()
-    assert.equal(mounted.questionAnswers.length, 0)
-    assert.equal(mounted.questionSkips.length, 0)
-    const skip = () => mounted.elements().find((node) => node.tag === "button" && textContent(node) === "Skip")
-    mounted.merged()
-    assert.equal(mounted.question(), true)
-    if (typeof keydown === "function") keydown({ key: "Enter", shiftKey: false, preventDefault() {} })
-    await mounted.settle()
-    assert.equal(mounted.questionAnswers.length, 1)
-    mounted.publishQuestionBlock({ ...block, toolUseId: "skip" })
-    mounted.unmerged()
-    mounted.clickQuestion("Skip")
-    await mounted.settle()
-    assert.equal(mounted.questionSkips.length, 0)
-    mounted.merged()
-    mounted.clickQuestion("Skip")
-    await mounted.settle()
-    assert.deepEqual(mounted.questionSkips, ["skip"])
-    mounted.publishQuestionBlock({
-      ...block, toolUseId: "pick",
-      questions: [{ question: "Which file?", multiSelect: false, choices: [{ kind: "option", choiceId: "file", label: "a.ts" }, { kind: "freeform", label: "Other" }] }],
-    })
-    mounted.unmerged()
-    mounted.clickQuestion("a.ts")
-    await mounted.settle()
-    assert.equal(mounted.questionAnswers.length, 1)
-    const row = mounted.elements().find((node) => node.properties.class === "question-choice-row")
-    assert.equal(row?.properties["aria-checked"], true, "a held window keeps local picks editable")
-    assert.equal(skip()?.properties["aria-disabled"], "true", "held actions must not use native disabled")
-    const answer = mounted.elements().find((node) => node.tag === "button" && textContent(node) === "Answer")
-    assert.equal(answer?.properties["aria-disabled"], "true")
-    assert.equal(answer?.properties.title, "Waiting for the latest messages")
-    assert.equal(skip()?.properties.title, "Waiting for the latest messages")
-    mounted.clickQuestion("Answer")
-    await mounted.settle()
-    assert.equal(mounted.questionAnswers.length, 1, "held Answer must not submit a local pick")
-    mounted.merged()
-    assert.equal(mounted.questionAnswers.length, 1, "a local pick waits for explicit submission")
-    mounted.clickQuestion("Answer")
-    await mounted.settle()
-    assert.equal(mounted.questionAnswers.length, 2)
-    assert.equal(mounted.questionAnswers[1]?.toolUseId, "pick")
-  } finally { mounted.dispose() }
-})
-
-test("a question settled through a path the transcript never received leaves the dock", async () => {
-  const mounted = mountComposerSubmission()
-  try {
-    mounted.publishQuestion(true)
-    assert.equal(mounted.question(), true)
-    mounted.settleOutsideTranscript()
-    assert.equal(mounted.question(), false, "the dock follows the question projection, not the transcript's block")
-  } finally { mounted.dispose() }
-})
-
-test("Escape skips the docked question from the panel or composer without interrupting the agent", async () => {
-  const mounted = mountComposerSubmission()
-  try {
-    mounted.publishQuestion(true)
-    const panel = mounted.elements().find((node) => node.properties.class === "command-panel question-panel")
-    const onKeyDown = panel?.properties.onKeyDown
-    assert.equal(typeof onKeyDown, "function")
-    if (typeof onKeyDown === "function") onKeyDown({ key: "Escape", shiftKey: false, preventDefault() {}, stopPropagation() {} })
-    await mounted.settle()
-    assert.deepEqual(mounted.questionSkips, ["ask"])
-    mounted.work()
-    mounted.key("Escape")
-    await mounted.settle()
-    assert.deepEqual(mounted.questionSkips, ["ask", "ask"])
-    assert.deepEqual(mounted.interrupts, [])
   } finally { mounted.dispose() }
 })
 

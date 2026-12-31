@@ -19,6 +19,7 @@ interface Node {
   readonly previousElementSibling: Node | null
   readonly nextSibling: Node | null
   readonly previousSibling: Node | null
+  /** A focused control matches `:focus-visible` when it takes text, or when a test states that the keyboard reached it with `properties.focusVisible`. */
   matches(selector: string): boolean
   contains(other: Node | null): boolean
   insertBefore(child: Node, before: Node | null): Node
@@ -61,6 +62,8 @@ interface Node {
   /** Leaves focus with nothing, as a browser does; counts each call under `properties.blurs`. */
   blur(): void
   click(): void
+  /** Records the caret or selection under `properties.selection`. */
+  setSelectionRange(start: number, end: number): void
   /** Selects a field's text, as an input that opens for editing asks; records the request under `properties.textSelected`. */
   select(): void
   /** Accepted, because a test sends every pointer event to the element that captures it. */
@@ -123,12 +126,12 @@ function attach(parent: Node, node: Node, before?: Node | null): void {
   node.parent = parent
   for (const observer of childListObservers) observer.record(record)
 }
-/** Leaves the focus with nothing. The control that had it hears `focusout` first, then the page. */
+/** Leaves the focus with nothing. The control that had it hears `focusout` first, then its ancestors and the page. */
 function loseFocus(): void {
   const target = activeElement
   if (target === null) return
   activeElement = null
-  target.dispatch("focusout", { target })
+  for (let node: Node | undefined = target; node; node = node.parent) node.dispatch("focusout", { target })
   document.dispatch("focusout", { target })
 }
 /** Takes a node out of its parent as a browser does: observers hear it, and the focus inside it is lost. */
@@ -248,7 +251,10 @@ function createNode(tag: string | undefined, text?: string): Node {
     },
     get nextSibling() { return created.parent?.children[created.parent.children.indexOf(created) + 1] ?? null },
     get previousSibling() { return created.parent?.children[created.parent.children.indexOf(created) - 1] ?? null },
-    matches(selector) { return created.querySelectorAll(selector).includes(created) },
+    matches(selector) {
+      if (selector === ":focus-visible") return activeElement === created && (tag === "textarea" || tag === "input" || created.properties.focusVisible === true)
+      return created.querySelectorAll(selector).includes(created)
+    },
     contains(other) {
       for (let node = other ?? undefined; node; node = node.parent) if (node === created) return true
       return false
@@ -357,6 +363,7 @@ function createNode(tag: string | undefined, text?: string): Node {
     select() { created.properties.textSelected = true },
     scrollIntoView(options) { created.properties.scrolledIntoView = options },
     getAnimations() { return Array.isArray(created.properties.animations) ? created.properties.animations : [] },
+    setSelectionRange(start, end) { created.properties.selection = [start, end] },
     showModal() { created.properties.modal = true },
     close() { created.properties.modal = false },
     scrollTo(options) { created.scrollTop = options.top },
@@ -390,6 +397,7 @@ function createNode(tag: string | undefined, text?: string): Node {
         !node.properties.disabled && (node.tag === "button" || node.tag === "input" || node.tag === "textarea" || node.properties.tabIndex === 0))
       if (selector === '[role="option"]') return nodes(created).filter(node => node.properties.role === "option")
       if (selector === '[role="menuitem"]') return nodes(created).filter(node => node.properties.role === "menuitem")
+      if (selector === "[data-input-focus]") return nodes(created).filter(node => node !== created && node.dataset.inputFocus !== undefined)
       if (selector === "[data-watch-tool]") return nodes(created).filter(node => typeof node.properties["data-watch-tool"] === "string")
       if (selector === ".timed-block > .tool, .tool-group > .tool-head, .tool-group > .group-body > *") return nodes(created).filter(node => {
         const has = (owner: Node | undefined, name: string) => String(owner?.properties.class ?? "").split(" ").includes(name)

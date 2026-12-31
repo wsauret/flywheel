@@ -107,141 +107,223 @@
   .panel-cycle-chevron { display: grid; place-items: center; min-width: var(--fw-s5); align-self: stretch; }
 }
 
-/* A question shows every choice it can: the typeahead's 300px cap would cut
-   the last row of a four-choice list on a phone with no sign that more exists.
-   The frame takes most of the pane and scrolls only past that. */
-.question-panel { flex: 0 1 auto; min-height: 0; max-height: 72cqh; }
+/* A question takes the place of the message box, so its card has the box's
+   place and weight. It shows every choice it can: the typeahead's 300px cap
+   would cut the last row of a four-choice list on a phone with no sign that
+   more exists. The card takes most of the pane and scrolls only past that. */
+.question-panel {
+  --question-x: var(--fw-s4);
+  --question-mark: 18px;
+  /* The rows sit closer to the edge than their content, so a row's ground floats inside the card. */
+  --question-inset: 6px;
+  /* Where the text of every row starts. */
+  --question-text-x: calc(var(--question-x) + var(--question-mark) + 10px);
+  --question-control: 30px;
+  --question-title-height: 46px;
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 72cqh;
+  margin-bottom: 0;
+  border-radius: var(--fw-radius-card);
+  box-shadow: var(--fw-shadow-tooltip);
+}
+.question-panel[data-collapsed="true"] { margin-bottom: var(--fw-s2); }
+@media (pointer: coarse) {
+  .question-panel { --question-mark: 20px; --question-control: 44px; }
+}
+/* The card takes the keyboard for its number keys. Its controls show the ring. */
+.question-panel:focus-visible, .question-entry:focus-visible { outline: none; }
 /* Only the reader moves the options, and a field that a pick opens scrolls
    itself into view. After a swipe, the anchoring of iOS Safari shifts this list
    on updates that change no size. */
-.question-panel .panel-scroll { flex: 1 1 auto; min-height: 0; max-height: none; overflow-anchor: none; }
-/* The head carries the question and the minimize control; the strip the
-   panel collapses to names the question and keeps every pick until the tap
-   that brings the panel back. */
-.question-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--fw-s2); padding-right: var(--fw-s2); }
+.question-panel .panel-scroll { flex: 1 1 auto; min-height: 0; max-height: none; padding: 0 0 var(--fw-s1); overflow-anchor: none; }
+.question-panel .panel-scroll-content { grid-template-columns: minmax(0, 1fr); }
+/* Skip and fold stay at the title's right end while a long question scrolls under them. */
+.question-tools {
+  position: absolute;
+  top: calc((var(--question-title-height) - var(--question-control)) / 2);
+  right: var(--fw-s2);
+  display: flex;
+  align-items: center;
+  background: var(--fw-menu-bg);
+  border-radius: var(--fw-radius);
+}
+.question-tools button { height: var(--question-control); }
+.question-tools .ghost { width: var(--question-control); }
+.question-tools .ghost-text { padding: 0 var(--fw-s2); }
+@media (pointer: coarse) { .question-tools .ghost-text { min-width: 44px; font-size: var(--fw-text); } }
+@media (hover: hover) {
+  .question-tools [title]:hover:not(:has([title]:hover))::after { top: calc(100% + var(--fw-s1)); bottom: auto; left: auto; right: 0; }
+  .question-foot [title]:hover:not(:has([title]:hover))::after { left: auto; right: 0; }
+}
+.question-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--question-title-height);
+  padding: var(--fw-s2) var(--question-x);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-weight: 600;
+  font-size: var(--fw-text);
+  line-height: var(--fw-leading-tight);
+  color: var(--fw-fg-strong);
+}
+/* The first title shares its row with Skip and fold. */
+.question-entry:first-child > .question-text { padding-right: calc(2 * var(--question-control) + var(--fw-s5)); }
+@media (pointer: coarse) { .question-text { font-size: var(--fw-text-lg); } }
 .question-progress, .question-multiple { font-size: var(--fw-text-xs); color: var(--fw-fg-muted); font-weight: 400; }
 .question-progress { align-self: center; margin-right: auto; }
-.question-multiple { display: block; }
 .question-collapsed {
   display: flex;
   align-items: center;
   gap: var(--fw-s3);
+  box-sizing: border-box;
   width: 100%;
-  padding: var(--fw-s2) var(--fw-s3);
+  min-height: 38px;
+  padding: var(--fw-s2) var(--question-x);
   text-align: left;
   background: transparent;
   border: none;
   border-radius: 0;
   color: var(--fw-fg);
-  font-size: var(--fw-text-sm);
+  font-size: var(--fw-text);
 }
 .question-collapsed:hover { background: var(--fw-list-hover); }
-.question-collapsed-label { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.question-collapsed-header { font-size: var(--fw-text-xs); color: var(--fw-fg-muted); }
-.question-collapsed-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (pointer: coarse) { .question-collapsed { padding-top: var(--fw-s3); padding-bottom: var(--fw-s3); } }
-.question-text {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-weight: 600;
-  padding: var(--fw-s2) var(--fw-s3);
-  font-size: var(--fw-text-sm);
-  color: var(--fw-fg);
-}
+.question-collapsed-count { flex: none; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
+.question-collapsed-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+@media (pointer: coarse) { .question-collapsed { min-height: 44px; } }
+.question-entry { min-width: 0; }
 .question-choices {
-  grid-column: 1 / -1;
-  --question-mark: 16px;
-  --question-row-x: var(--fw-s3);
   display: flex;
   flex-direction: column;
-  margin: 0 var(--fw-s2) var(--fw-s2);
+  /* Keeps the corners of two shaded neighbors apart. */
+  gap: 2px;
+  margin: 0 var(--question-inset);
   /* Clip, not hidden: a hidden box is a scroll container, which the panel's
      grid may shrink below its rows. Above a keyboard it then cut off the last
      choice and the field it opened, and left the panel nothing to scroll. */
   overflow: clip;
 }
-.question-choice[data-active="true"] { background: var(--fw-list-active-bg); }
+.question-choice { border-radius: var(--fw-radius-lg); }
+.question-choice[data-shaded] { background: var(--fw-bg-raised-strong); }
 .question-choice-row {
   display: flex;
   align-items: flex-start;
-  gap: var(--fw-s3);
+  gap: 10px;
+  box-sizing: border-box;
   width: 100%;
-  padding: var(--fw-s2) var(--question-row-x);
+  padding: 7px calc(var(--question-x) - var(--question-inset) - 1px);
   text-align: left;
   background: transparent;
-  border: none;
-  border-radius: 0;
+  border-radius: var(--fw-radius-lg);
   color: var(--fw-fg);
-  font-size: var(--fw-text-sm);
+  font-size: var(--fw-text);
+  line-height: var(--fw-leading-tight);
 }
-.question-choice-row:hover { background: var(--fw-list-hover); }
-.question-choice[data-active="true"] .question-choice-row:hover { background: transparent; }
-/* The mark: a ring for one pick, a rounded box for many. It fills with the
-   accent when picked, and that is the only colour the row spends. */
+.question-choice-row:hover:not([aria-disabled="true"]) { background: var(--fw-bg-raised); }
+/* The list clips at its edge, so the ring sits inside the row. */
+.question-choice-row:focus-visible { outline-offset: -2px; }
+.question-choice-row[aria-disabled="true"]:not([aria-busy]) { cursor: default; }
+@media (pointer: coarse) { .question-choice-row { min-height: 44px; padding-block: 9px; font-size: var(--fw-text-lg); } }
+/* The mark holds the number that picks the row. A pick fills it with the
+   accent and shows a check, so the state never rests on colour alone. */
 .question-mark {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
+  box-sizing: border-box;
   width: var(--question-mark);
   height: var(--question-mark);
-  margin-top: 2px;
-  border: 1px solid var(--fw-input-border);
-  border-radius: var(--fw-radius-pill);
-  color: var(--fw-accent-fg);
-  transition: background var(--fw-motion-fast) ease, border-color var(--fw-motion-fast) ease;
-}
-.question-mark-box { border-radius: var(--fw-radius-sm); }
-.question-mark-on { background: var(--fw-accent); border-color: var(--fw-accent); }
-.question-choice-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.question-recommended {
-  margin-left: var(--fw-s2);
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius-sm);
   color: var(--fw-fg-muted);
-  font-size: var(--fw-text-xs);
-  font-weight: 500;
+  font-size: var(--fw-text-2xs);
+  line-height: 1;
 }
-.question-choice-description { font-size: var(--fw-text-xs); color: var(--fw-fg-muted); }
+@media (pointer: coarse) { .question-mark { font-size: var(--fw-text-xs); } }
+.question-mark-on { background: var(--fw-accent); border-color: var(--fw-accent); color: var(--fw-accent-fg); }
+.question-choice-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+/* The note shares the title's line only, so a description keeps the full width of a narrow card. */
+.question-choice-head { display: flex; align-items: baseline; gap: 10px; }
+.question-choice-head > .question-choice-title { flex: 1 1 auto; min-width: 0; }
+.question-choice-note { flex: none; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
+.question-choice-description { font-size: var(--fw-text-sm); color: var(--fw-fg-muted); }
 /* An image previews under the text it belongs to: the question's image under
    the question, and a choice's image under the choice's text, indented past
    the mark like the choice's field. Previews here are smaller than in the
    transcript, so a list of choices stays short enough to compare. */
 .question-panel .question-image-frame { --question-image-height: min(160px, 24cqh); }
-.question-panel .panel-scroll-content > .question-image-frame { grid-column: 1 / -1; padding: 0 var(--fw-s3) var(--fw-s2); }
-.question-choice > .question-image-frame { padding: 0 var(--question-row-x) var(--fw-s2) calc(var(--question-row-x) + var(--question-mark) + var(--fw-s3)); }
-/* The field sits under the row's own text, indented past the mark, so it reads
-   as part of that choice and not as a row of its own. It is one line at rest
-   and grows with its text, wrapping so the first word typed stays in view; past
-   its ceiling it scrolls on its own and the panel keeps its buttons. */
+/* A wide, low image keeps its ratio inside a box that a finger can press. */
+@media (pointer: coarse) { .question-panel .question-image { min-height: 44px; } }
+.question-entry > .question-image-frame { padding: 0 var(--question-x) var(--fw-s2); }
+.question-choice > .question-image-frame { padding: 0 var(--question-x) var(--fw-s2) calc(var(--question-text-x) - var(--question-inset)); }
+/* A field is one line at rest and grows with its text, wrapping so the first
+   word typed stays in view; past its ceiling it scrolls on its own. */
 .question-input {
   display: block;
   box-sizing: border-box;
-  width: calc(100% - var(--question-row-x) * 2 - var(--question-mark) - var(--fw-s3));
-  max-height: 40cqh;
+  max-height: 30cqh;
   resize: none;
   overflow-y: auto;
   overflow-wrap: anywhere;
-  line-height: 1.4;
-  margin: 0 var(--question-row-x) var(--fw-s2) calc(var(--question-row-x) + var(--question-mark) + var(--fw-s3));
-  padding: 6px var(--fw-s3);
   font-family: inherit;
-  font-size: var(--fw-text-sm);
-  background: var(--fw-input-bg);
+  font-size: var(--fw-text);
+  line-height: var(--fw-leading-tight);
   color: var(--fw-input-fg);
+}
+.question-input::placeholder { color: var(--fw-fg-muted); }
+/* The words of a choice sit under the row's own text, so the field reads as part of that choice. */
+.question-choice > .question-input {
+  width: calc(100% - var(--question-text-x) + var(--question-inset) - var(--fw-s2));
+  margin: 0 var(--fw-s2) var(--fw-s2) calc(var(--question-text-x) - var(--question-inset));
+  padding: 6px var(--fw-s3);
+  background: var(--fw-input-bg);
   border: 1px solid var(--fw-input-border);
   border-radius: var(--fw-radius);
 }
-.question-input:focus { outline: none; border-color: var(--fw-focus); }
+.question-choice > .question-input:focus { outline: none; border-color: var(--fw-focus); }
+@media (pointer: coarse) { .question-choice > .question-input { min-height: 44px; padding-block: calc((44px - 1lh) / 2 - 1px); } }
+/* The person's own answer is a row of the card, not a box in it. */
+.question-foot { flex: 0 0 auto; }
+.question-own { --question-row: 36px; display: flex; align-items: center; gap: var(--fw-s2); border-top: 1px solid var(--fw-hairline); }
+.question-foot > .question-own { padding: var(--fw-s1) var(--fw-s2) var(--fw-s1) 0; }
+.question-entry > .question-own { margin: var(--fw-s1) var(--question-x) 0; }
+.question-own-entry { flex: 1 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 10px; padding-left: var(--question-x); cursor: text; }
+.question-entry .question-own-entry { padding-left: 0; }
+.question-own .question-mark { margin-top: calc((var(--question-row) - var(--question-mark)) / 2); }
+.question-own .question-choice-title { padding-top: var(--fw-s2); font-size: var(--fw-text); }
+.question-own .question-input { width: 100%; padding: calc((var(--question-row) - 1lh) / 2) 0; background: transparent; border: none; }
+.question-own .question-input:focus { outline: none; }
+.question-send {
+  flex: none;
+  align-self: flex-end;
+  display: grid;
+  place-items: center;
+  width: var(--question-control);
+  height: var(--question-control);
+  margin-block: calc((var(--question-row) - var(--question-control)) / 2);
+  padding: 0;
+  border-radius: var(--fw-radius-pill);
+  background: var(--fw-accent);
+  color: var(--fw-accent-fg);
+}
+.question-send:hover:not(:disabled, [aria-disabled="true"]) { background: var(--fw-accent-hover); }
+.question-send[aria-disabled="true"] { cursor: default; opacity: 0.45; }
+.question-send .icon { stroke-width: 1.8; }
 @media (pointer: coarse) {
-  .question-choices { --question-mark: 20px; --question-row-x: var(--fw-s4); }
-  .question-choice-row { padding-top: var(--fw-s3); padding-bottom: var(--fw-s3); font-size: var(--fw-text); }
-  .question-input { padding: 9px var(--fw-s3); }
+  .question-own { --question-row: 44px; }
+  .question-panel .panel-actions button { min-height: 44px; padding-inline: var(--fw-s4); font-size: var(--fw-text); }
 }
 .panel-actions {
   display: flex;
   justify-content: flex-end;
   gap: var(--fw-s2);
-  padding: var(--fw-s2) var(--fw-s3);
-  border-top: 1px solid var(--fw-input-border);
+  padding: var(--fw-s2) var(--fw-s2) var(--fw-s2) var(--question-x);
+  border-top: 1px solid var(--fw-hairline);
 }
 .question-panel .panel-actions button[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
 .question-panel .panel-actions button[aria-disabled="true"]:not(:disabled) { opacity: 1; }

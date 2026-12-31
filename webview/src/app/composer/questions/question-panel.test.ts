@@ -28,6 +28,7 @@ if (!output) throw new Error("Question panel fixture build produced no JavaScrip
 const fixture: typeof import("./question-panel-fixture.js") =
   await importBuiltModule(output)
 
+const OWN = "Your own answer"
 const COLOR_AND_FRUIT: FrontendQuestionBlock["questions"] = [
   {
     question: "Which color do you prefer?", header: "Color", multiSelect: false,
@@ -39,42 +40,43 @@ const COLOR_AND_FRUIT: FrontendQuestionBlock["questions"] = [
   },
 ]
 
-test("opening Other keeps the pick until the person types there", async () => {
-  const mounted = fixture.mountQuestionPanel([COLOR_AND_FRUIT[0]!])
+test("the own answer keeps the pick until the person types there", () => {
+  const mounted = fixture.mountQuestionPanel(COLOR_AND_FRUIT)
   try {
-    assert.ok(!mounted.text().includes("Answer in your own words"))
     mounted.pick("Red")
-    mounted.pick("Other")
-    await mounted.settle()
+    mounted.press(mounted.own())
     assert.equal(mounted.checked("Red"), true)
-    assert.equal(mounted.checked("Other"), false)
+    assert.equal(mounted.mark(OWN).checked, false)
 
-    mounted.type("Other", "teal")
+    mounted.type(OWN, "teal")
     assert.equal(mounted.checked("Red"), false)
-    assert.equal(mounted.checked("Other"), true)
+    assert.equal(mounted.mark(OWN).checked, true)
   } finally {
     mounted.dispose()
   }
 })
 
-test("a pick keeps the text typed into Other, which answers again only when Other reopens", async () => {
+test("a pick keeps the person's own words, which answer again only when the person returns to them", () => {
   const mounted = fixture.mountQuestionPanel(COLOR_AND_FRUIT)
   try {
-    mounted.pick("Other")
-    mounted.type("Other", "teal")
+    const announced = () => mounted.field(OWN).properties["aria-description"]
+    assert.equal(announced(), undefined)
+    mounted.type(OWN, "teal")
+    assert.equal(announced(), "Selected")
     mounted.pick("Red")
+    assert.equal(announced(), "Not selected")
     assert.equal(mounted.checked("Red"), true)
-    assert.equal(mounted.checked("Other"), false)
+    assert.equal(mounted.mark(OWN).checked, false)
     assert.equal(mounted.undoCleared(), 0)
     mounted.settleWith("Skip")
     assert.equal(mounted.undoCleared(), 1, "a skip leaves nothing to undo (PI-INTERACTION-310)")
     assert.deepEqual(mounted.answers, [{ "Which color do you prefer?": { kind: "choice", selections: [{ choiceId: "red" }], text: "Red" } }], "the kept text does not replace the pick")
 
-    mounted.pick("Other")
-    await mounted.settle()
-    assert.equal(mounted.field("Other").properties.value, "teal")
+    assert.equal(mounted.field(OWN).properties.value, "teal")
+    mounted.press(mounted.own())
+    assert.equal(announced(), "Selected")
     assert.equal(mounted.checked("Red"), false)
-    assert.equal(mounted.checked("Other"), true)
+    assert.equal(mounted.mark(OWN).checked, true)
     mounted.pick("Apple")
     mounted.settleWith("Answer")
     assert.equal(mounted.undoCleared(), 2, "an answer leaves nothing to undo (PI-INTERACTION-310)")
@@ -89,29 +91,29 @@ test("a pick keeps the text typed into Other, which answers again only when Othe
 
 for (const multiSelect of [false, true]) {
   test(`a ${multiSelect ? "multi-select" : "single-select"} question keeps its rows and marks through equal updates and new picks`, async () => {
-    const questions = [{ ...COLOR_AND_FRUIT[0]!, multiSelect }]
+    const questions = [{ ...COLOR_AND_FRUIT[0]!, multiSelect }, COLOR_AND_FRUIT[1]!]
     const mounted = fixture.mountQuestionPanel(questions)
     try {
-      const labels = ["Red", "Blue", "Other"]
-      const original = labels.map((label) => ({ label, row: mounted.row(label), mark: mounted.mark(label).node }))
+      const labels = ["Red", "Blue", OWN]
+      const rowOf = (label: string) => label === OWN ? mounted.own() : mounted.row(label)
+      const original = labels.map((label) => ({ label, row: rowOf(label), mark: mounted.mark(label).node }))
       const expectChecked = async (step: string, expected: readonly string[]) => {
         mounted.publish(structuredClone(questions))
         await mounted.settle()
         for (const { label, row, mark } of original) {
-          assert.ok(mounted.row(label) === row, `${step} must keep the ${label} row`)
+          assert.ok(rowOf(label) === row, `${step} must keep the ${label} row`)
           assert.ok(mounted.mark(label).node === mark, `${step} must keep the ${label} mark`)
         }
         assert.deepEqual(labels.filter((label) => mounted.mark(label).checked), expected, `${step} must show its checks`)
-        assert.deepEqual(labels.filter(mounted.checked), expected, `${step} must announce its checks`)
+        assert.deepEqual(labels.filter((label) => label !== OWN && mounted.checked(label)), expected.filter((label) => label !== OWN), `${step} must announce its checks`)
       }
       await expectChecked("an equal update", [])
       mounted.pick("Red")
       await expectChecked("a pick", ["Red"])
       mounted.pick("Blue")
       await expectChecked("a second pick", multiSelect ? ["Red", "Blue"] : ["Blue"])
-      mounted.pick("Other")
-      mounted.type("Other", "teal")
-      await expectChecked("an Other answer", ["Other"])
+      mounted.type(OWN, "teal")
+      await expectChecked("an own answer", [OWN])
     } finally {
       mounted.dispose()
     }
@@ -132,6 +134,27 @@ test("a multi-select question opens with its recommended choices picked", () => 
   }
 })
 
+for (const multiSelect of [false, true]) {
+  test(`the shade of a ${multiSelect ? "multi-select" : "single-select"} question shows the person's choice in place of the recommended one`, () => {
+    const mounted = fixture.mountQuestionPanel([{
+      question: "Which color do you prefer?", header: "Color", multiSelect,
+      choices: [{ kind: "option", choiceId: "red", label: "Red", recommended: true }, { kind: "option", choiceId: "blue", label: "Blue" }, { kind: "freeform", label: "Other" }],
+    }, COLOR_AND_FRUIT[1]!])
+    try {
+      assert.deepEqual(mounted.shaded(), ["Red"])
+      mounted.pick("Blue")
+      assert.deepEqual(mounted.shaded(), multiSelect ? ["Red", "Blue"] : ["Blue"])
+      if (multiSelect) mounted.pick("Red")
+      assert.deepEqual(mounted.shaded(), ["Blue"])
+      assert.ok(mounted.rowText(mounted.row("Red")).includes("Recommended"))
+      mounted.type(OWN, "teal")
+      assert.deepEqual(mounted.shaded(), [])
+    } finally {
+      mounted.dispose()
+    }
+  })
+}
+
 test("a text entry is a field that wraps and grows with what is typed", async () => {
   const mounted = fixture.mountQuestionPanel([{
     question: "How should it deploy?", header: "Deploy", multiSelect: false,
@@ -150,7 +173,7 @@ test("a text entry is a field that wraps and grows with what is typed", async ()
   }
 })
 
-test("a minimized panel of several questions counts them, and a notification tap expands it again", async () => {
+test("a minimized panel of several questions counts them", () => {
   const mounted = fixture.mountQuestionPanel(COLOR_AND_FRUIT)
   try {
     assert.ok(mounted.text().includes("0 of 2 answered"))
@@ -158,26 +181,67 @@ test("a minimized panel of several questions counts them, and a notification tap
     assert.ok(mounted.text().includes("1 of 2 answered"))
     mounted.minimize()
     assert.equal(mounted.collapsedStrip(), "1 of 2 answeredColor · Fruit")
-    mounted.attend()
-    await mounted.settle()
-    assert.equal(mounted.collapsedStrip(), undefined)
-    mounted.minimize()
-    mounted.attend()
-    await mounted.settle()
-    assert.equal(mounted.collapsedStrip(), undefined)
   } finally {
     mounted.dispose()
   }
 })
 
-test("a minimized panel of one question names its header and its text", () => {
+test("a folded panel of one question names it", () => {
   const mounted = fixture.mountQuestionPanel([COLOR_AND_FRUIT[0]!])
   try {
     mounted.minimize()
-    assert.equal(mounted.collapsedStrip(), "ColorWhich color do you prefer?")
+    assert.equal(mounted.collapsedStrip(), "Which color do you prefer?")
   } finally {
     mounted.dispose()
   }
+})
+
+test("one pick answers a single question, and a choice that needs text or a question that takes several waits for the send (PI-INTERACTION-313)", async () => {
+  const color = COLOR_AND_FRUIT[0]!
+  const single = fixture.mountQuestionPanel([color])
+  try {
+    single.pick("Blue")
+    assert.deepEqual(single.answers, [{ [color.question]: { kind: "choice", selections: [{ choiceId: "blue" }], text: "Blue" } }])
+  } finally {
+    single.dispose()
+  }
+  const multiple = fixture.mountQuestionPanel([{ ...color, multiSelect: true }])
+  try {
+    multiple.settleWith("Answer")
+    assert.deepEqual(multiple.answers, [], "nothing is picked yet")
+    multiple.pick("Red")
+    multiple.pick("Blue")
+    assert.deepEqual(multiple.answers, [])
+    multiple.settleWith("Answer")
+    assert.deepEqual(multiple.answers, [{ [color.question]: { kind: "choice", selections: [{ choiceId: "red" }, { choiceId: "blue" }], text: "Red, Blue" } }])
+  } finally {
+    multiple.dispose()
+  }
+  const worded = fixture.mountQuestionPanel([{ ...color, choices: [{ kind: "option", choiceId: "mix", label: "Mix", requiresText: true }, { kind: "freeform", label: "Other" }] }])
+  try {
+    worded.pick("Mix")
+    worded.settleWith("Answer")
+    worded.type("Mix", "red and blue")
+    assert.deepEqual(worded.answers, [])
+    worded.settleWith("Answer")
+    assert.deepEqual(worded.answers, [{ [color.question]: { kind: "choice", selections: [{ choiceId: "mix", text: "red and blue" }], text: "Mix: red and blue" } }])
+  } finally {
+    worded.dispose()
+  }
+})
+
+test("the own answer row shows the label and placeholder that the agent gave, and its own words without them", () => {
+  const color = COLOR_AND_FRUIT[0]!
+  const rowOf = (choice: { label: string; placeholder?: string }, label: string) => {
+    const mounted = fixture.mountQuestionPanel([{ ...color, choices: [color.choices[0]!, { kind: "freeform", ...choice }] }])
+    try {
+      return [mounted.rowText(mounted.own()), mounted.field(label).properties.placeholder]
+    } finally {
+      mounted.dispose()
+    }
+  }
+  assert.deepEqual(rowOf({ label: "Other" }, OWN), ["2", "Type your own answer"])
+  assert.deepEqual(rowOf({ label: "Another color", placeholder: "#RRGGBB" }, "Another color"), ["2Another color", "#RRGGBB"])
 })
 
 const MOCKUPS: FrontendQuestionBlock["questions"] = [{
@@ -239,6 +303,7 @@ test("a choice's image holds its size before the bytes arrive, opens the viewer,
     await mounted.settle()
     assert.equal(mounted.viewer(), undefined)
     assert.deepEqual(mounted.cancels, [], "closing the viewer leaves the question pending")
+    assert.deepEqual(mounted.answers, [], "looking at the image sends nothing")
     mounted.pick("Light")
     assert.equal(mounted.checked("Light"), true)
     assert.throws(() => mounted.preview("Dark"), /No image of Dark/)

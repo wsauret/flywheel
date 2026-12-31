@@ -142,7 +142,7 @@ test("the question dock keeps its nodes and local choices through recovery until
   const dock = () => mounted.elements().find((node) => node.properties.class === "command-panel question-panel")
   const row = () => mounted.elements().find((node) => node.properties.class === "question-choice-row")
   const marks = () => mounted.elements().filter((node) => node.properties.class === "question-mark")
-  const answer = () => mounted.elements().find((node) => node.tag === "button" && textContent(node) === "Answer")
+  const answer = () => mounted.elements().find((node) => node.properties["aria-label"] === "Answer")
   const skip = () => mounted.elements().find((node) => node.tag === "button" && textContent(node) === "Skip")
   try {
     await mounted.settle()
@@ -229,8 +229,7 @@ test("replacement adopts question text, picks, Other, and minimization without s
   try {
     original.clickQuestion("Named")
     original.typeQuestion("Named: Named?", "named words")
-    original.clickQuestion("Open Other: Free?")
-    original.typeQuestion("Other: Free?", "free words")
+    original.typeQuestion("Your own answer: Free?", "free words")
     original.clickQuestion("Minimize question")
     saved = original.capture()
   } finally { original.dispose() }
@@ -240,8 +239,9 @@ test("replacement adopts question text, picks, Other, and minimization without s
     await successor.settle()
     assert.equal(successor.elements().find((node) => node.properties.class === "command-panel question-panel")?.properties["data-collapsed"], "true")
     assert.equal(successor.elements().find((node) => node.properties["aria-label"] === "Named: Named?")?.properties.value, "named words")
-    assert.equal(successor.elements().find((node) => node.tag === "textarea" && node.properties["aria-label"] === "Other: Free?")?.properties.value, "free words")
-    assert.equal(successor.elements().filter((node) => node.properties["aria-checked"] === true).length, 2)
+    assert.equal(successor.elements().find((node) => node.tag === "textarea" && node.properties["aria-label"] === "Your own answer: Free?")?.properties.value, "free words")
+    assert.equal(successor.elements().filter((node) => node.properties["aria-checked"] === true).length, 1)
+    assert.equal(successor.elements().filter((node) => node.properties.class === "question-progress").map(textContent).join(""), "2 of 2 answered")
     assert.equal(successor.questionAnswers.length, 0)
     assert.equal(successor.questionSkips.length, 0)
     successor.publishQuestionBlock({ ...block, cancelled: true })

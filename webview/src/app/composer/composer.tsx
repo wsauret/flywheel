@@ -25,8 +25,8 @@ import { AttachmentPicker } from "./attachments/attachment-picker.js"
 import { CLAIMED_ELSEWHERE, isBareTypingKey } from "./composer-claim.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { appleKeyboard } from "../controls/mod-key.js"
-import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
-import { createQuestionAttention, createQuestionInteractions, QuestionPanel } from "./questions/question-panel.js"
+import { createComposerQuestion } from "./questions/composer-question.js"
+import { createQuestionAttention, QuestionPanel } from "./questions/question-panel.js"
 import { publishPaneHeight } from "../transcript/transcript-scroll.js"
 import type { SessionDrafts } from "../../client/session/residents/session-holds.js"
 import { ModelButton } from "../sheets/models/model-button.js"
@@ -111,6 +111,7 @@ export function Composer(props: {
   const setDraft = (next: string | ((current: string) => string)): void => {
     drafts.edited()
     setBox((current) => ({ kind: "live", text: typeof next === "string" ? next : next(current.text) }))
+    question.boxEdited()
   }
   // Where the caret is, kept beside the draft: the `@` picker reads the token
   // the caret is in, which the text alone cannot say.
@@ -143,7 +144,7 @@ export function Composer(props: {
   }
   let fileInput: HTMLInputElement | undefined
   const [dropping, setDropping] = createSignal(false)
-  const pickFiles = (): void => fileInput?.click()
+  const pickFiles = (): void => { question.showBox(); fileInput?.click() }
   const history = createProjectHistory(client.host, message => client.report("warning", message))
   const attachMenu = createAttachMenu({
     rows: [
@@ -206,7 +207,7 @@ export function Composer(props: {
   }
   createEffect(() => {
     draft()
-    if (composer) grow(composer)
+    if (composer && !question.covered()) grow(composer)
   })
 
   const asCommand = createMemo(() => parseSlashCommand(draft()))
@@ -431,6 +432,7 @@ export function Composer(props: {
     const recalled = client.actions.recallLocal(entryId)
     if (recalled?.kind !== "input") return recalled !== undefined
     drafts.recall(state().sessionId, recalled.input)
+    question.showBox()
     focusRecalled(composer)
     return true
   }
@@ -470,12 +472,12 @@ export function Composer(props: {
       submit()
       return
     }
-    const question = pendingQuestion()
-    if (event.key === "Escape" && question !== undefined) {
+    const waiting = question.pending()
+    if (event.key === "Escape" && waiting !== undefined) {
       // Escape skips the question at the prompt; it interrupts only while no
       // question waits (PI-INTERACTION-009, PI-INTERACTION-043).
       event.preventDefault()
-      if (state().windowCurrent) questionInteractions.skip(client.actions, question.sessionId, question.block)
+      if (state().windowCurrent) question.interactions.skip(client.actions, waiting.sessionId, waiting.block)
       return
     }
     if (event.key === "Escape" && controls().interrupt && !controls().held) {
@@ -497,17 +499,18 @@ export function Composer(props: {
   const handle: ComposerHandle = {
     appendInput: drafts.appendInput,
     settled: attachments.settled,
-    capture: () => ({ ...drafts.capture(), active: activeDraft(), questions: questionInteractions.capture() }),
+    capture: () => ({ ...drafts.capture(), active: activeDraft(), questions: question.interactions.capture() }),
     adopt: (bytes) => {
       const saved = Schema.decodeUnknownSync(ComposerCheckpointSchema)(bytes)
       const active = drafts.adopt(saved)
-      questionInteractions.adopt(saved.questions)
+      question.interactions.adopt(saved.questions)
       attachments.adopt(active?.attachments ?? [])
       showDraft(active?.text ?? "")
     },
-    focus: () => composer?.focus(),
+    focus: () => { if (question.covered()) question.focusCard(); else composer?.focus() },
     insertText: (text) => {
       setDraft((current) => (current.length === 0 ? text : `${current}\n${text}`))
+      question.showBox()
       composer?.focus()
     },
     openCommands: () => {
@@ -526,6 +529,7 @@ export function Composer(props: {
       const current = /^\/\S*$/.test(draft()) ? "" : draft()
       const next = current.length === 0 || /\s$/.test(current) ? `${current}@` : `${current} @`
       setDraft(next)
+      question.showBox()
       composer?.focus()
       composer?.setSelectionRange(next.length, next.length)
       setCaret(next.length)
@@ -539,7 +543,8 @@ export function Composer(props: {
   // agent view is already taken here and focus stays out of the composer.
   const apple = appleKeyboard(navigator.platform)
   const claim = (event: KeyboardEvent) => {
-    if (event.defaultPrevented || !composer || composer.closest("[inert]") || document.activeElement === composer || !isBareTypingKey(event, apple)) return
+    // The question card answers the keys while it covers the box.
+    if (event.defaultPrevented || !composer || question.covered() || composer.closest("[inert]") || document.activeElement === composer || !isBareTypingKey(event, apple)) return
     if (event.target instanceof Element && event.target.closest(CLAIMED_ELSEWHERE)) return
     composer.focus()
     const end = composer.value.length
@@ -548,37 +553,12 @@ export function Composer(props: {
   globalThis.addEventListener("keydown", claim)
   onCleanup(() => globalThis.removeEventListener("keydown", claim))
 
-  /** The question the agent is waiting on, if any. It docks here, as in the
-   *  TUI; the command panel takes precedence while a slash is being typed. A
-   *  child asks its parent, never the person, so a child's pane docks none. */
-  const questionInteractions = createQuestionInteractions()
+  const question = createComposerQuestion({
+    state, child, attention: questionAttention.request, footer: () => footer, onCover: attachMenu.close,
+    writing: () => untrack(draft).trim() !== "" && composer !== undefined && composer.ownerDocument.activeElement === composer,
+    hidden: () => panel.open() || (shell.active() && !questionAttention.panelHidden()),
+  })
   props.register(handle)
-  // The question projection is the one authority on what waits (ARCH-PROTOCOL-068):
-  // every settlement path advances it, including one no live transcript patch
-  // reports. Once a current reading no longer names the question a session
-  // docked, its picks retire, so an old window that shows it again starts clean.
-  const dockedBySession = new Map<string, string>()
-  createEffect(() => {
-    const { windowCurrent, sessionId, pendingQuestion: waiting } = state()
-    if (!windowCurrent || sessionId === undefined) return
-    const docked = dockedBySession.get(sessionId)
-    if (docked !== undefined && docked !== waiting?.toolUseId) questionInteractions.forget(sessionId, docked)
-    if (waiting === undefined) dockedBySession.delete(sessionId)
-    else dockedBySession.set(sessionId, waiting.toolUseId)
-  })
-  const pendingQuestion = createMemo<{ readonly sessionId: string; readonly block: FrontendQuestionBlock } | undefined>((previous) => {
-    const sessionId = state().sessionId
-    if (child() || sessionId === undefined) return undefined
-    // A kept window shown before its merge may name a question another
-    // client already answered. Keep its form, but hold settlement until current.
-    if (!state().windowCurrent && previous?.sessionId === sessionId) return previous
-    const block = state().pendingQuestion
-    return block === undefined ? undefined : { sessionId, block }
-  })
-  const dockedQuestions = () => {
-    const pending = pendingQuestion()
-    return pending === undefined ? [] : [pending]
-  }
 
   // The composer floats over the pane, so the pane learns its height from it:
   // the transcript keeps that much room below the newest output, a landing
@@ -586,16 +566,17 @@ export function Composer(props: {
   // field grows with its text and a docked question can be any height.
   let footer: HTMLElement | undefined
   onMount(() => {
-    if (footer) onCleanup(publishPaneHeight(footer, "--fw-composer-height", createMemo(() => pendingQuestion()?.block.toolUseId)))
+    if (footer) onCleanup(publishPaneHeight(footer, "--fw-composer-height", question.place))
   })
 
   return (
     <footer class="composer" ref={(el) => (footer = el)}>
       {attachMenu.view()}
-      {mention.view()}
+      <Show when={!question.covered()}>{mention.view()}</Show>
       {panel.view()}
-      <Key each={dockedQuestions()} by={(question) => `${question.sessionId}\u0000${question.block.toolUseId}`}>
-        {(question) => <QuestionPanel block={() => question().block} sessionId={() => question().sessionId} interactions={questionInteractions} current={() => state().windowCurrent} hidden={() => panel.open() || (shell.active() && !questionAttention.panelHidden())} expand={questionAttention.request} />}
+      <Key each={question.docked()} by={(docked) => `${docked.sessionId}\u0000${docked.block.toolUseId}`}>
+        {(docked) => <QuestionPanel block={() => docked().block} sessionId={() => docked().sessionId} interactions={question.interactions} current={() => state().windowCurrent} hidden={question.hidden}
+          touch={touch} ref={question.attachCard} onLeave={() => queueMicrotask(handle.focus)} />}
       </Key>
 
       {/* Part of the composer, so the transcript keeps room for it as for the box, and its first rows never move. */}
@@ -603,7 +584,7 @@ export function Composer(props: {
 
       <div
         class="composer-field"
-        style={{ display: subagentFinished() ? "none" : undefined }}
+        style={{ display: subagentFinished() || question.covered() ? "none" : undefined }}
         classList={{ dropping: dropping(), "shell-input": shell.active() }}
         // Keep the textarea's focus and keyboard while tapping its actions.
         onPointerDown={(event) => { if (event.target.closest("button")) event.preventDefault() }}

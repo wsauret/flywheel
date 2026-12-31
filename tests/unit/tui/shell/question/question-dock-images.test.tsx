@@ -94,7 +94,7 @@ describe("QuestionDock image choices", () => {
       await result.renderOnce()
       await result.renderOnce()
       const before = result.captureCharFrame().split("\n")
-      const rowBBefore = before.findIndex((line) => line.includes("2. Mockup B"))
+      const rowBBefore = before.findIndex((line) => line.includes("2  Mockup B"))
       const [questionBox, preview] = imagesUnder(result.renderer.root)
       if (!questionBox || !preview) throw new Error("Missing reserved previews")
       expect(preview.height).toBeGreaterThan(0)
@@ -114,8 +114,8 @@ describe("QuestionDock image choices", () => {
       expect(questionBox.image).toBeFalsy()
 
       const lines = result.captureCharFrame().split("\n")
-      const rowA = lines.findIndex((line) => line.includes("1. Mockup A"))
-      const rowB = lines.findIndex((line) => line.includes("2. Mockup B"))
+      const rowA = lines.findIndex((line) => line.includes("1  Mockup A"))
+      const rowB = lines.findIndex((line) => line.includes("2  Mockup B"))
       const view = lines.findIndex((line) => line.includes("View Mockup A"))
       expect(lines.some((line) => line.includes("image: image unavailable"))).toBe(true)
       expect(rowB).toBe(rowBBefore)
@@ -124,14 +124,15 @@ describe("QuestionDock image choices", () => {
       expect(rowB).toBe(view + 1)
       const spans = result.captureSpans().lines.flatMap((line) => line.spans)
       expect(spans.find((span) => span.text.includes("View Mockup A"))?.fg.equals(theme.textMuted)).toBe(true)
-      expect(spans.find((span) => span.text.includes("1. Mockup A"))?.fg.equals(theme.textBright)).toBe(true)
+      const rows = () => result.captureSpans().lines.flatMap((line) => line.spans)
+      const titled = (title: string) => rows().find((span) => span.text.trimEnd() === title)
+      expect(titled("Mockup A")?.fg.equals(theme.textBright)).toBe(true)
       expect(spans.find((span) => span.text.includes("v view image"))?.fg.equals(theme.textMuted)).toBe(true)
 
       input.input({ name: "down" })
       await result.renderOnce()
-      const after = result.captureSpans().lines.flatMap((line) => line.spans)
-      expect(after.find((span) => span.text.includes("2. Mockup B"))?.fg.equals(theme.textBright)).toBe(true)
-      expect(after.find((span) => span.text.includes("1. Mockup A"))?.fg.equals(theme.text)).toBe(true)
+      expect(titled("Mockup B")?.fg.equals(theme.textBright)).toBe(true)
+      expect(titled("Mockup A")?.fg.equals(theme.text)).toBe(true)
 
       await result.mockMouse.click(preview.x + 1, preview.y + 1)
       const images = await loadImages(result)
@@ -184,7 +185,7 @@ describe("QuestionDock image choices", () => {
         await result.renderOnce()
       }
       const frame = result.captureCharFrame()
-      expect(frame).toContain("4. Mockup D")
+      expect(frame).toContain("4  Mockup D")
       expect(frame).toContain("View Mockup D")
     } finally {
       result.renderer.destroy()

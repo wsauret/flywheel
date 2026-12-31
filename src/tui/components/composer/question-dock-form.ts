@@ -1,6 +1,7 @@
 import type { QuestionBlock, QuestionChoice, QuestionEntry } from "@infra/substrate/events/output-blocks"
 import { formatQuestionChoiceAnswer, type AgentInputAnswer } from "../../../protocol/session/question-protocol-types.js"
 import { type Accessor, batch, createEffect, createMemo, createSignal, on, untrack } from "solid-js"
+import { pickAnswersQuestion } from "../../../protocol/client/chat/questions/question-choices.js"
 import { questionSkip } from "../../../protocol/client/chat/questions/question-settlement.js"
 import { createControlledTextEditor, MULTILINE_TEXT_ENTRY_POLICY, type TextEditorPresentation, type TextEntryVisualLine } from "../../terminal/keymap/text-entry.js"
 
@@ -371,7 +372,7 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
       return
     }
     pickOption(choiceIndex)
-    if (!multi() && !choice.requiresText) advance()
+    if (pickAnswersQuestion({ multiSelect: multi() }, choice)) advance()
   }
 
   /** The choice a plain 1-9 key names, if the current question has it. */
