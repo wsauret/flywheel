@@ -564,9 +564,10 @@ export type ReaderMode =
 
 export type ReaderEvent =
   /** `distance` is how far down the viewport moved, less what the transcript
-   *  moved it. `takenOver` says that the reader scrolled away from a restore
-   *  that no read answered. */
-  | { readonly kind: "scrolled"; readonly expansionPending: boolean; readonly nearTail: boolean; readonly distance: number; readonly takenOver: boolean }
+   *  moved it. `byReader` says that the reader's input came before it, and
+   *  that no end of shrinking content moved it. `takenOver` says that the
+   *  reader scrolled away from a restore that no read answered. */
+  | { readonly kind: "scrolled"; readonly expansionPending: boolean; readonly nearTail: boolean; readonly distance: number; readonly byReader: boolean; readonly takenOver: boolean }
   | { readonly kind: "expansionSettled"; readonly following: boolean }
   | { readonly kind: "restoreStarted"; readonly restore: PendingRestore }
   | { readonly kind: "restoreLanded" }
@@ -581,14 +582,19 @@ const READING: ReaderMode = { kind: "reading" }
 /** The reader mode after one event. While a restore owns the position, a
  *  scroll changes nothing unless the reader takes over from it: only that, the
  *  restore's landing, its settling at the tail, a block landing, Return to
- *  latest, or another session ends it. Near the tail, a reader away from it
- *  follows again only by scrolling down. */
+ *  latest, or another session ends it. A follower's own first move up leaves
+ *  the tail: while output arrives, each new row starts the way out again, so a
+ *  distance to cover first would hold a slow drag at the tail. Near the tail, a
+ *  reader away from it follows again only by scrolling down. */
 export function nextReaderMode(mode: ReaderMode, event: ReaderEvent): ReaderMode {
   switch (event.kind) {
     case "scrolled":
       if (mode.kind === "restoring" && !event.takenOver) return mode
       if (event.expansionPending) return READING
-      if (mode.kind === "following") return event.nearTail || event.distance >= -2 ? mode : READING
+      if (mode.kind === "following") {
+        const left = event.byReader ? event.distance < 0 : event.distance < -2 && !event.nearTail
+        return left ? READING : mode
+      }
       return event.nearTail && event.distance > 0 ? FOLLOWING : READING
     case "expansionSettled": return event.following ? FOLLOWING : READING
     case "restoreStarted": return { kind: "restoring", restore: event.restore }

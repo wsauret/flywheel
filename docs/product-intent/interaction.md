@@ -268,7 +268,7 @@ A printable key pressed while no editable control or dialog has the keyboard goe
 
 ## PI-INTERACTION-011: The transcript follows new output until the user leaves the bottom
 
-On every client the transcript stays pinned to its newest output while the user is at the bottom. Scrolling away stops the following and shows one control above the prompt that offers the latest output, or counts new messages once any arrive. Activating it returns to the bottom and resumes following, also after paging back past the live end. Wheel input over this control still scrolls the transcript.
+On every client the transcript stays pinned to its newest output while the user is at the bottom. Scrolling away works at once, also while new output arrives: the first movement up stops the following, and nothing pulls the view back. It shows one control above the prompt that offers the latest output, or counts new messages once any arrive. Activating it returns to the bottom and resumes following, also after paging back past the live end. Wheel input over this control still scrolls the transcript.
 
 ## PI-INTERACTION-089: The prompt floats over the transcript
 

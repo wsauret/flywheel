@@ -216,6 +216,7 @@ A frame without a scroll event does not prove that the scroll is over. A busy fr
 
 - Rows that arrive on the far side from the scroll origin move nothing on screen. A phone reader with older history above is measured from the end (`.transcript.from-end`, `flex-direction: column-reverse`), so an older page lands at once, also in full momentum. The origin changes only when nothing scrolls, because the change itself writes the position.
 - A change on the near side, such as live output or a trim below that reader, goes into a margin beside the origin. `scrollend` turns the margin into scroll position in one step that the reader does not see.
+- The pin to the live end (`viewport.followEnd`) waits for `scrollend` too, and the rows under a finger stay with it from the touch on, before any scroll event. The reader's first move up stops the following, without a distance to cover first: each new row starts that distance again, so a slow drag in an active chat would never leave the live end.
 
 Incorrect. The momentum paints its own position over this one:
 
@@ -235,7 +236,7 @@ An iOS before 26.2 has no `scrollend`, and a tap sends none. One second without 
 
 Check a change here in the iOS Simulator with quick flicks. Neither the memory DOM nor Chromium has a momentum that paints over a write.
 
-Guards: "keeps the reader's row and writes no position in a frame without a scroll event, until the scroll ends" and "a finger that rests after an ended scroll still owns the position" in `transcript/transcript-window-ownership.test.ts`.
+Guards: "keeps the reader's row and writes no position in a frame without a scroll event, until the scroll ends" and "a finger that rests after an ended scroll still owns the position" in `transcript/transcript-window-ownership.test.ts`, and "a reader who leaves the live end while output arrives" in `transcript/leaving-live-end.test.ts`.
 
 ## 9. Remember disclosure state by stable identity
 

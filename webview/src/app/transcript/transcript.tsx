@@ -171,6 +171,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       if (!reading) return undefined
       return hasBefore() && !(reading.toward === "newer" && state().hasNewer) ? "end" : "start"
     },
+    following: () => untrack(following),
   })
   createEffect(() => {
     if (props.phoneSelection && scroller) onCleanup(bindSelectionGrips(scroller))
@@ -218,7 +219,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
           // Compatibility: last written by v0.1.7.
           setMessageBaseline(place.seenMessages ?? untrack(visibleMessageCount))
           viewport.land(target)
-          lastScrollTop = viewport.scrollTop
+          lastScrollTop = viewport.settledTop
           // A frame can change the layout before the landing's scroll event
           // arrives, such as a turn folding as the session reaches rest. A
           // saved row that opened with less below it than the reader saw, such
@@ -334,14 +335,17 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     targets.reset()
     olderPageScroll.reset()
   }
-  /** Moves the viewport to keep the reader's row in place, which is not the
-   *  reader's own scroll. */
+  /** Moves the viewport to keep the reader's row in place, or as `move` does,
+   *  which is not the reader's own scroll. */
   const holdReader = (move = () => { readerAnchor?.reconcile() }) => {
     if (!scroller) return
     const before = viewport.scrollTop
     move()
     lastScrollTop += viewport.scrollTop - before
   }
+  /** Follows the tail. The rows under a finger stay with it, also before its
+   *  scroll is reported, and the viewport follows again when the touch ends. */
+  const followTail = () => { holdReader(viewport.touched ? undefined : viewport.followEnd) }
   const renderedRows = (from?: number) => scroller === undefined ? [] : measuredRows(scroller, from)
   const readerRow = () => scroller && firstReaderRow(scroller, untrack(rows))
   const publishReader = () => {
@@ -361,15 +365,16 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     const session = untrack(sessionId)
     const kind = untrack(mode).kind
     if (kind === "restoring" || (kind === "reading" && readerAnchor?.clamped)) return
-    const control = kind === "following" ? undefined : reader()
+    const held = kind === "reading" || viewport.touched
+    const control = held ? reader() : undefined
     const index = control && targets.indexOfRow(control)
-    if (control !== undefined && index !== undefined) client.readingPlaces.keep(session, {
+    if (kind === "reading" && control !== undefined && index !== undefined) client.readingPlaces.keep(session, {
       following: false,
       top: { index, offset: control.offset },
       seenMessages: untrack(messageBaseline),
     })
     if (expansionPending) return
-    readerAnchor = kind === "reading" ? targets.capture(scroller, control, index) : undefined
+    readerAnchor = held ? targets.capture(scroller, control, index) : undefined
   }
   /** The heading of a line comes above the own row of `call`, or leaves it.
    *  The row and every call after it keep their place (PI-INTERACTION-098). A
@@ -445,7 +450,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         rememberReader()
         return
       }
-      if (untrack(following)) viewport.landAtEnd()
+      if (untrack(following)) followTail()
       rememberReader()
     }
     const readWatches = () => readVisibleWatches(target, watches())
@@ -466,7 +471,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     for (let pane = target.parentElement; pane; pane = pane.parentElement) observer.observe(pane, { attributeFilter: ["inert"] })
     target.ownerDocument.addEventListener("visibilitychange", readWatches)
     readWatches()
-    onCleanup(followTranscriptLayout(target, content, () => !expansionPending && untrack(following), viewport.landAtEnd, () => { holdReader() }, () => { afterLayout(); readWatches() }))
+    onCleanup(followTranscriptLayout(target, content, () => !expansionPending && untrack(following), followTail, () => { holdReader() }, () => { afterLayout(); readWatches() }))
     const noteDisclosure = (event: Event) => {
       if (!(event.target instanceof Element) || untrack(mode).kind === "restoring") return
       const control = event.target.closest<HTMLElement>("[aria-expanded]")
@@ -483,7 +488,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       if (!readerDisclosure && untrack(mode).kind === "reading") rememberReader()
     }))
     target.addEventListener("click", noteDisclosure, { capture: true })
-    onCleanup(viewport.watch(target, event => lead()?.touch(event)))
+    onCleanup(viewport.watch(target, event => { lead()?.touch(event); if (event.type === "touchstart" && untrack(following)) rememberReader() }))
     const noteGesture = () => {
       gestured = true
       if (question.pending() && untrack(mode).kind === "restoring") dispatch({ kind: "blockLanded" })
@@ -501,11 +506,10 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   })
 
   // Only the reader moving up releases following. A gap that opened without
-  // the position moving up is growth the pin has not caught yet: on iOS a
-  // programmatic scroll is applied only once the finger lifts, so a thumb
-  // resting on the screen while a reply streams leaves the view behind the
-  // tail and then reports that position; reading that as the reader having
-  // left would strand them at the top of the reply. A shrink that clamped the
+  // the position moving up is growth the pin has not caught yet: nothing pins
+  // while a touch lasts, so a thumb resting on the screen while a reply streams
+  // leaves the view behind the tail; reading that as the reader having left
+  // would strand them at the top of the reply. A shrink that clamped the
   // position keeps a follower on the tail. A reader away from it has not
   // reached the tail that way, and returns to their row as the content grows.
   let lastScrollTop = 0
@@ -518,16 +522,18 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     // A frame reports its scroll before its resizes, so a layout change of this
     // frame is settled here, before the reader's row is measured again.
     if (untrack(mode).kind === "reading") holdReader()
-    const top = viewport.scrollTop
+    const top = viewport.settledTop
     const distance = top - lastScrollTop
     const reader = untrack(mode)
     if (reader.kind !== "reading" || !readerAnchor?.clamped) {
       const clamp = distance < 0 && top >= viewport.scrollHeight - viewport.clientHeight - 1
-      const takenOver = reader.kind === "restoring" && reader.restore.pager.unanswered && gestured && !clamp
-      dispatch({ kind: "scrolled", expansionPending, nearTail: nearTail(), distance, takenOver })
+      const byReader = gestured && !clamp
+      const takenOver = byReader && reader.kind === "restoring" && reader.restore.pager.unanswered
+      dispatch({ kind: "scrolled", expansionPending, nearTail: nearTail(), distance, byReader, takenOver })
     }
     lastScrollTop = top
-    gestured = false
+    // The scroll event of a pin can come before that of the reader's input.
+    if (distance !== 0) gestured = false
     publishReader()
     readVisibleWatches(scroller, watches())
     let found: { readonly row: ReaderRow | undefined } | undefined
