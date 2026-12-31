@@ -127,9 +127,14 @@ export function continuedTurnBudgetNotice(maxTurns: TurnBudget): string {
     : `This continued run has a new turn limit, which replaces the one that your task states. ${turnLimit(maxTurns)}`;
 }
 
+/** The one place that tells the child which field holds its report. The tool's own schema shows every agent a bare
+ *  `summary` (ARCH-CONTEXT-018), and the name reads as a headline: without this paragraph a model sends one line, or puts
+ *  the report under a key of its own, and a script that reads `summary` loses it. */
 const SUBAGENT_HANDOFF_CONTRACT = `## Handoff
 
 Call \`handoff\` exactly once. The parent reads only the handoff, not your conversation.
+
+When your instructions name the fields of the handoff, send those. Otherwise put the whole result in \`summary\`. Despite its name, \`summary\` is the full report and not a headline, and a script that started you reads that field alone. Lead with the conclusions, because a long handoff can reach the parent cut to its head and tail. List the files that you created or changed in \`files_modified\`, and add no other key.
 
 Your handoff is the result, not a replay of the run. For exploration, analysis, and review assignments, the report is the deliverable: include every material finding the assignment requested, with one claim per line and its \`file:line\` evidence. For implementation assignments, submit a concise completion record with the outcome, changed files, exact verification results, every material deviation from the assignment's stated approach (what it said, what you did instead, why, and the evidence), any work that is not done, and any parent action still required. Do not paste command output or replay the work log. In every handoff, omit preamble, process narration, repeated points, and restatement of the assignment.
 
@@ -206,13 +211,13 @@ export function forkAssignment(prompt: string): string {
   return `${FORK_ASSIGNMENT_PREFIX}${prompt}`;
 }
 
+/** Checks a subagent's handoff. The model never sees it, so what the fields hold is stated in the handoff contract. */
 export const SUBAGENT_HANDOFF_SCHEMA: HandoffToolSchema = {
   input: {
     type: "object",
-    description: "Submit your result to the parent agent. Pass fields directly as top-level keys.",
     properties: {
-      summary: { type: "string", description: "What was accomplished or found. Lead with conclusions: a handoff over the parent's budget is cut field by field to head and tail, with the full handoff saved to a file." },
-      files_modified: { type: "array", items: { type: "string" }, description: "Files created or changed (empty for read-only work)." },
+      summary: { type: "string" },
+      files_modified: { type: "array", items: { type: "string" } },
     },
     required: ["summary"],
     additionalProperties: true,

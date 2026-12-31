@@ -22,8 +22,8 @@ export function isServedOrigin(originHeader: string | null, served: string): boo
   }
 }
 
-/** Whether a request names the exact host and port of `served`. A listener
- *  answers only for its own address, whatever name reached it. */
+/** Whether a request names the exact host and port of `served`. A page can point its own name at the loopback
+ *  address, and its requests then name that host, although the browser calls them same-origin. */
 export function isServedHost(headers: Headers, served: string): boolean {
   return headers.get("Host") === new URL(served).host
 }
