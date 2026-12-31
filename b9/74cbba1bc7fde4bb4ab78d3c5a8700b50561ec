@@ -1,0 +1,20 @@
+src/orchestration/session/runtime-facts/budget-store.ts
+  h_4b47e9e4a8b456 84-88
+src/workflows/control-facts/committed-control.ts
+  h_4b47e9e4a8b456 36
+tests/unit/workflows/vm/continuation-domain.test.ts
+  h_4b47e9e4a8b456 96
+tests/unit/workflows/vm/host/host.test.ts
+  h_4b47e9e4a8b456 286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b974cbba1bc7fde4bb4ab78d3c5a8700b50561ec",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
