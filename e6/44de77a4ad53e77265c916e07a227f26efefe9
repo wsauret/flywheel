@@ -1,0 +1,47 @@
+webview/src/app/composer/composer-claim.ts
+  h_4b47e9e4a8b456 8-12,19-21
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 60-86
+webview/src/app/composer/attachments/attachments.test.ts
+  h_4b47e9e4a8b456 1-18
+webview/src/app/composer/attachments/attachments.ts
+  h_4b47e9e4a8b456 3,7,149
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 21,24,27,532-535,537,543-544,684
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 27,335-349,355
+webview/src/app/composer/composer-claim.test.ts
+  h_4b47e9e4a8b456 5,12-13,16-22,26-31,34-43
+  h_4b47e9e4a8b456 14-15,44
+tests/unit/orchestration/app-service/projections/project-files.test.ts
+  h_4b47e9e4a8b456 49-75
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 83-87
+webview/src/app/composer/attachments/attachment-picker.tsx
+  h_4b47e9e4a8b456 4
+webview/src/app/composer/menus/mention-panel.tsx
+  h_4b47e9e4a8b456 73-79,112-118,121,138,178
+webview/src/app/composer/menus/option-picker-interaction.test.ts
+  h_4b47e9e4a8b456 7,212,219-245
+  h_4b47e9e4a8b456 246
+webview/src/app/composer/drafts/composer-drafts.ts
+  h_4b47e9e4a8b456 2-3,7-21,45,87-90
+tests/unit/protocol/client/chat/attachments.test.ts
+  h_4b47e9e4a8b456 6
+src/orchestration/app-service/projections/project-files.ts
+  h_4b47e9e4a8b456 78-88,90-93,97,100,107-108,111-130,136,143
+  h_4b47e9e4a8b456 109-110
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 32-36,61-62,160,219-221,224,226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e644de77a4ad53e77265c916e07a227f26efefe9",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
