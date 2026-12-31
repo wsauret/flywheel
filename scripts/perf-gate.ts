@@ -155,7 +155,10 @@ export function watchAccountTask(platform: NodeJS.Platform, query: StateQuery): 
  *  run, and its environment carries the harness marker: a sweep of the run
  *  ends the suite runner of a gate that was interrupted or killed. The work
  *  directory sits directly below the run, because each workspace below it
- *  holds an account socket whose path must stay within the unix limit. */
+ *  holds an account socket whose path must stay within the unix limit. The
+ *  `browser` condition gives the harness, which runs from source, the module
+ *  builds that the shipped binary uses: without it msgpackr loads a native
+ *  addon that crashed Bun on Linux arm64. */
 export function suiteLaunch(input: {
   readonly candidate: { readonly binary: string; readonly home: string };
   readonly baseline: { readonly binary: string; readonly home: string } | undefined;
@@ -164,7 +167,7 @@ export function suiteLaunch(input: {
   readonly work: string;
 }) {
   return {
-    command: ["bun", "run", "tests/release/run.ts", "--binary", input.candidate.binary, "--binary-home", input.candidate.home, ...(input.baseline ? ["--baseline", input.baseline.binary, "--baseline-home", input.baseline.home] : []), "--set", input.set, "--out", input.evidence, "--work", input.work],
+    command: ["bun", "--conditions=browser", "run", "tests/release/run.ts", "--binary", input.candidate.binary, "--binary-home", input.candidate.home, ...(input.baseline ? ["--baseline", input.baseline.binary, "--baseline-home", input.baseline.home] : []), "--set", input.set, "--out", input.evidence, "--work", input.work],
     env: gateEnvironment(),
   };
 }

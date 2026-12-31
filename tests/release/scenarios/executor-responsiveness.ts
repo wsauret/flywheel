@@ -161,20 +161,18 @@ function factCount(db: Database, sessionId: string, type: string, outcome?: stri
   return row?.count ?? 0
 }
 
-/** The probe stream's summary: the stream with the most visible deltas in the
- *  probe session, since a title request can record a summary of its own. */
+/** The probe stream's summary. Requests that Flywheel sends beside the
+ *  conversation, such as the title request, record theirs in the same session
+ *  and can settle first. Each states its purpose on its assembled prompt, and
+ *  the probe, which is the conversation's own request, states none. */
 function probeSummary(db: Database, sessionId: string): { readonly maxMs: number; readonly count: number } | undefined {
-  const rows = db.query<{ payload: string }, [string]>("select payload from event where aggregate_id = ? and type = 'model.stream.summary.recorded'").all(`session:${sessionId}`)
-  let best: { maxMs: number; count: number } | undefined
-  for (const { payload } of rows) {
-    const parsed: unknown = JSON.parse(payload)
-    if (typeof parsed !== "object" || parsed === null || !("interDelta" in parsed)) continue
-    const { interDelta } = parsed
-    if (typeof interDelta !== "object" || interDelta === null || !("maxMs" in interDelta) || !("count" in interDelta)) continue
-    if (typeof interDelta.maxMs !== "number" || typeof interDelta.count !== "number") continue
-    if (best === undefined || interDelta.count > best.count) best = { maxMs: interDelta.maxMs, count: interDelta.count }
-  }
-  return best
+  return db.query<{ maxMs: number; count: number }, [string]>(`
+    select json_extract(summary.payload, '$.interDelta.maxMs') as maxMs, json_extract(summary.payload, '$.interDelta.count') as count
+    from event summary join event prompt
+      on prompt.aggregate_id = summary.aggregate_id and prompt.type = 'prompt.assembled'
+      and json_extract(prompt.payload, '$.requestId') = json_extract(summary.payload, '$.requestId')
+    where summary.aggregate_id = ? and summary.type = 'model.stream.summary.recorded'
+      and json_extract(prompt.payload, '$.requestPurpose') is null`).get(`session:${sessionId}`) ?? undefined
 }
 
 /** The executor's stall records in the window, by its own pid. */

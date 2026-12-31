@@ -35,7 +35,7 @@
     "test:uat": "bun test tests/unit/scripts/uat/harness.test.ts && bun test tests/integration/scripts/uat",
     "uat:tui": "bun run scripts/uat/tui.ts",
     "record:website": "bun --env-file=.env.test run scripts/website/record.ts",
-    "test:release": "bun run tests/release/run.ts",
+    "test:release": "bun --conditions=browser run tests/release/run.ts",
     "test:e2e:tui-chat": "bash tests/e2e/tui-chat.sh",
     "test:all": "bun run test && bun run test:integration:all",
     "build": "bun run scripts/build.ts",
