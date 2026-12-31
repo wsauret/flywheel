@@ -48,7 +48,7 @@ On the phone, the chosen theme colors the whole screen that the page draws: the 
 
 ## PI-REMOTE-006: A user can host their own relay
 
-A user with their own Cloudflare account deploys the relay with one command and pairs against it by passing its URL. The hosted phone app works against that relay unchanged.
+A user with their own Cloudflare account deploys the relay from a source checkout with one documented command and pairs against it by passing its URL. The hosted phone app works against that relay unchanged.
 
 ## PI-REMOTE-007: A slow phone stays attached
 
@@ -92,11 +92,15 @@ The account service's login startup is an explicit action named Process initiati
 
 ## PI-REMOTE-010: A paired phone opens straight into its session
 
-Opening the app on a phone that has paired and chosen a project shows a Flywheel loading screen and then the session itself. If the project was released, the person chooses whether to open it again. The loading screen shows the app's icon with its mark in motion and names the project and machine it opens. Pairing instructions appear only when the phone has no paired machine, or when the relay reports that the remembered machine is offline or no longer offers the project.
+Opening the app on a phone that has paired and chosen a project shows a Flywheel loading screen and then the session itself. If the project was released, the person chooses whether to open it again. The loading screen shows the app's icon with its mark in motion and names the project and machine it opens. Pairing instructions lead only when the phone has no paired machine, or when the relay reports that the remembered machine is offline or no longer offers the project. The list of machines always offers to pair another one.
 
 ## PI-REMOTE-028: Tapping a phone notification opens what it is about
 
 Tapping a notification opens its machine and project on the session or workflow it is about. A session opens at its newest output, and a workflow opens as its full-size card over its session. A question the notification is about shows open at the prompt. Back follows ordinary navigation, so Back from a workflow returns to its session.
+
+## PI-REMOTE-058: A troubled opening names what it waits for
+
+When opening the hosted page is in trouble, the loading screen names in plain words what it waits for: the page's script, this device's storage, the machine or relay, or drawing the client. A first opening that has not failed shows no such line. After one of these stalls, both the waiting message and the failed message keep naming it until another runs or something is drawn.
 
 ## PI-REMOTE-011: The machine's Remote view shows a code or the remote state, never both
 

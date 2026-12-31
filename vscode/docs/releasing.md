@@ -50,6 +50,8 @@ Recovery verifies that the local tag names `HEAD` and that the Marketplace alrea
 
 The package installs whatever release is public as `latest`, so it must speak that release's protocol. Publish the runtime release this build needs first, then move `MINIMUM_RUNTIME_VERSION` in `src/runtime/runtime-resolver.ts` to it. The minimum never names an unreleased version, because a checkout reports the last public one.
 
+`bun run check:vscode-extension` at the repository root holds this order. It compares the tree with the last `vscode-v<version>` tag and the public releases. `bun run readiness` and `bun run release` run it, and they stop when the protocol changed and the extension version did not. Before the release is public, the minimum stays on an earlier public release and the check passes. After it is public, the check fails until the minimum names the first release that speaks this protocol. The release command prints the check as its closing output, and the publication script refuses to publish while it fails.
+
 `bun run e2e:bootstrap` proves the order. It installs the latest public release into a bare account home under the system temporary directory, exactly as the extension does on a new machine, starts its account service, and attaches once. It needs the network, downloads about 50 MB, and never touches the account it runs in. The publication script runs it in both modes and stops when it does not attach.
 
 ## In CI

@@ -6,7 +6,7 @@ import { accessProviderCandidateKey, candidateProviderId, type AccessProviderCan
 import { boundProviderDetail, exhaustedProvidersCopy, exhaustedProvidersRecovery, exhaustedRequestFault, waitingClears, type CapacityHold, type CapacityReset, type ProviderUnavailableCause } from "../../../../infra/providers/llm/errors/provider-error-copy.js";
 import { AllCandidatesExhaustedError, SUBSCRIPTION_PAID_REVIEW_DETAIL } from "../errors.js";
 import { failureCopyCause, providerAnswer, type FailoverFailure } from "../stream/provider-failure.js";
-import { SAFE_RECHECK_MS } from "./provider-availability.js";
+import { SAFE_RECHECK_MS } from "./quota-window-observation.js";
 import type { ProviderAvailability, QuotaExhaustion, SubscriptionBankedResetResolver } from "./provider-availability-types.js";
 
 export type UnavailableState = {

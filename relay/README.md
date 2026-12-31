@@ -3,7 +3,7 @@
 Two deployables that let a paired phone reach a Flywheel runtime without anything on the machine listening for remote access.
 
 - `worker/` is the relay: a Cloudflare Worker whose `RelayRuntime` Durable Object holds each runtime identity's presence, admits paired devices, and pumps sealed frames between a device and the runtime. That object also serves the web client each machine announces, by identity, and keeps it (see Client assets). It stores no user, session, transcript, or push subscription, and it parses no frame after admission. The Worker also accepts bug reports through a separate inbox (see Bug reports). The hosted instance is `relay.flywl.sh`, a hostname baked into every pairing code and therefore permanent.
-- `app/` is the hosted phone page, a bootstrap: it keeps the device key and the pairings in IndexedDB, registers the service worker that receives Web Push and prepares the next opening (see Opening the phone page), pairs from a pairing link first whenever the page opens with one, draws the pairing screen when no machine is paired or no paired machine can serve a client, and otherwise loads the phone shell and the client (`webview/phone/`, `webview/src/`) that the paired machine serves, from the machine's relay. Its loading screen is part of the document, and a start that fails or goes silent says so there and loads the page again (`app/start-watch.ts`). It builds and deploys no client. The hosted instance is `remote.flywl.sh`. It learns the relay from the pairing code, so one hosted page serves the hosted relay and every self-hosted one.
+- `app/` is the hosted phone page, a bootstrap: it keeps the device key and the pairings in IndexedDB, registers the service worker that receives Web Push and prepares the next opening (see Opening the phone page), pairs from a pairing link first whenever the page opens with one, draws the pairing screen when no machine is paired or no paired machine can serve a client, and otherwise loads the phone shell and the client (`webview/phone/`, `webview/src/`) that the paired machine serves, from the machine's relay. Its loading screen is part of the document, and a start that fails or goes silent says so there, names in plain words the step it waits on (the page's script, this device's storage, the machine or relay, or drawing the client), and loads the page again (`app/start-watch.ts`, PI-REMOTE-058). It builds and deploys no client. The hosted instance is `remote.flywl.sh`. It learns the relay from the pairing code, so one hosted page serves the hosted relay and every self-hosted one.
 
 Both compile against `src/protocol/` and nothing else in `src`; `bun run check:boundaries` enforces it, and `bun run lint:relay` type-checks, lints, and applies the repository's prose bans.
 
@@ -37,8 +37,12 @@ The hosted relay serves this route, and the `GITHUB_REPORTS_TOKEN` secret is set
 
 The page and its service worker (`app/sw/sw.ts`) keep copies in the browser's Cache Storage so that an opening rarely waits for a download. Every copy is replaceable: storage that refuses, is evicted, or does not answer costs a download and nothing else.
 
-- `app/client/client-store.ts` keeps the client builds. When a notification arrives, the worker shows it first, then asks the relay of the machine that the notification names for its current build and stores that build whole. The page opens a kept build before it asks the relay for the files, and stores what it downloaded itself. For each machine there is at most the build the page opened last and one newer build. Three seconds after it has opened, the page deletes the builds that are no longer current and those of machines that are no longer paired. Opening the app ends a fetch that the worker still runs.
+- `app/client/client-store.ts` keeps the client builds. When a notification arrives, the worker shows it first, then asks the relay that the push names for the build that machine serves now and stores that build whole. The push carries the machine's relay address in a top-level `relay` field beside `url`, never in the link. The worker never opens IndexedDB or reads the phone's pairings: a push with no `relay`, or with one that is not a `ws:` or `wss:` URL, still shows normally and preloads nothing. The page opens a kept build before it asks the relay for the files, and stores what it downloaded itself. For each machine there is at most the build the page opened last and one newer build. Three seconds after it has opened, the page deletes the builds that are no longer current and those of machines that are no longer paired. Opening the app ends a fetch that the worker still runs.
 - `app/sw/stored-page.ts` keeps the page's own document and `bootstrap.js` as one version. The worker asks the host at every opening and uses the kept version only when the host's whole document has not arrived within 1.5 seconds. An answer that comes later is kept for the next opening. The build writes its own hash into the document as `data-build`, and names the script by its content hash, `/bootstrap.js?v=<hash>`. The worker keeps a version only when the script's bytes have that hash. A host that alters `bootstrap.js` still opens the page, but its version is not kept. The start watch's check that the host is reachable goes past the worker.
+
+A kept client entry records the relay it was fetched from in an `x-client-relay` response header beside `x-client-identity` (`src/protocol/modules/remote/kept-client.ts`). The page opens a kept entry that has this header only when its value equals the paired machine's relay; an entry without the header was written by the page, a shell, or an older worker from the pairing, and stays valid. Older pages and shells ignore the header, so entries written by a newer worker stay readable to them.
+
+Opening from a notification link chooses the preferred machine from the link: the machine just paired, else the notification's machine when this phone pairs with it, else the saved selection. The page never writes the selection on that path and never reads it when the link names a paired machine, so a held IndexedDB transaction cannot hold up opening. The phone shell selects and saves the addressed project itself when it loads (`webview/phone/main.tsx`), and a notification for a machine the phone no longer pairs with opens on the usual selection (PI-REMOTE-028).
 
 The page registers the worker once a machine is paired, after the client has drawn, so none of this delays a start and a phone that never pairs keeps nothing.
 
@@ -80,14 +84,14 @@ A runtime that the relay refuses hears `protocol_version`, raises one alert that
 
 ## Self-hosting the relay
 
-A user with a Cloudflare account deploys the relay with one command and pairs against it:
+A user with a Cloudflare account deploys the relay from a source checkout with one command and pairs against the hostname that it prints:
 
 ```bash
-bunx wrangler deploy --config relay/worker/wrangler.jsonc --env=""
+bunx wrangler deploy --config relay/worker/wrangler.jsonc --env self-hosted
 flywheel remote pair --relay wss://<your-worker-hostname>
 ```
 
-This calls wrangler directly because `deploy:worker` and `probe:worker` probe the hosted relay at `relay.flywl.sh`, not a self-hosted one. The custom-domain routes in `worker/wrangler.jsonc` belong to the hosted deployments; a self-hoster removes them or points them at a hostname on their own zone, and `--env=""` deploys the top-level Worker, not the `dev` environment. The hosted phone app works against a self-hosted relay unchanged.
+This calls wrangler directly because `deploy:worker` and `probe:worker` probe the hosted relay at `relay.flywl.sh`, not a self-hosted one. The `self-hosted` environment drops the custom domains of the hosted relays and serves at a `workers.dev` hostname; to use a hostname on your own zone, name it in that environment's `routes`. The hosted phone app works against a self-hosted relay unchanged.
 
 ## Zone configuration
 

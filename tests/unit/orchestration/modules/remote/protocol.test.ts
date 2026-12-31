@@ -22,7 +22,7 @@ function fixture() {
     async setProcessInitiation(value) { calls.push(["initiation", value]) },
     async setPushSubscription(id, value) { calls.push(["push", id, value]); return found },
     pushTargets: () => [], forgetPushSubscription: async () => {}, acceptChannels: () => () => {}, onChange: () => () => {}, dispose: async () => {},
-    notificationAddress: async () => ({ runtimeId: "machine", placementId: "project", machine: "Machine", project: "Project" }),
+    notificationAddress: async () => ({ runtimeId: "machine", placementId: "project", machine: "Machine", project: "Project", relay: "wss://relay.test" }),
   }
   const service: RemoteService = { access: () => access, ready: async () => access, dispose: async () => {} }
   const services: Omit<AccountModuleProtocolServices, "enabled"> = {

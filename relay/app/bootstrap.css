@@ -57,7 +57,7 @@ body {
 }
 #start .pair-instead { background: none; color: var(--fw-fg-muted); }
 #start button:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: 2px; }
-#start[data-state="opening"] button { display: none; }
+#start[data-state="opening"] :is(.start-step, button) { display: none; }
 
 .boot {
   box-sizing: border-box;

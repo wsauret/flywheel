@@ -8,7 +8,7 @@ import { createAgentRuntime } from "../../../../../src/orchestration/agent-runti
 import { authDir } from "../../../../../src/infra/platform/files/paths.js";
 import { AllCandidatesExhaustedError, LlmStreamError, QuotaExhaustedError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import type { ProviderAvailability, QuotaStanding } from "../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
-import { chain, failoverFailure, fakeAvailability, fakeClient, preparedRequest, singletonCandidate, subscriptionCandidate, textStream } from "./_provider-chain-harness.js";
+import { chain, failoverFailure, fakeAvailability, fakeClient, heldClock, preparedRequest, singletonCandidate, subscriptionCandidate, textStream } from "./_provider-chain-harness.js";
 import { harness } from "./_provider-availability-harness.js";
 import { testDirectories } from "../../../../helpers/directories.js";
 import { testCapabilityModules, testEligibility, testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
@@ -22,13 +22,15 @@ const failure = () => ({ kind: "provider_failure" as const, failure: failoverFai
 const pending: QuotaStanding = { kind: "recheck_pending", revision: 7, untilMs: 30_000 };
 
 test("pending head survives a later failure and each exact candidate is selected once", async () => {
+  using clock = heldClock();
+  const lease: QuotaStanding = { kind: "recheck_pending", revision: 7, untilMs: Date.now() + 30_000 };
   let ready = false;
-  let waits = 0;
+  const waits: number[] = [];
   const base = fakeAvailability({});
   const availability: ProviderAvailability = {
     ...base.availability,
-    chatGptStanding: () => ready ? { kind: "live" } : pending,
-    waitForChange: async (value) => { expect(value).toEqual(pending); waits += 1; ready = true; },
+    chatGptStanding: () => ready ? { kind: "live" } : lease,
+    waitForChange: async ({ untilMs }) => { waits.push(untilMs); clock.advanceTo(untilMs); ready = untilMs === lease.untilMs; },
   };
   const seen: string[] = [];
   const request = await chain({ availability }).admitRequest();
@@ -37,10 +39,12 @@ test("pending head survives a later failure and each exact candidate is selected
     return attempt.accessProvider === "openai_api" ? failure() : { kind: "success", value: "done" };
   } });
   expect(result).toBe("done");
-  // The failed head spends its in-place retries before the pending
-  // candidate is waited on; it is never selected a second time.
+  // The bounded wait passes, so the paid candidate is asked and spends its in-place
+  // retries. Only then does the request wait for the whole recheck.
   expect(seen).toEqual(["openai_api", "openai_api", "openai_api", "openai_api", "chatgpt"]);
-  expect(waits).toBe(1);
+  expect(waits).toHaveLength(2);
+  expect(waits[0]).toBeLessThan(lease.untilMs);
+  expect(waits[1]).toBe(lease.untilMs);
   expect(base.genericEntryCount()).toBe(0);
   expect(base.serviceEntryCount()).toBe(0);
 });

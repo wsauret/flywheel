@@ -24,6 +24,9 @@ export interface WebPushMessage {
   readonly body: string;
   /** Where tapping the notification lands. */
   readonly url: string;
+  /** The sending machine's relay address, beside `url` and never in its link,
+   *  so a service worker can preload without opening a database. */
+  readonly relay?: string;
   readonly tag?: string;
 }
 

@@ -111,6 +111,10 @@ step("probing the hosted relay's protocol version (bun run --cwd relay probe:wor
 step("checking the Claude engine pin (bun run check:claude-engine)", ["bun", "run", "check:claude-engine"]);
 step("checking the Antigravity CLI pin (bun run check:antigravity-engine)", ["bun", "run", "check:antigravity-engine"]);
 
+// A release that changes the protocol owes a new editor extension, which publishes after it
+// (scripts/vscode-extension-release.ts).
+step("checking the VS Code extension that follows (bun run check:vscode-extension)", ["bun", "run", "check:vscode-extension"]);
+
 // Ship the freshest bundled models.dev snapshot the network can give us. The
 // snapshot only serves when the live fetch and the disk archive are both
 // unavailable, so the committed one is always valid; a refresh failure warns
@@ -277,4 +281,7 @@ if (refused !== undefined) fail(`${refused}\nthe draft was deleted; fix, delete 
 console.log(`${latestTag === undefined ? "first release" : `previous latest was ${latestTag}`}; published ${tag}`);
 console.log(`lands: https://github.com/${PUBLIC_REPO}/releases/tag/${tag}`);
 console.log(`then: review the published notes; iterate the prompt with bun run notes:draft`);
+// The release is public, so a failed check here is the maintainer's next task and not a failed release.
+console.log("then: publish the VS Code extension if this check names one that is not published");
+Bun.spawnSync(["bun", "run", "check:vscode-extension"], { cwd: ROOT, stdout: "inherit", stderr: "inherit", windowsHide: true });
 if (unsynced.length > 0) fail(`${tag} is published, but these checkouts of main lag origin; bring each one forward with git -C <checkout> merge --ff-only origin/main:\n${unsynced.join("\n")}`);

@@ -79,6 +79,7 @@ test("a prepared build is kept for the reload, and one that a notification fetch
   const [kept] = page.memory.entries("flywheel-clients")
   expect(kept).toMatchObject({ path: "/stored-client/desk/ahead", text: JSON.stringify({ script: "bytes", style: "bytes" }) })
   expect(kept?.headers.get("x-client-identity")).toBe(IDENTITY)
+  expect(kept?.headers.get("x-client-relay")).toBe("wss://relay.test")
   page.asked.length = 0
   await replacementOf(true).prepare(signal)
   expect(page.asked).toEqual([`${CLIENT}/current`])

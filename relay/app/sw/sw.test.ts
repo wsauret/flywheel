@@ -29,9 +29,9 @@ interface Network {
   reopened: string | undefined
 }
 
-/** The worker in a browser whose storage, paired machines and network the test
- *  sets. */
-async function worker(answer: Answer = silence, machines: readonly { readonly runtimeId: string; readonly relay: string }[] = []) {
+/** The worker in a browser whose Cache Storage and network the test sets,
+ *  with no IndexedDB in the worker's global scope. */
+async function worker(answer: Answer = silence) {
   const memory = memoryCaches(ORIGIN)
   const asked: string[] = []
   const network: Network = { answer, asked, reopened: undefined }
@@ -41,12 +41,6 @@ async function worker(answer: Answer = silence, machines: readonly { readonly ru
   const renewed: unknown[] = []
   const messages: unknown[] = []
   const window = { refusesFocus: false, listed: true, refusesNavigation: false }
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a fake IndexedDB request result, which holds any stored value
-  const succeed = (result: unknown) => {
-    const request = Object.assign(new EventTarget(), { result })
-    queueMicrotask(() => request.dispatchEvent(new Event("success")))
-    return request
-  }
   const globals = withGlobals({
     caches: memory.caches,
     fetch: async (request: string | { readonly url: string }, init?: { readonly signal?: AbortSignal; readonly cache?: RequestCache }) => {
@@ -57,7 +51,7 @@ async function worker(answer: Answer = silence, machines: readonly { readonly ru
       if (url.pathname === "/" && init?.cache !== "no-store" && network.reopened !== undefined) return new Response(network.reopened)
       return network.answer(url, init?.signal)
     },
-    indexedDB: { open: () => succeed({ close() {}, transaction: () => ({ objectStore: () => ({ get: () => succeed(machines) }) }) }) },
+    indexedDB: undefined,
     self: {
       location: { origin: ORIGIN },
       // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the event that the service worker platform dispatches
@@ -87,7 +81,7 @@ async function worker(answer: Answer = silence, machines: readonly { readonly ru
     memory, network, shown, navigated, opened, renewed, messages, window, dispatch,
     navigate: (path = "/") => request(path, "navigate"),
     load: (path: string) => request(path, "no-cors"),
-    push: (runtimeId: string) => dispatch("push", { data: { json: () => ({ title: "Question", body: "Which?", url: `/#session=s&runtime=${runtimeId}&placement=p` }) } }),
+    push: (runtimeId: string, relay?: string) => dispatch("push", { data: { json: () => ({ title: "Question", body: "Which?", url: `/#session=s&runtime=${runtimeId}&placement=p`, ...(relay === undefined ? {} : { relay }) }) } }),
     clients: () => memory.entries("flywheel-clients").map(({ path }) => path),
     [Symbol.dispose]: () => globals[Symbol.dispose](),
   }
@@ -159,38 +153,47 @@ test("a tap whose window iOS is still reopening waits for that window and sends 
   }
 })
 
-const MACHINES = [{ runtimeId: "desk", relay: "wss://one.test" }, { runtimeId: "laptop", relay: "wss://two.test" }]
 const relays: Answer = (url) => url.pathname.endsWith("/current") ? Response.json({ identity: IDENTITY }) : new Response("bytes")
 
-test("a notification shows first, and then the build of the machine it names is kept, from that machine's relay", async () => {
-  using phone = await worker(relays, MACHINES)
+test("a notification shows first, and then the build of the machine it names is kept from the relay the push names, with no IndexedDB", async () => {
+  using phone = await worker(relays)
+  expect(globalThis.indexedDB).toBeUndefined()
   let shownAtFirstRequest: readonly string[] | undefined
   phone.network.answer = (url, signal) => { shownAtFirstRequest ??= [...phone.shown]; return relays(url, signal) }
-  await phone.push("laptop").done
-  expect(shownAtFirstRequest).toEqual(["Question"])
+  await phone.push("laptop", "wss://two.test").done
   expect(phone.network.asked).toEqual([
     "https://two.test/client/laptop/current",
     `https://two.test/client/laptop/${IDENTITY}/phone/webview.js`,
     `https://two.test/client/laptop/${IDENTITY}/phone/webview.css`,
   ])
+  expect(shownAtFirstRequest).toEqual(["Question"])
   expect(phone.clients()).toEqual(["/stored-client/laptop/ahead"])
   // A second notification for a build the phone has asks only for its name.
-  await phone.push("laptop").done
+  await phone.push("laptop", "wss://two.test").done
   expect(phone.network.asked).toHaveLength(4)
 })
 
-test("a machine that is not paired fetches nothing, and a preload that fails or hangs still shows the notification", async () => {
-  using phone = await worker(relays, MACHINES)
-  await phone.push("stranger").done
+test("a push without a relay, or with one that is not a ws or wss address, shows normally and fetches nothing", async () => {
+  using phone = await worker(relays)
+  await phone.push("desk").done
+  await phone.push("desk", "https://two.test").done
+  await phone.push("desk", "wss://").done
+  await phone.push("desk", "ftp://two.test").done
+  await phone.dispatch("push", { data: { json: () => ({ title: "Question", body: "Which?", url: "/", relay: "wss://two.test" }) } }).done
+  expect(phone.shown).toEqual(["Question", "Question", "Question", "Question", "Question"])
   expect(phone.network.asked).toEqual([])
+})
+
+test("a preload that fails or hangs still shows the notification", async () => {
+  using phone = await worker(relays)
   phone.network.answer = (url, signal) => url.pathname.endsWith(".js") ? Promise.reject(new TypeError("Load failed")) : relays(url, signal)
-  await phone.push("desk").done
+  await phone.push("desk", "wss://one.test").done
   phone.memory.state.refused = true
-  await phone.push("desk").done
+  await phone.push("desk", "wss://one.test").done
   phone.network.answer = silence
-  void phone.push("desk")
+  void phone.push("desk", "wss://one.test")
   await settle()
-  expect(phone.shown).toHaveLength(4)
+  expect(phone.shown).toHaveLength(3)
   expect(phone.clients()).toEqual([])
 })
 
@@ -199,8 +202,8 @@ test("opening the app ends a preload, so that the page's own download has the wh
   using phone = await worker((url, signal) => {
     if (!url.pathname.includes("/phone/")) return url.origin === ORIGIN ? silence() : relays(url, signal)
     return new Promise((_, reject) => { signal?.addEventListener("abort", () => { ended = true; reject(signal.reason) }) })
-  }, MACHINES)
-  const pushed = phone.push("desk")
+  })
+  const pushed = phone.push("desk", "wss://one.test")
   await settle()
   expect(ended).toBe(false)
   phone.navigate("/?notification=1")

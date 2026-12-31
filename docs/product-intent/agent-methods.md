@@ -176,7 +176,7 @@ When the user invokes the papercuts command, Flywheel validates every live proje
 
 ## PI-AGENT-005: File editing fits the serving model
 
-Flywheel gives each supported model a file-editing contract and working instructions suited to that model, keeps the same agent behaviors across models, safely repairs unambiguous formatting drift, and refuses ambiguous edits without changing files. An edit that changes nothing reports its files as unchanged, and a change to several files that fails partway keeps the files it already changed.
+Flywheel gives each supported model a file-editing contract and working instructions suited to that model, keeps the same agent behaviors across models, safely repairs unambiguous formatting drift, and refuses ambiguous edits without changing files. A patch whose lines occur more than once applies at the first match after its previous change. An edit that changes nothing reports its files as unchanged, and a change to several files that fails partway keeps the files it already changed.
 
 ## PI-AGENT-006: Filesystem tools follow ordinary directory links
 

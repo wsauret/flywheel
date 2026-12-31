@@ -152,7 +152,7 @@ Flywheel never maintains or curates which models a provider offers. Each provide
 
 ## PI-MODEL-010: Usage reads the same way on every client
 
-Usage is one view with Accounts, Spend, and History a tap apart. A line beside the switch gives the reading's time and whether it is refreshing, delayed, or failed, and never hides the reading or switch. Each account row shows its name and one reading of what is left or why there is none, above its plan, signed-in identity, and paid-use permission. Accounts start closed; a tap opens one at a time or closes the open one. An open account shows a bar per provider window with its reading and reset time, its banked reset with Apply, and Flywheel's activity.
+Usage is one view with Accounts, Spend, and History a tap apart. A line beside the switch gives the reading's time and whether it is refreshing, delayed, or failed, and never hides the reading or switch. Each account shows its name and what is left or why there is none, with its plan, signed-in identity, and paid-use permission. Accounts start closed and open one at a time; the terminal lists them beside the selected one's details. Those show a bar per provider window with its reading and reset time, its banked reset with Apply, and Flywheel's activity.
 
 ## PI-MODEL-052: Usage account rows fit each account's provider
 

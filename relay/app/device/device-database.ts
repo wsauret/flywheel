@@ -1,8 +1,7 @@
 import type { PairedRuntime, RemoteSelection } from "../../../src/protocol/modules/remote/relay-device.js"
 
-/** The IndexedDB database behind `device-store.ts`. It is its own module
- *  because the service worker reads the paired machines too, starts for every
- *  opening of the app, and must not carry the store's other dependencies. */
+/** The IndexedDB database behind `device-store.ts`: its name, version,
+ *  object store, and request helpers. Only the page opens it. */
 
 const DB_NAME = "flywheel-remote"
 const DB_VERSION = 1
@@ -33,20 +32,4 @@ export function openDatabase(): Promise<IDBDatabase> {
     if (!opening.result.objectStoreNames.contains(STORE)) opening.result.createObjectStore(STORE)
   })
   return request(opening)
-}
-
-/** The machines this phone pairs with, for a reader that is not the page. It
- *  opens whatever version of the database exists, never creates or upgrades
- *  one, and closes it at once, so it never stands in the way of the page's own
- *  opening. Rejects when there is no database. */
-export async function readPairedRuntimes(): Promise<readonly PairedRuntime[]> {
-  const opening = indexedDB.open(DB_NAME)
-  // Without a version, only a database that does not exist asks for an upgrade.
-  opening.addEventListener("upgradeneeded", () => opening.transaction?.abort())
-  const db = await request(opening)
-  try {
-    return (await readValue(db, "runtimes")) ?? []
-  } finally {
-    db.close()
-  }
 }

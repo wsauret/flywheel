@@ -223,6 +223,11 @@ async function main(): Promise<void> {
   )
   if (violation !== undefined) fail(violation)
 
+  // Until the release that this package needs is public, and after it until
+  // the minimum names it, the package is not ready.
+  const readiness = Bun.spawnSync(["bun", "run", "check:vscode-extension"], { cwd: resolve(ROOT, ".."), stdout: "inherit", stderr: "inherit", windowsHide: true })
+  if (readiness.exitCode !== 0) fail("the extension is not ready; the check above names what to change")
+
   // The package installs whatever release is public as `latest`, so that
   // release must install, listen, and accept this build's attach.
   const bootstrap = Bun.spawnSync(["bun", "run", "scripts/e2e-bootstrap.ts"], { cwd: ROOT, stdout: "inherit", stderr: "inherit", windowsHide: true })

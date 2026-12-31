@@ -27,7 +27,7 @@ export interface RemoteNotifierOptions {
   readonly forgetSubscription: (deviceId: string, subscription: PushTarget["subscription"]) => Promise<void>
   /** Where a tapped notification opens; the address joins as a fragment. */
   readonly appOrigin: string
-  readonly address: () => Promise<{ readonly runtimeId: string; readonly placementId: string; readonly machine: string; readonly project: string }>
+  readonly address: () => Promise<{ readonly runtimeId: string; readonly placementId: string; readonly machine: string; readonly project: string; readonly relay: string }>
   /** The VAPID subject: who a push service may contact about this sender. */
   readonly subject: string
   readonly send?: (input: { subscription: WebPushSubscription; vapid: VapidKeys; subject: string; message: WebPushMessage; signal: AbortSignal }) => Promise<WebPushOutcome>
@@ -102,6 +102,7 @@ export function createRemoteNotifier(options: RemoteNotifierOptions): RemoteNoti
       title: `${kind === "question" ? "Flywheel has a question" : "Flywheel"} · ${address.machine} · ${address.project}`,
       body,
       url: `${options.appOrigin}/#${fragment}`,
+      relay: address.relay,
       tag,
     }
   }

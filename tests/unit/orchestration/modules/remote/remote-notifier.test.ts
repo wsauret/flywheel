@@ -58,7 +58,7 @@ describe("remote notifier", () => {
       targets: () => [target],
       forgetSubscription: async (deviceId, subscription) => { forgotten.push(deviceId); expect(subscription).toEqual(target.subscription); await overrides.forgetSubscription?.(deviceId, subscription) },
       appOrigin: "https://remote.example.test",
-      address: async () => ({ runtimeId: "machine", placementId: "project", machine: "Laptop", project: "Flywheel" }),
+      address: async () => ({ runtimeId: "machine", placementId: "project", machine: "Laptop", project: "Flywheel", relay: "wss://relay.example.test" }),
       subject: "https://flywl.sh",
       send: async (input) => { sent.push(input.message); return overrides.send ? overrides.send(input) : outcome },
       coalesceMs: overrides.coalesceMs ?? 0,
@@ -94,9 +94,10 @@ describe("remote notifier", () => {
     h.publishStopped([failed], [failed])
     await settle()
     expect(h.sent).toEqual([
-      { title: "Flywheel · Laptop · Flywheel", body: "Fix the flaky test finished", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1", tag: "s1:stop:answer-1" },
-      { title: "Flywheel · Laptop · Flywheel", body: "Fix the flaky test stopped on an error", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1", tag: "s1:stop:stop:9" },
+      { title: "Flywheel · Laptop · Flywheel", body: "Fix the flaky test finished", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1", relay: "wss://relay.example.test", tag: "s1:stop:answer-1" },
+      { title: "Flywheel · Laptop · Flywheel", body: "Fix the flaky test stopped on an error", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1", relay: "wss://relay.example.test", tag: "s1:stop:stop:9" },
     ])
+    for (const message of h.sent) expect(new URL(message.url).hash).not.toContain("relay")
     await h.notifier.dispose()
   })
 
@@ -151,7 +152,7 @@ describe("remote notifier", () => {
     await settle()
     h.emit(question("q1"))
     await settle()
-    expect(h.sent).toEqual([{ title: "Flywheel has a question · Laptop · Flywheel", body: "Fix the flaky test", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1&attention=question", tag: "s1:q1" }])
+    expect(h.sent).toEqual([{ title: "Flywheel has a question · Laptop · Flywheel", body: "Fix the flaky test", url: "https://remote.example.test/#runtime=machine&placement=project&session=s1&attention=question", relay: "wss://relay.example.test", tag: "s1:q1" }])
     h.emit(question("q2"))
     await settle()
     expect(h.sent.map((message) => message.tag)).toEqual(["s1:q1", "s1:q2"])

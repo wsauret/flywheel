@@ -17,7 +17,7 @@ function machine(runtimeId: string, label: string): PairedRuntime {
 /** A phone as the page finds it at load: what its store holds, the code its
  *  URL carries, and which client each machine's relay names. Every effect
  *  the page has is recorded in the order it happened. */
-async function phone(input: { readonly runtimes: readonly PairedRuntime[]; readonly selection: RemoteSelection | undefined; readonly code: string | undefined; readonly current: ReadonlyMap<string, string>; readonly served?: ReadonlySet<string>; readonly broken?: Set<string>; readonly unreachable?: ReadonlySet<string>; readonly address?: RemoteSelection; readonly installed?: boolean }) {
+async function phone(input: { readonly runtimes: readonly PairedRuntime[]; readonly selection: RemoteSelection | undefined; readonly code: string | undefined; readonly current: ReadonlyMap<string, string>; readonly served?: ReadonlySet<string>; readonly broken?: Set<string>; readonly unreachable?: ReadonlySet<string>; readonly address?: RemoteSelection; readonly installed?: boolean; readonly stuckSelectionWrite?: boolean; readonly justPaired?: string }) {
   const generated = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"])
   if (!("privateKey" in generated)) throw new Error("expected an asymmetric key pair")
   let runtimes = [...input.runtimes]
@@ -46,11 +46,18 @@ async function phone(input: { readonly runtimes: readonly PairedRuntime[]; reado
       for (const listener of listeners) listener(runtime, previous)
     },
     removeRuntime: async (runtimeId) => { runtimes = runtimes.filter((existing) => existing.runtimeId !== runtimeId) },
-    selection: async () => selection,
-    setSelection: async (next) => { selection = next },
+    selection: async () => { selectionReads += 1; return selection },
+    setSelection: async (next) => {
+      selectionWrites.push(next)
+      if (input.stuckSelectionWrite) return new Promise<void>(() => {})
+      selection = next
+    },
     onRuntimePut: (listener) => { listeners.push(listener) },
   }
+  let selectionReads = 0
+  const selectionWrites: (RemoteSelection | undefined)[] = []
   const values = new Map<string, string>()
+  if (input.justPaired !== undefined) values.set("flywheel-just-paired", input.justPaired)
   const page = createPageStart({
     store,
     installed: input.installed ?? false,
@@ -88,7 +95,7 @@ async function phone(input: { readonly runtimes: readonly PairedRuntime[]; reado
       screens.push(request)
     },
   })
-  return { page, store, events, screens, offers, runtimes: () => runtimes, selection: () => selection }
+  return { page, store, events, screens, offers, runtimes: () => runtimes, selection: () => selection, selectionReads: () => selectionReads, selectionWrites: () => selectionWrites }
 }
 
 /** Lets the page finish what a store write started. */
@@ -179,11 +186,39 @@ test("the installed app loads again after a pairing on the page's screen, and it
   expect(subject.events.slice(loaded - 1)).toEqual([{ loaded: { runtimeId: "studio", relay: RELAY, identity: A } }])
 })
 
-test("a notification chooses its machine and project before loading that machine's shell", async () => {
+test("a notification opens its machine from the address without reading or writing the saved selection", async () => {
   const subject = await phone({ runtimes: [machine("desk", "Desk"), machine("studio", "Studio")], selection: { runtimeId: "desk", placementId: "old" }, address: { runtimeId: "studio", placementId: "target" }, code: undefined, current: new Map([["desk", A], ["studio", "b".repeat(64)]]) })
   await subject.page.start()
-  expect(subject.selection()).toEqual({ runtimeId: "studio", placementId: "target" })
+  // The shell selects and saves the address itself; the page only prefers the machine.
+  expect(subject.selection()).toEqual({ runtimeId: "desk", placementId: "old" })
+  expect(subject.selectionWrites()).toEqual([])
+  expect(subject.selectionReads()).toBe(0)
   expect(subject.events).toEqual([{ asked: ["desk", "studio"], preferred: "studio", waitMs: 30_000 }, { loaded: { runtimeId: "studio", relay: RELAY, identity: "b".repeat(64) } }])
+})
+
+test("a notification opening completes when a selection write never settles", async () => {
+  const subject = await phone({ runtimes: [machine("desk", "Desk"), machine("studio", "Studio")], selection: { runtimeId: "desk", placementId: "old" }, stuckSelectionWrite: true, address: { runtimeId: "studio", placementId: "target" }, code: undefined, current: new Map([["desk", A], ["studio", "b".repeat(64)]]) })
+  const outcome = await Promise.race([
+    subject.page.start().then(() => "opened", () => "failed"),
+    new Promise<string>((resolve) => { setTimeout(() => resolve("stuck"), 30) }),
+  ])
+  expect(outcome).toBe("opened")
+  expect(subject.selectionWrites()).toEqual([])
+  expect(subject.events).toEqual([{ asked: ["desk", "studio"], preferred: "studio", waitMs: 30_000 }, { loaded: { runtimeId: "studio", relay: RELAY, identity: "b".repeat(64) } }])
+})
+
+test("the preferred machine is just-paired, then a paired notification's machine, then the saved selection", async () => {
+  const justPaired = await phone({ runtimes: [machine("desk", "Desk"), machine("studio", "Studio")], selection: { runtimeId: "studio", placementId: "p" }, justPaired: "desk", address: { runtimeId: "studio", placementId: "target" }, code: undefined, current: new Map([["desk", A], ["studio", "b".repeat(64)]]) })
+  await justPaired.page.start()
+  expect(justPaired.selectionWrites()).toEqual([])
+  expect(justPaired.selectionReads()).toBe(0)
+  expect(justPaired.events[0]).toMatchObject({ preferred: "desk" })
+
+  const unpairedAddress = await phone({ runtimes: [machine("desk", "Desk"), machine("studio", "Studio")], selection: { runtimeId: "desk", placementId: "saved" }, address: { runtimeId: "gone", placementId: "target" }, code: undefined, current: new Map([["desk", A]]) })
+  await unpairedAddress.page.start()
+  expect(unpairedAddress.selectionWrites()).toEqual([])
+  expect(unpairedAddress.selectionReads()).toBe(1)
+  expect(unpairedAddress.events[0]).toMatchObject({ preferred: "desk" })
 })
 
 test("saved machines that are all offline, with no link, show the pairing instructions rather than a load error", async () => {

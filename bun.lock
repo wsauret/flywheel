@@ -60,7 +60,7 @@
     },
     "vscode": {
       "name": "flywheel",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "dependencies": {
         "effect": "4.1.7",
       },

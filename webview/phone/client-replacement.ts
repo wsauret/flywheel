@@ -30,7 +30,7 @@ export function phoneClientReplacement(options: {
       const client = `${origin.origin}/client/${runtime.runtimeId}`
       const current = await fetchSuccessor(`${client}/current`, { cache: "no-store" }, signal, progress)
       const successor = decodeCurrentClient(JSON.parse(await current.body.text()))
-      const build: ClientBuild = { runtimeId: runtime.runtimeId, identity: successor.identity }
+      const build: ClientBuild = { runtimeId: runtime.runtimeId, identity: successor.identity, relay: runtime.relay }
       // A notification can have fetched it already.
       if (await inTime(findKeptClient(build)) !== undefined) return
       const [script, style] = await Promise.all(["webview.js", "webview.css"].map(async (file) => (await fetchSuccessor(`${client}/${successor.identity}/phone/${file}`, {}, signal, progress)).body.text()))

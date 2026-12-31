@@ -15,8 +15,10 @@ import { downloadClient, type ClientDownloadEffects } from "./client-files.js"
  *
  *  The page deletes what is no longer current after it has opened
  *  (`settleClients`). One entry holds both files of a build, so a build is
- *  there whole or not at all. Everything here is a copy of what the machine
- *  serves: storage that refuses, is evicted, or never answers costs a download. */
+ *  there whole or not at all. An entry that records the relay it was fetched
+ *  from opens only for that relay (`kept-client.ts`). Everything here is a
+ *  copy of what the machine serves: storage that refuses, is evicted, or
+ *  never answers costs a download. */
 
 /** How long an opening waits for the kept files before it downloads them. A
  *  read takes about 0.1 s at most on a phone that is well, and the start

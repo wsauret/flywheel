@@ -24,8 +24,9 @@ import { isVersionAtLeast } from "./supervisor.js"
  *  version, so a minimum above it would refuse the checkout itself. It moves
  *  to the first release that answers the `client` attach in this build's
  *  protocol when the package carrying this build is published, which happens
- *  only after that release is public (`scripts/e2e-bootstrap.ts` proves it
- *  before publication). */
+ *  only after that release is public (`bun run check:vscode-extension` at the
+ *  repository root and `scripts/e2e-bootstrap.ts` prove it before
+ *  publication). */
 export const MINIMUM_RUNTIME_VERSION = "0.0.11"
 
 type RuntimeSource = "setting" | "launcher" | "path"

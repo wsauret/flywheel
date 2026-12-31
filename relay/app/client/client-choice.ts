@@ -7,7 +7,8 @@ import { CLIENT_IDENTITY_PATTERN } from "../../../src/protocol/runtime/client-id
  *  the identity a live placement of that machine announces, or the one the
  *  relay kept when it last served that machine. Presence never carries it,
  *  because presence keeps the shape phones already decode. The preferred
- *  machine (the one just paired, else the selected project's machine)
+ *  machine (the one just paired, else a notification's machine, else the
+ *  selected project's machine)
  *  decides when the relay names one; while it does not, the client this
  *  phone last loaded from it; then whatever the relay names for another
  *  paired machine; then the last client this phone loaded from any machine
