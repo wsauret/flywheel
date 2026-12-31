@@ -24,7 +24,7 @@ import { ConversationBody } from "./conversation-body.js"
 import { PersistentPane } from "../screens/persistent-pane.js"
 import type { WorkflowAgentAddress } from "../../../../src/protocol/client/work/workflow/workflow-addresses.js"
 import type { WorkflowAgentModel } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
-import { createElement, insert, nodes, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, MemoryElement, nodes, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
 
 const heldSeat = (model: ActiveModel | undefined) => currentHeld(model && panelSeat(undefined, CHAT_SLOT, model))
 
@@ -332,12 +332,27 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       if (!stopped) dispatch(textarea(), "onKeyDown", event)
       return taken
     }
+    /** Presses a key while the page body has the keyboard. With `taken`, a
+     *  document listener acted on the key first and prevented its default. */
+    const pressOutside = (pressed: string, taken: boolean) => {
+      textarea()
+      const previousElement = Object.getOwnPropertyDescriptor(globalThis, "Element")
+      Object.defineProperty(globalThis, "Element", { configurable: true, value: MemoryElement })
+      try {
+        const event = Object.assign(new Event("keydown", { cancelable: true }), { key: pressed, ctrlKey: false, metaKey: false, altKey: false, isComposing: false })
+        if (taken) event.preventDefault()
+        globalThis.dispatchEvent(event)
+      } finally {
+        if (previousElement) Object.defineProperty(globalThis, "Element", previousElement)
+        else Reflect.deleteProperty(globalThis, "Element")
+      }
+    }
     let filePicks = 0
     const file = nodes(root).find((node) => node.tag === "input" && node.properties.type === "file")
     if (!file) throw new Error("Composer has no file input")
     Object.defineProperty(file, "click", { value() { filePicks += 1 } })
     return {
-      sent, reports, commands, opened, prompts, confirmations, settings, rows, key, questionAnswers, questionSkips,
+      sent, reports, commands, opened, prompts, confirmations, settings, rows, key, pressOutside, questionAnswers, questionSkips,
       shells,
       shellFailure: (message: string) => { shellFailure = message },
       reconnect() {

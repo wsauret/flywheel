@@ -80,6 +80,11 @@ export function mountQuestionPanel(questions: FrontendQuestionBlock["questions"]
       publish: (next: FrontendQuestionBlock["questions"]) => setBlock((current) => ({ ...current, questions: next })),
       attend: () => setExpand((previous) => (previous ?? 0) + 1),
       pick: (label: string) => press(row(label)),
+      settleWith(label: "Answer" | "Skip") {
+        const control = nodes(root).find((node) => node.tag === "button" && textContent(node) === label)
+        if (!control) throw new Error(`No ${label} control`)
+        press(control)
+      },
       text: () => textContent(root),
       row,
       checked: (label: string) => row(label).properties["aria-checked"] === true,

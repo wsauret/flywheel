@@ -57,6 +57,33 @@ test("opening Other keeps the pick until the person types there", async () => {
   }
 })
 
+test("a pick keeps the text typed into Other, which answers again only when Other reopens", async () => {
+  const mounted = fixture.mountQuestionPanel(COLOR_AND_FRUIT)
+  try {
+    mounted.pick("Other")
+    mounted.type("Other", "teal")
+    mounted.pick("Red")
+    assert.equal(mounted.checked("Red"), true)
+    assert.equal(mounted.checked("Other"), false)
+    mounted.settleWith("Skip")
+    assert.deepEqual(mounted.answers, [{ "Which color do you prefer?": { kind: "choice", selections: [{ choiceId: "red" }], text: "Red" } }], "the kept text does not replace the pick")
+
+    mounted.pick("Other")
+    await mounted.settle()
+    assert.equal(mounted.field("Other").properties.value, "teal")
+    assert.equal(mounted.checked("Red"), false)
+    assert.equal(mounted.checked("Other"), true)
+    mounted.pick("Apple")
+    mounted.settleWith("Answer")
+    assert.deepEqual(mounted.answers.at(-1), {
+      "Which color do you prefer?": { kind: "freeform", text: "teal" },
+      "Which fruit do you prefer?": { kind: "choice", selections: [{ choiceId: "apple" }], text: "Apple" },
+    })
+  } finally {
+    mounted.dispose()
+  }
+})
+
 for (const multiSelect of [false, true]) {
   test(`a ${multiSelect ? "multi-select" : "single-select"} question keeps its rows and marks through equal updates and new picks`, async () => {
     const questions = [{ ...COLOR_AND_FRUIT[0]!, multiSelect }]

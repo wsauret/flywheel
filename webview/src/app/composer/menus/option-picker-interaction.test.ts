@@ -4,6 +4,7 @@ import { jest } from "bun:test"
 import { fileURLToPath } from "node:url"
 import { importBuiltModule } from "../../../test-support/import-built-module.js"
 import { loadSolidFixture } from "../../../test-support/solid-transform.js"
+import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 
 const build = await Bun.build({
   entrypoints: [fileURLToPath(new URL("option-picker-interaction-fixture.tsx", import.meta.url))],
@@ -208,11 +209,40 @@ test("the file panel stays closed while a search without matches goes on, and op
   await mounted.search("zz")
   assert.equal(mounted.panel(), undefined, "a key must not flash the panel")
   assert.equal(mounted.key("Enter"), false)
+  assert.equal(mounted.key("Escape"), false, "with no list to close, Escape reaches the composer")
   await mounted.answer()
   await mounted.search("z")
   await mounted.answer("z.ts")
   assert.deepEqual(mounted.paths(), ["z.ts"])
 }))
+
+test("Escape closes the file list and keeps the text and the turn, and the next Escape interrupts (PI-INTERACTION-030)", async () => {
+  const mounted = mountComposerSubmission()
+  const listed = () => mounted.elements().some(node => node.properties.class === "command-panel mention-panel")
+  jest.useFakeTimers()
+  try {
+    mounted.openWorkflow(true)
+    mounted.type("read @")
+    assert.equal(listed(), true)
+    mounted.key("Escape")
+    assert.equal(listed(), false, "the list also closes while its first search runs")
+    assert.deepEqual(mounted.interrupts, [])
+    mounted.type("read @a")
+    jest.runOnlyPendingTimers()
+    await mounted.settle()
+    assert.deepEqual(mounted.labels(), ["src/app.ts"], "a changed mention lists again")
+    assert.equal(mounted.key("Escape"), true)
+    assert.equal(listed(), false)
+    assert.equal(mounted.text(), "read @a")
+    assert.deepEqual(mounted.interrupts, [])
+    mounted.key("Escape")
+    await mounted.settle()
+    assert.deepEqual(mounted.interrupts, ["member-json"])
+  } finally {
+    mounted.dispose()
+    jest.useRealTimers()
+  }
+})
 
 test("find, more and mention preserve focus on press and perform their action on click", async () => {
   const originalObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver")

@@ -46,6 +46,33 @@ describe("project files for mentions", () => {
     expect(calls).toEqual([0, 6_000])
   })
 
+  test("a folder and its slash list only what is inside it", async () => {
+    const { service } = walk([
+      "/work/project/src/app/view/composer.tsx",
+      "/work/project/src/app/index.ts",
+      "/work/project/src/apples/x.ts",
+      "/work/project/webview/src/app/app.tsx",
+      "/work/project/webview/src/app/index.ts",
+    ])
+    const paths = async (query: string) => (await service.search({ query, limit: 10 })).entries.map((entry) => entry.path)
+    // Its own files and folders, folders first, as a bare query lists the top level.
+    expect(await service.search({ query: "src/app/", limit: 1 })).toEqual({ entries: [{ path: "src/app/view", directory: true }], total: 2 })
+    expect(await paths("src/app/")).toEqual(["src/app/view", "src/app/index.ts"])
+    expect(await paths("src/app/index")).toEqual(["src/app/index.ts"])
+    expect(await paths("src/app/composer")).toEqual(["src/app/view/composer.tsx"])
+    // The folder is already chosen, so its own path matches nothing.
+    expect(await paths("src/app/src")).toEqual([])
+    // A path that names no folder of the project is still a search.
+    expect(await paths("app/index")).toEqual(["src/app/index.ts", "webview/src/app/index.ts"])
+  })
+
+  test("equal matches rank from the root down, also past the limit", async () => {
+    const { service } = walk(["docs/a/README.md", "webview/README.md", "bench/README.md", "README.md"].map((path) => `/work/project/${path}`))
+    const search = (limit: number) => service.search({ query: "readme", limit })
+    expect((await search(10)).entries.map((entry) => entry.path)).toEqual(["README.md", "bench/README.md", "webview/README.md", "docs/a/README.md"])
+    expect(await search(1)).toEqual({ entries: [{ path: "README.md", directory: false }], total: 4 })
+  })
+
   test("reads a large project in pages and joins them", async () => {
     const many = Array.from({ length: 2_500 }, (_, i) => `/work/project/f${String(i).padStart(4, "0")}.ts`)
     const { service, calls } = walk(many)

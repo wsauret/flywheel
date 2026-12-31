@@ -70,7 +70,13 @@ export function createMentionPanel(deps: MentionPanelDeps) {
     highlight(path)
   }
   let scroll: HTMLDivElement | undefined
-  const open = () => deps.token() !== undefined
+  /** Escape closes the list for the mention as it stands. An edit of the
+   *  mention, or another mention, lists again. */
+  const [dismissed, setDismissed] = createSignal(false)
+  const mention = createMemo(() => { const token = deps.token(); return token && `${token.start}:${token.query}` })
+  createComputed(on(mention, () => setDismissed(false)))
+  // After an answer without files the panel stays closed until files match or a search fails.
+  const open = () => mention() !== undefined && !dismissed() && (files().length > 0 || found.held().kind !== "ready" || failure() !== undefined)
 
   createComputed(on(() => shownOf(found.held())?.entries, (entries, last) => {
     const before = last ?? []
@@ -103,10 +109,16 @@ export function createMentionPanel(deps: MentionPanelDeps) {
   }
 
   const onKeyDown = (event: KeyboardEvent): boolean => {
+    if (!open()) return false
+    // Escape leaves the token as typed: the person may want a literal @.
+    if (event.key === "Escape") {
+      event.preventDefault()
+      setDismissed(true)
+      return true
+    }
     const rows = files()
     const current = active()
-    // Escape leaves the token as typed: the person may want a literal @.
-    if (!open() || current === undefined) return false
+    if (current === undefined) return false
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0
     if (step === 0 && event.key !== "Enter" && event.key !== "Tab") return false
     event.preventDefault()
@@ -123,8 +135,7 @@ export function createMentionPanel(deps: MentionPanelDeps) {
   }
 
   const view = () => (
-    // After an answer without files the panel stays closed until files match or a search fails.
-    <Show when={open() && (files().length > 0 || found.held().kind !== "ready" || failure() !== undefined)}>
+    <Show when={open()}>
       <div class="command-panel mention-panel">
         <div class="mention-head">
           <span>Project files</span>
@@ -164,5 +175,5 @@ export function createMentionPanel(deps: MentionPanelDeps) {
     </Show>
   )
 
-  return { view, onKeyDown, open }
+  return { view, onKeyDown }
 }

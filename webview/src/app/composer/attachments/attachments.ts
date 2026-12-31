@@ -1,10 +1,10 @@
 import { createSignal } from "solid-js"
 
-import type { ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
+import type { ProtocolChatAttachment } from "../../../../../src/protocol/runtime/app-service-types.js"
 import {
   ACCEPTED_IMAGE_TYPES, ATTACHMENT_LIMITS, attachmentKind, attachmentMarker, attachmentRefusalMessage, base64ByteLength, decodeUtf8Text,
   nextAttachmentOrdinal, type AttachmentKind, type AttachmentRefusal,
-} from "../../../../src/protocol/client/chat/attachments.js"
+} from "../../../../../src/protocol/client/chat/attachments.js"
 
 /** Base64 without a Buffer, which a browser does not have. */
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -146,7 +146,7 @@ async function prepareText(file: File, ordinal: number): Promise<Prepared> {
 
 async function prepareImage(file: File, ordinal: number): Promise<Prepared> {
   const encoded = await boundedImage(file)
-  if (encoded === undefined) return { refusal: { reason: "kind", mediaType: file.type } }
+  if (encoded === undefined) return { refusal: { reason: "unreadable" } }
   const data = bytesToBase64(new Uint8Array(await encoded.arrayBuffer()))
   const name = file.name || undefined
   return {

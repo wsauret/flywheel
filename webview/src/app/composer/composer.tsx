@@ -18,12 +18,13 @@ import type { ConversationInput } from "../../web-module-client.js"
 import { createRunControls } from "../../client/reading/run-controls.js"
 import { createMentionPanel } from "./menus/mention-panel.js"
 import { createAttachMenu } from "./menus/attach-menu.js"
-import { createComposerAttachments, transferredFiles } from "./attachments.js"
+import { createComposerAttachments, transferredFiles } from "./attachments/attachments.js"
 import { createShellInput } from "./drafts/person-shell.js"
 import { createAutocorrect } from "./drafts/autocorrect.js"
-import { AttachmentPicker } from "./drafts/attachment-picker.js"
+import { AttachmentPicker } from "./attachments/attachment-picker.js"
 import { CLAIMED_ELSEWHERE, isBareTypingKey } from "./composer-claim.js"
 import { Icon, ICONS } from "../controls/icons.js"
+import { appleKeyboard } from "../controls/mod-key.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import { createQuestionAttention, createQuestionInteractions, QuestionPanel } from "./questions/question-panel.js"
 import { publishPaneHeight } from "../transcript/transcript-scroll.js"
@@ -528,16 +529,19 @@ export function Composer(props: {
 
   // Typing from anywhere lands here, as it does in the TUI. Focus moves in
   // keydown, before the browser inserts the character, so the key itself
-  // becomes the first thing in the draft rather than being dropped.
+  // becomes the first thing in the draft rather than being dropped. The window
+  // hears a key after every document listener, so a bracket that moved the
+  // agent view is already taken here and focus stays out of the composer.
+  const apple = appleKeyboard(navigator.platform)
   const claim = (event: KeyboardEvent) => {
-    if (!composer || composer.closest("[inert]") || document.activeElement === composer || !isBareTypingKey(event)) return
+    if (event.defaultPrevented || !composer || composer.closest("[inert]") || document.activeElement === composer || !isBareTypingKey(event, apple)) return
     if (event.target instanceof Element && event.target.closest(CLAIMED_ELSEWHERE)) return
     composer.focus()
     const end = composer.value.length
     composer.setSelectionRange(end, end)
   }
-  document.addEventListener("keydown", claim)
-  onCleanup(() => document.removeEventListener("keydown", claim))
+  globalThis.addEventListener("keydown", claim)
+  onCleanup(() => globalThis.removeEventListener("keydown", claim))
 
   /** The question the agent is waiting on, if any. It docks here, as in the
    *  TUI; the command panel takes precedence while a slash is being typed. A
@@ -677,8 +681,7 @@ export function Composer(props: {
           <Show when={!child()} fallback={
             <>
               {/* Interrupt keeps the child's work and Resume continues it
-                  from there; Cancel ends it for its parent, and only an
-                  explicit Resume of a subagent continues it (PI-INTERACTION-140). */}
+                  from there; Cancel ends it for good (PI-INTERACTION-140). */}
               <Show when={controls().interrupt}>
                 <button data-input-focus={focusKey("interrupt")} class="composer-stop" title={controlTitle("Interrupt this agent. Its work so far is kept and it can resume.")} aria-label="Interrupt" aria-disabled={controls().held || undefined} aria-busy={working("interrupt")} onClick={interrupt}>
                   <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

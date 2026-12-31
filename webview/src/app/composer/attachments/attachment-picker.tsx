@@ -1,7 +1,7 @@
 import { For, Show } from "solid-js"
 import { formatBytes } from "../../../../../src/protocol/client/chat/attachments.js"
 import { Icon, ICONS } from "../../controls/icons.js"
-import type { createComposerAttachments } from "../attachments.js"
+import type { createComposerAttachments } from "./attachments.js"
 
 /** Show the draft's prepared files and let the composer open the native chooser. */
 export function AttachmentPicker(props: {

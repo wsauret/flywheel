@@ -29,6 +29,11 @@ const initialInteraction = (block: FrontendQuestionBlock): QuestionInteraction =
   collapsed: false,
 })
 
+/** The answer the form shows for one question. Text typed into Other answers
+ *  only while Other is open, so a pick replaces it and still keeps it. */
+const answerOf = ({ chosen, freeform, otherOpen }: QuestionInteraction, entry: FrontendQuestionEntry) =>
+  resolveQuestionAnswer(entry, chosen[entry.question], otherOpen[entry.question] ? freeform[entry.question] : undefined)
+
 /** Keeps each session's unanswered question choices until current data settles them. */
 export function createQuestionInteractions() {
   const states = new Map<string, ReturnType<typeof createSignal<QuestionInteraction>>>()
@@ -53,8 +58,8 @@ export function createQuestionInteractions() {
      *  record marks only the skipped questions cancelled (PI-INTERACTION-009).
      *  With nothing to keep, it cancels the question. */
     skip(actions: Pick<ClientActions, "answer" | "cancelQuestion">, sessionId: string, block: FrontendQuestionBlock): void {
-      const { chosen, freeform } = stateOf(sessionId, block)[0]()
-      const settlement = questionSkip(block.questions.map((entry) => [entry.question, resolveQuestionAnswer(entry, chosen[entry.question], freeform[entry.question])]))
+      const interaction = stateOf(sessionId, block)[0]()
+      const settlement = questionSkip(block.questions.map((entry) => [entry.question, answerOf(interaction, entry)]))
       if (settlement.kind === "answer") actions.answer(block.toolUseId, settlement.answers)
       else actions.cancelQuestion(block.toolUseId)
     },
@@ -152,7 +157,7 @@ export function QuestionPanel(props: {
   createEffect(on(() => props.expand?.(), (request) => { if (request !== undefined) setCollapsed(false) }, { defer: true }))
 
   const questions = () => props.block().questions
-  const answerFor = (entry: FrontendQuestionEntry) => resolveQuestionAnswer(entry, chosen()[entry.question], freeform()[entry.question])
+  const answerFor = (entry: FrontendQuestionEntry) => answerOf(interaction(), entry)
   const answered = createMemo(() => questions().filter(entry => answerFor(entry) !== undefined).length)
   const complete = () => answered() === questions().length
   const progress = () => `${answered()} of ${questions().length} answered`
@@ -203,7 +208,6 @@ export function QuestionPanel(props: {
     // A pick that would change the answer already on its way joins it instead:
     // the marks keep showing the answer that was sent.
     if (!choiceId || answering()) return
-    setFreeform((current) => ({ ...current, [entry.question]: "" }))
     setOtherOpen((current) => ({ ...current, [entry.question]: false }))
     setChosen((current) => {
       const existing = current[entry.question] ?? { ids: [], text: {} }
@@ -212,12 +216,14 @@ export function QuestionPanel(props: {
       return { ...current, [entry.question]: { ...existing, ids } }
     })
   }
-  /** Opening Other only opens its field. The picks stay until the person types
-   *  there, because the text, not the open field, is what replaces them; the
-   *  terminal dock follows the same rule. */
+  /** The picks stay until Other has text, because the text, not the open
+   *  field, is what replaces them. Text kept from before a pick replaces them
+   *  as Other opens, except while an answer with those picks is on its way. */
   const openOther = (entry: FrontendQuestionEntry) => {
     props.interactions.edit(props.sessionId(), props.block().toolUseId)
+    if (answering()) return
     setOtherOpen((current) => ({ ...current, [entry.question]: true }))
+    typeOther(entry, freeform()[entry.question] ?? "")
   }
   const typeNamed = (entry: FrontendQuestionEntry, choiceId: string, text: string) => {
     setChosen((current) => ({ ...current, [entry.question]: applyNamedText(current[entry.question] ?? { ids: [], text: {} }, choiceId, text, entry.multiSelect) }))

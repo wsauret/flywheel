@@ -1,7 +1,23 @@
 import type { ComposerCheckpoint } from "../../../client/input/input-reload-checkpoint.js"
-import { restoreAttachments } from "../attachments.js"
+import type { ProtocolChatInputObject } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { restoreAttachments } from "../attachments/attachments.js"
 
 type Draft = ComposerCheckpoint["active"]
+
+/** Puts a message back into a draft, after what the draft holds. */
+function returnMessage(draft: Draft | undefined, message: Draft): Draft {
+  const restored = restoreAttachments(draft?.attachments ?? [], message)
+  return { text: [draft?.text, restored.text].filter(Boolean).join("\n"), attachments: restored.attachments }
+}
+
+/** The checkpoint with `messages`, in order, back in the new chat's draft, ahead of what it holds. */
+export function returnToNewChat(checkpoint: ComposerCheckpoint | undefined, messages: readonly ProtocolChatInputObject[]): ComposerCheckpoint | undefined {
+  if (messages.length === 0) return checkpoint
+  const saved: ComposerCheckpoint = checkpoint ?? { active: { text: "", attachments: [] }, drafts: {}, questions: {} }
+  const key = saved.sessionId === undefined ? "active" : "newChat"
+  const inputs = [...messages.map(({ text, attachments = [] }) => ({ text, attachments })), saved[key] ?? { text: "", attachments: [] }]
+  return { ...saved, [key]: inputs.reduce<Draft>(returnMessage, { text: "", attachments: [] }) }
+}
 
 /** The composer holds active input. Inactive drafts outlive transcript eviction. */
 export function createComposerDrafts(inactive: Map<string, Draft>, initialSessionId: string | undefined, orphaned: (sessionId: string) => boolean = () => false) {
@@ -26,9 +42,7 @@ export function createComposerDrafts(inactive: Map<string, Draft>, initialSessio
      *  request finishes while another pane is active. */
     recall(source: string | undefined, input: Draft, active: Draft): Draft | undefined {
       const previous = source === sessionId ? active : source === undefined ? newChat : read(source)
-      const restored = restoreAttachments(previous?.attachments ?? [], input)
-      const text = [previous?.text, restored.text].filter(Boolean).join("\n")
-      const merged = { text, attachments: restored.attachments }
+      const merged = returnMessage(previous, input)
       if (source === sessionId) return merged
       keep(source, merged)
       return undefined
@@ -70,7 +84,10 @@ export function createComposerDrafts(inactive: Map<string, Draft>, initialSessio
     move(next: string | undefined, active: Draft, created: boolean): Draft | undefined {
       const previous = sessionId
       sessionId = next
-      if (previous === undefined && created) { newChat = undefined; return active }
+      if (previous === undefined && created) {
+        newChat = undefined
+        return active.text || active.attachments.length ? active : take(undefined) ?? active
+      }
       keep(previous, active)
       return take(next)
     },

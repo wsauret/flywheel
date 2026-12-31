@@ -75,40 +75,72 @@ export function createProjectFiles(deps: ProjectFilesDeps): ProjectFilesService 
       const limit = Math.max(1, Math.min(200, Math.floor(request.limit)))
       const all = await entries()
       const query = request.query.trim()
-      if (query.length === 0) {
-        // A bare `@` is a person looking around: the top level, folders first.
-        const top = all.filter((entry) => !entry.path.includes("/"))
-        return { entries: top.slice(0, limit).map(publicEntry), total: top.length }
+      // A folder of the project with its slash, as picking one inserts it,
+      // keeps the search inside that folder (PI-INTERACTION-030).
+      const typed = query.slice(0, query.lastIndexOf("/") + 1)
+      const folder = all.some((entry) => entry.directory && `${entry.path}/` === typed) ? typed : ""
+      const inside = folder === "" ? all : all.filter((entry) => entry.path.startsWith(folder))
+      const pathInside = (entry: Searchable) => entry.path.slice(folder.length)
+      const term = query.slice(folder.length)
+      if (term.length === 0) {
+        // Nothing typed yet is a person looking around: one level, folders first.
+        const level = inside.filter((entry) => !pathInside(entry).includes("/"))
+        return { entries: level.slice(0, limit).map(publicEntry), total: level.length }
       }
-      const ranked = fuzzysort.go(query, all, {
-        keys: ["name", "path"],
+      // The limit applies after the order below, because fuzzysort cuts equal
+      // scores in no stated order.
+      const ranked = fuzzysort.go(term, inside, {
+        keys: ["name", pathInside],
         // The file's own name is what a person types first; the path is
         // where it lives.
         scoreFn: (result) => Math.max((result[0]?.score ?? 0) * 2, result[1]?.score ?? 0),
-        limit,
+        limit: 0,
         threshold: 0,
       })
-      return { entries: ranked.map((result) => publicEntry(result.obj)), total: ranked.total }
+      return { entries: bestMatches(ranked, limit).map((result) => publicEntry(result.obj)), total: ranked.total }
     },
   }
 }
 
 interface Searchable extends ProjectFileEntry {
   readonly name: string
+  /** Kept, because ranking compares it for every match on each keystroke. */
+  readonly depth: number
+}
+
+interface Match {
+  readonly obj: Searchable
+  readonly score: number
+}
+
+/** Whether `a` lists before `b`: the better score, then nearer the root, then by path. */
+const listsBefore = (a: Match, b: Match): boolean =>
+  (b.score - a.score || a.obj.depth - b.obj.depth || (a.obj.path < b.obj.path ? -1 : 1)) < 0
+
+/** The first `limit` matches in listing order. A short query matches most of
+ *  the project on each keystroke, so this never sorts them all. */
+function bestMatches(matches: Iterable<Match>, limit: number): readonly Match[] {
+  const best: Match[] = []
+  for (const match of matches) {
+    const last = best[limit - 1]
+    if (last !== undefined && !listsBefore(match, last)) continue
+    best.splice(best.findLastIndex((kept) => listsBefore(kept, match)) + 1, 0, match)
+    if (best.length > limit) best.pop()
+  }
+  return best
 }
 
 const publicEntry = ({ path, directory }: Searchable): ProjectFileEntry => ({ path, directory })
 
 /** The files plus every directory on their paths, each once, directories
- *  before files at equal depth and alphabetical within: the order a bare
- *  query lists and a tie in ranking falls back to. */
+ *  before files and alphabetical within: the order in which one level lists. */
 function withDirectories(files: readonly string[]): Searchable[] {
   const directories = new Set<string>()
   for (const file of files) {
     const parts = file.split("/")
     for (let depth = 1; depth < parts.length; depth += 1) directories.add(parts.slice(0, depth).join("/"))
   }
-  const entry = (path: string, directory: boolean): Searchable => ({ path, directory, name: path.slice(path.lastIndexOf("/") + 1) })
+  const entry = (path: string, directory: boolean): Searchable => ({ path, directory, name: path.slice(path.lastIndexOf("/") + 1), depth: path.split("/").length })
   return [
     ...[...directories].sort().map((path) => entry(path, true)),
     ...[...files].sort().map((path) => entry(path, false)),
