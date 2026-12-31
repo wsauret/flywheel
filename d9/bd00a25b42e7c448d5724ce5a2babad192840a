@@ -1,0 +1,18 @@
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 13-22,65-72
+website/src/styles/global.css
+  h_4b47e9e4a8b456 195-197
+website/tests/site-output.test.ts
+  h_4b47e9e4a8b456 44-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d9bd00a25b42e7c448d5724ce5a2babad192840a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
