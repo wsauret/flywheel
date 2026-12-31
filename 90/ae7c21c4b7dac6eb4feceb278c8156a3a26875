@@ -1,0 +1,64 @@
+webview/src/client/format/failure-message.ts
+  h_4b47e9e4a8b456 1-2,16-18
+src/cli/commands/auth.ts
+  h_4b47e9e4a8b456 12,16,232,323-324,438-439,449-459,461-462,464,468-470
+webview/src/app/sheets/models/options/model-option-detail.tsx
+  h_4b47e9e4a8b456 2
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 17,206-208,210,212,250
+src/protocol/client/auth-login.ts
+  h_4b47e9e4a8b456 3,26-28
+  h_4b47e9e4a8b456 29-30
+src/orchestration/app-service/auth/auth-status-projection.ts
+  h_4b47e9e4a8b456 1,7,160
+src/orchestration/auth/auth-actions.ts
+  h_4b47e9e4a8b456 9,699-709
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 53,61,476-481,517-527,547-572
+  h_4b47e9e4a8b456 528-532,573-574
+webview/src/app/sheets/models/models-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 138-149
+webview/src/modules/workflows/screen/models-sheet.tsx
+  h_4b47e9e4a8b456 15,44,102-104,217
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 398-413
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 719
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 211
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 7,357,451
+webview/src/modules/workflows/screen/card-screen-fixture.tsx
+  h_4b47e9e4a8b456 39
+webview/src/client/format/failure-message.test.ts
+  h_4b47e9e4a8b456 5-9,21,26,32-37
+tests/unit/orchestration/auth/auth-actions.test.ts
+  h_4b47e9e4a8b456 5,194,294,308,313,321
+webview/src/modules/workflows/screen/workflow-card-screen.test.ts
+  h_4b47e9e4a8b456 116-127
+webview/src/app/sheets/models/models-sheet.tsx
+  h_4b47e9e4a8b456 16,380-387,389-403
+src/protocol/client/runtime/connection-failures.ts
+  h_4b47e9e4a8b456 39-50,251
+webview/src/modules/subscription-usage/sheet.test.tsx
+  h_4b47e9e4a8b456 38,40
+webview/src/app/sheets/models/options/model-option-list.test.ts
+  h_4b47e9e4a8b456 1-72
+tests/unit/orchestration/app-service/auth/models/login-settlement.test.ts
+  h_4b47e9e4a8b456 4,44,54
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 203,257
+webview/src/app/sheets/models/options/model-option-list.tsx
+  h_4b47e9e4a8b456 4-5,7-8,28-33,36-37,45-46,51-57,59-68,71-72,74,86-88,127-128,163-164,179-180
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "90ae7c21c4b7dac6eb4feceb278c8156a3a26875",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
