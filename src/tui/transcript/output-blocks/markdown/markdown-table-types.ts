@@ -3,18 +3,11 @@ import type { TextChunk } from "@opentui/core"
 export type TableColumnAlign = "left" | "center" | "right" | null
 export type TableCellAlign = "left" | "center" | "right"
 
-interface ColumnFlexSpec {
-  flexBasis: number
-  flexGrow: number
-  flexShrink: number
-  minWidth: number
-}
-
 export interface ColumnSpec {
-  minContentWidth: number
-  maxContentWidth: number
+  /** The narrowest and widest useful widths of the cell text, without borders. */
+  minWidth: number
+  maxWidth: number
   align: TableColumnAlign
-  flex: ColumnFlexSpec
 }
 
 export interface TableCell {

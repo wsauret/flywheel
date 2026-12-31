@@ -1,7 +1,7 @@
 import { RGBA, createTextAttributes } from "@opentui/core"
 import { describe, expect, it } from "bun:test"
 import { marked, type Token, type Tokens } from "marked"
-import { buildTableModel, shouldUseCardView } from "../../../../../src/tui/transcript/output-blocks/markdown/markdown-table-helpers.js"
+import { buildTableModel, gridColumnWidths } from "../../../../../src/tui/transcript/output-blocks/markdown/markdown-table-helpers.js"
 import type { MarkdownStyles } from "../../../../../src/tui/transcript/output-blocks/markdown/markdown-styles.js"
 import { BOLD, ITALIC, UNDERLINE } from "../../../../../src/tui/terminal/text-attributes.js"
 
@@ -42,24 +42,18 @@ function table(markdown: string): Tokens.Table {
 }
 
 describe("buildTableModel", () => {
-  it("sizes columns from words and cell widths but caps the Yoga minimum for huge words", () => {
+  it("sizes columns from their widest cell and protects at most twelve of its columns", () => {
     const huge = "x".repeat(190)
     const model = buildTableModel(
       table(`| A | B | Name |\n| --- | --- | --- |\n| alpha beta | z | ${huge} |\n| x | wider content here |\n`),
       styles,
     )
 
-    expect(model.columns[2]?.minContentWidth).toBe(190)
-    // Twelve protected content columns plus the one-column left border.
-    expect(model.columns[2]?.flex.minWidth).toBe(13)
+    expect(model.columns[2]).toMatchObject({ minWidth: 12, maxWidth: 190 })
     expect(model.rows[1]?.map((cell) => cell.plain)).toEqual(["x", "wider content here", ""])
 
-    expect(model.columns[0]?.minContentWidth).toBe("alpha".length)
-    expect(model.columns[1]?.minContentWidth).toBe("content".length)
-    expect(model.columns[0]?.maxContentWidth).toBe("alpha beta".length)
-    expect(model.columns[0]?.flex.flexBasis).toBe("│alpha beta".length)
-    expect(model.columns[1]?.maxContentWidth).toBe("wider content here".length)
-    expect(model.columns[1]?.flex.flexBasis).toBe("│wider content here".length)
+    expect(model.columns[0]).toMatchObject({ minWidth: 10, maxWidth: "alpha beta".length })
+    expect(model.columns[1]).toMatchObject({ minWidth: 12, maxWidth: "wider content here".length })
   })
 
   it("centers bold headers and applies default and explicit body alignment", () => {
@@ -106,26 +100,32 @@ describe("buildTableModel", () => {
   })
 })
 
-describe("shouldUseCardView", () => {
-  it("switches to card view only when projected wrapped height exceeds the threshold", () => {
+describe("gridColumnWidths", () => {
+  const grid = (widths: readonly number[]) => widths.reduce((sum, width) => sum + width + 1, 1)
+
+  it("gives way to cards when the narrowest grid is wider than the pane", () => {
     const model = buildTableModel(
-      table("| A | B |\n| --- | --- |\n| one two three four five six seven eight | short |\n"),
+      table("| Name | Left | Center | Right |\n| --- | :--- | :---: | ---: |\n| a much longer name | 1 | 22 | 333 |\n"),
       styles,
     )
 
-    expect(shouldUseCardView(model, 80)).toBe(false)
-    expect(shouldUseCardView(model, 6)).toBe(true)
+    expect(gridColumnWidths(model, 32)).toEqual([12, 4, 6, 5])
+    expect(gridColumnWidths(model, 31)).toBeUndefined()
   })
 
-  it("stays in grid mode at the card-view line threshold", () => {
-    // Four wrapped lines in the narrowest three-column cell is the most a grid row holds.
-    const model = buildTableModel(
-      table("| A |\n| --- |\n| w0 w1 w2 w3 |\n"),
-      styles,
-    )
+  it("fills the pane exactly at every width that is too narrow for the full text", () => {
+    const headers = ["Configuration parameter name", "Default production value", "Maximum permitted concurrency", "Responsible maintenance team", "Documentation reference identifier"]
+    const model = buildTableModel(table(`| ${headers.join(" | ")} |\n${"| --- ".repeat(5)}|\n| retries | 3 | 10 | platform | DOC-1 |\n`), styles)
+    const full = grid(headers.map((header) => header.length))
 
-    expect(shouldUseCardView(model, 3)).toBe(false)
-    const fiveWords = buildTableModel(table("| A |\n| --- |\n| w0 w1 w2 w3 w4 |\n"), styles)
-    expect(shouldUseCardView(fiveWords, 3)).toBe(true)
+    for (let pane = 66; pane <= full; pane++) expect(grid(gridColumnWidths(model, pane) ?? [])).toBe(pane)
+    expect(gridColumnWidths(model, full + 40)).toEqual(headers.map((header) => header.length))
+  })
+
+  it("gives way to cards when a row would wrap past four lines", () => {
+    const wrapped = (cells: number) => buildTableModel(table(`| A |\n| --- |\n| ${"w".repeat(cells)} |\n`), styles)
+
+    expect(gridColumnWidths(wrapped(12 * 4), 14)).toEqual([12])
+    expect(gridColumnWidths(wrapped(12 * 4 + 1), 14)).toBeUndefined()
   })
 })

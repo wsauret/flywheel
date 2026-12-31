@@ -9,15 +9,16 @@ import { createEffect, createMemo, Index, Show, type JSX } from "solid-js"
 import { markdownTextChunk } from "./format-token.js"
 import {
   buildTableModel,
+  gridColumnWidths,
   ruleChars,
-  shouldUseCardView,
   type TableRuleKind,
   vbar,
 } from "./markdown-table-helpers.js"
 import type { MarkdownStyles } from "./markdown-styles.js"
-import type { ColumnSpec, TableCell, TableCellAlign, TableModel } from "./markdown-table-types.js"
+import type { TableCell, TableCellAlign, TableModel } from "./markdown-table-types.js"
 
 const CELL_WRAP_MODE = "word" as const
+const LEFT_BORDER_WIDTH = 1
 type TableBorderColor = NonNullable<TextChunk["fg"]>
 
 interface MarkdownTableProps {
@@ -34,7 +35,7 @@ interface MarkdownTableProps {
 export function MarkdownTable(props: MarkdownTableProps): JSX.Element {
   const model = createMemo(() => buildTableModel(props.token, props.styles))
   const measuredWidth = createMeasuredWidth()
-  const useCard = createMemo(() => shouldUseCardView(model(), measuredWidth.width()))
+  const columnWidths = createMemo(() => gridColumnWidths(model(), measuredWidth.width()))
 
   return (
     <box
@@ -44,8 +45,8 @@ export function MarkdownTable(props: MarkdownTableProps): JSX.Element {
     >
       {/* Wait for local measurement to avoid a grid-to-card flicker. */}
       <Show when={measuredWidth.width() > 0}>
-        <Show when={useCard()} fallback={<TableGrid model={model()} borderColor={props.borderColor} textColor={props.textColor} />}>
-          <TableCards model={model()} borderColor={props.borderColor} textColor={props.textColor} />
+        <Show when={columnWidths()} fallback={<TableCards model={model()} borderColor={props.borderColor} textColor={props.textColor} />}>
+          {(widths) => <TableGrid model={model()} columnWidths={widths()} borderColor={props.borderColor} textColor={props.textColor} />}
         </Show>
       </Show>
     </box>
@@ -58,20 +59,24 @@ interface TableProps {
   textColor: TableBorderColor
 }
 
-function TableGrid(props: TableProps): JSX.Element {
+interface TableGridProps extends TableProps {
+  columnWidths: readonly number[]
+}
+
+function TableGrid(props: TableGridProps): JSX.Element {
   return (
     <box flexDirection="column" width="100%">
-      <TableRuleRow kind="top" model={props.model} borderColor={props.borderColor} />
-      <TableContentRow cells={props.model.header} model={props.model} borderColor={props.borderColor} textColor={props.textColor} />
-      <TableRuleRow kind="middle" model={props.model} borderColor={props.borderColor} />
-      <Show when={props.model.rows.length > 0} fallback={<TableRuleRow kind="bottom" model={props.model} borderColor={props.borderColor} />}>
+      <TableRuleRow kind="top" columnWidths={props.columnWidths} borderColor={props.borderColor} />
+      <TableContentRow cells={props.model.header} columnWidths={props.columnWidths} borderColor={props.borderColor} textColor={props.textColor} />
+      <TableRuleRow kind="middle" columnWidths={props.columnWidths} borderColor={props.borderColor} />
+      <Show when={props.model.rows.length > 0} fallback={<TableRuleRow kind="bottom" columnWidths={props.columnWidths} borderColor={props.borderColor} />}>
         <Index each={props.model.rows}>
           {(row, rowIndex) => (
             <>
-              <TableContentRow cells={row()} model={props.model} borderColor={props.borderColor} textColor={props.textColor} />
+              <TableContentRow cells={row()} columnWidths={props.columnWidths} borderColor={props.borderColor} textColor={props.textColor} />
               <TableRuleRow
                 kind={rowIndex === props.model.rows.length - 1 ? "bottom" : "middle"}
-                model={props.model}
+                columnWidths={props.columnWidths}
                 borderColor={props.borderColor}
               />
             </>
@@ -82,14 +87,14 @@ function TableGrid(props: TableProps): JSX.Element {
   )
 }
 
-function TableContentRow(props: TableProps & { cells: TableCell[] }): JSX.Element {
+function TableContentRow(props: { cells: TableCell[]; columnWidths: readonly number[]; borderColor: TableBorderColor; textColor: TableBorderColor }): JSX.Element {
   return (
     <box flexDirection="row" alignItems="stretch" width="100%">
-      <Index each={props.model.columns}>
-        {(column, col) => {
-          // SAFETY: buildTableModel sizes columns and every row (header/body) to
-          // the same columnCount, so col indexes a present cell.
-          return <TableContentCell column={column()} cell={props.cells[col]!} borderColor={props.borderColor} textColor={props.textColor} />
+      <Index each={props.columnWidths}>
+        {(width, col) => {
+          // SAFETY: gridColumnWidths gives one width per column, and buildTableModel
+          // sizes every row to the same columnCount, so col indexes a present cell.
+          return <TableContentCell width={width()} cell={props.cells[col]!} borderColor={props.borderColor} textColor={props.textColor} />
         }}
       </Index>
       <box border={["left"]} customBorderChars={vbar} borderColor={props.borderColor} width={1} flexShrink={0} />
@@ -97,16 +102,14 @@ function TableContentRow(props: TableProps & { cells: TableCell[] }): JSX.Elemen
   )
 }
 
-function TableContentCell(props: { column: ColumnSpec; cell: TableCell; borderColor: TableBorderColor; textColor: TableBorderColor }): JSX.Element {
+function TableContentCell(props: { width: number; cell: TableCell; borderColor: TableBorderColor; textColor: TableBorderColor }): JSX.Element {
   return (
     <box
       border={["left"]}
       customBorderChars={vbar}
       borderColor={props.borderColor}
-      flexBasis={props.column.flex.flexBasis}
-      flexGrow={props.column.flex.flexGrow}
-      flexShrink={props.column.flex.flexShrink}
-      minWidth={props.column.flex.minWidth}
+      width={props.width + LEFT_BORDER_WIDTH}
+      flexShrink={0}
       flexDirection="row"
       justifyContent={justifyFor(props.cell.align)}
     >
@@ -115,12 +118,12 @@ function TableContentCell(props: { column: ColumnSpec; cell: TableCell; borderCo
   )
 }
 
-function TableRuleRow(props: { kind: TableRuleKind; model: TableModel; borderColor: TableBorderColor }): JSX.Element {
+function TableRuleRow(props: { kind: TableRuleKind; columnWidths: readonly number[]; borderColor: TableBorderColor }): JSX.Element {
   return (
     <box flexDirection="row" width="100%" height={1}>
-      <Index each={props.model.columns}>
-        {(column, col) => (
-          <TableRuleCell kind={props.kind} position={col} column={column()} borderColor={props.borderColor} />
+      <Index each={props.columnWidths}>
+        {(width, col) => (
+          <TableRuleCell kind={props.kind} position={col} width={width()} borderColor={props.borderColor} />
         )}
       </Index>
       <box
@@ -138,7 +141,7 @@ function TableRuleRow(props: { kind: TableRuleKind; model: TableModel; borderCol
 function TableRuleCell(props: {
   kind: TableRuleKind
   position: number
-  column: ColumnSpec
+  width: number
   borderColor: TableBorderColor
 }): JSX.Element {
   return (
@@ -146,19 +149,20 @@ function TableRuleCell(props: {
       border={["top", "left"]}
       customBorderChars={ruleChars(props.kind, props.position)}
       borderColor={props.borderColor}
-      flexBasis={props.column.flex.flexBasis}
-      flexGrow={props.column.flex.flexGrow}
-      flexShrink={props.column.flex.flexShrink}
-      minWidth={props.column.flex.minWidth}
+      width={props.width + LEFT_BORDER_WIDTH}
+      flexShrink={0}
       height={1}
     />
   )
 }
 
 function TableCards(props: TableProps): JSX.Element {
+  // A streaming table has its headers before its first row. One card without
+  // values shows them.
+  const cards = () => props.model.rows.length > 0 ? props.model.rows : [[]]
   return (
     <box flexDirection="column" width="100%">
-      <Index each={props.model.rows}>
+      <Index each={cards()}>
         {(row, rowIndex) => (
           <>
             <Show when={rowIndex > 0}>
@@ -173,13 +177,12 @@ function TableCards(props: TableProps): JSX.Element {
             <box flexDirection="column" width="100%">
               <Index each={props.model.columns}>
                 {(_column, col) => {
-                  // SAFETY: buildTableModel sizes columns, cardLabels, and every
-                  // row to the same columnCount, so col indexes present
-                  // entries in both cardLabels and row.
+                  // SAFETY: buildTableModel sizes columns and cardLabels to the
+                  // same columnCount, so col indexes a present label.
                   return (
                     <CardLine
                       label={props.model.cardLabels[col]!}
-                      value={row()[col]!.chunks}
+                      value={row()[col]?.chunks ?? []}
                       textColor={props.textColor}
                     />
                   )

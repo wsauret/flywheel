@@ -31,13 +31,24 @@ function render(markdown: string) {
   return marked.lexer(markdown).flatMap((token) => renderMarkdownToken(token, styles))
 }
 
+describe("markdown spacing", () => {
+  it.each([
+    ["bold then code", "**Evidence:** `bin/cli.ts` parses", "Evidence: bin/cli.ts parses"],
+    ["code then code", "`a` `b`", "a b"],
+    ["link then code", "[l](https://example.com) `c`", "l c"],
+    ["bold then bold in a list item", "- **x** **y**", "- x y"],
+    ["bold lines", "**x**\n**y**", "x\ny"],
+  ])("keeps the source whitespace between adjacent spans: %s", (_name, markdown, shown) => {
+    expect(plainOf(render(markdown))).toBe(shown)
+  })
+})
+
 describe("markdown paths", () => {
-  it("keeps plain paths unlinked and folds spaces into the preceding words", () => {
+  it("keeps plain paths unlinked", () => {
     const text = "see src/app.ts and src/app.ts:42 for details"
     const chunks = render(text)
     expect(plainOf(chunks)).toBe(text)
     expect(chunks.some((chunk) => chunk.link)).toBe(false)
-    expect(chunks.some((chunk) => /^\s/.test(chunk.text))).toBe(false)
   })
 
   it("styles inline code without linking commands, paths or line references", () => {

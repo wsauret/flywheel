@@ -13,7 +13,6 @@ import type {
 } from "./markdown-table-types.js"
 
 const MIN_COLUMN_WIDTH = 3
-const LEFT_BORDER_WIDTH = 1
 const CARDVIEW_LINE_THRESHOLD = 4
 const COLUMN_MIN_CONTENT_CAP = 12
 export type TableRuleKind = "top" | "middle" | "bottom"
@@ -90,18 +89,28 @@ export function buildTableModel(token: Tokens.Table, styles: MarkdownStyles): Ta
   }
 }
 
-export function shouldUseCardView(model: TableModel, measuredContentWidth: number): boolean {
-  const widths = projectedColumnWidths(model, measuredContentWidth)
-  if (widths.length === 0) return false
+/** The text width of each grid column in a pane of `paneWidth` columns, or undefined when the table shows as cards: its
+ *  columns cannot shrink into the pane, or a row would wrap too tall. The widths and the borders never exceed the pane,
+ *  so the grid takes them as they are and no column is cut off. */
+export function gridColumnWidths(model: TableModel, paneWidth: number): readonly number[] | undefined {
+  // Each column draws its left border, and the last border closes the row.
+  const space = Math.floor(paneWidth) - model.columnCount - 1
+  const spare = space - model.columns.reduce((sum, column) => sum + column.minWidth, 0)
+  if (spare < 0) return undefined
 
-  for (const row of [model.header, ...model.rows]) {
-    const rowHeight = row.reduce((max, cell, col) => {
-      const width = widths[col] ?? MIN_COLUMN_WIDTH
-      return Math.max(max, projectedLineCount(cell.plain, width))
-    }, 1)
-    if (rowHeight > CARDVIEW_LINE_THRESHOLD) return true
-  }
-  return false
+  const wanted = model.columns.reduce((sum, column) => sum + column.maxWidth - column.minWidth, 0)
+  let wantedSoFar = 0
+  // Rounding the running total, not each share, hands out every spare cell.
+  const grownTo = (total: number) => wanted <= spare ? total : Math.floor((total * spare) / wanted)
+  const widths = model.columns.map(({ minWidth, maxWidth }) => {
+    const before = grownTo(wantedSoFar)
+    wantedSoFar += maxWidth - minWidth
+    return minWidth + grownTo(wantedSoFar) - before
+  })
+
+  const tooTall = [model.header, ...model.rows].some((row) =>
+    row.some((cell, col) => projectedLineCount(cell.plain, widths[col] ?? MIN_COLUMN_WIDTH) > CARDVIEW_LINE_THRESHOLD))
+  return tooTall ? undefined : widths
 }
 
 function buildCell(
@@ -121,27 +130,8 @@ function renderCell(tokens: Token[] | undefined, styles: MarkdownStyles, attribu
 }
 
 function columnSpec(token: Tokens.Table, col: number, cells: TableCell[]): ColumnSpec {
-  let minContentWidth = MIN_COLUMN_WIDTH
-  let maxContentWidth = MIN_COLUMN_WIDTH
-  for (const cell of cells) {
-    minContentWidth = Math.max(minContentWidth, longestWordWidth(cell.plain))
-    maxContentWidth = Math.max(maxContentWidth, displayWidth(cell.plain))
-  }
-
-  const protectedContent = Math.min(maxContentWidth, COLUMN_MIN_CONTENT_CAP)
-
-  return {
-    minContentWidth,
-    maxContentWidth,
-    align: columnAlign(token, col),
-    flex: {
-      // Yoga includes the left border in both the preferred and minimum widths.
-      flexBasis: maxContentWidth + LEFT_BORDER_WIDTH,
-      flexGrow: 0,
-      flexShrink: 1,
-      minWidth: protectedContent + LEFT_BORDER_WIDTH,
-    },
-  }
+  const maxWidth = cells.reduce((max, cell) => Math.max(max, displayWidth(cell.plain)), MIN_COLUMN_WIDTH)
+  return { minWidth: Math.min(maxWidth, COLUMN_MIN_CONTENT_CAP), maxWidth, align: columnAlign(token, col) }
 }
 
 function columnAlign(token: Tokens.Table, col: number): TableColumnAlign {
@@ -152,39 +142,10 @@ function bodyAlign(align: TableColumnAlign): TableCellAlign {
   return align ?? "left"
 }
 
-function longestWordWidth(text: string): number {
-  let max = 0
-  for (const word of text.split(/\s+/)) {
-    if (word.length > 0) max = Math.max(max, displayWidth(word))
-  }
-  return max
-}
-
-function projectedColumnWidths(model: TableModel, measuredContentWidth: number): number[] {
-  const count = model.columnCount
-  if (count === 0) return []
-
-  const targets = model.columns.map((column) => Math.max(column.maxContentWidth, MIN_COLUMN_WIDTH))
-  const targetTotal = targets.reduce((sum, width) => sum + width, 0)
-  if (targetTotal <= measuredContentWidth) return targets
-
-  const floorTotal = count * MIN_COLUMN_WIDTH
-  const available = Math.max(Math.floor(measuredContentWidth), floorTotal)
-  const slack = available - floorTotal
-  const headrooms = targets.map((target) => target - MIN_COLUMN_WIDTH)
-  const totalHeadroom = headrooms.reduce((sum, headroom) => sum + headroom, 0)
-  if (totalHeadroom === 0) return targets.map(() => MIN_COLUMN_WIDTH)
-
-  return headrooms.map((headroom) => MIN_COLUMN_WIDTH + Math.floor((headroom / totalHeadroom) * slack))
-}
-
-// Pure card-mode estimate: each cell wraps to ceil(displayWidth / columnWidth),
-// summed per explicit newline. This intentionally avoids terminal/chrome math;
-// Phase 2 supplies the actual measured content width from Yoga.
+/** An estimate: a line wraps to at least its width divided by the column's, and word wrapping can add to that. */
 function projectedLineCount(text: string, columnWidth: number): number {
-  const width = Math.max(1, Math.floor(columnWidth))
   return text.split("\n").reduce((sum, line) => {
     const lineWidth = displayWidth(line)
-    return sum + Math.max(1, Math.ceil(lineWidth / width))
+    return sum + Math.max(1, Math.ceil(lineWidth / columnWidth))
   }, 0)
 }

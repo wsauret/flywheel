@@ -165,37 +165,6 @@ function keepNumbersAttached(text: string): string {
   return text.replace(NUMBER_MARKER_AFTER_SPACE, "\u00A0")
 }
 
-// Split paragraph text on whitespace runs, then fold standalone whitespace into
-// neighbors so wrapped prose never starts a visual line with an orphaned space.
-function textChunks(text: string): TextChunk[] {
-  if (!text) return []
-  const pieces = text.split(/(\s+)/).filter((p) => p.length > 0)
-  const folded: TextChunk[] = []
-  let leadingWhitespace = ""
-
-  for (const piece of pieces) {
-    if (/^\s+$/.test(piece)) {
-      const prev = folded[folded.length - 1]
-      if (prev) {
-        folded[folded.length - 1] = { ...prev, text: prev.text + piece }
-      } else {
-        leadingWhitespace += piece
-      }
-      continue
-    }
-
-    folded.push(markdownTextChunk(leadingWhitespace + piece))
-    leadingWhitespace = ""
-  }
-
-  if (leadingWhitespace) {
-    const prev = folded[folded.length - 1]
-    if (prev) folded[folded.length - 1] = { ...prev, text: prev.text + leadingWhitespace }
-  }
-
-  return folded
-}
-
 // Split chunk array on newline characters into per-line chunk arrays.
 export function splitLines(chunks: TextChunk[]): TextChunk[][] {
   let current: TextChunk[] = []
@@ -284,10 +253,10 @@ function textLeaf(token: Tokens.Text | Tokens.Generic, place: Place): TextChunk[
   if (place.parent?.type === "link") return [markdownTextChunk(text)]
   if (place.parent?.type === "list_item") {
     return token.tokens === undefined
-      ? textChunks(keepNumbersAttached(text))
+      ? [markdownTextChunk(keepNumbersAttached(text))]
       : renderAll(token.tokens, { ...place, parent: token, listProse: true })
   }
-  return textChunks(place.listProse ? keepNumbersAttached(text) : text)
+  return [markdownTextChunk(place.listProse ? keepNumbersAttached(text) : text)]
 }
 
 function renderAt(token: Token, place: Place): TextChunk[] {

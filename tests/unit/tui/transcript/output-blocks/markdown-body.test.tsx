@@ -91,6 +91,44 @@ describe("MarkdownBody readable subdued styles", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it.each([[4, 40], [7, 80], [9, 100]])("shows the last of %s table columns at width %s", async (columns, width) => {
+    const row = (cell: (column: number) => string) => `| ${Array.from({ length: columns }, (_, column) => cell(column)).join(" | ")} |`
+    const source = [row((column) => `Heading ${column}`), row(() => "---"), row((column) => `cell value ${column}`)].join("\n")
+    const result = await testRender(() => <ThemeProvider mode="dark"><MarkdownBody>{source}</MarkdownBody></ThemeProvider>, { width, height: 30 })
+    try {
+      await result.renderOnce()
+      await result.renderOnce()
+      expect(result.captureCharFrame()).toContain(`Heading ${columns - 1}: cell value ${columns - 1}`)
+    } finally { result.renderer.destroy() }
+  })
+
+  it.each([70, 76, 80, 84])("draws every column of a five-column grid whole at width %s", async (width) => {
+    const source = "| Configuration parameter name | Default production value | Maximum permitted concurrency | Responsible maintenance team | Documentation reference identifier |\n|---|---|---|---|---|\n| retries | 3 | 10 | platform | DOC-1 |"
+    const result = await testRender(() => <ThemeProvider mode="dark"><MarkdownBody>{source}</MarkdownBody></ThemeProvider>, { width, height: 12 })
+    try {
+      await result.renderOnce()
+      await result.renderOnce()
+      const rows = result.captureCharFrame().split("\n")
+      expect(rows[0]).toMatch(/^┌.*┐$/)
+      expect(rows.find((row) => row.includes("retries"))).toMatch(/DOC-1 *│$/)
+    } finally { result.renderer.destroy() }
+  })
+
+  it("lists the headers of a table that is wider than the pane before its first row arrives", async () => {
+    const [content, setContent] = createSignal("| Heading A | Heading B | Heading C |\n|---|---|---|")
+    const result = await testRender(() => <ThemeProvider mode="dark"><MarkdownBody>{content()}</MarkdownBody></ThemeProvider>, { width: 24, height: 8 })
+    const rows = async () => {
+      await result.renderOnce()
+      await result.renderOnce()
+      return result.captureCharFrame().trimEnd().split("\n").map((row) => row.trimEnd())
+    }
+    try {
+      expect(await rows()).toEqual(["Heading A:", "Heading B:", "Heading C:"])
+      setContent(`${content()}\n| 1 | 2 | 3 |`)
+      expect(await rows()).toEqual(["Heading A: 1", "Heading B: 2", "Heading C: 3"])
+    } finally { result.renderer.destroy() }
+  })
+
   it.each([70, 18])("renders table grid or cards with opaque subdued cell colors at width %s", async (width) => {
     const [content, setContent] = createSignal("| Label | Value |\n| --- | --- |\n| plain | `code` and [link](https://example.com) with many words filling the value across several more wrapped lines in this narrow table |")
     let context: ReturnType<typeof useTheme> | undefined
