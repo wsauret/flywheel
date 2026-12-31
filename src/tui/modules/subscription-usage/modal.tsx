@@ -150,11 +150,11 @@ function TabsRow(props: { status: UsageStatusLine; width: number; children: JSX.
   const text = () => truncateToWidth(props.status.text, props.width - USAGE_TABS_WIDTH - 1)
   return <box flexDirection="row" justifyContent="space-between" height={1}><box flexShrink={0}>{props.children}</box><text fg={props.status.tone === "warning" ? theme.warning : theme.textMuted} overflow="hidden" wrapMode="none">{text()}</text></box>
 }
-/** One row of exclusive choices. Tabs, ranges, and pickers all read the same way: the active item is bracketed and bold. */
+/** Exclusive choices, which move whole to the next line when a row is full. Tabs, ranges, and pickers all read the same way: the active item is bracketed and bold. */
 function Choices<T extends string>(props: { items: readonly T[]; active: T | undefined; label?: (item: T) => string; disabled?: boolean; onSelect: (item: T) => void }) {
   const { theme } = useTheme()
   const label = (item: T) => props.label?.(item) ?? item
-  return <box flexDirection="row" gap={2}><For each={props.items}>{(item) => <box onMouseDown={() => !props.disabled && props.onSelect(item)}><text selectable={false} fg={item === props.active ? theme.primary : theme.textMuted} attributes={item === props.active ? BOLD : undefined}>{item === props.active ? `[${label(item)}]` : label(item)}</text></box>}</For></box>
+  return <box flexDirection="row" flexWrap="wrap" columnGap={2} flexShrink={0}><For each={props.items}>{(item) => <box flexShrink={0} maxWidth="100%" onMouseDown={() => !props.disabled && props.onSelect(item)}><text selectable={false} fg={item === props.active ? theme.primary : theme.textMuted} attributes={item === props.active ? BOLD : undefined}>{item === props.active ? `[${label(item)}]` : label(item)}</text></box>}</For></box>
 }
 /** A metered key has no allowance: its reading is the balance its provider reports, else why there is none. */
 function meteredStatus(observation: UsageSubscriptionObservation | undefined): string { return observation === undefined ? "Pay per use" : "metrics" in observation ? prepaidBalances(observation)[0] ?? "Pay per use" : observationStatus(observation) }
@@ -403,16 +403,19 @@ function HistoryView(props: Pick<UsageModalProps, "history" | "historyRange" | "
   const endMs = () => props.history?.endMs ?? Date.now()
   onCleanup(() => props.scroll.detach())
   const series = (source: UsageHistoryResult["sources"][number]) => [...historySeries(source, props.showDetailMetrics), ...spendSeries(source, startMs())]
-  return <box flexDirection="column">
+  // The source names can take several lines, so the charts get the lines that are left. On a short screen the headings give up theirs first.
+  return <box flexDirection="column" height={props.maxHeight + 1} overflow="hidden">
     <Choices items={USAGE_HISTORY_RANGES} active={props.historyRange} onSelect={props.onHistoryRangeChange} />
     <Show when={sources().length > 0} fallback={<Show when={props.history !== undefined}><text fg={theme.textMuted}>No provider observations</text></Show>}>
       <Section title="Source"><Choices items={sources().map((source) => source.sourceId)} active={selected()?.sourceId} label={labelOf} onSelect={props.onSourceChange} /></Section>
-      <Show when={selected()}>{(source) => <Section title={source().kind === "metered" ? "Spend over time" : `Use over time · ${source().count} in range`}>
-        <Show when={source().identity}>{login => <text fg={theme.textMuted}>{login()}</text>}</Show>
-        <scrollbox ref={props.scroll.attach} maxHeight={Math.max(1, props.maxHeight - 6 - Number(Boolean(source().identity)))} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column" gap={1}>
+      <Show when={selected()}>{(source) => <>
+        <Section title={source().kind === "metered" ? "Spend over time" : `Use over time · ${source().count} in range`}>
+          <Show when={source().identity}>{login => <text fg={theme.textMuted}>{login()}</text>}</Show>
+        </Section>
+        <scrollbox ref={props.scroll.attach} flexGrow={1} flexBasis={0} minHeight={1} contentOptions={{ minHeight: 0 }} viewportCulling={true}><box flexDirection="column" gap={1}>
           <Key each={series(source())} by="metricKey" fallback={<text fg={theme.textMuted}>{source().kind === "metered" ? "No spend in this range" : "No readings in this range"}</text>}>{(line) => <HistoryLine series={line()} startMs={startMs()} endMs={endMs()} width={props.width} />}</Key>
         </box></scrollbox>
-      </Section>}</Show>
+      </>}</Show>
     </Show>
   </box>
 }

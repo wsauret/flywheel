@@ -77,16 +77,27 @@ function displayBinding(binding: DisplayBinding): string {
   ].filter((part) => part !== undefined).join("+")
 }
 
-function actionShortcuts(): HelpShortcut[] {
+/** The app chord that takes the key. The keymap ignores super, so an app
+ *  binding of shift+up also takes shift+super+up. A linefeed counts as the
+ *  ctrl+j that the sheet shows for it, so the sheet gives that key one meaning. */
+function appChord({ ctrl, meta, shift, name }: DisplayBinding): string {
+  if (name === "linefeed") return "ctrl+j"
+  return [ctrl && "ctrl", meta && "meta", shift && "shift", name].filter(Boolean).join("+")
+}
+
+/** The text entry rows. An app binding takes its chord, such as Home, before
+ *  the prompt sees it, so these rows leave that chord out. */
+function actionShortcuts(chordFor: Keymap["chordFor"]): HelpShortcut[] {
+  const appChords = new Set<string>(DEFAULT_BINDINGS.map(({ commandId }) => chordFor(commandId)))
   const grouped = new Map<string, { section: HelpShortcutSection; description: string; keys: Set<string> }>()
   for (const binding of TEXT_ENTRY_KEY_BINDINGS) {
     const [section, description] = ACTION_HELP[binding.action]
     const id = binding.action
     const group = grouped.get(id) ?? { section, description, keys: new Set<string>() }
-    group.keys.add(displayBinding(binding))
+    if (!appChords.has(appChord(binding))) group.keys.add(displayBinding(binding))
     grouped.set(id, group)
   }
-  return [...grouped.values()].map(({ section, description, keys }) => [[...keys].join(" / "), description, section])
+  return [...grouped.values()].flatMap(({ section, description, keys }) => keys.size > 0 ? [[[...keys].join(" / "), description, section] as const] : [])
 }
 
 /** Keys that are neither text-entry actions nor remappable bindings. */
@@ -133,7 +144,7 @@ function viewShortcuts(section: HelpShortcutSection, keys: readonly SessionListK
 /** Returns the effective keyboard reference, including user-remapped app commands. */
 export function helpShortcuts(chordFor: Keymap["chordFor"]): readonly HelpShortcut[] {
   return [
-    ...actionShortcuts(),
+    ...actionShortcuts(chordFor),
     ...FIXED_SHORTCUTS,
     ...bindingShortcuts(chordFor),
     ...viewShortcuts("Sessions", [

@@ -26,7 +26,7 @@ type ReadTotals = Extract<SessionRow, { readonly totalsLoading: false }>
 function previewStats(row: ReadTotals | NonNullable<AccountFeedChat["usage"]>): string {
   const context = Math.round(row.contextPercent)
   return [Math.round(row.durationMs) > 0 && formatDuration(row.durationMs), formatCostSplit(row.totalCost, row.totalBilledCost), row.priceUnavailable && "price unavailable",
-    row.totalTokens > 0 && `${formatTokens(row.totalTokens)} tokens`, context > 0 && `${context}% context`].filter(Boolean).join(" · ")
+    row.totalTokens > 0 && `${formatTokens(row.totalTokens)} tokens`, context > 0 && `${context}% of window`].filter(Boolean).join(" · ")
 }
 
 function previewText(block: FrontendOutputBlock): string {

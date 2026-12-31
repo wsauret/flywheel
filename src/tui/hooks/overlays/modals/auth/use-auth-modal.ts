@@ -411,7 +411,7 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
       if (!attemptCurrent(attempt.id)) return
       if (!settleAttempt(attempt.id)) return
       if (review === "opened") { setState("login", undefined); return }
-      deps.showToast(apiKey === undefined ? { message: `Connected to ${login.label}.`, variant: "success" } : { message: `${login.label} API key saved${apiKeyReference(apiKey)?.kind === "variable" ? ` as ${apiKey}` : ""}`, variant: "success" })
+      deps.showToast(apiKey === undefined ? { message: `Connected to ${login.label}.`, variant: "success" } : { message: `${login.label.endsWith("API Key") ? login.label : `${login.label} API key`} saved${apiKeyReference(apiKey)?.kind === "variable" ? ` as ${apiKey}` : ""}`, variant: "success" })
       if (owner?.isOpen()) navigateToList()
     } catch (err) {
       if (!settleAttempt(attempt.id)) return

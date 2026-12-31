@@ -254,7 +254,7 @@ describe("AuthModal provider settings", () => {
       expect(frame).toContain("Status   Connected")
       expect(frame).toContain("API key  ••••wxyz")
       expect(frame).not.toContain("Catalog")
-      expect(frame).toContain("Available models enter")
+      expect(frame).toContain("> Available models enter")
       expect(frame).toContain("r replace key · d disconnect · ← back")
       expect(frame).not.toContain("enter/m models")
       expect(frame).not.toContain("Paid use")

@@ -256,7 +256,7 @@ function offerKey({ row }: PickerOfferRow): string {
 function usageReadings(usage: NonNullable<AccountFeedChat["usage"]>): string {
   const context = Math.min(100, Math.round(usage.contextPercent))
   const readings = [
-    context > 0 ? `${context}% context` : "",
+    context > 0 ? `${context}% of window` : "",
     formatCostSplit(usage.totalCost, usage.totalBilledCost),
     usage.priceUnavailable ? "price unavailable" : "",
   ].filter(Boolean)

@@ -516,8 +516,8 @@ describe("SessionPreviewPane", () => {
 
   const totals = { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalCost: 1.25, totalBilledCost: 0.5, totalTokens: 100, contextPercent: 10, contextPromptTokens: 50, durationMs: 1_000 } as const
   it.each([
-    { name: "labels incomplete price totals", catalog: { ...totals, totalsLoading: false, priceUnavailable: true }, line: "10% context · $0.50 · ~$0.75 · price unavailable" },
-    { name: "marks last known totals that are recalculated", catalog: { ...totals, totalsLoading: false, totalsUpdating: true, priceUnavailable: false }, line: "10% context · $0.50 · ~$0.75 · totals updating" },
+    { name: "labels incomplete price totals", catalog: { ...totals, totalsLoading: false, priceUnavailable: true }, line: "10% of window · $0.50 · ~$0.75 · price unavailable" },
+    { name: "marks last known totals that are recalculated", catalog: { ...totals, totalsLoading: false, totalsUpdating: true, priceUnavailable: false }, line: "10% of window · $0.50 · ~$0.75 · totals updating" },
     { name: "leaves unknown historical statistics blank", catalog: { id: "s1", kind: "chat", title: "Chat", lifecycleState: "inactive", notices: [], inputMode: { kind: "chat" }, lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: true }, line: "" },
   ] satisfies readonly { readonly name: string; readonly catalog: SessionCatalogRow; readonly line: string }[])("$name", async ({ catalog, line }) => {
     const lines = (await paneFrame(pickerRow(catalog), answers([]))).split("\n")
@@ -529,16 +529,16 @@ describe("SessionPreviewPane", () => {
     const { catalog: _connected, ...row } = pickerRow(catalogSession({ id: "a", title: "Chat" }))
     const usage = { totalCost: 1.25, totalBilledCost: 0.5, priceUnavailable: false, totalTokens: 75_600, contextPercent: 89, durationMs: 1_000 }
     const other = { ...row, project: feedProject("project", [], { state: { kind: "open" } }) }
-    expect(await paneFrame({ ...other, chat: { ...row.chat, usage } }, answers([]))).toContain("│  89% context · $0.50 · ~$0.75 ")
-    expect(await paneFrame(other, answers([]))).not.toContain("% context")
+    expect(await paneFrame({ ...other, chat: { ...row.chat, usage } }, answers([]))).toContain("│  89% of window · $0.50 · ~$0.75 ")
+    expect(await paneFrame(other, answers([]))).not.toContain("% of window")
   })
 
   // The pane beside the list of a 100-column terminal, the one above it in an 80-column terminal, and a very narrow one.
   it.each([
-    { width: 50, height: 28, compact: false, lines: ["Chat", "89% context · $12.34 · ~$30.00", "totals updating", "enter to open, esc to close"] },
-    { width: 80, height: 10, compact: true, lines: ["Chat", "89% context · $12.34 · ~$30.00 · totals updating", "enter to open, esc to close"] },
-    { width: 110, height: 10, compact: true, lines: ["Chat", "enter to open, esc to close · 89% context · $12.34 · ~$30.00 · totals updating"] },
-    { width: 30, height: 20, compact: true, lines: ["Chat", "89% context · $12.34", "~$30.00", "totals updating", "enter to open", "esc to close"] },
+    { width: 50, height: 28, compact: false, lines: ["Chat", "89% of window · $12.34 · ~$30.00", "totals updating", "enter to open, esc to close"] },
+    { width: 80, height: 10, compact: true, lines: ["Chat", "89% of window · $12.34 · ~$30.00 · totals updating", "enter to open, esc to close"] },
+    { width: 110, height: 10, compact: true, lines: ["Chat", "enter to open, esc to close · 89% of window · $12.34 · ~$30.00 · totals updating"] },
+    { width: 30, height: 20, compact: true, lines: ["Chat", "89% of window · $12.34", "~$30.00", "totals updating", "enter to open", "esc to close"] },
   ])("shows every reading and key whole in a frame $width columns wide, and the newest output above it", async ({ width, height, compact, lines }) => {
     const Pane = await readingPane()
     const row = pickerRow({ ...totals, totalsLoading: false, totalsUpdating: true, priceUnavailable: false, durationMs: 4_000_000, totalCost: 42.34, totalBilledCost: 12.34, totalTokens: 75_600, contextPercent: 89 })
@@ -554,7 +554,7 @@ describe("SessionPreviewPane", () => {
       expect(bottom).toBe(height - (compact ? 1 : 2))
       expect(screen.slice(0, top).findLast((text) => text.trim() !== "")).toContain("line 39")
       const keys = rendered.captureSpans().lines[bottom - 1]?.spans.find(({ text }) => text.includes("esc to close"))
-      const readings = rendered.captureSpans().lines.flatMap(({ spans }) => spans).find(({ text }) => text.includes("89% context"))
+      const readings = rendered.captureSpans().lines.flatMap(({ spans }) => spans).find(({ text }) => text.includes("89% of window"))
       expect(keys && readings && !keys.fg.equals(readings.fg)).toBe(true)
     } finally {
       rendered.renderer.destroy()

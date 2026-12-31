@@ -326,7 +326,7 @@ function ProviderSettingsView(props: { view: Extract<AuthView, { kind: "provider
   const capability = () => accountTarget()?.capability
   const detail = () => { const current = capability(); return current === undefined ? undefined : subscriptionSpendConsentDetail(props.consent, current) }
   // The Available models button is the one stop before the paid-use rows, so it carries focus while the consent cursor sits above them.
-  const modelsFocused = () => props.view.option.modelSelectionAvailable && accountTarget() !== undefined && (detail() === undefined || detail()?.cursor === CONSENT_ACTION_CURSOR)
+  const modelsFocused = () => props.view.option.modelSelectionAvailable && (detail() === undefined || detail()?.cursor === CONSENT_ACTION_CURSOR)
   const facts = (): Fact[] => {
     const target = accountTarget()
     const cap = capability()

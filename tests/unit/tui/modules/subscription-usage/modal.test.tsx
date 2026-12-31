@@ -103,6 +103,45 @@ describe("Usage account browser", () => {
     } finally { result.renderer.destroy() }
   })
 
+  it("moves whole source names to a second line, and still scrolls to the end of the charts", async () => {
+    const source = fixtures.usageHistory.sources[0]!
+    const labels = ["ChatGPT Work", "SuperGrok", "Anthropic", "Vertex OpenAI", "Copilot", "DeepSeek", "OpenRouter"]
+    const latest = Array.from({ length: 6 }, (_, index) => fixtures.usageMetric(`window_${index}`, `Window ${index}`, 0.5))
+    const history = { ...fixtures.usageHistory, sources: labels.map((label) => ({ ...source, sourceId: label, label, latest, peak: latest })) }
+    const scrolls = scrollControllers()
+    const { result } = await renderUsage({ view: "history", history, scrolls, selectedSourceId: "ChatGPT Work" }, 80, 24)
+    try {
+      const lines = result.captureCharFrame().split("\n").map((line) => line.split("│")[1]?.trim() ?? "")
+      const start = lines.indexOf("Source") + 1
+      expect(lines.slice(start, start + 2).join("  ").split(/ {2,}/)).toEqual(["[ChatGPT Work]", ...labels.slice(1)])
+      scrolls.history.scrollBy(1_000)
+      await result.renderOnce()
+      const scrolled = result.captureCharFrame().split("\n")
+      const last = scrolled.findIndex((line) => line.includes("Window 5"))
+      expect(last).toBeGreaterThan(0)
+      // The chart's axis is the last line of the scrolled content.
+      expect(scrolled[last + 2]).toMatch(/[A-Z][a-z]{2} \d+/)
+      expect(scrolled.findIndex((line) => line.includes("←→ range"))).toBeGreaterThan(last + 2)
+    } finally { result.renderer.destroy() }
+  })
+
+  it.each([[14, undefined], [18, "work@example.com"]])("keeps a chart line above the footer under two lines of sources at 80x%s", async (height, identity) => {
+    const source = { ...fixtures.usageHistory.sources[0]!, ...(identity === undefined ? {} : { identity }) }
+    const labels = ["ChatGPT Work", "SuperGrok", "Anthropic", "Vertex OpenAI", "Copilot", "DeepSeek", "OpenRouter"]
+    const history = { ...fixtures.usageHistory, sources: labels.map((label) => ({ ...source, sourceId: label, label })) }
+    const lines = (await frame({ view: "history", history, selectedSourceId: "ChatGPT Work" }, 80, height)).split("\n")
+    const chart = lines.findIndex((line) => line.includes("5-hour limit"))
+    expect(chart).toBeGreaterThan(lines.findIndex((line) => line.includes("OpenRouter")))
+    expect(lines.findIndex((line) => line.includes("↑↓ account · ←→ range"))).toBeGreaterThan(chart)
+  })
+
+  it("shows all of a source name that is longer than the row", async () => {
+    const source = fixtures.usageHistory.sources[0]!
+    const label = "The account that the whole research team shares for its long evaluation runs every week"
+    const text = (await frame({ view: "history", history: { ...fixtures.usageHistory, sources: [{ ...source, label }] } }, 80, 24)).replace(/[│\s]+/g, " ")
+    expect(text).toContain(`[${label}]`)
+  })
+
   it("cuts the domain of a long address before the name, clear of the scrollbar", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (source?.kind !== "subscription") throw new Error("Expected the first Usage fixture to be a subscription")
@@ -312,7 +351,8 @@ describe("Usage account browser", () => {
     expect(await frame({ accounts: accountsWithNoExpiry() })).toContain("does not expire")
   })
   it("keeps the reading and the whole tab switch beside every status, and warns only for a failed refresh", async () => {
-    const time = new Date(fixtures.usageAccounts.asOf).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    const asOf = new Date(fixtures.usageAccounts.asOf)
+    const time = `${asOf.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${asOf.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
     const tabs = "[Accounts]  Spend  History"
     const statusSpan = (result: Awaited<ReturnType<typeof renderUsage>>["result"]) => result.captureSpans().lines.flatMap((line) => line.spans).find((span) => span.text.includes("As of"))
     const { result, setProps } = await renderUsage()
