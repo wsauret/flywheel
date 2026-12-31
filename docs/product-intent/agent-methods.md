@@ -92,7 +92,7 @@ Flywheel agents do what the request asks and do not expand its scope. Without th
 
 ## PI-AGENT-194: Hard design questions start with discovery
 
-When a hard design needs outside ideas, Discover searches the public web first from independent angles. It widens the search as distinct leads emerge, follows unfamiliar terms into primary sources and checks failures. It reports search trails and gaps without exposing private details. Without permitted web access, it reports incomplete research. Synthesis checks coverage and identifies experiments that distinguish alternatives. With workflows available, a separate synthesis phase uses the powerful model tier by default. Routine lookups, settled changes and investigations of the project's own code skip Discover.
+When a hard design needs outside ideas, or a person asks for discovery, Flywheel announces Discover and launches it before any search of its own. Discover searches the public web first from independent angles. It follows new leads and unfamiliar terms into primary sources and checks failures. It reports search trails and gaps without exposing private details. Without permitted web access, it reports incomplete research. Synthesis checks coverage and identifies experiments that distinguish alternatives. With workflows available, a separate synthesis phase uses the powerful tier by default. Routine lookups, settled changes and investigations of the project's own code skip Discover.
 
 ## PI-AGENT-195: Checked research guides prototype comparisons
 

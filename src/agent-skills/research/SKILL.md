@@ -1,5 +1,5 @@
 ---
-description: Use for broad research. For open-ended external design ideas, route through Discover before searching the web.
+description: Use for research. For discovery or outside ideas, first say "Launching Discover". No local search before it.
 ---
 
 # Research
