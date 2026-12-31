@@ -1,0 +1,26 @@
+src/tui/transcript/output-blocks/markdown/format-token.ts
+  h_4b47e9e4a8b456 256,259
+src/tui/transcript/output-blocks/markdown/markdown-table-helpers.ts
+  h_4b47e9e4a8b456 92-113,133-134,145,149
+src/tui/transcript/output-blocks/markdown/markdown-table-types.ts
+  h_4b47e9e4a8b456 7-9
+src/tui/transcript/output-blocks/markdown/markdown-table.tsx
+  h_4b47e9e4a8b456 12,18,21,38,48-49,62-66,69-72,76,79,90,93-97,105,111-112,121,124-126,144,152-153,160-162,165,180-181,185
+tests/unit/tui/transcript/output-blocks/markdown-body.test.tsx
+  h_4b47e9e4a8b456 94-131
+tests/unit/tui/transcript/output-blocks/markdown-format-token.test.ts
+  h_4b47e9e4a8b456 34-45,47
+tests/unit/tui/transcript/output-blocks/markdown-table-helpers.test.ts
+  h_4b47e9e4a8b456 4,45,52,55-56,103-106,108,112-113,116-126,128-129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f675780c5b5aeb57929eb6129f220e7f8b8786ba",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
