@@ -1,0 +1,146 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 145,147,151,801-805
+src/orchestration/app-service/projections/frontend-projection.ts
+  h_4b47e9e4a8b456 7,489
+src/orchestration/modules/development/definitions/skills/webview-rendering/references/rules.md
+  h_4b47e9e4a8b456 248
+src/orchestration/session/control/messaging/child-session-run-evidence.ts
+  h_4b47e9e4a8b456 1,20-21,27-32,89-91,93-96
+src/orchestration/session/control/session-catalog-row.ts
+  h_4b47e9e4a8b456 4,103
+src/protocol/client/session/open-session-keeper.ts
+  h_4b47e9e4a8b456 43-46,96,189,191-203
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 4,212,247-261
+src/protocol/client/work/session-controls.ts
+  h_4b47e9e4a8b456 89-90,98,100-101,243-248
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 697-698
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 65
+tests/unit/orchestration/app-service/project-state/worker/project-state-workflow-recovery.test.ts
+  h_4b47e9e4a8b456 68
+tests/unit/orchestration/app-service/projections/frontend-projection.test.ts
+  h_4b47e9e4a8b456 84,90,93-94
+tests/unit/orchestration/app-service/projections/session-detail-projection.test.ts
+  h_4b47e9e4a8b456 473,502
+tests/unit/protocol/client/session/open-session-keeper.test.ts
+  h_4b47e9e4a8b456 272-300
+tests/unit/protocol/client/work/session-controls.test.ts
+  h_4b47e9e4a8b456 138-139
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 107
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 2,24,45-46,48,94-95,121,263-265,268-269,297-335,341-342,348,367-375,389,415-416,453-454,553,559-573,582-583,587,647,689-691,693,695
+webview/src/app/child-panel/child-panel-fixture.tsx
+  h_4b47e9e4a8b456 1-223
+webview/src/app/child-panel/child-panel-surface.tsx
+  h_4b47e9e4a8b456 1-144
+webview/src/app/child-panel/child-panel.test.ts
+  h_4b47e9e4a8b456 1-428
+webview/src/app/child-panel/child-panel.ts
+  h_4b47e9e4a8b456 1-232
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 146-148
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 9,21,132-137,151-158
+webview/src/app/composer/composer-pair-fixture.tsx
+  h_4b47e9e4a8b456 20-25,47,57,63-64,68
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 263
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 16,28,34,104,106,114-121,160-161,299,363-369,384,492,573,689,697,706
+webview/src/app/composer/drafts/composer-session-drafts.test.ts
+  h_4b47e9e4a8b456 8,12-13,15,230-288
+webview/src/app/composer/drafts/composer-session-drafts.ts
+  h_4b47e9e4a8b456 21-22,31
+webview/src/app/composer/prompt-owner.ts
+  h_4b47e9e4a8b456 5,8,10-11,15-16,25-27,39-41,46,48
+webview/src/app/composer/questions/composer-question.ts
+  h_4b47e9e4a8b456 5-24
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 5
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 6-8,171
+webview/src/app/controls/keyboard-dismissal.ts
+  h_4b47e9e4a8b456 1-35
+webview/src/app/dialogs/focus-trap.ts
+  h_4b47e9e4a8b456 89-91,104-109
+webview/src/app/screens/screen-stack.ts
+  h_4b47e9e4a8b456 72
+webview/src/app/screens/workspace-navigation.test.ts
+  h_4b47e9e4a8b456 47
+webview/src/app/screens/workspace-navigation.ts
+  h_4b47e9e4a8b456 14,17-18,57-59,61-62,66-73
+webview/src/app/sheets/sheet.tsx
+  h_4b47e9e4a8b456 51-54,84-85,90,124-125,133-134,149-151
+webview/src/app/sheets/workspace/agent-row.tsx
+  h_4b47e9e4a8b456 8
+webview/src/app/sheets/workspace/background-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 5,117-121
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 18,118
+webview/src/app/sheets/workspace/workspace-surface.tsx
+  h_4b47e9e4a8b456 21-22,25
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 22,121,124,191-197,204-216,219,224-228,231-232,246-277,281,285
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 13
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 88-89,95
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 4
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 25
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 15,607-608
+webview/src/client/input/input-reload-checkpoint.ts
+  h_4b47e9e4a8b456 53-55
+webview/src/client/input/input-reload-dom.ts
+  h_4b47e9e4a8b456 1,4-11
+webview/src/client/session/client-workspace.ts
+  h_4b47e9e4a8b456 178,330-334
+webview/src/client/session/navigation/session-navigation-fixture.ts
+  h_4b47e9e4a8b456 15,18,20-22,104-107
+webview/src/client/session/navigation/session-navigation.ts
+  h_4b47e9e4a8b456 87-88,125,250,308
+webview/src/client/session/residents/resident-connection-fixture.ts
+  h_4b47e9e4a8b456 163-164
+webview/src/client/session/residents/session-holds.ts
+  h_4b47e9e4a8b456 69-70,108,110
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 51-52,174-176
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 79,81-82,193,352-355,381-384
+webview/src/client/session/workspace/question-interactions.ts
+  h_4b47e9e4a8b456 2-3
+webview/src/client/session/workspace/session-drafts.ts
+  h_4b47e9e4a8b456 6,41-47,144,156,161,164-171
+webview/src/client/session/workspace/session-views.test.ts
+  h_4b47e9e4a8b456 7,156-178
+webview/src/index.ts
+  h_4b47e9e4a8b456 22,173,222-223,274-275,278-279,303,343-344,386
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 8
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 15
+webview/src/styles/agent-line.css
+  h_4b47e9e4a8b456 54-69
+webview/src/styles/workspace-panel.css
+  h_4b47e9e4a8b456 38-61
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "95aa5b4ba37b0f6ecd422067e1f956586c61ec18",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
