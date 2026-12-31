@@ -190,7 +190,7 @@ type ModelsDevBaselineForListing = (contribution: ModelCatalogContribution) => S
  *  differently, so neither can take the other's baseline. */
 function sharesBaseline(left: ModelCatalogContribution, right: ModelCatalogContribution): boolean {
   return left.canonicalizeWireId === right.canonicalizeWireId && left.isFreeWire === right.isFreeWire && left.modelIdentity === right.modelIdentity
-    && isDeepStrictEqual([left.modelsDevCatalogIds, left.limits], [right.modelsDevCatalogIds, right.limits]);
+    && isDeepStrictEqual([left.modelsDevCatalogIds, left.limits, left.fastWire], [right.modelsDevCatalogIds, right.limits, right.fastWire]);
 }
 
 export interface ModelListingClient {

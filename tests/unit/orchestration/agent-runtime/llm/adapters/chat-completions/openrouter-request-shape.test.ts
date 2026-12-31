@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type OpenAI from "openai";
+import OpenAI from "openai";
 import type { ModelInfo } from "../../../../../../../src/infra/providers/llm/models/models.js";
 import { createChatCompletionsAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
 import { openRouterReportedChargeUsd } from "../../../../../../../src/orchestration/modules/provider-openrouter/usage-charge.js";
@@ -24,7 +24,7 @@ import { ProviderAttemptFailure } from "../../../../../../../src/orchestration/a
 import { LlmStreamError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 
 interface UnknownRecord { [key: string]: unknown }
-import { wireClient } from "../../_wire-fixtures.js";
+import { wireClient, wireResponse } from "../../_wire-fixtures.js";
 import { Redacted } from "effect";
 import { providerModelInfo } from "../../../../../../../src/infra/providers/llm/catalog/provider-model-info.js";
 import type { AccessProviderBuild } from "../../../../../../../src/orchestration/agent-runtime/llm/routing/client-factory.js";
@@ -562,4 +562,89 @@ test("the OpenRouter module sends each request with the output cap of that reque
     globalThis.fetch = originalFetch;
   }
   expect(sent).toEqual([64_000, 8_000]);
+});
+
+const flash = "deepseek-v4.1-flash-1214";
+const flashInfo = {
+  ...REASONING_INFO, id: flash, reasoningEfforts: ["low", "high", "max"],
+  fast: { pricing: { status: "available", rateCard: { input: 0.3, output: 1.2 }, provenance: { source: "provider-api", provider: "opencode", model: "deepseek-v4.1-flash-fast" } } },
+} as const satisfies ModelInfo;
+
+test("OpenRouter requests priority only with the offer and switch, preserves filters, and counts the reported tier and cost", async () => {
+  const filters = { only: ["modal"], allow_fallbacks: false };
+  const wireModelId = `deepseek/${flash}`;
+  const options = { providerOptions: { openrouter: filters }, reasoningEffort: "high" } as const;
+  for (const service_tier of ["priority", "default"]) {
+    const requests: UnknownRecord[] = [];
+    const client = wireClient([
+      { service_tier, choices: [] },
+      { ...FINISH_CHUNK, usage: { ...FINISH_CHUNK.usage, cost: 0.003 } },
+    ], (body) => { requests.push(body); });
+    const adapter = await createChatCompletionsAdapter(client, flash, { ...flashInfo, fast: {} }, { ...OPENROUTER, wireModelId });
+    const result = await drain(adapter, { ...options, speed: "fast" });
+    expect(result.error).toBeUndefined();
+    expect(requests.shift()).toMatchObject({ model: wireModelId, provider: filters, reasoning: { effort: "high" }, service_tier: "priority" });
+    const usage = result.events.find((event) => event.kind === "usage");
+    expect(usage?.reportedChargeUsd).toBe(0.003);
+    expect(usage?.servedTier).toBe(service_tier === "priority" ? "fast" : undefined);
+    expect(await drainRequest(adapter, requests, options)).not.toHaveProperty("service_tier");
+    expect(await drainRequest(adapter.withModelInfo(REASONING_INFO), requests, { ...options, speed: "fast" })).not.toHaveProperty("service_tier");
+  }
+});
+
+test("Go switches only the request wire, never history, and bills the served wire at its own rates", async () => {
+  const wire = "deepseek-v4.1-flash";
+  const requests: UnknownRecord[] = [];
+  const adapter = await createChatCompletionsAdapter(wireClient([FINISH_CHUNK], (body) => { requests.push(body); }), wire, flashInfo, {
+    accessProvider: "opencode_go", fastWireModelId: `${wire}-fast`,
+  });
+  const result = await drain(adapter, { speed: "fast", reasoningEffort: "high" });
+  const body = requests.shift();
+  expect(body).toMatchObject({ model: `${wire}-fast`, reasoning_effort: "high" });
+  expect(body).not.toHaveProperty("service_tier");
+  expect(result.events.find((event) => event.kind === "done")?.metadata?.model).toBe(wire);
+  const usage = result.events.find((event) => event.kind === "usage");
+  expect(usage?.servedTier).toBe("fast");
+  expect(adapter.priceFor({ input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }, usage?.servedTier)).toMatchObject({ amountUsd: 0.3 });
+  expect((await drainRequest(adapter, requests, {})).model).toBe(wire);
+  expect((await drainRequest(adapter.withModelInfo(REASONING_INFO), requests, { speed: "fast" })).model).toBe(wire);
+});
+
+test.each([
+  { status: 429, message: "Priority tier rate limit reached", fallback: true },
+  { status: 429, message: "Account rate limit reached", fallback: false },
+  { status: 402, message: "Insufficient credits", fallback: false },
+  { status: 400, message: "Invalid messages", fallback: false },
+])("Fast retries only a tier refusal before output: $message", async ({ status, message, fallback }) => {
+  const requests: UnknownRecord[] = [];
+  const client = new OpenAI({ apiKey: "test", maxRetries: 0, fetch: async (_input, init) => {
+    requests.push(JSON.parse(String(init?.body)));
+    return requests.length === 1 ? Response.json({ error: { message } }, { status }) : wireResponse([FINISH_CHUNK]);
+  } });
+  const adapter = await createChatCompletionsAdapter(client, flash, flashInfo, { ...OPENROUTER, wireModelId: `deepseek/${flash}` });
+  const result = await drain(adapter, { speed: "fast" });
+  expect(requests.map((body) => body.service_tier)).toEqual(fallback ? ["priority", undefined] : ["priority"]);
+  expect(result.error === undefined).toBe(fallback);
+  expect(result.events.find((event) => event.kind === "usage")?.servedTier).toBeUndefined();
+});
+
+test("Go retries a Fast limit on the standard wire once, but never after the response starts", async () => {
+  const wire = "deepseek-v4.1-flash";
+  const fastWireModelId = `${wire}-fast`;
+  for (const started of [false, true]) {
+    const models: string[] = [];
+    const client = new OpenAI({ apiKey: "test", maxRetries: 0, fetch: async (_input, init) => {
+      const body: { model: string } = JSON.parse(String(init?.body));
+      models.push(body.model);
+      if (models.length > 1) return wireResponse([FINISH_CHUNK]);
+      return started
+        ? wireResponse([{ choices: [{ delta: { content: "partial" } }] }, { error: { code: 429, message: "Fast rate limit reached" } }])
+        : Response.json({ error: { code: "fast_rate_limit_exceeded", message: "Try again later" } }, { status: 429 });
+    } });
+    const adapter = await createChatCompletionsAdapter(client, wire, flashInfo, { accessProvider: "opencode_go", fastWireModelId });
+    const result = await drain(adapter, { speed: "fast" });
+    expect(models).toEqual(started ? [fastWireModelId] : [fastWireModelId, wire]);
+    expect(result.error !== undefined).toBe(started);
+    if (!started) expect(result.events.find((event) => event.kind === "usage")?.servedTier).toBeUndefined();
+  }
 });

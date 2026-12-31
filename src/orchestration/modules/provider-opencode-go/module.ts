@@ -1,6 +1,6 @@
 import { Redacted } from "effect";
 import type { AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js";
-import { canonicalizeProviderIdCatalogRow, extractDataCatalogRows } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
+import { extractDataCatalogRows } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-catalog-rows.js";
 import { openCodeGoRequestHeaders, providerRequestHeaders } from "../../../infra/providers/llm/provider-request-identity.js";
 import { fetchCatalog } from "../../../infra/providers/llm/access/model-listing.js";
@@ -8,8 +8,9 @@ import { ApiError } from "../../agent-runtime/llm/routing/runtime-errors.js";
 import { credentialForCandidate, providerAdapter, type AccessProviderFactory } from "../../agent-runtime/llm/routing/client-factory.js";
 import { describeProvider, requireModelMetadata } from "../../agent-runtime/llm/provider-description.js";
 import type { FirstPartyModule } from "../../module-contract/module-catalog.js";
+import { canonicalizeGoRow, flashFast, pairGoWires } from "./catalog.js";
 import { createOpenCodeGoUsageReader } from "./usage-reader.js";
-import { OPENCODE_GO_API_BASE, OPENCODE_GO_BILLING_URL, OPENCODE_GO_METADATA_PROVIDER, OPENCODE_GO_V1_BASE } from "./wire.js";
+import { OPENCODE_GO_API_BASE, OPENCODE_GO_BILLING_URL, OPENCODE_GO_V1_BASE } from "./wire.js";
 
 const definition = {
   id: "opencode_go",
@@ -28,22 +29,22 @@ const definition = {
   dynamicCatalog: {
     limits: DEFAULT_DYNAMIC_CATALOG_LIMITS,
     extractRows: extractDataCatalogRows,
-    canonicalize: (row) => canonicalizeProviderIdCatalogRow(OPENCODE_GO_METADATA_PROVIDER, row),
+    canonicalize: canonicalizeGoRow,
+    fastSource: "listing",
+    fastWire: flashFast,
     modelsDevCatalogIds: ["opencode-go"],
     // OpenCode Go often serves an older revision of a model under its current name.
     modelIdentity: "models-dev-snapshot",
     isFreeWire: (wireModelId) => wireModelId.endsWith("-free"), // provider-model-literal-allow: identity -- OpenCode Go spells each free route with a -free suffix
     fetch: async ({ credential, signal }) => {
       if (credential.type !== "api_key") return { discovery: { kind: "not-attempted" }, credential };
-      return {
-        discovery: await fetchCatalog(
-          `${OPENCODE_GO_V1_BASE}/models`,
-          { Authorization: `Bearer ${Redacted.value(credential.key)}` },
-          { limits: DEFAULT_DYNAMIC_CATALOG_LIMITS, extractRows: extractDataCatalogRows },
-          signal,
-        ),
-        credential,
-      };
+      const discovery = await fetchCatalog(
+        `${OPENCODE_GO_V1_BASE}/models`,
+        { Authorization: `Bearer ${Redacted.value(credential.key)}` },
+        { limits: DEFAULT_DYNAMIC_CATALOG_LIMITS, extractRows: extractDataCatalogRows },
+        signal,
+      );
+      return { discovery: pairGoWires(discovery), credential };
     },
   },
   auth: { kind: "api_key", statusRank: 30 },
@@ -80,6 +81,7 @@ const createClient: AccessProviderFactory = async (build) => {
       extraHeaders: (options) => openCodeGoRequestHeaders(options.providerSessionKey),
     });
     return createChatCompletionsAdapter(client, build.wireModelId, info, {
+      fastWireModelId: flashFast.wireModelId,
       accessProvider: definition.id,
       candidate: build.candidate,
       extraHeaders: (options) => openCodeGoRequestHeaders(options.providerSessionKey),

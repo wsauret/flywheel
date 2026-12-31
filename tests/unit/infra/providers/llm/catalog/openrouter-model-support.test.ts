@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import { Redacted } from "effect";
+import { openrouterModule } from "../../../../../../src/orchestration/modules/provider-openrouter/module.js";
+import { resolveModelCatalog } from "../../../../../../src/infra/providers/llm/catalog/model-catalog-resolution.js";
 import { detectModelFamily } from "../../../../../../src/infra/providers/llm/models/model-family.js";
 import {
   openRouterModelPricing,
@@ -15,6 +18,41 @@ const canonicalizeVertexWireId = googleVertexModule.contributions[0].value.defin
 const normalizedMetadata = (fields: { readonly [key: string]: unknown }) => canonicalizeOpenRouterCatalogRow({ id: "vendor/model", ...fields })?.metadata;
 
 describe("OpenRouter catalog resolution", () => {
+  it("OpenRouter checks only the exact Flash 1214 endpoint list and keeps standard service when priority disappears", async () => {
+    const id = "deepseek/deepseek-v4.1-flash-1214";
+    const details = "/api/v1/models/deepseek/deepseek-v4.1-flash-20261214/endpoints";
+    const row = { id, links: { details }, supported_parameters: ["tools"], pricing: { prompt: "0.1", completion: "0.2" } };
+    const contribution = openrouterModule.contributions[0].value.definition.dynamicCatalog;
+    const originalFetch = globalThis.fetch;
+    try {
+      for (const tier of ["priority", "ultrafast", "failed", "untrusted"]) {
+        const urls: string[] = [];
+        globalThis.fetch = Object.assign(async (request: string | URL | Request) => {
+          const url = String(request);
+          urls.push(url);
+          if (url.endsWith("/models")) return Response.json({ data: [
+            { ...row, links: { details: tier === "untrusted" ? `https://example.com${details}` : details } },
+            { ...row, id: `${id}:tee` }, { ...row, id: "deepseek/deepseek-v4.1-flash-1017" },
+          ] });
+          if (tier === "failed") return new Response(null, { status: 503 });
+          return Response.json({ data: { id, endpoints: [{ service_tier: null }, { model_id: id, service_tier: tier }] } });
+        }, { preconnect: originalFetch.preconnect });
+        const { discovery } = await contribution.fetch({
+          credential: { type: "api_key", key: Redacted.make("test") }, signal: AbortSignal.timeout(1000),
+          authDir: "/scratch", classifySlot: () => "metered", oauthPersistence: "memory-only",
+        });
+        const result = resolveModelCatalog({ authenticated: true, live: discovery, canonicalFallback: undefined, contribution });
+        if (result.kind !== "catalog") throw new Error("Expected the model list even without endpoint evidence");
+        const routes = result.rows.flatMap((entry) => entry.offerings);
+        expect(routes).toHaveLength(3);
+        expect(routes.filter((route) => route.resolvedMetadata?.fast).map((route) => route.wireModelId)).toEqual(tier === "priority" ? [id] : []);
+        expect(urls).toEqual(["https://openrouter.ai/api/v1/models", ...(tier === "untrusted" ? [] : [`https://openrouter.ai${details}`])]);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("recognizes slash ids by shape", () => {
     expect(detectModelFamily("anthropic/claude-sonnet-4.5")).toBe("chat-completions");
     expect(detectModelFamily("openai/gpt-4o:free")).toBe("chat-completions");

@@ -152,6 +152,9 @@ export interface ModelCatalogContribution {
    *  model at this provider. `listing`: the provider's own listing, whose decoder sets `resolvedMetadata.fast`, and
    *  models.dev adds only the rates. Absent, the route never offers Fast, whatever a catalog that it shares states. */
   readonly fastSource?: "models-dev" | "listing";
+  /** A Fast-only wire of one snapshot. The provider pairs it with the standard route in its own listing. Neither
+   *  a saved row nor a models.dev row may offer this wire as a standard model. */
+  readonly fastWire?: { readonly modelId: string; readonly wireModelId: string };
   /** What names a model. `wire`, the default, derives the identity from the provider's wire id. `models-dev-snapshot`
    *  is for a provider whose wire ids move between model snapshots: the snapshot that models.dev records as a wire's
    *  `canonical_model_id` names the model, and a wire with no recorded snapshot keeps its wire identity. Requests

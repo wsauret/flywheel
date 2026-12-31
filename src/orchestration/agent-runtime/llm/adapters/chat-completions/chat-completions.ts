@@ -17,9 +17,10 @@ import OpenAI from "openai";
 import type { ChatCompletionCreateParamsStreaming, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions.js";
 import type { CompletionUsage } from "openai/resources/completions.js";
 import type { AccessProviderCandidate, AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
-import { computeUsagePrice } from "../../../../../infra/providers/llm/models/llm-helpers.js";
+import { computeUsagePrice, servedPricing } from "../../../../../infra/providers/llm/models/llm-helpers.js";
 import { providerRequestHeaders } from "../../../../../infra/providers/llm/provider-request-identity.js";
 import type { ModelInfo, ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
+import { coalesceRepeats } from "../../../../../infra/diagnostics/repeat-coalescer.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { asRecord } from "../../../../../infra/guards/record.js";
 import { classifyQuotaError, ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, OutputLengthExceededError } from "../../errors.js";
@@ -164,6 +165,19 @@ function upstreamDetail(err: InstanceType<typeof OpenAI.APIError>): string | und
   } catch {
     return raw;
   }
+}
+
+const fastLimits = coalesceRepeats<void>({
+  windowMs: 60_000,
+  first: (route) => log.info("fast limit reached, request sent at standard speed", { route }),
+  repeated: (route, { count, windowMs }) => log.info("fast limit still reached, requests sent at standard speed", { route, count, windowMs }),
+});
+
+/** A general 429 belongs to account failover. Only an explicit Fast limit permits a second request here. */
+function fastLimit(error: unknown): boolean {
+  if (!(error instanceof OpenAI.APIError) || httpStatusOf(error) !== 429) return false;
+  const evidence = [error.message, error.code, error.type, upstreamDetail(error)];
+  return evidence.some((value) => typeof value === "string" && /\b(?:priority|fast)(?:\s+(?:tier|mode|service))?\s+(?:rate\s*)?limit\b/i.test(value.replaceAll(/[_-]/g, " ")));
 }
 
 interface StreamingToolCall {
@@ -350,6 +364,8 @@ export async function createChatCompletionsAdapter(
     candidate?: AccessProviderCandidate;
     /** Exact catalog transport ID, distinct from canonical model metadata. */
     wireModelId?: string;
+    /** Alternate wire of the same model, used only while this request's route offers Fast. */
+    fastWireModelId?: string;
     /** Provider-owned cap already used for pre-dispatch admission. */
     providerOutputCap?: number;
     /** Sends a role's `openai` request options that this wire has: text verbosity, parallel tool calls, and extra
@@ -381,8 +397,8 @@ export async function createChatCompletionsAdapter(
       outputLimit: info.outputLimit,
       supportsReasoning: info.reasoning,
 
-      priceFor(tokens) {
-        return computeUsagePrice(tokens, info.pricing, CHAT_COMPLETIONS_CACHE_RATES);
+      priceFor(tokens, tier) {
+        return computeUsagePrice(tokens, servedPricing(info, tier), CHAT_COMPLETIONS_CACHE_RATES);
       },
 
       historyTarget: (options: StreamOptions) => chatCompletionsTarget(accessProvider, options.model ?? defaultModel),
@@ -419,6 +435,9 @@ export async function createChatCompletionsAdapter(
             telemetry: options.telemetry,
             timeoutMessage: (event) => `Chat Completions stream ${event.phase === "pre-stream" ? "pre-stream timeout" : "idle timeout"}`,
           });
+          const fast = options.speed === "fast" && info.fast !== undefined;
+          const fastWire = fast ? overrides?.fastWireModelId : undefined;
+          let servedFast = fastWire !== undefined;
           let usage: { input: number; output: number; cacheRead: number | null; cacheWrite: number; reasoning: number; reportedChargeUsd: number | undefined } | undefined;
           // The usage chunk is the stream's terminal report, so any usage seen is final.
           const usageEvent = () => usage ? ({
@@ -429,11 +448,32 @@ export async function createChatCompletionsAdapter(
             cacheReadTokens: usage.cacheRead,
             cacheCreateTokens: usage.cacheWrite,
             reasoningTokens: usage.reasoning,
+            ...(servedFast ? { servedTier: "fast" as const } : {}),
             ...(usage.reportedChargeUsd === undefined ? {} : { reportedChargeUsd: usage.reportedChargeUsd }),
           } as const) : undefined;
           streamLiveness.preStream();
           await options.onDispatch?.();
-          const stream = await invokeProviderAttempt(() => client.chat.completions.create(params, requestOpts), throwChatCompletionsFailure);
+          const send = (body: ChatCompletionCreateParamsStreaming) => client.chat.completions.create(body, requestOpts);
+          // A tier refusal can be HTTP or the first event of a successful HTTP stream. Once a frame arrives,
+          // the response has started and a second request could duplicate output or tool calls.
+          async function* sendFast(request: ChatCompletionCreateParamsStreaming) {
+            let started = false;
+            try {
+              const stream = await send(request);
+              for await (const chunk of stream) {
+                started = true;
+                yield chunk;
+              }
+            } catch (error) {
+              if (started || attempt.signal.aborted || !fastLimit(error)) throw error;
+              fastLimits.observe(`${accessProvider}/${wireModel}`, undefined);
+              servedFast = false;
+              yield* await send(params);
+            }
+          }
+          const stream = fastWire !== undefined ? sendFast({ ...params, model: fastWire })
+            : fast && accessProvider === "openrouter" ? sendFast({ ...params, service_tier: "priority" })
+            : await invokeProviderAttempt(() => send(params), throwChatCompletionsFailure);
 
           try {
             let hasText = false;
@@ -452,6 +492,9 @@ export async function createChatCompletionsAdapter(
 
             for await (const chunk of normalizeProviderAttemptIterator(stream, throwChatCompletionsFailure)) {
               const receivedAt = performance.now();
+              if (accessProvider === "openrouter" && info.fast !== undefined && chunk.service_tier != null) {
+                servedFast = chunk.service_tier === "priority" || chunk.service_tier === "fast";
+              }
               streamLiveness.frame();
               if (!responseStarted) {
                 responseStarted = true;

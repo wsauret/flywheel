@@ -53,6 +53,7 @@ export function modelsDevBaseline(
   if (modelsClient !== undefined) {
     const rows = modelsClient.getProviderCatalog(contribution.modelsDevCatalogIds, contribution.limits.canonicalRows);
     const sourceRows = rows.flatMap((row): readonly CatalogSourceRow[] => {
+      if (contribution.fastWire?.wireModelId === row.wireModelId) return [];
       const identity = contribution.canonicalizeWireId === undefined
         ? (row.canonical === null ? undefined : {
             modelId: (contribution.modelIdentity === "models-dev-snapshot" ? row.snapshotModelId : undefined) ?? row.canonical.modelId,
@@ -140,6 +141,7 @@ export function joinCatalogRows(
   const eligible: CatalogSourceRow[] = [];
   const diagnostics = new CatalogDiscoveryDiagnosticAccumulator(contribution.limits.modelIdLength);
   for (const row of sourceRows) {
+    if (contribution.fastWire?.wireModelId === row.wireModelId) continue;
     const relationship = baseline.relationshipsByWireId.get(row.wireModelId);
     if (relationship === undefined && !baseline.knownWireIds.has(row.wireModelId)) diagnostics.addUnknown(row.wireModelId);
     const identity = contribution.canonicalizeWireId === undefined
@@ -150,6 +152,11 @@ export function joinCatalogRows(
       : contribution.canonicalizeWireId(contribution.servedSnapshots?.get(row.wireModelId) ?? row.wireModelId);
     if (identity === undefined) continue;
     const resolved = { ...row, ...identity };
+    // The shared catalog can move an undated wire to a new snapshot before the account's next refresh.
+    if (contribution.fastWire && identity.modelId !== contribution.fastWire.modelId && resolved.resolvedMetadata?.fast) {
+      const { fast: _previous, ...metadata } = resolved.resolvedMetadata;
+      resolved.resolvedMetadata = metadata;
+    }
     eligible.push(resolved);
     diagnostics.addResolved(resolved);
   }

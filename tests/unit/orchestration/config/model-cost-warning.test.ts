@@ -93,10 +93,12 @@ describe("model input costs", () => {
     const reads: string[] = [];
     const selectedModelRoutes = new Map<string, SelectedModelRoute>([
       ["gpt-5.5", {
+        fast: { description: "10x Go usage", pricing: { status: "available", rateCard: { input: 0.8, output: 4, cacheRead: 0.2 }, provenance: { source: "provider-api", provider: "opencode", model: "muse-fast" } } },
         wireModelId: "muse-1-free", providerHint: "gateway", dataUse: "contributor", providers: [],
         metadata: { ...fakeModelsClient.modelInfos.get("gpt-5.5")!, id: "muse-1-free", provider: "gateway", cost: { input: 0.4, output: 2, cacheRead: 0.1 } },
       }],
       ["gpt-5.5-pro", {
+        fast: { description: "Priority processing; higher price." },
         wireModelId: "muse-2", providerHint: "openrouter", dataUse: "standard", providers: [],
         metadata: { ...fakeModelsClient.modelInfos.get("gpt-5.5-pro")!, id: "muse-2", provider: "openrouter", cost: { input: 2, output: 2, cacheRead: 0.1 } },
       }],
@@ -144,6 +146,8 @@ describe("model input costs", () => {
     expect(rows).toHaveLength(2);
     expect(rows.find((row) => row.model === "gpt-5.5")).toMatchObject({ tier: "cheap", cost: { input: 0.4, output: 2, cacheRead: 0.1 } });
     expect(rows.find((row) => row.model === "gpt-5.5-pro")).toMatchObject({ tier: "mid", cost: { input: 2, output: 2, cacheRead: 0.1 } });
+    expect(rows.find((row) => row.model === "gpt-5.5")?.fast).toEqual({ description: "10x Go usage", cost: { input: 0.8, output: 4, cacheRead: 0.2 } });
+    expect(rows.find((row) => row.model === "gpt-5.5-pro")?.fast).toEqual({ description: "Priority processing; higher price." });
     expect(reads).toEqual([]);
   });
 

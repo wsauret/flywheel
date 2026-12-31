@@ -414,7 +414,7 @@ describe("first-party provider model catalog contracts", () => {
   });
 
   // models.dev states a fast mode on the rows of several providers, but only these routes take a Fast request (PI-MODEL-107).
-  test("only the ChatGPT, OpenAI API, and Anthropic API routes offer Fast, and ChatGPT only for a model that its own list marks", async () => {
+  test("only OpenAI and Anthropic APIs take Fast from models.dev alone, and ChatGPT requires its own listing", async () => {
     const document = modelsDevDocument();
     const model = (id: string) => ({ id, canonical_model_id: `openai/${id}`, cost: { input: 2, output: 8 }, experimental: { modes: { fast: { cost: { input: 4, output: 16 }, provider: { body: { service_tier: "priority" } } } } } });
     const definitions = testProviderSelection().definitions;
