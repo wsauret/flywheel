@@ -1,0 +1,84 @@
+src/infra/substrate/events/output-blocks.ts
+  h_4b47e9e4a8b456 174-177,179-182
+src/infra/substrate/output/output-formatter.ts
+  h_4b47e9e4a8b456 38-41,62-63,68-69,82,84-85,116-117,119,177
+src/infra/substrate/output/output-projection-events.ts
+  h_4b47e9e4a8b456 3,42
+src/infra/substrate/output/projector/output-projector.ts
+  h_4b47e9e4a8b456 169
+src/infra/substrate/output/projector/output-tool-projector.ts
+  h_4b47e9e4a8b456 309,311
+src/infra/substrate/output/projector/runtime-event-projector.ts
+  h_4b47e9e4a8b456 9,73
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 28-29,83,90,109-115,374,414,427,430
+src/infra/substrate/output/projector/structured-output-state.ts
+  h_4b47e9e4a8b456 38-43
+src/infra/substrate/output/tools/displays/edit.ts
+  h_4b47e9e4a8b456 4,66
+src/orchestration/session/conversation/transcript/conversation-block-projection.ts
+  h_4b47e9e4a8b456 8,665,667
+src/orchestration/session/conversation/transcript/tool-child-presentation.ts
+  h_4b47e9e4a8b456 10,28,34,36,50,56-57,104,109-110
+src/orchestration/session/conversation/transcript/tool-result-display-meta.ts
+  h_4b47e9e4a8b456 2-3,47-49,64
+src/orchestration/session/conversation/transcript/tool-result-meta.ts
+  h_4b47e9e4a8b456 669-670,675,679
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 11,109,117,170-175
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 107-109
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 479-481,483
+src/protocol/runtime/app-service-types.ts
+  h_4b47e9e4a8b456 296-299,301-303
+src/protocol/transcript/transcript-protocol-schemas.ts
+  h_4b47e9e4a8b456 89
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 7-8,121-122,417
+src/tui/transcript/output-blocks/tools/tool-row-body.ts
+  h_4b47e9e4a8b456 3-4,29-30,52
+src/tui/transcript/output-blocks/tools/tool-row.tsx
+  h_4b47e9e4a8b456 15,545
+tests/unit/infra/substrate/output/tool-error-messages.test.ts
+  h_4b47e9e4a8b456 28-32,104-117
+tests/unit/infra/substrate/output/tools/output-formatter.test.ts
+  h_4b47e9e4a8b456 46-47,57
+tests/unit/orchestration/app-service/output-live-derived-equivalence.test.ts
+  h_4b47e9e4a8b456 1,239-241,269,311,319,365-368,383
+tests/unit/orchestration/app-service/protocol-contract.test.ts
+  h_4b47e9e4a8b456 213-217
+tests/unit/orchestration/app-service/transcript-group-children.test.ts
+  h_4b47e9e4a8b456 338-359
+tests/unit/orchestration/session/transcript-auxiliary-cursors.test.ts
+  h_4b47e9e4a8b456 415
+tests/unit/protocol/client/chat/transcript/file-change-body.test.ts
+  h_4b47e9e4a8b456 69-76
+tests/unit/tui/transcript/output-blocks/tools/command-end-row.test.ts
+  h_4b47e9e4a8b456 1-14
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-multi-file-disclosure.test.ts
+  h_4b47e9e4a8b456 124,138
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-shell-mutations.test.ts
+  h_4b47e9e4a8b456 348-355
+tests/unit/tui/transcript/output-blocks/tools/tool-run-block.test.ts
+  h_4b47e9e4a8b456 387-396
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 27,542
+webview/src/app/transcript/blocks/compact-tool-row.tsx
+  h_4b47e9e4a8b456 8,41,53,73
+webview/src/app/transcript/blocks/tools/tool-group-render.test.ts
+  h_4b47e9e4a8b456 214-231
+webview/src/client/session/residents/tool-runs.ts
+  h_4b47e9e4a8b456 14-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "73379c036868f70221a768d683a287768b7141f7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
