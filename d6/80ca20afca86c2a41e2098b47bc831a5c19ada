@@ -1,0 +1,50 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 251-259,275,335,914
+src/protocol/client/chat/questions/question-choices.ts
+  h_4b47e9e4a8b456 1-27
+src/tui/components/composer/question-dock-form.ts
+  h_4b47e9e4a8b456 4,375
+src/tui/shell/question/question-dock.tsx
+  h_4b47e9e4a8b456 9,15,58-60,62-63,78,91-95,215-217,224-229,231-240,242-243,246,248-250,253-254,260,262-263,277-279,291-292,295,320,372-373,378,382,414-416,418-445,452,458
+tests/unit/tui/shell/question/question-dock-collapse.test.ts
+  h_4b47e9e4a8b456 27,38,51,80,84,241,247,267-268
+tests/unit/tui/shell/question/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 97,117-118,127-129,134-135,188
+tests/unit/tui/shell/question/question-dock.test.tsx
+  h_4b47e9e4a8b456 64,93,100,111,135,144,152,160-161,167-168,179,182-188,196,199,205-211,213,215-228,230-232,247-248,322,344,517,541
+webview/src/app/composer/composer-claim.ts
+  h_4b47e9e4a8b456 26
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 199-200,204,482-487,490-503,511-512
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 28-29,114,147,210,435,475-476,480,502,506,510,513,532,546-547,556-558,560,568,574,576-578,586
+webview/src/app/composer/questions/composer-question.test.ts
+  h_4b47e9e4a8b456 1-387
+webview/src/app/composer/questions/composer-question.ts
+  h_4b47e9e4a8b456 1-109
+webview/src/app/composer/questions/question-panel-fixture.tsx
+  h_4b47e9e4a8b456 12-14,37,39,43-47,55,95,100,103-104,107
+webview/src/app/composer/questions/question-panel.test.ts
+  h_4b47e9e4a8b456 31,43-44,47,49,51,53,59,62-65,67,69,75-77,79,94,97-99,104,108,115-116,155,168,172,178-225,285
+webview/src/app/composer/questions/question-panel.tsx
+  h_4b47e9e4a8b456 1,8,13-14,17-18,26-32,45-46,50-53,57,59-60,73-83,89-92,98-100,130-133,135-136,141-190,192-195,197-205,212-216,221-222,225-227,231-234,237,243-250,266-271,273-275,277,279-281,288-289,291-294,297,299-300,303,305-313,315-317,319-382,384-435,438-439,441-443,451-454,460-464,466-500,505-506,511-523
+webview/src/app/transcript/tests/render-continuity.test.ts
+  h_4b47e9e4a8b456 145,232,242-244
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 217
+webview/src/styles/command-panel.css
+  h_4b47e9e4a8b456 110-136,140-177,184,186-187,193,196-199,203,209-210,214-215,217,220,222-223,225-229,234,237-238,240-241,243-247,253-258,262,267-268,270-277,281-309,311-312,318-319
+webview/src/test-support/render-ownership-host-fixture.ts
+  h_4b47e9e4a8b456 22,65-66,129,134,254-257,366,400
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d680ca20afca86c2a41e2098b47bc831a5c19ada",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
