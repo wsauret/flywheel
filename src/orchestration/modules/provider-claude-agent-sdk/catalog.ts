@@ -2,6 +2,8 @@ import type { ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { AccessProviderAccessOutcome, AccessProviderAccessProbeInput, AccessProviderCatalogFetchInput, AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js";
 import type { CatalogDiscovery, CatalogSourceRow } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-catalog-rows.js";
+import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
+import { listedReasoningEfforts } from "../../../infra/providers/llm/models/models.js";
 import { classifyFetchFailure } from "../../../infra/providers/llm/access/model-listing.js";
 import { cliLaunch, observationsOf, type ClaudeAgentSdkSeams } from "./cli-launch.js";
 
@@ -30,14 +32,16 @@ function extractCliModelRows(reply: unknown): readonly unknown[] {
   return [...byModel.values()];
 }
 
-/** The CLI row carries no limits, names, or dates, so models.dev supplies them; the row keeps what only the CLI
- *  states. */
+/** The CLI row carries no limits, names, or dates, so models.dev supplies them; the row owns what the CLI states.
+ *  A missing or empty effort list leaves efforts unstated so the low/medium/high thinking-budget control stays. */
 function canonicalizeCliModelRow(row: unknown): CatalogSourceRow | undefined {
   if (!isCliModelRow(row)) return undefined;
+  const efforts = listedReasoningEfforts(row.supportedEffortLevels);
   return {
     modelId: row.resolvedModel,
     wireModelId: row.resolvedModel,
     metadata: { cli_value: row.value, ...(row.supportedEffortLevels === undefined ? {} : { supported_effort_levels: [...row.supportedEffortLevels] }) },
+    ...(efforts?.length ? { resolvedMetadata: providerModelInfo({ provider: "anthropic", id: row.resolvedModel, reasoning: true, reasoningEfforts: efforts }) } : {}),
   };
 }
 

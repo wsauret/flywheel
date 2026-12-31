@@ -1,7 +1,7 @@
-import { asRecord, type UnknownRecord } from "../../../infra/guards/record.js";
+import { asRecord, isRecord, type UnknownRecord } from "../../../infra/guards/record.js";
 import { canonicalizeProviderIdCatalogRow, type CatalogDiscovery, type CatalogSourceRow } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
-import type { ModelPricing } from "../../../infra/providers/llm/models/models.js";
+import { listedReasoningEfforts, type ModelPricing } from "../../../infra/providers/llm/models/models.js";
 import { OPENCODE_GO_METADATA_PROVIDER } from "./wire.js";
 
 const STANDARD = "deepseek-v4.1-flash"; // provider-model-literal-allow: identity -- Go lists one snapshot under two chat wires
@@ -58,6 +58,8 @@ export function pairGoWires(discovery: CatalogDiscovery): CatalogDiscovery {
       ...row,
       resolvedMetadata: providerModelInfo({
         provider: OPENCODE_GO_METADATA_PROVIDER, id: row.modelId, pricing: base,
+        ...(row.resolvedMetadata?.providerFields?.includes("reasoning") === true ? { reasoning: row.resolvedMetadata.reasoning } : {}),
+        ...(row.resolvedMetadata?.reasoningEfforts === undefined ? {} : { reasoningEfforts: row.resolvedMetadata.reasoningEfforts }),
         fast: { pricing: priority, description: usageImpact(standard, fast, base, priority) },
       }),
     }];
@@ -68,5 +70,18 @@ export function pairGoWires(discovery: CatalogDiscovery): CatalogDiscovery {
 /** A Fast wire alone cannot serve a standard request. */
 export function canonicalizeGoRow(raw: unknown): CatalogSourceRow | undefined {
   if (asRecord(raw)?.id === flashFast.wireModelId) return undefined;
-  return canonicalizeProviderIdCatalogRow(OPENCODE_GO_METADATA_PROVIDER, raw);
+  const canonical = canonicalizeProviderIdCatalogRow(OPENCODE_GO_METADATA_PROVIDER, raw);
+  if (canonical === undefined || !isRecord(raw)) return canonical;
+  const stated = asRecord(asRecord(raw.capabilities)?.reasoning);
+  const efforts = listedReasoningEfforts(stated?.effort);
+  const reasoning = typeof stated?.supported === "boolean" ? stated.supported : efforts?.length ? true : undefined;
+  return {
+    ...canonical,
+    resolvedMetadata: providerModelInfo({
+      provider: OPENCODE_GO_METADATA_PROVIDER,
+      id: canonical.modelId,
+      ...(reasoning === undefined ? {} : { reasoning }),
+      ...(efforts?.length ? { reasoningEfforts: efforts } : {}),
+    }),
+  };
 }

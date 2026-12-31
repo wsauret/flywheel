@@ -186,6 +186,10 @@ The model picker names each model's eligible providers once each, in resolution 
 
 The model picker shows each eligible model's effort levels and the effort that will apply, adjustable before confirming both. A model that takes no effort shows none anywhere, so no screen shows an effort that is not sent. Each option shows the role's effort adjusted to the model's levels. Changing one role never changes another's effort. The picker shows the highlighted model's input, cached input, and output prices per million tokens, or its fast prices with Fast on. Among several providers, price and effort set each come from the first in selection order that states it, else models.dev.
 
+## PI-MODEL-120: Effort levels are those the serving provider runs
+
+A model's effort levels on a provider are those that the provider's own model list states. The models.dev catalog supplies them only where that list states none. OpenCode Go passes every effort through to the model, so its models also offer each level that models.dev records for the model's maker.
+
 ## PI-MODEL-103: The price bar compares a model with every enabled model
 
 The terminal model picker shows the highlighted model's input price as a mark on a bar that runs from free to the highest input price among the models the picker offers. The mark follows the model's share of that highest price on a scale that keeps cheaper models apart. A search never moves a model's mark. The bar follows when the offered models or their prices change.

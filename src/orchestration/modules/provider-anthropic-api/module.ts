@@ -6,6 +6,7 @@ import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-c
 import type { CatalogJsonValue } from "../../../infra/providers/catalog-model-offering.js";
 import { fetchPaginatedCatalog } from "../../../infra/providers/llm/access/model-listing.js";
 import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
+import { PROVIDER_REASONING_EFFORTS } from "../../../infra/providers/llm/models/models.js";
 import { isRecord } from "../../../infra/guards/record.js";
 import { ApiError } from "../../agent-runtime/llm/routing/runtime-errors.js";
 import { createClaudeReminders } from "../../agent-runtime/llm/history/runtime-reminders.js";
@@ -33,6 +34,8 @@ function canonicalizeAnthropicRow(row: unknown): CatalogSourceRow | undefined {
   const hasPdfInput = typeof capabilities?.pdf_input === "boolean";
   const imageInput = capabilities?.image_input === true;
   const pdfInput = capabilities?.pdf_input === true;
+  const effort = isRecord(capabilities?.effort) ? capabilities.effort : undefined;
+  const efforts = effort?.supported === true ? PROVIDER_REASONING_EFFORTS.filter((level) => effortLevelSupported(effort[level])) : [];
   const normalizedCapabilities: CatalogJsonValue | undefined = capabilities === undefined ? undefined : {
     ...(typeof capabilities.image_input === "boolean" ? { image_input: capabilities.image_input } : {}),
     ...(typeof capabilities.pdf_input === "boolean" ? { pdf_input: capabilities.pdf_input } : {}),
@@ -54,13 +57,19 @@ function canonicalizeAnthropicRow(row: unknown): CatalogSourceRow | undefined {
       id: canonical.modelId,
       ...(typeof row.display_name === "string" ? { name: row.display_name } : {}),
       ...(typeof row.created_at === "string" ? { releaseDate: row.created_at } : {}),
-      ...(typeof capabilities?.thinking === "boolean" ? { reasoning: capabilities.thinking } : {}),
+      ...(efforts.length > 0
+        ? { reasoning: true, reasoningEfforts: efforts }
+        : typeof capabilities?.thinking === "boolean" ? { reasoning: capabilities.thinking } : {}),
       ...(!hasImageInput && !hasPdfInput ? {} : { attachment: imageInput || pdfInput }),
       ...(contextLimit === undefined ? {} : { contextLimit }),
       ...(outputLimit === undefined ? {} : { outputLimit }),
       ...(!hasImageInput && !hasPdfInput ? {} : { modalities: { input: ["text", ...(imageInput ? ["image"] : []), ...(pdfInput ? ["pdf"] : [])], output: ["text"] } }),
     }),
   };
+}
+
+function effortLevelSupported(value: unknown): boolean {
+  return isRecord(value) && value.supported === true;
 }
 
 function positiveInteger(value: unknown): number | undefined {

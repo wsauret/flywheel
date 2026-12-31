@@ -1,7 +1,10 @@
 import { Redacted } from "effect";
 import type { AccessProviderDefinition } from "../../../infra/providers/llm/access/access-provider.js";
-import { canonicalizeProviderIdCatalogRow, extractDataCatalogRows } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
+import { canonicalizeProviderIdCatalogRow, extractDataCatalogRows, type CatalogSourceRow } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
+import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
+import { listedReasoningEfforts } from "../../../infra/providers/llm/models/models.js";
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-catalog-rows.js";
+import { isRecord } from "../../../infra/guards/record.js";
 import { fetchCatalog } from "../../../infra/providers/llm/access/model-listing.js";
 import { providerRequestHeaders } from "../../../infra/providers/llm/provider-request-identity.js";
 import { apiKey } from "../../../infra/providers/auth/auth-context.js";
@@ -13,6 +16,20 @@ import { createDeepSeekUsageReader } from "./usage-reader.js";
 
 const BASE_URL = "https://api.deepseek.com";
 const catalog = { limits: DEFAULT_DYNAMIC_CATALOG_LIMITS, extractRows: extractDataCatalogRows } as const;
+
+function canonicalizeDeepSeekRow(row: unknown): CatalogSourceRow | undefined {
+  const canonical = canonicalizeProviderIdCatalogRow("deepseek", row);
+  if (canonical === undefined || !isRecord(row)) return canonical;
+  const efforts = isRecord(row.effort) ? listedReasoningEfforts(row.effort.supported_levels) : undefined;
+  return {
+    ...canonical,
+    resolvedMetadata: providerModelInfo({
+      provider: "deepseek",
+      id: canonical.modelId,
+      ...(efforts?.length ? { reasoning: true, reasoningEfforts: efforts } : {}),
+    }),
+  };
+}
 
 const definition = {
   id: "deepseek",
@@ -30,7 +47,7 @@ const definition = {
   apiHosts: [new URL(BASE_URL).host],
   dynamicCatalog: {
     ...catalog,
-    canonicalize: (row) => canonicalizeProviderIdCatalogRow("deepseek", row),
+    canonicalize: canonicalizeDeepSeekRow,
     modelsDevCatalogIds: ["deepseek"],
     // deepseek-flash moves to each new Flash snapshot.
     modelIdentity: "models-dev-snapshot",

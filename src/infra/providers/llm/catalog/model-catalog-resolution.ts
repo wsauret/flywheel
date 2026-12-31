@@ -111,7 +111,7 @@ export function extractDataCatalogRows(body: unknown): readonly unknown[] {
 export function canonicalizeIdCatalogRow(row: unknown): CatalogSourceRow | undefined {
   if (!isObject(row) || typeof row.id !== "string" || row.id.length === 0) return undefined;
   const sourceMetadata = Object.fromEntries(
-    ["object", "owned_by"].flatMap((key) => isCatalogJsonValue(row[key]) ? [[key, row[key]]] : []),
+    ["object", "owned_by", "canonical_id"].flatMap((key) => isCatalogJsonValue(row[key]) ? [[key, row[key]]] : []),
   );
   const metadata = isCatalogJsonValue(row.metadata)
     ? row.metadata
@@ -148,6 +148,10 @@ export interface ModelCatalogContribution {
   /** Uses stated models.dev capacities instead of advertised provider capacities.
    * Missing catalog capacities leave provider metadata unchanged. */
   readonly modelsDevMetadataFields?: readonly ("contextLimit" | "totalContextLimit")[];
+  /** Unions the listing's own efforts with the maker's models.dev efforts, for a provider that passes every effort
+   *  through to the model. A row's `metadata.canonical_id` (`<vendor>/<model>`) names the maker's models.dev provider
+   *  and exact model id; a missing maker row or one with no efforts adds none. */
+  readonly unionMakerEfforts?: boolean;
   /** What says that this route offers Fast for a model. `models-dev`: the fast mode that models.dev states for the
    *  model at this provider. `listing`: the provider's own listing, whose decoder sets `resolvedMetadata.fast`, and
    *  models.dev adds only the rates. Absent, the route never offers Fast, whatever a catalog that it shares states. */

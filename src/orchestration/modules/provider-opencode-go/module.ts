@@ -35,6 +35,8 @@ const definition = {
     modelsDevCatalogIds: ["opencode-go"],
     // OpenCode Go often serves an older revision of a model under its current name.
     modelIdentity: "models-dev-snapshot",
+    // Go passes every effort through to the model, so its models also offer their maker's models.dev efforts.
+    unionMakerEfforts: true,
     isFreeWire: (wireModelId) => wireModelId.endsWith("-free"), // provider-model-literal-allow: identity -- OpenCode Go spells each free route with a -free suffix
     fetch: async ({ credential, signal }) => {
       if (credential.type !== "api_key") return { discovery: { kind: "not-attempted" }, credential };

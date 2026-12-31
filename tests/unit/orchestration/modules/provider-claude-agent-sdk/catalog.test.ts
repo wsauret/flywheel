@@ -15,6 +15,7 @@ import { modelInfo } from "../../../../helpers/model-tier-fixtures.js";
 import { AUTH_NONE } from "../../config/_model-listing-fixtures.js";
 import { LOGIN_ACCOUNTS_DIRECTORY } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/names.js";
 import { accessProviderAccountKey } from "../../../../../src/infra/providers/auth/provider-account.js";
+import { effortOptionsForMetadata } from "../../../../../src/infra/providers/llm/models/model-compat.js";
 
 const temporaryDirectory = temporaryDirectories();
 const ACCOUNT = { kind: "subscription", providerId: "claude_agent_sdk", instanceId: "uuid-person", spendMode: "included" } as const;
@@ -36,10 +37,10 @@ const LINEUP: ModelInfo[] = [
 const LISTED = ["claude-fable-5-1", "claude-haiku-5-5", "claude-opus-5-5"];
 
 /** models.dev knows Opus 5.5 and Fable 5.1, which the CLI lists, and Opus 4.8 and the sentinel, which it omits. */
-function modelsDevRow(wireModelId: string, modelId: string) {
+function modelsDevRow(wireModelId: string, modelId: string, overrides: Partial<ReturnType<typeof modelInfo>> = {}) {
   return {
     providerId: "anthropic", providerName: "Anthropic", wireModelId, dataUse: "standard" as const,
-    metadata: modelInfo("anthropic", wireModelId, "claude", 5, 25, "2026-09-01"),
+    metadata: modelInfo("anthropic", wireModelId, "claude", 5, 25, "2026-09-01", overrides),
     provenance: "live" as const, canonical: { providerId: "anthropic", modelId }, transport: { npm: "@ai-sdk/anthropic" },
   };
 }
@@ -58,6 +59,7 @@ interface Probe { readonly launcher: LauncherScope; readonly wireModelId: string
 async function listingFixture(
   describeLogin: (config: QueryLauncherConfig, signal: AbortSignal) => Promise<CliLoginDescription>,
   probeReply: (wireModelId: string) => CliModelProbe = () => { throw new Error("no probe expected"); },
+  modelsDev = MODELS_DEV,
 ) {
   // A scratch OS account whose profile holds one Claude login.
   const home = temporaryDirectory("flywheel-sdk-catalog-");
@@ -78,7 +80,7 @@ async function listingFixture(
     authDir,
     classifySlot,
     providers: createAccessProviderSelection([definition]),
-    modelsClient: { refresh: async () => {}, getTokenizerIdentity: () => undefined, getProviderCatalog: () => MODELS_DEV },
+    modelsClient: { refresh: async () => {}, getTokenizerIdentity: () => undefined, getProviderCatalog: () => modelsDev },
     captureSubscriptions: () => captureSubscriptionCredentials([definition], { kind: "persisted", authDir, classifySlot, report: false }),
   });
   const list = async (mode: ModelDiscoveryMode, options: { readonly launcher?: LauncherScope | null; readonly recheck?: boolean; readonly onAccessAudit?: AccessAuditProgressListener } = {}) => {
@@ -92,6 +94,7 @@ async function listingFixture(
       wireModelIds: offerings.map(({ wireModelId }) => wireModelId).toSorted(),
       visibleWireModelIds: [...candidate?.visibleModels?.values() ?? []].flat().map(({ wireModelId }) => wireModelId).toSorted(),
       cliValues: Object.fromEntries(offerings.map(({ wireModelId, metadata }) => [wireModelId, typeof metadata === "object" && metadata !== null && "cli_value" in metadata ? metadata.cli_value : undefined])),
+      metadataByWire: Object.fromEntries(offerings.map((offering) => [offering.wireModelId, offering.resolvedMetadata])),
     };
   };
   const refuseOnSend = (wireModelId: string) => client.recordModelRefusal({ auth: AUTH_NONE, subscriptions: captureSubscriptionCredentials([definition], { kind: "persisted", authDir, classifySlot, report: false }), candidate: ACCOUNT, wireModelId, refusal: { kind: "model" } });
@@ -180,6 +183,53 @@ describe("the Agent SDK provider's live model catalog", () => {
     // Nothing is refused or due now, so a pass checks nothing.
     await list("audit");
     expect(probes).toHaveLength(3);
+  });
+
+  test("supportedEffortLevels owns route efforts, models.dev supplies the fields the CLI omits, and unstated efforts keep low/medium/high", async () => {
+    const modelsDev = [
+      modelsDevRow("claude-opus-5-5", "claude-opus-5.5", {
+        name: "Opus 5.5 from models.dev", contextLimit: 500_000, outputLimit: 64_000, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
+      }),
+      modelsDevRow("claude-fable-5-1", "claude-fable-5.1"),
+      modelsDevRow("claude-haiku-4-5", "claude-haiku-4.5"),
+    ];
+    const lineup: ModelInfo[] = [
+      { value: "opus", resolvedModel: "claude-opus-5-5", displayName: "Opus", description: "Opus 5.5", supportedEffortLevels: ["low", "high", "max"] },
+      { value: "fable", resolvedModel: "claude-fable-5-1", displayName: "Fable", description: "Fable 5.1" },
+      { value: "haiku", resolvedModel: "claude-haiku-4-5", displayName: "Haiku", description: "Haiku 4.5", supportedEffortLevels: [] },
+      { value: "haiku-new", resolvedModel: "claude-haiku-5-5", displayName: "Haiku 5.5", description: "Haiku 5.5", supportedEffortLevels: ["low", "medium", "high"] },
+    ];
+    const { list } = await listingFixture(async () => ({ models: lineup, loggedIn: true }), undefined, modelsDev);
+
+    const fresh = await list("fresh");
+    const opus = fresh.metadataByWire["claude-opus-5-5"];
+    const fable = fresh.metadataByWire["claude-fable-5-1"];
+    const haiku = fresh.metadataByWire["claude-haiku-4-5"];
+    const newHaiku = fresh.metadataByWire["claude-haiku-5-5"];
+
+    expect(opus?.reasoningEfforts).toEqual(["low", "high", "max"]);
+    expect(effortOptionsForMetadata(opus)).toEqual(["low", "high", "max"]);
+    expect(opus?.providerFields).toContain("reasoningEfforts");
+    for (const field of ["name", "contextLimit", "outputLimit", "pricing", "releaseDate"]) expect(opus?.providerFields ?? []).not.toContain(field);
+    expect(opus).toMatchObject({
+      name: "Opus 5.5 from models.dev", contextLimit: 500_000, outputLimit: 64_000, releaseDate: "2026-09-01",
+      pricing: { status: "available", rateCard: { input: 5, output: 25 } },
+    });
+
+    expect(fable?.reasoningEfforts).toBeUndefined();
+    expect(fable?.providerFields ?? []).not.toContain("reasoningEfforts");
+    expect(effortOptionsForMetadata(fable)).toEqual(["low", "medium", "high"]);
+
+    expect(haiku?.reasoningEfforts).toBeUndefined();
+    expect(haiku?.providerFields ?? []).not.toContain("reasoningEfforts");
+    expect(effortOptionsForMetadata(haiku)).toEqual(["low", "medium", "high"]);
+
+    expect(effortOptionsForMetadata(newHaiku)).toEqual(["low", "medium", "high"]);
+
+    const cached = await list("cached-first");
+    expect(cached.metadataByWire["claude-opus-5-5"]?.reasoningEfforts).toEqual(["low", "high", "max"]);
+    expect(cached.metadataByWire["claude-haiku-4-5"]?.reasoningEfforts).toBeUndefined();
+    expect(effortOptionsForMetadata(cached.metadataByWire["claude-haiku-4-5"])).toEqual(["low", "medium", "high"]);
   });
 
   test("a CLI with no login makes the account's catalog unavailable, as a refused key does on the native provider", async () => {

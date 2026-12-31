@@ -108,6 +108,11 @@ export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
 export const PROVIDER_REASONING_EFFORTS = ["none", "minimal", ...FIXED_EFFORTS] as const;
 export type ProviderReasoningEffort = (typeof PROVIDER_REASONING_EFFORTS)[number];
 
+/** The known efforts in a provider's own list, weakest first. Undefined when `value` is no list. */
+export function listedReasoningEfforts(value: unknown): readonly ProviderReasoningEffort[] | undefined {
+  return Array.isArray(value) ? PROVIDER_REASONING_EFFORTS.filter((effort) => value.includes(effort)) : undefined;
+}
+
 export interface ModelInfo {
   readonly provider: string;
   readonly family: ModelFamily;

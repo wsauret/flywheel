@@ -1,6 +1,6 @@
 import type { CatalogSourceRow } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import type { CatalogJsonValue, CatalogModelOffering } from "../../../infra/providers/catalog-model-offering.js";
-import type { ModelInfo, ModelPricing, ProviderReasoningEffort } from "../../../infra/providers/llm/models/models.js";
+import { listedReasoningEfforts, type ModelInfo, type ModelPricing } from "../../../infra/providers/llm/models/models.js";
 import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
 
 // Copilot model eligibility and endpoint dispatch, decided by Copilot's own
@@ -105,7 +105,7 @@ export function normalizeCopilotCatalogRow(row: unknown): CatalogSourceRow | und
   const capabilities = isRecord(row.capabilities) ? row.capabilities : undefined;
   const limits = capabilities !== undefined && isRecord(capabilities.limits) ? capabilities.limits : undefined;
   const supports = capabilities !== undefined && isRecord(capabilities.supports) ? capabilities.supports : undefined;
-  const efforts = providerEfforts(supports?.reasoning_effort_levels);
+  const efforts = listedReasoningEfforts(supports?.reasoning_effort);
   const contextLimit = positiveInteger(limits?.max_context_window_tokens);
   const outputLimit = positiveInteger(limits?.max_output_tokens);
   const pricing = copilotPricing(billing, row.id);
@@ -131,14 +131,6 @@ export function normalizeCopilotCatalogRow(row: unknown): CatalogSourceRow | und
 
 function positiveInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
-
-function providerEfforts(value: unknown): readonly ProviderReasoningEffort[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const efforts = value.filter((item): item is ProviderReasoningEffort =>
-    item === "none" || item === "minimal" || item === "low" || item === "medium"
-    || item === "high" || item === "xhigh" || item === "max" || item === "ultra");
-  return efforts;
 }
 
 function copilotPricing(billing: CatalogJsonValue | undefined, model: string): ModelPricing | undefined {

@@ -1,6 +1,6 @@
 import type { CatalogSourceRow, CatalogWireIdentity } from "../../../infra/providers/llm/catalog/model-catalog-resolution.js";
 import type { CatalogJsonValue } from "../../../infra/providers/catalog-model-offering.js";
-import { MAX_MODEL_OUTPUT_TOKENS, type ProviderReasoningEffort } from "../../../infra/providers/llm/models/models.js";
+import { listedReasoningEfforts, MAX_MODEL_OUTPUT_TOKENS } from "../../../infra/providers/llm/models/models.js";
 import { providerModelInfo } from "../../../infra/providers/llm/catalog/provider-model-info.js";
 import { canonicalCatalogModelId, isMovingModelAlias } from "../../../infra/providers/model-id.js";
 
@@ -56,7 +56,7 @@ function normalizeOpenRouterModelMetadata(row: unknown): CatalogJsonValue {
   const architecture = isRecord(row.architecture) ? row.architecture : undefined;
   const inputModalities = stringArray(architecture?.input_modalities);
   const outputModalities = stringArray(architecture?.output_modalities);
-  const efforts = isRecord(row.reasoning) ? reasoningEfforts(row.reasoning.supported_efforts) : undefined;
+  const efforts = isRecord(row.reasoning) ? listedReasoningEfforts(row.reasoning.supported_efforts) : undefined;
   if (pricing === undefined && maxCompletionTokens === undefined && contextLength === undefined && inputModalities === undefined && outputModalities === undefined && efforts === undefined) return null;
   return {
     ...(pricing === undefined ? {} : { pricing }),
@@ -76,15 +76,6 @@ function stringArray(value: unknown): readonly string[] | undefined {
   return Array.isArray(value) && value.length <= 16 && value.every((item) => typeof item === "string" && item.length > 0)
     ? value
     : undefined;
-}
-
-function reasoningEfforts(value: unknown): readonly ProviderReasoningEffort[] | undefined {
-  const values = stringArray(value);
-  if (values === undefined) return undefined;
-  const efforts = values.filter((item): item is ProviderReasoningEffort =>
-    item === "none" || item === "minimal" || item === "low" || item === "medium"
-    || item === "high" || item === "xhigh" || item === "max" || item === "ultra");
-  return efforts;
 }
 
 /** Reads the live top-provider output limit without requiring price evidence. */
@@ -129,7 +120,7 @@ export function canonicalizeOpenRouterCatalogRow(row: unknown): CatalogSourceRow
   const architecture = isRecord(metadata) && isRecord(metadata.architecture) ? metadata.architecture : undefined;
   const inputModalities = stringArray(architecture?.input_modalities);
   const outputModalities = stringArray(architecture?.output_modalities);
-  const efforts = isRecord(metadata) && isRecord(metadata.reasoning) ? reasoningEfforts(metadata.reasoning.supported_efforts) : undefined;
+  const efforts = isRecord(metadata) && isRecord(metadata.reasoning) ? listedReasoningEfforts(metadata.reasoning.supported_efforts) : undefined;
   // OpenRouter states tool support per model; a model without it is recorded as such so listing removes it.
   const callsTools = Array.isArray(row.supported_parameters) && row.supported_parameters.includes("tools");
   return {

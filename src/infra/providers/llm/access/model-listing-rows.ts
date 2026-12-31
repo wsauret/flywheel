@@ -4,7 +4,8 @@ import { CatalogDiscoveryDiagnosticAccumulator, type CatalogDiscoveryDiagnostics
 import { normalizeResolvedCatalogRows, type CatalogDiscovery, type CatalogSourceRow, type ModelCatalogContribution, type ResolvedModelCatalog } from "../catalog/model-catalog-resolution.js";
 import { offeringTransport, type CatalogCanonicalRow } from "../../model-catalog-rows.js";
 import type { CatalogJsonValue, CatalogModelOffering, OfferingTransport } from "../../catalog-model-offering.js";
-import type { ModelFast, ModelInfo, ModelsClient } from "../models/models.js";
+import { PROVIDER_REASONING_EFFORTS, type ModelFast, type ModelInfo, type ModelsClient, type ProviderReasoningEffort } from "../models/models.js";
+import { isRecord } from "../../../guards/record.js";
 import { narrowContextWindow, preferCatalogModelInfoFields, providerModelInfo } from "../catalog/provider-model-info.js";
 import type { SavedModelRefusals } from "../../auth/provider-models/provider-model-catalog-store.js";
 import { authoredCatalogModelId, canonicalCatalogModelId, canonicalModelId, preferredWireModelId, type CatalogDataUse } from "../../model-id.js";
@@ -19,6 +20,8 @@ export interface SharedModelsDevBaseline {
   readonly knownWireIds: ReadonlySet<string>;
   readonly provenance: "live" | "last-known-good" | "bundled";
   readonly generation: string;
+  /** Efforts models.dev records for a maker's row `<vendor>/<model>`; present when `unionMakerEfforts` is set. */
+  readonly makerEfforts?: (canonicalId: string) => readonly ProviderReasoningEffort[];
 }
 
 /** What the saved audit of one account leaves: probes still due and models refused (a recheck can retry either). */
@@ -77,6 +80,22 @@ export function modelsDevBaseline(
     const generation = createHash("sha256")
       .update(sourceRows.map((row) => `${row.wireModelId}\0${row.modelId}\0${row.dataUse ?? ""}\0${row.routeKind ?? ""}`).toSorted().join("\n"))
       .digest("hex");
+    const makerCatalogs = new Map<string, ReadonlyMap<string, readonly ProviderReasoningEffort[]>>();
+    const makerEfforts = contribution.unionMakerEfforts === true
+      ? (canonicalId: string): readonly ProviderReasoningEffort[] => {
+          const slash = canonicalId.indexOf("/");
+          if (slash <= 0 || slash === canonicalId.length - 1) return [];
+          const vendor = canonicalId.slice(0, slash);
+          let byModel = makerCatalogs.get(vendor);
+          if (byModel === undefined) {
+            byModel = new Map(modelsClient.getProviderCatalog([vendor], contribution.limits.canonicalRows).flatMap((row) =>
+              row.metadata.reasoningEfforts === undefined ? [] : [[row.wireModelId, row.metadata.reasoningEfforts] as const],
+            ));
+            makerCatalogs.set(vendor, byModel);
+          }
+          return byModel.get(canonicalId.slice(slash + 1)) ?? [];
+        }
+      : undefined;
     return {
       rows: sourceRows,
       canonicalRows: canonical.kind === "valid" ? canonical.rows : [],
@@ -88,6 +107,7 @@ export function modelsDevBaseline(
       knownWireIds: new Set(rows.map((row) => row.wireModelId)),
       provenance: rows[0]?.provenance ?? "bundled",
       generation,
+      ...(makerEfforts === undefined ? {} : { makerEfforts }),
     };
   }
   return {
@@ -157,13 +177,36 @@ export function joinCatalogRows(
       const { fast: _previous, ...metadata } = resolved.resolvedMetadata;
       resolved.resolvedMetadata = metadata;
     }
-    eligible.push(resolved);
-    diagnostics.addResolved(resolved);
+    const withEfforts = withMakerEfforts(resolved, baseline.makerEfforts);
+    eligible.push(withEfforts);
+    diagnostics.addResolved(withEfforts);
   }
   const normalizedEligible = normalizeResolvedCatalogRows(eligible, contribution.limits, contribution.isFreeWire);
   return {
     rows: normalizedEligible.kind === "valid" ? normalizedEligible.rows : [],
     ...diagnostics.snapshot(),
+  };
+}
+
+/** The route's efforts from its listing unioned with its maker's models.dev efforts. An empty union leaves the
+ *  route's own metadata untouched so models.dev and shared routes fill it as before. */
+function withMakerEfforts(row: CatalogSourceRow, makerEfforts: SharedModelsDevBaseline["makerEfforts"]): CatalogSourceRow {
+  const info = row.resolvedMetadata;
+  const canonicalId = isRecord(row.metadata) && typeof row.metadata.canonical_id === "string" ? row.metadata.canonical_id : undefined;
+  if (makerEfforts === undefined || info === undefined || canonicalId === undefined) return row;
+  const own = info.reasoningEfforts ?? [];
+  const maker = makerEfforts(canonicalId);
+  const efforts = PROVIDER_REASONING_EFFORTS.filter((effort) => own.includes(effort) || maker.includes(effort));
+  if (efforts.length === 0) return row;
+  const reasoning = info.reasoning || efforts.some((effort) => effort !== "none");
+  return {
+    ...row,
+    resolvedMetadata: Object.freeze({
+      ...info,
+      reasoning,
+      reasoningEfforts: Object.freeze(efforts),
+      providerFields: Object.freeze([...new Set([...(info.providerFields ?? []), "reasoningEfforts" as const, ...(reasoning ? ["reasoning" as const] : [])])]),
+    }),
   };
 }
 
