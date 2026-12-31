@@ -274,6 +274,34 @@ test("search matches title prefixes immediately and adds message results for lon
   } finally { mounted.dispose() }
 })
 
+test("a message search that a dropped connection took runs again on the next one, and says nothing of the drop", async () => {
+  const answers: PromiseWithResolvers<{ chats: { sessionId: string; entryId: string; snippet: string }[] }>[] = []
+  const mounted = (await loadBudgetRenderFixture()).mountSessionListSearch(() => {
+    const answer = Promise.withResolvers<{ chats: { sessionId: string; entryId: string; snippet: string }[] }>()
+    answers.push(answer)
+    return answer.promise
+  })
+  const pause = () => new Promise<void>((resolve) => { setTimeout(resolve, 1) })
+  try {
+    mounted.setFilter("lag")
+    await pause()
+    for (const lost of [0, 1]) {
+      mounted.lanes.end()
+      answers[lost]!.reject(mounted.laneLost())
+      await pause()
+      assert.equal(mounted.updating(), "Searching messages...")
+      assert.doesNotMatch(mounted.text(), /Could not search|Retry|No sessions match/)
+      assert.equal(answers.length, lost + 1, "no search runs again before the connection recovers")
+      mounted.lanes.open()
+      await pause()
+      assert.equal(answers.length, lost + 2)
+    }
+    answers[2]!.resolve({ chats: [{ sessionId: "other", entryId: "e1", snippet: "the [lag]" }] })
+    await pause()
+    assert.deepEqual(mounted.rowOrder(), ["other"])
+  } finally { mounted.dispose() }
+})
+
 test("a Retry that a shorter filter withdraws leaves nothing that says it searches", async () => {
   const answers: PromiseWithResolvers<{ chats: [] }>[] = []
   const mounted = (await loadBudgetRenderFixture()).mountSessionListSearch(() => {

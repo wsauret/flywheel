@@ -8,6 +8,8 @@ import type { Held } from "../../../../../../../src/protocol/runtime/reading.js"
 import { createModalStack } from "../../../../../../../src/tui/components/modal-stack.js"
 import type { FrontendEvent, MutationResult } from "../../../../../../../src/protocol/runtime/app-service-types.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../../../helpers/runtime-dispatch.js"
+import { brokenReadingRule, shownOfHeld, type DrivenReading, type ReadingRuntime, type Scope } from "../../../../../../helpers/reading-orders.js"
+import { createAuthStatusCache } from "../../../../../../../src/tui/hooks/state/create-auth-status-cache.js"
 import { fakeLanes } from "../../../../../../helpers/fake-lanes.js"
 import type { RuntimeAuthProfileSelectMutation } from "../../../../../../../src/protocol/auth/auth-profile-selection-protocol-types.js"
 import { authStatusCursor, type RuntimeAuthView } from "../../../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -100,7 +102,35 @@ function rowIndexOf(modal: ProfileModalHook, id: string): number {
   return row.rowIndex
 }
 
+/** The picker over the auth of the chat in front. A choice opens it for another chat. */
+function profilePicker({ client, read }: ReadingRuntime): DrivenReading {
+  return createRoot((dispose) => {
+    const appService = { ...client, query: runtimeQuery({ authStatusSnapshot: ({ scope }) => scope.kind === "defaults" ? { snapshotPosition: 0, auth: authView() }
+      : read(scope.sessionId === "A" ? "A" : "B", ({ n, text }) => ({ snapshotPosition: n, auth: authView({ availableProfiles: [{ id: "default", displayName: text }] }) })) }) }
+    const [front, setFront] = createSignal<Scope>("A")
+    const auth = createAuthStatusCache({ appService, foregroundId: front })
+    const modals = createModalStack()
+    const picker = useProfileModal({
+      auth: auth.view, refreshAuth: () => { void auth.refresh() }, appService, modal: modals, renderModal: () => null, showToast: () => {},
+      authProfileSelection: createAuthProfileSelection({ appService: { dispatch: runtimeDispatch({}) }, foregroundSessionId: front, showToast: () => {} }),
+    })
+    return {
+      choose(scope) { modals.clear(); setFront(scope); picker.openProfileSwitcher() },
+      retry: () => { modals.input({ name: "r", ctrl: true }) },
+      shown() {
+        const [row] = picker.profileModalResult().rows
+        return shownOfHeld(auth.view(), () => row?.kind === "option" ? row.option.title : "")
+      },
+      dispose,
+    }
+  })
+}
+
 describe("useProfileModal", () => {
+  it("keeps the rules of a reading in every short order of events", async () => {
+    expect(await brokenReadingRule(profilePicker)).toBeUndefined()
+  })
+
   it("opens the picker on a name mismatch, follows default changes, and stops on close", async () => {
     await harness(authView(), async ({ modal, modals, listeners, flush, dispatch }) => {
       const details = () => modal.profileModalResult().rows.map(row => row.kind === "option" && row.option.rightDetail)

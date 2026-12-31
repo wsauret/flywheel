@@ -3,7 +3,7 @@ import { createRoot, createSelector, createSignal } from "solid-js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { AgentInputAnswer, PendingQuestionView } from "../../../src/protocol/session/question-protocol-types.js"
 import { questionExplanation } from "../../../src/protocol/client/chat/questions/question-explanation.js"
-import type { ChatSearchRequest, ChatSearchResult, ProjectFileEntry, TranscriptSearchRequest, TranscriptSearchResult } from "../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { ProjectFileEntry, TranscriptSearchRequest, TranscriptSearchResult } from "../../../src/protocol/transcript/transcript-protocol-types.js"
 import type { CommandOutcome } from "../../../src/protocol/commands/command-catalog-protocol-types.js"
 import type { CommandRoute } from "./commands/command-choices.js"
 import type { CaptureSurfaceOpener } from "../../../src/protocol/client/commands/surface-presentation.js"
@@ -99,7 +99,6 @@ export interface ClientActions {
   readAhead(on: boolean): void
   jumpToLatest(): void
   searchTranscripts(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
-  searchChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
   /** Project files and folders matching `query`, best first, for a mention.
    *  Rejects when the list cannot be read, and the caller says why. */
   projectFiles(query: string, limit: number): Promise<readonly ProjectFileEntry[]>
@@ -413,7 +412,6 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     loadAround: (blockIndex, signal) => session.loadAround(blockIndex, signal),
     readAhead: (on) => session.readAhead(on),
     searchTranscripts: (request) => session.searchTranscripts(request),
-    searchChats: (request, signal) => session.searchChats(request, signal),
     projectFiles: async (query, limit) => (await session.projectFiles({ query, limit })).entries,
     openAround: async (sessionId, id, mode) => {
       try {

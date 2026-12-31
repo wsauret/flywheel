@@ -3,11 +3,14 @@ import { createComponent, createRoot, createSignal, type JSX } from "solid-js"
 
 import type { MutationResult, RuntimeHealth, RuntimeRestartReadiness } from "../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
+import { RuntimeLaneLost } from "../../../src/protocol/client/runtime/connection-failures.js"
+import type { ContentSearchClient } from "../../../src/protocol/client/session/session-search.js"
 import type { BudgetSummary } from "../../../src/protocol/client/host/host-contract.js"
 import type { UpdateStatusView } from "../../../src/protocol/runtime/update-protocol-types.js"
 import { createViewProjection, type ClientViewState, type SessionSummary } from "../client/session/view-state.js"
 import { createRuntimeSession } from "../client/session/session.js"
 import { settle } from "./session-connection-fixture.js"
+import { runtimeQuery } from "../../../tests/helpers/runtime-dispatch.js"
 import { countStateRequests } from "../../../tests/helpers/state-requests.js"
 import { createModuleDomainMonitors, type ModuleDomainViews } from "../client/domains/module-domain-views.js"
 import { fakeLanes } from "../../../tests/helpers/fake-lanes.js"
@@ -248,13 +251,24 @@ export function mountSessionListBudget() {
 /** The rail's list with a search: title matches from the catalog, and the
  *  chats `found` answers for the messages, after a pause of 0 ms. A blank
  *  search, the index catch-up that the list sends as it opens, counts in
- *  `prepared` and answers no chats. */
+ *  `prepared` and answers no chats. `lanes` drives the lane that the search
+ *  reads on. */
 export function mountSessionListSearch(found: (query: string, signal: AbortSignal) => Promise<{ chats: readonly { sessionId: string; entryId: string; snippet: string; excerpt?: { source: "checkpoint" | "final"; text: string } }[] }>) {
   return createRoot((dispose) => {
     const [filter, setFilter] = createSignal("")
     const opened: string[] = []
     const selected: string[] = []
     let prepared = 0
+    const lanes = fakeLanes()
+    const messages: ContentSearchClient = {
+      onLane: lanes.onLane,
+      subscribe: () => () => {},
+      query: (request, options) => runtimeQuery({ chatSearch: ({ request: { query } }) => {
+        if (query !== "") return found(query, options!.signal!)
+        prepared++
+        return { chats: [] }
+      } })(request),
+    }
     const root = createElement("root")
     insert(root, createComponent(SessionList, {
       sessions: [summary({ id: "kafka", title: "Kafka pipeline" }), summary({ id: "other", title: "Other work" }), summary({ id: "third", title: "Third" })],
@@ -264,14 +278,13 @@ export function mountSessionListSearch(found: (query: string, signal: AbortSigna
       selected: undefined,
       get filter() { return filter() },
       contentSearchDelayMs: 0,
-      actions: { onSelect(id) { selected.push(id) }, working: () => false, searchChats: ({ query }, signal) => {
-        if (query !== "") return found(query, signal)
-        prepared++
-        return Promise.resolve({ chats: [] })
-      }, onOpenAt(sessionId, entryId) { opened.push(`${sessionId}@${entryId}`) } },
+      actions: { onSelect(id) { selected.push(id) }, working: () => false, messages, onOpenAt(sessionId, entryId) { opened.push(`${sessionId}@${entryId}`) } },
     }))
     return {
       dispose,
+      lanes,
+      /** What a search that its lane took down rejects with. */
+      laneLost: (): Error => new RuntimeLaneLost(new Error("the lane ended")),
       setFilter,
       opened,
       selected,

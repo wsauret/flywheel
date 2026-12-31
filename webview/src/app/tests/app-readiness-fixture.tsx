@@ -8,6 +8,7 @@ import type { RuntimeHealth } from "../../../../src/protocol/runtime/app-service
 import type { LocalChatSubmission } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import type { ProviderSetup } from "../../../../src/protocol/client/providers/provider-setup.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
+import type { QueryAnswer } from "../../../../tests/helpers/runtime-dispatch.js"
 import { fakeLanes } from "../../../../tests/helpers/fake-lanes.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { fakeClientHost, fakePanelSettings, fakeRuntimeSession, fakeViewState } from "../client-context-fixture.js"
@@ -34,7 +35,7 @@ interface HeldProject {
   modules: Partial<ReturnType<typeof fakeViewState>["modules"]>
 }
 
-export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly notices?: AppProps["session"]["notices"]; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; readonly searchChats?: ReturnType<typeof fakeRuntimeSession>["searchChats"]; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
+export function createAppReadiness(options: { readonly phone?: boolean; readonly watching?: boolean; readonly account?: AccountHostCapability; readonly initialAccountTarget?: AccountTarget; readonly push?: PushHostCapability; readonly cold?: boolean; readonly settingsUnread?: boolean; readonly noProvider?: boolean; readonly chat?: boolean; readonly notices?: AppProps["session"]["notices"]; readonly child?: boolean; readonly sessionCount?: number; readonly waiting?: readonly string[]; readonly moduleIds?: readonly ModuleId[]; readonly modules?: readonly WebModule[]; readonly catalog?: RuntimeCommandCatalog; readonly connection?: RuntimeConnection; readonly chatSearch?: QueryAnswer<"chatSearch">; /** What a settings read answers after a write. */ readonly written?: Partial<PanelSettings> } = {}) {
   const changes = new Set<() => void>()
   const sent: string[] = []
   const uses: string[] = []
@@ -98,7 +99,6 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
     },
     get modules() { return { ...idle.modules, ...(options.phone ? { remote: { relayUrl: "wss://example.invalid", connection: "connected" as const, devices: [], attachedClients: 1, pairing: null, lastError: null, pushPublicKey: "key", projects: [] } } : {}), ...held.modules } },
     send: async (text) => { sent.push(text) },
-    ...(options.searchChats === undefined ? {} : { searchChats: options.searchChats }),
     openNew: async () => { newChats.push("opened") },
     recordCommandUse: async name => { uses.push(name) },
     get settings() { return settingsRead ? panelSettings() : undefined },
@@ -112,7 +112,7 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   })
   if (options.catalog) session.commands.accept(options.catalog)
   // The default lane never opens, so surfaces read only what the session holds.
-  const connection = options.connection ?? fakeRuntimeConnection({}, { ...fakeLanes({ open: false }).client, reconnect: () => { reconnects++ }, appeared: () => { appearances++ } })
+  const connection = options.connection ?? fakeRuntimeConnection(options.chatSearch ? { queries: { chatSearch: options.chatSearch } } : {}, { ...fakeLanes({ open: false }).client, reconnect: () => { reconnects++ }, appeared: () => { appearances++ } })
   const actions = createClientActions({ session, connection, capabilities: {}, report() {}, captureSurfaceOpener: () => capture() })
   const props: AppProps = {
     exit: () => {},

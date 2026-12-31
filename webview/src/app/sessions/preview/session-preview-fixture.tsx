@@ -33,7 +33,8 @@ export function mountPreview(row: SessionRow, fromSheet = false, surface?: "rail
     const listeners = new Set<(event: FrontendEvent) => void>()
     const content = `Last reply in ${row.id}`
     const connection = fakeRuntimeConnection({
-      onQuery: (query) => { reads.push(query) },
+      // The list beside a preview brings the message index current, which is no read of the preview.
+      onQuery: (query) => { if (query.type !== "chatSearch") reads.push(query) },
       onDispatch: (mutation) => { writes.push(mutation) },
       queries: {
         outputWindow: ({ request }) => {

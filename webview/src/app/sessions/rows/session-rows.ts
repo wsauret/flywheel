@@ -1,7 +1,7 @@
 import type { NeedsYou } from "../../../../../src/protocol/client/session/needs-you.js"
 import { groupSessionList, type ListedTurns, type SessionListGroup } from "../../../../../src/protocol/client/session/session-list-groups.js"
 import type { StoppedChat } from "../../../../../src/protocol/session/unread-protocol-types.js"
-import type { ChatSearchRequest, ChatSearchResult } from "../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { ContentSearchClient } from "../../../../../src/protocol/client/session/session-search.js"
 import type { SessionSummary } from "../../../client/session/view-state.js"
 
 /** The operations shared by the row's action tray and its preview. */
@@ -24,9 +24,8 @@ export interface SessionListActions extends SessionRowActions {
   readonly onPreview?: (sessionId: string, projectId?: string) => void
   /** True while an action on the session runs, such as Close or Delete. */
   readonly working: (sessionId: string) => boolean
-  /** The chats whose messages match a search; without it the list searches titles only. `signal` aborts once a
-   *  later query replaces the search. */
-  readonly searchChats?: (request: ChatSearchRequest, signal: AbortSignal) => Promise<ChatSearchResult>
+  /** Searches the messages of the listed chats; without it the list searches titles only. */
+  readonly messages?: ContentSearchClient
   /** Opens a chat that the search found by its messages, landed on the best matching entry. */
   readonly onOpenAt?: (sessionId: string, entryId: string) => void
 }

@@ -1,12 +1,11 @@
 import { createMemo, createSignal } from "solid-js"
 
 import type { FeedProjectChats } from "../../../../../protocol/client/session/account-feed-reader.js"
-import { contentResults, createContentSearch, type ContentAnswer, type ContentResults, type ContentSearch } from "../../../../../protocol/client/session/session-search.js"
+import { contentResults, createContentSearch, type ContentAnswer, type ContentResults, type ContentSearch, type ContentSearchClient } from "../../../../../protocol/client/session/session-search.js"
 import { READING, type Unanswered } from "../../../../../protocol/runtime/reading.js"
-import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
 
 interface MessageSearchDeps {
-  readonly client: (id: string) => Pick<AttachedRuntimeClient, "query">
+  readonly client: (id: string) => ContentSearchClient
   readonly query: () => string
   /** The listed projects. */
   readonly projects: () => readonly FeedProjectChats[]
@@ -43,7 +42,7 @@ export function createMessageSearch(deps: MessageSearchDeps) {
 
   function add(id: string): ContentSearch {
     const search = createContentSearch({
-      search: (request, signal) => deps.client(id).query({ type: "chatSearch", request }, { signal }),
+      client: () => deps.client(id),
       publish: (answer) => publish(id, answer?.failure
         ? { query: answer.query, chats: answer.chats, issue: { kind: "failed", cause: answer.failure.cause } }
         : answer),

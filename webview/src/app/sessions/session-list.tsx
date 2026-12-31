@@ -90,7 +90,7 @@ export function SessionList(props: {
     const listed = new Set(props.sessions.map(({ id }) => id))
     return contentAnswer()?.chats.some(({ sessionId }) => listed.has(sessionId)) === true
   })
-  const awaitsMessages = () => props.actions.searchChats !== undefined && attached() && (retrying() || contentResults(contentAnswer(), messageFilter(), new Set()).searching)
+  const awaitsMessages = () => props.actions.messages !== undefined && attached() && (retrying() || contentResults(contentAnswer(), messageFilter(), new Set()).searching)
   const titlesMatch = (filter: string) => {
     if (browser?.account && hasTitleMatch(browser, filter)) return true
     if (browser?.unnamed() === false) return false
@@ -128,20 +128,21 @@ export function SessionList(props: {
   // after a pause in typing and go below every title match, so an answer
   // never moves a row above the reader (PI-INTERACTION-178).
   const contentSearch = createContentSearch({
-    search: (request, signal) => props.actions.searchChats?.(request, signal) ?? Promise.resolve({ chats: [] }),
+    // Each call below first checks that the list searches messages.
+    client: () => props.actions.messages!,
     publish: (answer) => { setContentAnswer(answer) },
     ...(props.contentSearchDelayMs === undefined ? {} : { delayMs: props.contentSearchDelayMs }),
   })
   onCleanup(contentSearch.dispose)
   // A list that comes into view brings the message index current, so the first search does not wait for it.
   createEffect(() => {
-    if (props.shown === false || !attached() || browser?.localVisible() === false || props.actions.searchChats === undefined) return
+    if (props.shown === false || !attached() || browser?.localVisible() === false || props.actions.messages === undefined) return
     untrack(contentSearch.prepare)
   })
   createEffect(() => {
     const query = messageFilter()
     // A refused connection searches nothing, and the last answer stays.
-    if (props.actions.searchChats === undefined || !attached()) return
+    if (props.actions.messages === undefined || !attached()) return
     contentSearch.update(query, untrack(() => holding() ? [] : localMatches()))
   })
   const retrySearch = () => {
@@ -149,7 +150,7 @@ export function SessionList(props: {
     setRetried(failedSearch())
     contentSearch.update(messageFilter(), untrack(localMatches))
   }
-  const unsearched = () => props.actions.searchChats !== undefined && !attached() && contentResults(contentAnswer(), messageFilter(), new Set()).searching
+  const unsearched = () => props.actions.messages !== undefined && !attached() && contentResults(contentAnswer(), messageFilter(), new Set()).searching
   const content = createMemo(() => contentResults(contentAnswer(), messageFilter(), new Set(localMatches())))
   const found = createMemo(() => {
     if (!content().chats.length || browser?.localVisible() === false) return []

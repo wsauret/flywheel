@@ -3,8 +3,7 @@ import { createMemo, onCleanup } from "solid-js"
 import { isSessionId } from "../../../../../infra/substrate/session-id.js"
 import { firstReadWords, hold, IDLE, READING, shownOf, standsIn, type Held } from "../../../../../protocol/runtime/reading.js"
 import type { AccountSessionList } from "../../../../../protocol/client/session/session-list-groups.js"
-import { contentSearchable } from "../../../../../protocol/client/session/session-search.js"
-import type { AttachedRuntimeClient } from "../../../../../protocol/runtime/app-service-types.js"
+import { contentSearchable, type ContentSearchClient } from "../../../../../protocol/client/session/session-search.js"
 import { chatRowId, type ConnectedCatalog, type PickerRows } from "../../../../modals/session-picker/picker-rows.js"
 import type { PickerFoundRow, PickerRow, PickerStatus } from "../../../../modals/session-picker/picker-types.js"
 import { createMessageSearch } from "./create-message-search.js"
@@ -19,7 +18,7 @@ interface SessionSearchDeps {
   readonly rowsFor: (query: string, waits: boolean) => PickerRows
   readonly catalogs: () => ReadonlyMap<string, ConnectedCatalog>
   readonly pinned: (project: string, sessionId: string) => boolean
-  readonly client: (project: string) => Pick<AttachedRuntimeClient, "query">
+  readonly client: (project: string) => ContentSearchClient
   readonly delayMs?: number | undefined
 }
 

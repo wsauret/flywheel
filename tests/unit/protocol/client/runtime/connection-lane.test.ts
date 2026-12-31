@@ -205,7 +205,7 @@ describe("runtime connection lanes", () => {
     }
   })
 
-  test("the runtime's first frame is consumed, not forwarded, and a fault clears only once the runtime answers", async () => {
+  test("the runtime's first frame is consumed, not forwarded, and a new subscriber hears a standing fault, which clears only once the runtime answers", async () => {
     const runtime = await heartbeatRuntime()
     const connection = createRuntimeConnection({ socket: runtime.client })
     const events: FrontendEvent[] = []
@@ -214,12 +214,13 @@ describe("runtime connection lanes", () => {
       connection.fault("the runtime said no")
       connection.onLane(() => { opened = true })
       connection.subscribe((event) => events.push(event))
+      assert.deepEqual(events, [{ type: "runtime.health", health: connection.health }])
       await waitFor(() => opened)
       assert.equal(connection.health.kind, "faulted")
       await runtime.emit({ type: "runtime.connected" })
       await waitFor(() => connection.state === "connected")
       assert.equal(connection.health.kind, "healthy")
-      assert.deepEqual(events.map((event) => event.type), ["runtime.health"])
+      assert.deepEqual(events.slice(1), [{ type: "runtime.health", health: { kind: "healthy" } }])
     } finally {
       await connection.close()
       await runtime.close()

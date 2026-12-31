@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { createRenderEffect, createRoot } from "solid-js"
+import { createMemo, createRenderEffect, createRoot, createSignal } from "solid-js"
 import type { AttachedRuntimeClient, FrontendEvent } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import { hold, IDLE, type Held } from "../../../../../../src/protocol/runtime/reading.js"
 import { MODULE_DOMAIN_BINDINGS } from "../../../../../../src/protocol/client/modules/module-domain.js"
 import { workflowViewCursor } from "../../../../../../src/protocol/modules/workflows.js"
 import { RuntimeLaneLost } from "../../../../../../src/protocol/client/runtime/connection-failures.js"
@@ -8,6 +9,7 @@ import { createRuntimeUiPatchSequencer } from "../../../../../../src/orchestrati
 import { createWorkflowDomainIntake } from "../../../../../../src/tui/hooks/state/domains/create-workflow-domain-intake.js"
 import type { FrontendWorkflowView, LoadedWorkflowView } from "../../../../../../src/protocol/session/workflow-view-protocol-types.js"
 import { fakeLanes, LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
+import { brokenReadingRule, shownOfHeld, type DrivenReading, type ReadingRuntime, type Scope } from "../../../../../helpers/reading-orders.js"
 import { plainAgentTree } from "../../../../../helpers/workflow-view.js"
 import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 
@@ -46,7 +48,28 @@ function runtime(failFirst?: Error) {
   }
 }
 
+/** The plan that a workflow surface holds while the person moves between two workflows. */
+function plan({ client, read }: ReadingRuntime): DrivenReading {
+  return createRoot((dispose) => {
+    const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, { ...client, query: runtimeQuery({
+      workflowViewSnapshot: ({ workflowId }) => read(workflowId === "A" ? "A" : "B", ({ n, text }) => ({ snapshotPosition: n, view: { ...view("running"), name: text } })),
+    }) })
+    const [chosen, setChosen] = createSignal<Scope>("A")
+    const held = createMemo<Held<FrontendWorkflowView | null>>((last) => hold(last, chosen(), cache.reading(chosen())), IDLE)
+    let shown: { release(): void } | undefined
+    return {
+      choose(id) { shown?.release(); shown = cache.retain(id); setChosen(id) },
+      retry: () => cache.refresh(chosen()),
+      shown: () => shownOfHeld(held(), (value) => value?.attemptsStatus === "loaded" ? value.name ?? "" : ""),
+      dispose,
+    }
+  })
+}
+
 describe("workflow domain intake", () => {
+  test("a plan keeps the rules of a reading in every short order of events", async () => {
+    expect(await brokenReadingRule(plan)).toBeUndefined()
+  })
   test("holds independent aggregate cursors, repairs a gap, and keeps a released workflow current without another read", async () => {
     await createRoot(async (dispose) => {
       try {
@@ -134,20 +157,6 @@ describe("workflow domain intake", () => {
         expect(cache.view("a")).toBe(held)
         f.publish("cold", view("paused"))
         expect(cache.reading("cold")).toEqual({ kind: "ready", value: view("paused") })
-      } finally { dispose() }
-    })
-  })
-  test("a read that fails on its own keeps the last view beside its cause, and one lost with its lane says nothing", async () => {
-    await createRoot(async (dispose) => {
-      try {
-        const cause = new Error("read timed out")
-        for (const [failure, expected] of [[cause, { kind: "failed", cause }], [new RuntimeLaneLost(cause), { kind: "reading" }]] as const) {
-          const f = runtime(failure)
-          const cache = createWorkflowDomainIntake(MODULE_DOMAIN_BINDINGS.workflow_view, f.client)
-          cache.retain("a")
-          await Bun.sleep(0)
-          expect(cache.reading("a")).toEqual(expected)
-        }
       } finally { dispose() }
     })
   })

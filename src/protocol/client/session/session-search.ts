@@ -1,4 +1,7 @@
+import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
 import type { ChatSearchRequest, ChatSearchResult, FoundChat } from "../../transcript/transcript-protocol-types.js"
+import { createReadRetry } from "../runtime/background-reads.js"
+import { acrossLanes, explainedByConnection } from "../runtime/connection-failures.js"
 
 /** The words of a title or a query: runs of letters and digits, lower case. Punctuation such as `_`, `-`, and `/`
  *  separates words, so "dim_land" is the words "dim" and "land". */
@@ -40,16 +43,16 @@ export interface ContentAnswer {
   readonly failure?: { readonly cause: unknown }
 }
 
+/** The connection to the project whose messages are searched. */
+export type ContentSearchClient = Pick<AttachedRuntimeClient, "query" | "onLane" | "subscribe">
+
 interface ContentSearchDeps {
-  /** Runs one chat search. `signal` aborts once a later query or the list's end replaces the search, so the runtime
-   *  can drop the work that remains. */
-  readonly search: (request: ChatSearchRequest, signal: AbortSignal) => Promise<ChatSearchResult>
+  /** Read for each search, because a project can connect again while the list is open. */
+  readonly client: () => ContentSearchClient
   /** Called with each answer that is still current, and with undefined when the query is blank. A failed search
    *  publishes no chats for its query, so no older query's rows stay. Between a new query and its answer, the last
-   *  published answer stands. */
+   *  published answer stands, also while the connection recovers. */
   readonly publish: (answer: ContentAnswer | undefined) => void
-  /** Called with the failure of a search that is still current, after its empty answer. */
-  readonly fail?: (cause: unknown) => void
   readonly delayMs?: number
 }
 
@@ -64,6 +67,30 @@ export interface ContentSearch {
    *  calls this as it opens. The request is a search with a blank query, which answers no chats. */
   prepare(): void
   dispose(): void
+}
+
+/** Searches until the runtime answers or fails the search. The connection explains a drop, so a search that a drop took
+ *  runs again on the next lane, and one that a silent runtime left runs again after a backoff (PI-INTERACTION-036).
+ *  An abort of `signal` withdraws the search. */
+async function searchAcrossDrops(client: ContentSearchClient, request: ChatSearchRequest, signal: AbortSignal): Promise<ChatSearchResult> {
+  const retry = createReadRetry(client, "chat search", () => {})
+  signal.addEventListener("abort", retry.dispose, { once: true })
+  const search = async (): Promise<ChatSearchResult> => {
+    signal.throwIfAborted()
+    return await client.query({ type: "chatSearch", request }, { signal })
+  }
+  try {
+    for (;;) {
+      try {
+        return await acrossLanes(client, () => retry.read(search), signal)
+      } catch (cause) {
+        if (signal.aborted || !explainedByConnection(cause)) throw cause
+        retry.failed(cause)
+      }
+    }
+  } finally {
+    retry.dispose()
+  }
 }
 
 /** The content half of a session list search (PI-INTERACTION-178), shared by every client. Title matches are the
@@ -81,28 +108,50 @@ export function createContentSearch(deps: ContentSearchDeps): ContentSearch {
     deps.publish(answer)
   }
   let timer: ReturnType<typeof setTimeout> | undefined
-  let running: AbortController | undefined
+  let running: { readonly controller: AbortController; readonly fail: (cause: unknown) => void } | undefined
   const lifetime = new AbortController()
   const cancel = (): void => {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
-    running?.abort()
+    running?.controller.abort()
     running = undefined
+  }
+  // Why the connection last read from does not attach, in the project's words. That can last, and a list shows no
+  // connection notice for a project that has no tab, so the search says it. A search that a drop took waits for the
+  // next lane and hears of no attach that fails meanwhile, and a project that was released has no more attaches. The
+  // connection tells a new subscriber of a fault that already stands.
+  let refusal: Error | undefined
+  let followed: { readonly client: ContentSearchClient; readonly stop: () => void } | undefined
+  function connection(): ContentSearchClient {
+    const client = deps.client()
+    if (followed?.client === client) return client
+    followed?.stop()
+    refusal = undefined
+    followed = { client, stop: client.subscribe((event) => {
+      if (event.type !== "runtime.health") return
+      refusal = event.health.kind === "faulted" && event.health.cause !== undefined ? new Error(event.health.cause) : undefined
+      if (refusal !== undefined) running?.fail(refusal)
+    }) }
+    return client
   }
   async function run(query: string, exclude: readonly string[], mine: number): Promise<void> {
     const controller = new AbortController()
-    running = controller
-    try {
-      const result = await deps.search({ query, exclude }, controller.signal)
-      if (mine === generation) publish({ query, chats: result.chats })
-    } catch (cause) {
+    const fail = (cause: unknown): void => {
       if (mine !== generation) return
       // The same words, asked again, search again.
       asked = undefined
       publish({ query, chats: [], failure: { cause } })
-      deps.fail?.(cause)
+    }
+    try {
+      const client = connection()
+      running = { controller, fail }
+      if (refusal !== undefined) fail(refusal)
+      const { chats } = await searchAcrossDrops(client, { query, exclude }, controller.signal)
+      if (mine === generation) publish({ query, chats })
+    } catch (cause) {
+      fail(cause)
     } finally {
-      if (running === controller) running = undefined
+      if (running?.controller === controller) running = undefined
     }
   }
   return {
@@ -126,11 +175,12 @@ export function createContentSearch(deps: ContentSearchDeps): ContentSearch {
     },
     prepare() {
       // A catch-up that fails costs nothing that a person sees: the next search catches up, or reports its failure.
-      deps.search({ query: "", exclude: [] }, lifetime.signal).catch(() => undefined)
+      connection().query({ type: "chatSearch", request: { query: "", exclude: [] } }, { signal: lifetime.signal }).catch(() => undefined)
     },
     dispose() {
       asked = undefined
       cancel()
+      followed?.stop()
       lifetime.abort()
       generation++
     },

@@ -1,4 +1,4 @@
-import type { ChatSearchRequest, ChatSearchResult, ProjectFilesRequest, ProjectFilesResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { ProjectFilesRequest, ProjectFilesResult, TranscriptSearchRequest, TranscriptSearchResult } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { blockIdentity } from "../../../../src/protocol/transcript/block-identity.js"
 import type { CommandOutcome } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { isActiveActivity, type FrontendActivity, type FrontendEvent, type FrontendMutation, type ProtocolChatInputObject, type RuntimeTransportHealth, type SessionCatalogRow, type SessionRow, type SessionTitlePatch } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -118,8 +118,6 @@ export interface RuntimeSession extends SessionState, SessionInput {
   /** Ranked hits over the words of one session's transcript or every
    *  session's, from the runtime's index. */
   searchTranscripts(request: TranscriptSearchRequest): Promise<TranscriptSearchResult>
-  /** The root chats whose messages best match, one per chat, from the same index. `signal` withdraws the search. */
-  searchChats(request: ChatSearchRequest, signal?: AbortSignal): Promise<ChatSearchResult>
   projectFiles(request: ProjectFilesRequest): Promise<ProjectFilesResult>
   /** Refresh the affected auth cursors. Omit scope for the currently shown one. */
   refreshAuth(scope?: RuntimeAuthProfileWriteScope): Promise<void>
@@ -764,7 +762,6 @@ export function createRuntimeSession(options: RuntimeSessionOptions): RuntimeSes
       return command
     },
     searchTranscripts: (request) => connection.query({ type: "transcriptSearch", request }),
-    searchChats: (request, signal) => connection.query({ type: "chatSearch", request }, signal ? { signal } : undefined),
     projectFiles: (request) => connection.query({ type: "projectFiles", request }),
     async loadOlder() {
       return await visible()?.transcript.loadOlder() ?? false

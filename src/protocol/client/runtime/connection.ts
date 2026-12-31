@@ -112,7 +112,9 @@ export interface RuntimeConnection extends AttachedRuntimeClient {
   query<Q extends RuntimeQuery>(query: Q, options?: RuntimeQueryOptions): Promise<RuntimeQueryResult<Q>>
   dispatch<C extends FrontendMutation>(mutation: C): Promise<MutationResult<C>>
   /** Live runtime events. Subscribing starts the event lane; the last
-   *  subscriber leaving releases it. */
+   *  subscriber leaving releases it. A fault that stands reaches the new
+   *  subscriber at once, because no later event may repeat it: a project
+   *  that left gets no more attaches. */
   subscribe(listener: (event: FrontendEvent) => void): Unsubscribe
   onStateChange(listener: (state: ConnectionState) => void): Unsubscribe
   readonly state: ConnectionState
@@ -850,6 +852,7 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
     reportDiagnostic: report,
     subscribe(listener) {
       listeners.add(listener)
+      if (health.kind === "faulted") listener({ type: "runtime.health", health })
       ensureEventLoop()
       return () => {
         listeners.delete(listener)

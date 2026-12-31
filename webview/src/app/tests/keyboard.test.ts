@@ -27,7 +27,7 @@ test("a chord that the client answers does not reach the editor around it, and a
 
 test("the session search opens and reaches its rows by keyboard, and Enter waits for the rows of its own words", async () => {
   const answers: PromiseWithResolvers<{ chats: { sessionId: string; entryId: string; snippet: string }[] }>[] = []
-  const mounted = fixture.mountAppReadiness({ chat: true, sessionCount: 3, searchChats: async ({ query }) => {
+  const mounted = fixture.mountAppReadiness({ chat: true, sessionCount: 3, chatSearch: async ({ request: { query } }) => {
     if (query === "") return { chats: [] }
     const answer = Promise.withResolvers<{ chats: { sessionId: string; entryId: string; snippet: string }[] }>()
     answers.push(answer)

@@ -6,6 +6,7 @@ import { indexOutputBlocks } from "../../../../../../src/orchestration/session/c
 import { createTranscriptFind, type FindPage } from "../../../../../../src/protocol/client/chat/transcript-find.js"
 import { TranscriptFindRequestSchema, TranscriptFindResultSchema } from "../../../../../../src/protocol/transcript/transcript-protocol-schemas.js"
 import type { TranscriptFindRequest } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import { brokenReadingRule, type DrivenReading, type ReadingRuntime, type Scope } from "../../../../../helpers/reading-orders.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
 const text = (id: string, content: string): AnyBlock => ({ kind: "text", id, content, timestamp: 1 })
@@ -20,6 +21,32 @@ const card = (id: string, childContent: string): AnyBlock => ({
 // The find thread runs `countFindMatches`; the test runs it on its own thread.
 const find = (blocks: readonly AnyBlock[], request: Partial<TranscriptFindRequest> & Pick<TranscriptFindRequest, "pattern">) =>
   findInTranscript(indexOutputBlocks(blocks), { regex: false, matchCase: false, includeThinking: true, fromBlockIndex: 0, ...request }, async (job) => countFindMatches(job))
+
+/** The reader of the find bars. A choice is a pattern, and each new lane reports changed output, as a transcript does. */
+function findReader({ client, read }: ReadingRuntime): DrivenReading {
+  let chosen: Scope = "A"
+  let page: FindPage | undefined
+  let failure: unknown
+  const reader = createTranscriptFind({
+    query: ({ request }) => read(request.pattern === "A" ? "A" : "B", (answer) => ({ matches: [{ blockId: answer.text, blockIndex: 0, occurrence: 0 }], more: false, openFromBlockIndex: 0, blockCount: 1 })),
+    publish: (next) => { page = next; failure = undefined },
+    fail: (cause) => { failure = cause },
+  })
+  client.onLane(reader.outputChanged)
+  const ask = () => reader.reset({ sessionId: "s", request: { pattern: chosen, regex: false, matchCase: false, includeThinking: true } })
+  return {
+    choose(scope) { chosen = scope; ask() },
+    retry: ask,
+    shown: () => ({ content: page?.matches[0] && { text: page.matches[0].blockId, current: !page.earlier }, failure }),
+    dispose: () => reader.reset(),
+  }
+}
+
+describe("createTranscriptFind", () => {
+  it("keeps the rules of a reading in every short order of events", async () => {
+    expect(await brokenReadingRule(findReader)).toBeUndefined()
+  })
+})
 
 describe("findInTranscript", () => {
   it("lists every occurrence in document order with its ordinal in the block, including a tool body a client sees truncated", async () => {

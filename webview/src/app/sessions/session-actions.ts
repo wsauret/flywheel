@@ -94,7 +94,7 @@ export function useSessionActions(): SessionListActions {
     ...(writeClipboardText === undefined ? {} : {
       onCopy: (sessionId: string) => { void copySessionId(writeClipboardText, client.report, sessionId) },
     }),
-    searchChats: (request, signal) => client.actions.searchChats(request, signal),
+    messages: client.connection,
     onOpenAt: async (sessionId, entryId) => {
       if (client.stack) client.stack.openChat(sessionId)
       client.closeSheet()

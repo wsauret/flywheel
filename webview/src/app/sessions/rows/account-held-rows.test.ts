@@ -63,7 +63,7 @@ test("a refused connection keeps the open chat's row and the found messages, and
   const opened: unknown[] = []
   const searches: string[] = []
   const mounted = fixture.mountAppReadiness({ phone: true, chat: true, sessionCount: 2, account: { ...host.account, async open(id, target) { opened.push([id, target]) } },
-    searchChats: async ({ query }) => { if (query !== "") searches.push(query); return { chats: query === "" ? [] : [{ sessionId: "chat-1", entryId: "e1", snippet: "the [kafka] lag" }] } } })
+    chatSearch: async ({ request: { query } }) => { if (query !== "") searches.push(query); return { chats: query === "" ? [] : [{ sessionId: "chat-1", entryId: "e1", snippet: "the [kafka] lag" }] } } })
   const rows = () => mounted.elements().filter(node => String(node.properties.class).split(" ").includes("session-row"))
   const row = (key: string) => rows().find(node => node.properties["data-row-key"] === key)
   const found = () => mounted.elements().find(node => node.properties["data-found"] === "chat-1")
