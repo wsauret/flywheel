@@ -194,7 +194,7 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
   const auth = testAuthContext({ apiKeys: { openai_api: "test-key", anthropic_api: "test-key" } })
   const defaultConnection = captureProviderConnection({ profileId: "default", authDir: "/scratch/auth", auth })
   const providers = accessProviderRegistry(testCapabilityModules())
-  const access = (model: string, family: "openai" | "anthropic", reasoning = true) => {
+  const access = (model: string, family: "openai" | "anthropic", reasoning = true, refused?: readonly [Parameters<typeof accessProviderAccountKey>[0], ProviderModelEnabledCandidate]) => {
     const candidate = { kind: "singleton", providerId: `${family}_api`, spendMode: "direct_api" } as const
     const models = new Set([model])
     return providerModelEligibilityDecision({
@@ -202,7 +202,7 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
       enabledCandidates: new Map<string, ProviderModelEnabledCandidate>([[accessProviderAccountKey(candidate), {
         candidate, configured: true, currentConnection: true, catalog: { kind: "available", provenance: "first-party", liveOutcome: "valid" },
         enabledOfferings: new Map([[model, [{ wireModelId: model, dataUse: "standard" as const, metadata: null, transport: family === "openai" ? "openai-responses" as const : "anthropic-messages" as const, resolvedMetadata: modelInfo(family, model, "fixture", 2, 10, "2026-10-01", { reasoning }) }]]]),
-      }]]),
+      }], ...(refused === undefined ? [] : [[accessProviderAccountKey(refused[0]), refused[1]] as const])]),
     }).worker
   }
   const assemble = async (input: { readonly eligibility: ReturnType<typeof access>; readonly saved?: { readonly model: string; readonly effort: string }; readonly roleHold?: RoleHold; readonly unattended?: true; readonly durable?: LocalSqliteEventStore; readonly connection?: typeof defaultConnection }) => {
@@ -273,6 +273,22 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
   const unlisted = assemble({ eligibility: luna, saved: { model: "no-such-model-x1", effort: "low" } })
   await expect(unlisted).rejects.toMatchObject({ _tag: "ModelUnavailable", missing: "offering" })
   await expect(unlisted).rejects.toThrow('No provider catalog lists the model "no-such-model-x1"')
+  // A provider that refused its credential is named: for a listed model when that provider can serve it, and for an
+  // unlisted one always, because the refusal ended the listing that could name it.
+  const refusing = (providerId: string) => {
+    const candidate = { kind: "singleton", providerId, spendMode: "direct_api" } as const
+    return access("gpt-6-luna", "openai", true, [candidate, { candidate, configured: true, currentConnection: false, enabledOfferings: null, catalog: { kind: "unavailable", reason: "authentication-invalid" } }])
+  }
+  const haikuRole = { model: "claude-haiku-4.5", effort: "low" }
+  await expect(assemble({ eligibility: refusing("anthropic_api"), saved: haikuRole })).rejects.toMatchObject({
+    unserved: { model: "claude-haiku-4.5", reason: "not_offered", answer: "Reconnect Anthropic API Key with /auth." }, recovery: { kind: "at", hold: { kind: "recheck" } },
+  })
+  const elsewhere: unknown = await assemble({ eligibility: refusing("deepseek"), saved: haikuRole }).catch((error: unknown) => error)
+  expect(elsewhere).toMatchObject(waitsFor("claude-haiku-4.5"))
+  expect(elsewhere).not.toHaveProperty("unserved.answer")
+  const refusedUnlisted = assemble({ eligibility: refusing("deepseek"), saved: { model: "no-such-model-x1", effort: "low" } })
+  await expect(refusedUnlisted).rejects.toMatchObject({ _tag: "ModelUnavailable", missing: "login" })
+  await expect(refusedUnlisted).rejects.toThrow('No provider catalog lists the model "no-such-model-x1". Reconnect DeepSeek API Key with /auth, or choose a model')
   // A model that only the saved listing of a signed-out account names waits for that account to sign in again.
   const profileDirectory = join(tempDir("own-model-auth-"), "profiles", "default")
   mkdirSync(profileDirectory, { recursive: true })

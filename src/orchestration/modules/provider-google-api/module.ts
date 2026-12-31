@@ -18,6 +18,12 @@ function nextModelsPage(body: unknown, currentUrl: string): string | undefined {
   return next.href;
 }
 
+/** Google answers a refused key with 400, the status of any malformed request, and names the refusal in its ErrorInfo. */
+function refusesKey(body: unknown): boolean {
+  const error = isRecord(body) ? body.error : undefined;
+  return isRecord(error) && Array.isArray(error.details) && error.details.some((detail) => isRecord(detail) && detail.reason === "API_KEY_INVALID");
+}
+
 const catalog = {
   limits: DEFAULT_DYNAMIC_CATALOG_LIMITS,
   extractRows: (body: unknown) => {
@@ -68,7 +74,7 @@ const definition = {
     fetch: async ({ credential, signal }) => {
       if (credential.type !== "api_key") return { discovery: { kind: "not-attempted" }, credential };
       // Provider-call adapter: the key is unwrapped only into the header.
-      return { discovery: await fetchPaginatedCatalog("https://generativelanguage.googleapis.com/v1beta/models", { "x-goog-api-key": Redacted.value(credential.key) }, catalog, signal, nextModelsPage), credential };
+      return { discovery: await fetchPaginatedCatalog("https://generativelanguage.googleapis.com/v1beta/models", { "x-goog-api-key": Redacted.value(credential.key) }, catalog, signal, nextModelsPage, refusesKey), credential };
     },
   },
   auth: { kind: "api_key", statusRank: 50, keyPrefix: { prefix: "AIza", description: "a Gemini Developer API key" } },

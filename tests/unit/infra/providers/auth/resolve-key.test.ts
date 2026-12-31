@@ -122,15 +122,27 @@ describe("a key resolver", () => {
     expect(commandTheShellParses(launches[0]!)).toBe(command);
   });
 
-  test("retries a helper that first fails and then delivers", async () => {
-    const answers = [failed(null, true), captured("late-key")];
+  test("the next reader runs a helper that failed again, but one that timed out holds up no request for a minute", async () => {
+    let atMs = 0;
+    const answers = [failed(1), failed(null, true), captured("late-key")];
+    const runner = recordingRunner(() => Promise.resolve(answers.shift() ?? failed(1)));
+    const resolve = createKeyResolver(runner.run, { now: () => atMs });
+
+    for (let request = 0; request < 4; request++) expect(await valueOf(resolve("!slow-helper"))).toBeUndefined();
+    expect(runner.commands).toHaveLength(2);
+    atMs += 60_000;
+    expect(await valueOf(resolve("!slow-helper"))).toBe("late-key");
+  });
+
+  test("a login runs a helper again, so a key that changed behind the same command replaces the kept one", async () => {
+    const answers = [captured("refused-key"), failed(null, true), captured("new-key")];
     const runner = recordingRunner(() => Promise.resolve(answers.shift() ?? failed(1)));
     const resolve = createKeyResolver(runner.run);
 
-    expect(await resolve("!slow-helper")).toBeUndefined();
-    const second = await resolve("!slow-helper");
-
-    expect(second && Redacted.value(second)).toBe("late-key");
+    expect(await valueOf(resolve("!print-my-key"))).toBe("refused-key");
+    expect(await valueOf(resolve("!print-my-key", { again: true }))).toBeUndefined();
+    expect(await valueOf(resolve("!print-my-key", { again: true }))).toBe("new-key");
+    expect(await valueOf(resolve("!print-my-key"))).toBe("new-key");
   });
 });
 

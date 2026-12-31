@@ -1,7 +1,7 @@
 import type { ModelFamily } from "../../../infra/providers/llm/models/model-family.js";
 import { mergeProviderOptions } from "../../../infra/providers/llm/access/provider-options.js";
 import { canonicalCatalogModelId, canonicalModelId } from "../../../infra/providers/model-id.js";
-import { customProviderDeclaring } from "../../../infra/providers/llm/custom-provider-registry.js";
+import { customProviderById, customProviderDeclaring } from "../../../infra/providers/llm/custom-provider-registry.js";
 import { declaredModelInfo } from "../../../infra/providers/llm/access/model-listing.js";
 import { installedAccessProviderDefinitions } from "../../module-contract/module-composition.js";
 import { getSharedModelsClient } from "./llm-clients.js";
@@ -10,7 +10,7 @@ import { savedProviderModelIds } from "../../../infra/providers/auth/provider-mo
 import { DEFAULT_DYNAMIC_CATALOG_LIMITS } from "../../../infra/providers/model-catalog-rows.js";
 import { normalizeSelectableModelId } from "./model-compatibility.js";
 import { Log } from "../../../infra/diagnostics/log.js";
-import type { AdmittedFailoverPlan, AccessProviderModelEligibility, AccessProviderSelection } from "../../../infra/providers/llm/access/access-provider.js";
+import type { AdmittedFailoverPlan, AccessProviderDefinition, AccessProviderModelEligibility, AccessProviderSelection } from "../../../infra/providers/llm/access/access-provider.js";
 import type { ProviderConnection } from "../../../infra/providers/auth/auth-context.js";
 import type { ModelInfo } from "../../../infra/providers/llm/models/models.js";
 import { EFFORT_VALUES } from "../../../infra/definitions/workflow/workflow-types.js";
@@ -58,8 +58,10 @@ export type RoleSetting = { readonly model?: string; readonly effort?: string; r
 export type CapturedRoleSelection =
   | { readonly kind: "selected"; readonly role: ResolvedRole; readonly plan: AdmittedFailoverPlan }
   /** The role's saved model, which no admitted account or enabled provider serves now: its agent waits for it. When
-   *  no catalog lists the model (`listed` false), the id is a configuration error that no wait can clear. */
-  | { readonly kind: "unserved"; readonly role: ResolvedRole; readonly listed: boolean }
+   *  no catalog lists the model (`listed` false), the id is a configuration error that no wait can clear.
+   *  `reconnect` names the providers that refused their credential and can serve the model. A refusal also ends the
+   *  saved listing of its account, so for a model that no catalog lists it names every such provider. */
+  | { readonly kind: "unserved"; readonly role: ResolvedRole; readonly listed: boolean; readonly reconnect: readonly string[] }
   | { readonly kind: "no-selection" }
   | { readonly kind: "access-pending" };
 
@@ -160,16 +162,23 @@ function buildRoleCatalog(
       return selected !== undefined && supportsAdaptiveEffort(selected.candidate.providerId, selected.wireModelId);
     },
   });
+  const unserved = (role: ResolvedRole, model: string): CapturedRoleSelection => {
+    const listed = catalogListsModel(model, capture, userDataRoot);
+    const reconnect = [...capture.eligibility?.refusedProviders ?? []]
+      .filter((providerId) => !listed || providerListsModel(providerId, model, userDataRoot))
+      .map((providerId) => capture.selection.displayName(providerId));
+    return { kind: "unserved", role, listed, reconnect };
+  };
   const resolve = async (roleId: RoleId, setting: RoleSetting): Promise<CapturedRoleSelection> => {
     if (!hasModels(available)) {
       const saved = savedPreference(roleId, setting, new Set());
       if (!setting.fixedModel && capture.eligibility?.accessPending(capture.allowTrainingRoutes)) return { kind: "access-pending" };
-      return saved === undefined ? { kind: "no-selection" } : { kind: "unserved", role: finalizedRole(roleId, setting, saved, options), listed: catalogListsModel(saved.model, capture, userDataRoot) };
+      return saved === undefined ? { kind: "no-selection" } : unserved(finalizedRole(roleId, setting, saved, options), saved.model);
     }
     const preference = await rolePreference(roleId, setting, available, options);
     const role = finalizedRole(roleId, setting, preference, options);
     const plan = plans.get(preference.model);
-    return plan === undefined ? { kind: "unserved", role, listed: catalogListsModel(preference.model, capture, userDataRoot) } : { kind: "selected", role, plan };
+    return plan === undefined ? unserved(role, preference.model) : { kind: "selected", role, plan };
   };
   return { plans, resolve };
 }
@@ -181,12 +190,25 @@ function buildRoleCatalog(
 function catalogListsModel(model: string, capture: RoleAccessCapture, userDataRoot: string): boolean {
   const normalized = normalizeSelectableModelId(model);
   if (capture.eligibility?.modelIds.has(normalized) || customProviderDeclaring(normalized) !== undefined) return true;
-  const namespaces = [...new Set(installedAccessProviderDefinitions().flatMap((provider) =>
+  return modelsDevLists(normalized, installedAccessProviderDefinitions(), userDataRoot)
+    || savedListingsName(normalized, capture.connection.authDir);
+}
+
+/** Whether the provider's config entry or its models.dev rows list `model`. The models of an entry that declares them
+ *  are the whole lineup of its provider. */
+function providerListsModel(providerId: string, model: string, userDataRoot: string): boolean {
+  const normalized = normalizeSelectableModelId(model);
+  if (customProviderById(providerId)?.modelIds !== undefined) return customProviderDeclaring(normalized)?.id === providerId;
+  return modelsDevLists(normalized, installedAccessProviderDefinitions().filter(({ id }) => id === providerId), userDataRoot);
+}
+
+/** Whether the models.dev rows of `providers`, in the current or the bundled document, list the model `normalized`. */
+function modelsDevLists(normalized: string, providers: readonly AccessProviderDefinition[], userDataRoot: string): boolean {
+  const namespaces = [...new Set(providers.flatMap((provider) =>
     provider.catalogId === undefined ? provider.dynamicCatalog?.modelsDevCatalogIds ?? [] : [provider.catalogId]))];
   const client = getSharedModelsClient(userDataRoot);
   return (["current", "bundled"] as const).some((document) => client.getProviderCatalog(namespaces, Number.MAX_SAFE_INTEGER - 1, document)
-    .some((row) => (row.canonical?.modelId ?? canonicalCatalogModelId(row.wireModelId).modelId) === normalized))
-    || savedListingsName(normalized, capture.connection.authDir);
+    .some((row) => (row.canonical?.modelId ?? canonicalCatalogModelId(row.wireModelId).modelId) === normalized));
 }
 
 /** Whether a saved account listing of the profile at `profileDirectory` names `model`. A live listing can name a model

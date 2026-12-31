@@ -18,17 +18,18 @@ import { isCredentialCollection, type AuthStore, type Credential, type Credentia
 import { authStoreObservationKey, loadAuthStoreWithDiagnostics, type AuthStoreCondition, type AuthStoreLoadResult } from "./store/auth-store.js";
 import { apiKeyHint } from "./store/api-key-hint.js";
 import { apiKeyReference } from "./store/api-key-reference.js";
-import type { KeyResolver } from "./resolve-key.js";
+import { KeyUnavailableError, requireKey, type KeyResolver } from "./resolve-key.js";
 import { credentialIdOf, type AccessProviderAccountIdentity, type AccountLineage, type CredentialProvider, type ExternalAccount } from "./provider-account.js";
 
-/** A stored key that names a variable. A snapshot holds how to read the variable and not its value: a snapshot lives
- *  until the credential store changes, the variable can be set meanwhile, and a slow login shell must hold only the
- *  request that spends this key. `usableCredential` reads it. */
-interface VariableApiKey {
-  /** The name of the variable. */
-  readonly variable: string;
-  /** Asks the resolver, which keeps a value that it found. Undefined when the variable is not set. */
-  readonly read: () => Promise<Redacted.Redacted<string> | undefined>;
+/** A stored key that names a command or a variable. A snapshot holds how to read the key and not its value: a snapshot
+ *  lives until the credential store changes, the variable can be set or the password manager unlocked meanwhile, and a
+ *  slow command or login shell must hold only the request that spends this key. */
+interface DeferredApiKey {
+  /** The key as stored. A command can hold a secret, so no message shows it. */
+  readonly reference: Redacted.Redacted<string>;
+  /** Asks the resolver, which keeps a value that it found. Rejects with a `KeyUnavailableError` that states why there
+   *  is no key. */
+  readonly read: () => Promise<Redacted.Redacted<string>>;
   readonly project?: string;
 }
 
@@ -38,7 +39,7 @@ interface VariableApiKey {
  *  instances, never from this snapshot. */
 type ProviderAuthState =
   | { readonly kind: "api_key"; readonly key: Redacted.Redacted<string>; readonly project?: string }
-  | ({ readonly kind: "api_key_variable" } & VariableApiKey)
+  | ({ readonly kind: "api_key_deferred" } & DeferredApiKey)
   | { readonly kind: "oauth" };
 
 export interface AuthContext {
@@ -58,7 +59,7 @@ export interface AuthContext {
 }
 
 /** The stored API key for one credential id, or undefined when the account
- *  holds none, holds an OAuth credential there, or names a variable. */
+ *  holds none, holds an OAuth credential there, or names a command or a variable. */
 export function apiKey(auth: AuthContext, providerId: string): Redacted.Redacted<string> | undefined {
   return apiKeyCredential(auth, providerId)?.key;
 }
@@ -70,20 +71,29 @@ export function apiKeyCredential(auth: AuthContext, providerId: string): Runtime
   return { type: "api_key", key: state.key, ...(state.project === undefined ? {} : { project: state.project }) };
 }
 
-/** The credential of a provider's one singleton account as the snapshot holds it: its key, or the variable that the key names. */
-export function singletonApiKeyCredential(auth: AuthContext, providerId: string): RuntimeApiKeyCredential | VariableApiKeyCredential | undefined {
+/** The credential of a provider's one singleton account as the snapshot holds it: its key, or how to read the key. */
+export function singletonApiKeyCredential(auth: AuthContext, providerId: string): RuntimeApiKeyCredential | DeferredApiKeyCredential | undefined {
   const state = auth.providers.get(providerId);
-  if (state?.kind !== "api_key_variable") return apiKeyCredential(auth, providerId);
-  const { kind: type, ...variable } = state;
-  return { type, ...variable };
+  if (state?.kind !== "api_key_deferred") return apiKeyCredential(auth, providerId);
+  const { kind: type, ...deferred } = state;
+  return { type, ...deferred };
 }
 
-/** The credential that a request can spend: `credential` itself, or, for a variable, the value that it has now.
- *  Undefined when the variable is not set. */
+/** The credential that a request can spend: `credential` itself, or, for a key that names a command or a
+ *  variable, the value that it gives now. Undefined when it gives none. */
 export async function usableCredential(credential: RuntimeCredential): Promise<RuntimeCredential | undefined> {
-  if (credential.type !== "api_key_variable") return credential;
-  const key = await credential.read();
-  return key === undefined ? undefined : { type: "api_key", key, ...(credential.project === undefined ? {} : { project: credential.project }) };
+  if (credential.type !== "api_key_deferred") return credential;
+  try {
+    return await readDeferredKey(credential);
+  } catch (error) {
+    if (error instanceof KeyUnavailableError) return undefined;
+    throw error;
+  }
+}
+
+/** The key that `credential` gives now. Rejects with the `KeyUnavailableError` that states why it gives none. */
+export async function readDeferredKey(credential: DeferredApiKeyCredential): Promise<RuntimeApiKeyCredential> {
+  return { type: "api_key", key: await credential.read(), ...(credential.project === undefined ? {} : { project: credential.project }) };
 }
 
 /** Everything provider selection and client construction read from the account,
@@ -95,7 +105,7 @@ export async function usableCredential(credential: RuntimeCredential): Promise<R
 export type OAuthPersistencePolicy = "profile" | "memory-only" | "access-only";
 export type RuntimeCredential =
   | { readonly type: "api_key"; readonly key: Redacted.Redacted<string>; readonly project?: string }
-  | ({ readonly type: "api_key_variable" } & VariableApiKey)
+  | ({ readonly type: "api_key_deferred" } & DeferredApiKey)
   /** A stored key that a capture without a resolver found: it names where the key is, and it is not the key. */
   | { readonly type: "api_key_reference"; readonly reference: Redacted.Redacted<string>; readonly project?: string }
   | { readonly type: "oauth"; readonly access: Redacted.Redacted<string>; readonly refresh?: Redacted.Redacted<string>; readonly expires: number; readonly accountId?: string; readonly enterpriseDomain?: string }
@@ -107,7 +117,7 @@ export type RuntimeCredential =
 
 export type RuntimeOAuthCredential = Extract<RuntimeCredential, { readonly type: "oauth" }>;
 export type RuntimeApiKeyCredential = Extract<RuntimeCredential, { readonly type: "api_key" }>;
-type VariableApiKeyCredential = Extract<RuntimeCredential, { readonly type: "api_key_variable" }>;
+type DeferredApiKeyCredential = Extract<RuntimeCredential, { readonly type: "api_key_deferred" }>;
 
 /** One immutable runtime credential captured for a subscription instance. */
 export interface CapturedSubscriptionCredential {
@@ -296,43 +306,30 @@ interface ResolveAuthOptions {
   readonly credentialSlotClassifier: CredentialSlotClassifier;
 }
 
-/** Reads one stored key, or nothing when a `!command` helper gives no key. A `$NAME` key stays a variable, which each
- *  request that spends it reads. */
-async function readStoredKey(stored: string, project: string | undefined, resolveKey: KeyResolver): Promise<RuntimeApiKeyCredential | VariableApiKeyCredential | undefined> {
-  const reference = apiKeyReference(stored);
-  const kept = project === undefined ? {} : { project };
-  if (reference?.kind === "variable") return { type: "api_key_variable", variable: reference.name, read: () => resolveKey(stored), ...kept };
-  const key = await resolveKey(stored);
-  return key === undefined ? undefined : { type: "api_key", key, ...kept };
+/** The runtime credential of a stored key that names a command or a variable, which each request that spends it reads. */
+export function deferredApiKey(stored: string, project: string | undefined, resolveKey: KeyResolver): DeferredApiKeyCredential {
+  return { type: "api_key_deferred", reference: Redacted.make(stored), read: () => requireKey(resolveKey, stored), ...(project === undefined ? {} : { project }) };
 }
 
-/** Folds one stored entry into the account state it names, or nothing. A `!command` key
- *  that does not resolve is absent, not misconfigured. */
-async function providerAuthState(value: AuthStore[string], resolveKey: KeyResolver): Promise<ProviderAuthState | undefined> {
+/** Folds one stored entry into the account state it names, or nothing. */
+function providerAuthState(value: AuthStore[string], resolveKey: KeyResolver): ProviderAuthState | undefined {
   if (isCredentialCollection(value)) {
     return value.some(({ credential }) => credential.type === "oauth") ? { kind: "oauth" } : undefined;
   }
   if (value?.type === "oauth") return { kind: "oauth" };
   if (value?.type !== "api_key") return undefined;
-  const resolved = await readStoredKey(value.key, value.project, resolveKey);
-  if (resolved === undefined) return undefined;
-  if (resolved.type === "api_key") return { kind: "api_key", key: resolved.key, ...(resolved.project === undefined ? {} : { project: resolved.project }) };
-  const { type: kind, ...variable } = resolved;
-  return { kind, ...variable };
+  if (apiKeyReference(value.key) === undefined) return { kind: "api_key", key: Redacted.make(value.key), ...(value.project === undefined ? {} : { project: value.project }) };
+  const { type: kind, ...deferred } = deferredApiKey(value.key, value.project, resolveKey);
+  return { kind, ...deferred };
 }
 
-/** The captured accounts with every referenced key read. An account whose helper gives no key is absent, like a
- *  metered provider's. */
-async function resolveSubscriptionKeys(credentials: SubscriptionCredentials, resolveKey: KeyResolver): Promise<SubscriptionCredentials> {
-  const resolved = await Promise.all([...credentials].map(async ([providerId, accounts]) => {
-    const readable = await Promise.all(accounts.map(async (account) => {
-      if (account.credential.type !== "api_key_reference") return [account];
-      const credential = await readStoredKey(Redacted.value(account.credential.reference), account.credential.project, resolveKey);
-      return credential === undefined ? [] : [Object.freeze({ ...account, credential: Object.freeze(credential) })];
-    }));
-    return [providerId, Object.freeze(readable.flat())] as const;
-  }));
-  return new Map(resolved.filter(([, accounts]) => accounts.length > 0));
+/** The captured accounts, each with a referenced key that a request can read. */
+function deferSubscriptionKeys(credentials: SubscriptionCredentials, resolveKey: KeyResolver): SubscriptionCredentials {
+  return new Map([...credentials].map(([providerId, accounts]) => [providerId, Object.freeze(accounts.map((account) => {
+    if (account.credential.type !== "api_key_reference") return account;
+    const { reference, project } = account.credential;
+    return Object.freeze({ ...account, credential: Object.freeze(deferredApiKey(Redacted.value(reference), project, resolveKey)) });
+  }))] as const).filter(([, accounts]) => accounts.length > 0));
 }
 
 export interface ResolveAuthContextFromStoreOptions {
@@ -349,7 +346,7 @@ export interface ResolveAuthContextFromStoreOptions {
 export async function resolveAuthContextFromStore(options: ResolveAuthContextFromStoreOptions): Promise<AuthContext> {
   const { store, resolveKey } = options;
   const conditions = options.conditions ?? [];
-  const states = await Promise.all(Object.entries(store).map(async ([providerId, value]) => [providerId, await providerAuthState(value, resolveKey)] as const));
+  const states = Object.entries(store).map(([providerId, value]) => [providerId, providerAuthState(value, resolveKey)] as const);
   return Object.freeze({
     providers: new Map(states.flatMap(([providerId, state]) => (state === undefined ? [] : [[providerId, state] as const]))),
     credentialLineages: Object.freeze({ ...options.credentialLineages }),
@@ -364,6 +361,6 @@ export async function resolveAuthContext(options: ResolveAuthOptions): Promise<A
   const auth = await resolveAuthContextFromStore({ store, resolveKey: options.resolveKey, credentialLineages, droppedCredentials: dropped, conditions });
   return Object.freeze({
     ...auth, observation: authStoreObservationKey(load),
-    ...(options.definitions === undefined ? {} : { subscriptionCredentials: await resolveSubscriptionKeys(captureSubscriptionCredentials(options.definitions, { kind: "decoded", store, authDir: options.authDir }), options.resolveKey) }),
+    ...(options.definitions === undefined ? {} : { subscriptionCredentials: deferSubscriptionKeys(captureSubscriptionCredentials(options.definitions, { kind: "decoded", store, authDir: options.authDir }), options.resolveKey) }),
   });
 }

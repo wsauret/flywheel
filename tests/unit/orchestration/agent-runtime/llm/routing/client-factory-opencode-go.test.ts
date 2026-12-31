@@ -6,7 +6,9 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { Redacted } from "effect";
-import { captureProviderConnection } from "../../../../../../src/infra/providers/auth/auth-context.js";
+import type { OwnedSecretResult } from "../../../../../../src/infra/owned-command.js";
+import { createKeyResolver, type CredentialCommandRunner } from "../../../../../../src/infra/providers/auth/resolve-key.js";
+import { captureProviderConnection, deferredApiKey } from "../../../../../../src/infra/providers/auth/auth-context.js";
 import type { AuthContext, RuntimeCredential } from "../../../../../../src/infra/providers/auth/auth-context.js";
 import { createModelsClient } from "../../../../../../src/infra/providers/llm/models/models.js";
 import { authDir, modelsSnapshotFile } from "../../../../../../src/infra/platform/files/paths.js";
@@ -112,20 +114,31 @@ describe("OpenCode Go client factory endpoint dispatch", () => {
   });
 
   test("a key that names a variable is sent as its value once the login shell gives it", async () => {
-    const shell = Promise.withResolvers<Redacted.Redacted<string> | undefined>();
-    const sent = capturedRequests("glm-5.2", { type: "api_key_variable", variable: "CORP_KEY", read: () => shell.promise });
-    shell.resolve(Redacted.make("made-up-value"));
+    const shell = Promise.withResolvers<OwnedSecretResult>();
+    const sent = capturedRequests("glm-5.2", storedKey("$CORP_KEY", () => shell.promise));
+    shell.resolve({ tag: "captured", value: Redacted.make("made-up-value") });
     const { requests } = await sent;
     expect(requests.length).toBeGreaterThan(0);
     for (const { headers } of requests) expect(headers.get("authorization")).toBe(["Bearer", "made-up-value"].join(" "));
   });
 
-  test("a request on a variable that is not set is refused by its name and sends nothing", async () => {
-    const { requests, failure } = await capturedRequests("glm-5.2", { type: "api_key_variable", variable: "CORP_KEY", read: async () => undefined });
+  test.each([
+    ["a variable that is not set", "$CORP_KEY", { exitCode: 1, timedOut: false }, "$CORP_KEY is not set"],
+    ["a key command that fails", "!print-private-key", { exitCode: 7, timedOut: false }, "The command that gives this API key failed with exit code 7."],
+    ["a key command that hangs", "!print-private-key", { exitCode: null, timedOut: true }, "The command that gives this API key did not finish in 10 seconds."],
+  ])("a request on %s is refused by its cause and sends nothing", async (_name, stored, failed, cause) => {
+    const { requests, failure } = await capturedRequests("glm-5.2", storedKey(stored, async () => ({ tag: "failed", failure: failed })));
     expect(requests).toEqual([]);
-    expect(failure instanceof Error ? failure.message : "").toContain("$CORP_KEY is not set");
+    const message = failure instanceof Error ? failure.message : "";
+    expect(message).toContain(cause);
+    expect(message).not.toContain("print-private-key");
   });
 });
+
+/** The credential that a snapshot holds for a stored key that names where the key is. */
+function storedKey(stored: string, run: CredentialCommandRunner) {
+  return deferredApiKey(stored, undefined, createKeyResolver(run, { environment: {}, platform: "darwin" }));
+}
 
 /** The request carries Flywheel's user agent and every OpenCode Go identity header for its provider session. */
 async function expectRequest(model: string, endpoint: string): Promise<void> {

@@ -293,13 +293,14 @@ describe("headless cached catalog ownership", () => {
     }
   });
 
-  test.each([false, true])("owns background refresh and cancels a pending credential capture=%s", async (cancelCapture) => {
+  test.each([false, true])("owns background refresh and cancels a discovery that waits for a key command=%s", async (cancelDiscovery) => {
     const userDataRoot = await mkdtemp(join(tmpdir(), "flywheel-headless-catalog-owner-"));
     const store = new AuthProfileStore(userDataRoot);
     const access = await store.create("default");
     const profileDirectory = access.authDirectory;
     access.writeFile("auth.json", JSON.stringify({ openai_api: { type: "api_key", key: "!helper", lineageId: "00000000-0000-4000-8000-000000000001" } }));
-    access.writeFile("provider-model-catalogs.json", JSON.stringify({
+    // Without a saved catalog, the first run waits for discovery, which reads the key.
+    if (!cancelDiscovery) access.writeFile("provider-model-catalogs.json", JSON.stringify({
       version: 6,
       accounts: [{
         account: { kind: "singleton", providerId: "openai_api" },
@@ -337,9 +338,8 @@ describe("headless cached catalog ownership", () => {
     const connection = captureProviderConnection({ authDir: profileDirectory, auth });
     let workflowPublications = 0;
     let usageAcquisitions = 0;
-    let keyResolutions = 0;
-    const captureEntered = Promise.withResolvers<void>();
-    const releaseCapture = Promise.withResolvers<void>();
+    const keyRead = Promise.withResolvers<void>();
+    const releaseKey = Promise.withResolvers<void>();
     const runtime = await createHeadlessProfileRuntime({
       userDataRoot,
       modelsClient: getSharedModelsClient(userDataRoot),
@@ -347,13 +347,11 @@ describe("headless cached catalog ownership", () => {
       moduleSelection: testCapabilityModules,
       allowTrainingRoutes: false,
       resolveKey: async () => {
-        if (++keyResolutions === 2) {
-          captureEntered.resolve();
-          await releaseCapture.promise;
-        }
+        keyRead.resolve();
+        await releaseKey.promise;
         return Redacted.make("test-key");
       },
-      ...(cancelCapture ? {} : { connection }),
+      ...(cancelDiscovery ? {} : { connection }),
       workflowPreparation: workflowPreparation(userDataRoot),
       captureRuntimeConfig: testRuntimeConfigCapture,
       captureSubscriptionAdmission: async () => { throw new Error("Subscription admission is outside this cache ownership test"); },
@@ -376,15 +374,15 @@ describe("headless cached catalog ownership", () => {
     let outcome: unknown;
     const operation = runtime.prepare(caller.signal).then((value) => { outcome = value; }, (error: unknown) => { outcome = error; });
     try {
-      if (cancelCapture) {
-        await captureEntered.promise;
+      if (cancelDiscovery) {
+        await keyRead.promise;
         const reason = new DOMException("Caller cancelled", "AbortError");
         caller.abort(reason);
         await new Promise<void>((resolve) => setImmediate(resolve));
         expect(outcome).toBe(reason);
         expect(usageAcquisitions).toBe(0);
         expect(workflowPublications).toBe(0);
-        releaseCapture.resolve();
+        releaseKey.resolve();
         await operation;
         expect(usageAcquisitions).toBe(0);
         expect(workflowPublications).toBe(0);
@@ -399,7 +397,7 @@ describe("headless cached catalog ownership", () => {
       expect(networkSettled).toBe(true);
       expect(workflowPublications).toBe(1);
     } finally {
-      releaseCapture.resolve();
+      releaseKey.resolve();
       await operation;
       await runtime.dispose();
       await rm(userDataRoot, { recursive: true, force: true });

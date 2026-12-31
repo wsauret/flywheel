@@ -133,7 +133,7 @@ export function createAuthAttentionPublisher(deps: {
     state: (view) => { if (deps.eligibilityKnown(view.profile.id)) offer(view.profile.id, attentionStatement(view)) },
     retire: (profileId) => { offer(profileId, statementOf([
       { type: "reconcile", profileId, prefix: authAttentionSourcePrefix(profileId), desired: [] },
-      { type: "resolve", profileId, sourceId: legacyAuthWarningSource(profileId) },
+      { type: "reconcile", profileId, prefix: authWarningSourcePrefix(profileId), desired: [] },
     ])) },
     reconcile() {
       if (!accepting) return
@@ -195,18 +195,18 @@ function attentionStatement(view: RuntimeAuthView): Statement {
       action: { kind: "open-auth" },
     })
   }
-  // The view's warnings are exactly the unknown-provider diagnostics, which
-  // raise under the profile's one legacy source.
-  const legacySourceId = legacyAuthWarningSource(profileId)
+  // The view's warnings are exactly the unknown-provider diagnostics. A raise of an active source keeps its first
+  // text, so each entry has its own source: its notice clears with the entry and never names another one.
+  const warningPrefix = authWarningSourcePrefix(profileId)
   return statementOf([
     { type: "reconcile", profileId, prefix, desired: attention },
-    view.warnings.length === 0 ? { type: "resolve", profileId, sourceId: legacySourceId } : { type: "raise", profileId, occurrence: {
-      sourceId: legacySourceId,
+    { type: "reconcile", profileId, prefix: warningPrefix, desired: view.warnings.map((message) => ({
+      sourceId: `${warningPrefix}:${message}`,
       title: "Authentication needs attention",
-      message: "The authentication file names a provider that Flywheel does not recognize.",
+      message,
       severity: "warning",
       action: { kind: "open-auth" },
-    } },
+    })) },
   ])
 }
 
@@ -216,7 +216,7 @@ function authAttentionSourcePrefix(profileId: string): string {
   return `runtime:auth-attention:${profileId}:`
 }
 
-/** The one source the profile's unknown-provider diagnostics raise under. */
-function legacyAuthWarningSource(profileId: string): string {
+/** The source prefix of the profile's unknown-provider diagnostics. */
+function authWarningSourcePrefix(profileId: string): string {
   return `runtime:auth-status-warning:${profileId}`
 }

@@ -19,8 +19,8 @@ const view = (fileAttention?: AuthFileAttention): RuntimeAuthView => ({
 })
 const clear = view()
 const malformed = view({ kind: "malformed", path: "/scratch/auth.json", message: "The authentication file is malformed." })
-const resolveLegacy: NotificationEpisodeInput = { type: "resolve", profileId: "default", sourceId: "runtime:auth-status-warning:default" }
-const statementOf = (desired: readonly NotificationOccurrence[]): NotificationEpisodeInput[] => [{ type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired }, resolveLegacy]
+const noWarnings: NotificationEpisodeInput = { type: "reconcile", profileId: "default", prefix: "runtime:auth-status-warning:default", desired: [] }
+const statementOf = (desired: readonly NotificationOccurrence[]): NotificationEpisodeInput[] => [{ type: "reconcile", profileId: "default", prefix: "runtime:auth-attention:default:", desired }, noWarnings]
 const fileEpisode: NotificationOccurrence = { sourceId: "runtime:auth-attention:default:file", title: "Authentication file needs attention", message: "Repair the authentication file at /scratch/auth.json.", severity: "warning", action: { kind: "open-auth" } }
 // Every delivery of these fakes settles within microtasks, which all run before the next macrotask.
 const flush = () => new Promise<void>((resolve) => { setImmediate(resolve) })
@@ -59,6 +59,21 @@ describe("auth attention publisher", () => {
     publisher.retire("default")
     await publisher.dispose()
     expect(delivered).toEqual([...replayed, ...statementOf([]), ...statementOf([fileEpisode]), ...statementOf([])])
+  })
+
+  test("each unrecognized entry has its own notice, which clears with the entry and leaves the other one as it was", async () => {
+    const stated: (readonly NotificationOccurrence[])[] = []
+    const publisher = createAuthAttentionPublisher({ eligibilityKnown: () => true, deliver: async (episode) => {
+      if (episode.type === "reconcile" && episode.prefix === "runtime:auth-status-warning:default") stated.push(episode.desired)
+    } })
+
+    publisher.state({ ...clear, warnings: ["Remove first.", "Remove second."] })
+    await flush()
+    publisher.state({ ...clear, warnings: ["Remove second."] })
+    await publisher.dispose()
+    expect(stated[0]?.map(({ message }) => message)).toEqual(["Remove first.", "Remove second."])
+    expect(new Set(stated[0]?.map(({ sourceId }) => sourceId)).size).toBe(2)
+    expect(stated[1]).toEqual([stated[0]![1]!])
   })
 
   test("offers made while a delivery is unanswered coalesce into one follow-up with the latest attention", async () => {

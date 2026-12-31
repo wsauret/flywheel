@@ -1,5 +1,6 @@
 import type { AccessProviderCandidate, AccessProviderCandidateAttribution, AccessProviderModelEligibility } from "../../../infra/providers/llm/access/access-provider.js";
 import type { ProviderCatalogDiscovery } from "../../../protocol/auth/provider-model-preference-protocol-types.js";
+import { providerCatalogRequiresReconnect } from "../../../protocol/client/auth-login.js";
 import { offeringTransport } from "../../../infra/providers/model-catalog-rows.js";
 import type { CatalogModelOffering, OfferingTransport } from "../../../infra/providers/catalog-model-offering.js";
 import type { IdleFreePlanMark } from "../../../infra/providers/llm/access/free-plan-accounts.js";
@@ -82,6 +83,7 @@ function buildWorkerProviderModelEligibility(input: ProviderModelEligibilityDeci
   const enabledCandidates = input.enabledCandidates;
   return Object.freeze({
     modelIds: new Set([...enabledCandidates.values()].flatMap((entry) => [...entry.enabledOfferings?.keys() ?? []])),
+    refusedProviders: new Set([...enabledCandidates.values()].flatMap(({ configured, catalog, candidate }) => configured && providerCatalogRequiresReconnect(catalog) ? [candidate.providerId] : [])),
     profileId: input.profileId,
     revision: input.revision,
     modelUnavailableReason(provider: string, model: string) {

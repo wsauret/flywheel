@@ -276,6 +276,8 @@ export type ExternalLoginDefinition = AccessProviderDefinition & { readonly auth
 export interface AccessProviderModelEligibility {
   /** Canonical identities in this immutable exact-account catalog revision. Planning still decides reachability. */
   readonly modelIds: ReadonlySet<string>;
+  /** The connected providers that refused the credential of an account, which serve it again only after a reconnect. */
+  readonly refusedProviders: ReadonlySet<AccessProviderId>;
   readonly profileId?: string;
   readonly revision?: number;
   readonly modelUnavailableReason: (provider: AccessProviderId, model: string) => string | undefined;

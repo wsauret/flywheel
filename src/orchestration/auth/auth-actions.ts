@@ -12,7 +12,7 @@ import { oauthCredentialDto, resolveAuthContext, runtimeCredential, type AuthCon
 import { openExistingAuthProfileDirectory, type AuthProfileAccess } from "../../infra/providers/auth/store/auth-profile-store.js";
 import { configuredModelAccounts } from "../../infra/providers/auth/auth-profile-normalization.js";
 import { adoptProviderModelDefaults } from "../../infra/providers/auth/provider-models/provider-model-preference-store.js";
-import { unsetVariableReason, type KeyResolver } from "../../infra/providers/auth/resolve-key.js";
+import { requireKey, type KeyResolver } from "../../infra/providers/auth/resolve-key.js";
 import { apiKeyReference } from "../../infra/providers/auth/store/api-key-reference.js";
 import {
   appendCredentialInstanceWithReceipt,
@@ -175,8 +175,8 @@ export function credentialProviderDisplayName(id: CredentialProviderId): string 
 
 /** Stores one API key. A provider whose credential slot is a subscription
  *  collection (an API-key plan with accounts) gets a new instance named by
- *  `apiKeyIdentity`; a metered provider's one key is replaced. A `$NAME` key
- *  is stored as the name, and only when the variable is set now.
+ *  `apiKeyIdentity`; a metered provider's one key is replaced. A `!command`
+ *  or `$NAME` key is stored as entered, and only when it gives a key now.
  *
  *  Mutations can use a manager-issued descriptor while the returned context
  *  remains a fresh immutable snapshot of the startup-resolved directory. */
@@ -184,22 +184,18 @@ export async function loginWithApiKey(providerId: CredentialProviderId, key: str
   const original = key.trim();
   if (!original) throw new Error("API key must not be empty");
   // Reject a key that visibly belongs to a different provider: storing it
-  // would toast success and then silently serve no models. A `$NAME` key is
-  // checked by the value of its variable. `!command` indirection resolves
-  // later, so its shape cannot be checked here.
-  const reference = apiKeyReference(original);
-  if (reference?.kind !== "command") {
-    const entered = reference === undefined ? original : Redacted.value(await resolveLoginKey(providerId, original, resolveKey, { again: true }));
-    const rejection = apiKeyRejectionReason(installedAccessProviderDefinitions(), providerId, entered);
-    if (rejection) throw new Error(rejection);
-  }
-  const credential = await apiKeyLoginCredential(providerId, original, resolveKey);
+  // would toast success and then silently serve no models. A key that names a
+  // command or a variable is checked by the key that it gives.
+  const resolved = await requireKey(resolveKey, original, { again: true });
+  const rejection = apiKeyRejectionReason(installedAccessProviderDefinitions(), providerId, Redacted.value(resolved));
+  if (rejection) throw new Error(rejection);
+  const credential = await apiKeyLoginCredential(providerId, original, resolved);
   await adoptDefaultsBeforeLogin(authDir, writeAccess);
   let account: AccessProviderAccountIdentity = { kind: "singleton", providerId };
   let receipt: AuthStoreMutationReceipt | undefined;
   const target = destination(authDir, writeAccess);
   if (installedCredentialSlotClassifier()(providerId) === "subscription") {
-    const persisted = await appendSubscription(providerId, apiKeyIdentity(original, await resolveLoginKey(providerId, original, resolveKey)), credential, authDir, writeAccess, persistSubscription);
+    const persisted = await appendSubscription(providerId, apiKeyIdentity(original, resolved), credential, authDir, writeAccess, persistSubscription);
     account = { kind: "subscription", providerId, instanceId: persisted.instanceId };
     receipt = persisted.receipt;
   } else {
@@ -216,13 +212,6 @@ export async function loginWithApiKey(providerId: CredentialProviderId, key: str
   return freshContext(authDir, resolveKey);
 }
 
-async function resolveLoginKey(providerId: CredentialProviderId, key: string, resolveKey: KeyResolver, options?: Parameters<KeyResolver>[1]): Promise<Redacted.Redacted<string>> {
-  const resolved = await resolveKey(key, options);
-  if (resolved !== undefined) return resolved;
-  const reference = apiKeyReference(key);
-  throw new Error(reference?.kind === "variable" ? unsetVariableReason(reference.name) : `${credentialProviderDisplayName(providerId)} credential could not be resolved`);
-}
-
 /** How the accounts of an API-key plan name one key: a `$NAME` key by its variable, and every other key by the tail
  *  of the key that it gives, which tells two accounts with a `!command` key apart. */
 function apiKeyIdentity(entered: string, resolved: Redacted.Redacted<string>): string {
@@ -234,11 +223,11 @@ const namesVariable = (key: string): boolean => apiKeyReference(key)?.kind === "
 /** The credential that an entered key stores: the key as entered and, for a provider that addresses every request to
  *  the key's project, the project that the provider finds from the resolved key (ARCH-PROVIDERS-082). A discovery that
  *  fails throws its cause, and the login stores nothing. */
-async function apiKeyLoginCredential(providerId: CredentialProviderId, key: string, resolveKey: KeyResolver): Promise<Credential> {
+async function apiKeyLoginCredential(providerId: CredentialProviderId, key: string, resolved: Redacted.Redacted<string>): Promise<Credential> {
   const definition = installedAccessProviderDefinitions().find((candidate) => candidate.auth.kind === "api_key" && credentialIdOf(candidate) === providerId);
   const discoverProject = definition?.auth.kind === "api_key" ? definition.auth.discoverProject : undefined;
   if (discoverProject === undefined) return { type: "api_key", key };
-  return { type: "api_key", key, project: await discoverProject(await resolveLoginKey(providerId, key, resolveKey)) };
+  return { type: "api_key", key, project: await discoverProject(resolved) };
 }
 
 /** Re-authenticates one API-key account and replaces it only if the selected
@@ -249,7 +238,7 @@ export async function reconnectWithApiKey({ providerId, instanceId }: Subscripti
   const expected = selectedInstance({ providerId, instanceId }, authDir).credential;
   const original = key.trim();
   if (!original) throw new Error("API key must not be empty");
-  const resolved = await resolveLoginKey(providerId, original, resolveKey, { again: true });
+  const resolved = await requireKey(resolveKey, original, { again: true });
   // The account keeps its name, unless that name is a variable that the old or the new key names.
   const renamed = namesVariable(original) || (expected.type === "api_key" && namesVariable(expected.key));
   const replacement = { type: "api_key", key: original } as const;

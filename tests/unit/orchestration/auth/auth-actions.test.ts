@@ -172,9 +172,13 @@ describe("auth-actions", () => {
     expect(instances).toEqual([expect.objectContaining({ identity: "••••1234", credential: { type: "api_key", key: command } })]);
   });
 
-  it("writes nothing when an OpenCode Go credential cannot resolve", async () => {
-    await expect(loginWithApiKey("opencode_go", "!missing", AUTH_DIR, async () => undefined, undefined, settleCatalog)).rejects.toThrow("could not be resolved");
-    expect(readStore(AUTH_DIR).opencode_go).toBeUndefined();
+  it.each(["opencode_go", "openai_api"])("refuses a key command that gives no key by its failure and stores nothing for %s", async (providerId) => {
+    const login = (failure: { exitCode: number | null; timedOut: boolean }) =>
+      loginWithApiKey(providerId, "!print-private-key", AUTH_DIR, createKeyResolver(async () => ({ tag: "failed", failure })), undefined, settleCatalog);
+    await expect(login({ exitCode: 1, timedOut: false })).rejects.toThrow(/^The command that gives this API key failed with exit code 1\.$/);
+    await expect(login({ exitCode: null, timedOut: true })).rejects.toThrow(/^The command that gives this API key did not finish in 10 seconds\.$/);
+    await expect(login({ exitCode: 0, timedOut: false })).rejects.toThrow(/^The command that gives this API key printed no usable key\.$/);
+    expect(readStore(AUTH_DIR)[providerId]).toBeUndefined();
   });
 
   describe("a key that names a variable", () => {
@@ -189,7 +193,7 @@ describe("auth-actions", () => {
 
     it("stores and shows only the name", async () => {
       const auth = await login("anthropic_api", " $CORP_KEY ");
-      expect(singletonApiKeyCredential(auth, "anthropic_api")).toMatchObject({ type: "api_key_variable", variable: "CORP_KEY" });
+      expect(singletonApiKeyCredential(auth, "anthropic_api")).toMatchObject({ type: "api_key_deferred" });
       expect(readStore(AUTH_DIR).anthropic_api).toEqual({ type: "api_key", key: "$CORP_KEY", lineageId: expect.any(String) });
       expect(getAuthStatusWithDiagnostics(AUTH_DIR).providers.find((status) => status.providerId === "anthropic_api")).toEqual(expect.objectContaining({ source: "stored_key", keyHint: "$CORP_KEY" }));
 

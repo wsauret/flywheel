@@ -53,7 +53,7 @@ import { createRuntimeRequestAudit, type RuntimeConversation } from "./runtime-c
 import { withTurnRequestScope } from "./usage/turn-request-model-client.js";
 import { modelRequestRoute } from "./active-request-context.js";
 import { assembleInitialRequestContextWithSessionNotes, createRuntimeSessionNotes } from "./runtime-session-notes.js";
-import { resolveCapturedRole } from "../../config/models/role-resolution.js";
+import { resolveCapturedRole, type CapturedRoleSelection } from "../../config/models/role-resolution.js";
 import { ModelUnavailable } from "../llm/routing/runtime-errors.js";
 import { AllCandidatesExhaustedError } from "../llm/errors.js";
 import { SAFE_RECHECK_MS } from "../llm/routing/quota-window-observation.js";
@@ -185,15 +185,19 @@ function headlessPromptOf(purpose: AgentOptions["purpose"]) {
  *  the agent waits for it and checks again after the safe recheck interval, or at once when a sign-in, a key, an
  *  account, or a model setting changes (PI-MODEL-039). An agent of an unattended run has no person who can change any
  *  of these, so its failure stands (PI-AGENT-128). An id that no catalog lists is no model that a wait can serve, so
- *  its failure also stands (PI-MODEL-095). */
-function notOfferedFailure(options: AgentOptions, model: string, listed: boolean, fixedModel?: boolean): Error {
-  if (!listed) return new ModelUnavailable({ missing: "offering", message: `No provider catalog lists the model "${model}". Choose a model that a provider offers, or a tier: cheap, mid, or powerful.` });
-  const message = `No signed-in account or enabled provider offers "${model}".`;
-  if (fixedModel || options.capabilityAccess?.unattended === true) return new ModelUnavailable({ missing: "provider", message });
+ *  its failure also stands (PI-MODEL-095). Each failure names the providers that the person can reconnect to clear it. */
+function notOfferedFailure(options: AgentOptions, { role: { model }, listed, reconnect }: Extract<CapturedRoleSelection, { readonly kind: "unserved" }>, fixedModel?: boolean): Error {
+  const remedy = reconnect.length === 0 ? undefined : `Reconnect ${new Intl.ListFormat("en").format(reconnect)} with /auth`;
+  if (!listed) return new ModelUnavailable({
+    missing: remedy === undefined ? "offering" : "login",
+    message: `No provider catalog lists the model "${model}". ${remedy === undefined ? "Choose" : `${remedy}, or choose`} a model that a provider offers, or a tier: cheap, mid, or powerful.`,
+  });
+  const message = `No signed-in account or enabled provider offers "${model}".${remedy === undefined ? "" : ` ${remedy}.`}`;
+  if (fixedModel || options.capabilityAccess?.unattended === true) return new ModelUnavailable({ missing: remedy === undefined ? "provider" : "login", message });
   return new AllCandidatesExhaustedError({
     message,
     recovery: { kind: "at", atMs: Date.now() + SAFE_RECHECK_MS, hold: { kind: "recheck" } },
-    unserved: { model, reason: "not_offered" },
+    unserved: { model, reason: "not_offered", ...(remedy === undefined ? {} : { answer: `${remedy}.` }) },
   });
 }
 
@@ -510,7 +514,7 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
     });
     // Only a send records the pick: a pre-start sends nothing, and the send after it picks again from the same capture.
     if (openSetting !== undefined && resolved !== undefined && held === undefined && turn !== undefined) await rolePick.record(openSetting, resolved.role);
-    if (resolved?.kind === "unserved") throw notOfferedFailure(options, resolved.role.model, resolved.listed, authored.fixedModel);
+    if (resolved?.kind === "unserved") throw notOfferedFailure(options, resolved, authored.fixedModel);
     const selection = resolved?.kind === "selected" ? { ...resolved.role, effort: mapEffort(resolved.role.effort ?? NO_EFFORT) } : authored;
     const { model, providerOptions, speed } = selection;
     if (!model) throw new ModelUnavailable({ missing: "provider", message: "The active profile has no reachable model." });

@@ -73,7 +73,12 @@ const definition = {
       if (credential.type !== "api_key") return { discovery: { kind: "not-attempted" }, credential };
       // Provider-call adapter: the key is unwrapped only into the header.
       const headers = { ...await openRouterRequestHeaders(), Authorization: `Bearer ${Redacted.value(credential.key)}` };
-      const discovery = await fetchCatalog(`${OPENROUTER_API_BASE}/models`, headers, catalog, signal);
+      // The model list is public and answers any key, so only the key endpoint tells whether OpenRouter accepts this one.
+      const [key, discovery] = await Promise.all([
+        fetchCatalog(`${OPENROUTER_API_BASE}/key`, headers, { limits: catalog.limits, extractRows: () => [] }, signal),
+        fetchCatalog(`${OPENROUTER_API_BASE}/models`, headers, catalog, signal),
+      ]);
+      if (key.kind === "auth-invalid" && key.status === 401) return { discovery: key, credential };
       return { discovery: await withPriority(discovery, signal), credential };
     },
   },

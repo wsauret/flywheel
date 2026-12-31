@@ -30,6 +30,7 @@ describe("OpenRouter catalog resolution", () => {
         globalThis.fetch = Object.assign(async (request: string | URL | Request) => {
           const url = String(request);
           urls.push(url);
+          if (url.endsWith("/key")) return Response.json({ data: {} });
           if (url.endsWith("/models")) return Response.json({ data: [
             { ...row, links: { details: tier === "untrusted" ? `https://example.com${details}` : details } },
             { ...row, id: `${id}:tee` }, { ...row, id: "deepseek/deepseek-v4.1-flash-1017" },
@@ -46,8 +47,29 @@ describe("OpenRouter catalog resolution", () => {
         const routes = result.rows.flatMap((entry) => entry.offerings);
         expect(routes).toHaveLength(3);
         expect(routes.filter((route) => route.resolvedMetadata?.fast).map((route) => route.wireModelId)).toEqual(tier === "priority" ? [id] : []);
-        expect(urls).toEqual(["https://openrouter.ai/api/v1/models", ...(tier === "untrusted" ? [] : [`https://openrouter.ai${details}`])]);
+        expect(urls.toSorted()).toEqual(["https://openrouter.ai/api/v1/key", "https://openrouter.ai/api/v1/models", ...(tier === "untrusted" ? [] : [`https://openrouter.ai${details}`])]);
       }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("refuses a key that the key endpoint refuses, although the public model list answers it", async () => {
+    const contribution = openrouterModule.contributions[0].value.definition.dynamicCatalog;
+    const originalFetch = globalThis.fetch;
+    const listed = async (keyStatus: number) => {
+      globalThis.fetch = Object.assign(async (request: string | URL | Request) => String(request).endsWith("/key")
+        ? Response.json({ error: { message: "User not found.", code: keyStatus } }, { status: keyStatus })
+        : Response.json({ data: [{ id: "openai/gpt-6-luna" }] }), { preconnect: originalFetch.preconnect });
+      return (await contribution.fetch({
+        credential: { type: "api_key", key: Redacted.make("made-up") }, signal: AbortSignal.timeout(1000),
+        authDir: "/scratch", classifySlot: () => "metered", oauthPersistence: "memory-only",
+      })).discovery;
+    };
+    try {
+      expect(await listed(401)).toEqual({ kind: "auth-invalid", status: 401 });
+      // A key check that fails for another reason says nothing about the key.
+      for (const status of [403, 503]) expect((await listed(status)).kind).toBe("rows");
     } finally {
       globalThis.fetch = originalFetch;
     }

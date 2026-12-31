@@ -40,7 +40,8 @@ export interface UnservedWait {
   readonly speed?: "fast"
   readonly model: string
   readonly reason: CapacityWaitReason
-  /** The HTTP status and the text with which the providers refused, for a rate limit or an outage. */
+  /** The HTTP status and the text with which the providers refused, for a rate limit or an outage, or the refused
+   *  provider to reconnect, for a model that is not offered. */
   readonly answer?: string
 }
 

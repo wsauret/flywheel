@@ -61,6 +61,8 @@ export function describeAgentFailure(reason: AgentFailureReason): AgentFailureCo
           message: reason.message,
         };
       }
+      // The message names the refused providers and the remedy, which no generic copy can.
+      if (reason.missing === "login") return { presentation: "provider.unavailable", title: "Model unavailable", message: reason.message };
       if (reason.missing === "provider") {
         return {
           presentation: "provider.unavailable",
