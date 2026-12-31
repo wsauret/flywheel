@@ -1,0 +1,164 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 287-292
+src/protocol/client/chat/chat-submissions.ts
+  h_4b47e9e4a8b456 241-243,325,353-356,360,459,638
+tests/unit/protocol/client/chat/chat-submissions-recall.test.ts
+  h_4b47e9e4a8b456 49-50,52
+tests/unit/protocol/client/chat/chat-submissions.test.ts
+  h_4b47e9e4a8b456 110,113-114,118,124,129,286-287,289
+tests/unit/webview/local-route.test.ts
+  h_4b47e9e4a8b456 16,18,372,384,457,490
+vscode/scripts/e2e-live.ts
+  h_4b47e9e4a8b456 31,153,201
+webview/phone/project-departure.test.ts
+  h_4b47e9e4a8b456 12,175,179
+webview/src/app/action-owner-fixture.ts
+  h_4b47e9e4a8b456 3,11
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 13,129,147,153,158,165,427,464,492,494,663
+webview/src/app/client-context-fixture.ts
+  h_4b47e9e4a8b456 11-12,28-43,49,59,61,104-105,145,155
+webview/src/app/client-context.ts
+  h_4b47e9e4a8b456 7,122-123
+webview/src/app/composer/composer-submission-fixture.tsx
+  h_4b47e9e4a8b456 20,168,171,201-205,237,421
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 280,285
+webview/src/app/composer/menus/command-panel-controls-fixture.tsx
+  h_4b47e9e4a8b456 14,85,221
+webview/src/app/composer/menus/option-picker-interaction-fixture.tsx
+  h_4b47e9e4a8b456 2,12-15
+webview/src/app/screens/tests/screen-stack.test.ts
+  h_4b47e9e4a8b456 9,397,405
+webview/src/app/sessions/preview/session-preview-fixture.tsx
+  h_4b47e9e4a8b456 14,111-113,118
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 49-50,52
+webview/src/app/sessions/session-list-budget.test.tsx
+  h_4b47e9e4a8b456 6
+webview/src/app/sheets/models/seat-switch-fixture.tsx
+  h_4b47e9e4a8b456 10,57,76
+webview/src/app/sheets/session-switch/session-switch-fixture.tsx
+  h_4b47e9e4a8b456 13,139,214
+webview/src/app/sheets/settings/capability-preset-interaction-fixture.ts
+  h_4b47e9e4a8b456 17,102
+webview/src/app/tests/app-readiness-fixture.tsx
+  h_4b47e9e4a8b456 14,83,93-113,115,183
+webview/src/app/toolbar/readings/header-rows.test.ts
+  h_4b47e9e4a8b456 12-13,43,65
+webview/src/app/toolbar/toolbar-fixture.tsx
+  h_4b47e9e4a8b456 14,76,222
+webview/src/app/transcript/blocks/agents/agent-group-fixture.ts
+  h_4b47e9e4a8b456 5-6,45,51,57-58
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 63-64
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 638
+webview/src/app/transcript/reading/find-bar.tsx
+  h_4b47e9e4a8b456 12,62
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 31,118,120-131,143,146,192
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 52,98,102,353
+webview/src/client/actions.test.ts
+  h_4b47e9e4a8b456 14-15,38-39,42,45-46,49,51,53,59,70,75,83,95,104,113,122,177,185,190,196,202,224,232,252,275,277,285,318,355,375-378,402,425,443,470,474-477,491,494,510,542-543,546,548,558,563,576,599,625,635,648,650
+webview/src/client/actions.ts
+  h_4b47e9e4a8b456 16,32,37-40,90,99,130,159,177-178,250,253,257,261,283,300,345-347,352,363-364,382-383,386,389,391,435-440,455,459,467-468
+webview/src/client/commands/host-actions.test.ts
+  h_4b47e9e4a8b456 5,12,14,28,35
+webview/src/client/commands/session-commands.test.ts
+  h_4b47e9e4a8b456 4,6,85,95,100,108,113,130,135,143,165,171,178,184,191,197,201,206
+webview/src/client/input/input-reload.test.ts
+  h_4b47e9e4a8b456 8,10-11,189,210,243,247,297,418-441
+webview/src/client/notifications/desktop-pager.test.ts
+  h_4b47e9e4a8b456 98,121
+webview/src/client/reading/painted-frame.ts
+  h_4b47e9e4a8b456 2,10,14,28,34
+webview/src/client/session/client-workspace.ts
+  h_4b47e9e4a8b456 1-436
+webview/src/client/session/navigation/history-place.ts
+  h_4b47e9e4a8b456 1,62
+webview/src/client/session/navigation/session-navigation.test.ts
+  h_4b47e9e4a8b456 5,22,45,55,72,78,95,100,109,115,128,138,153,158,167,172,186,191,199,204,210,215,222,225,230,238,243,254,260,263,269,274,277,281,288,321,326,336,344,360,366,378,384,393,399,408,414,439,445,455,460,469,474,478,480-481,487,491,496
+webview/src/client/session/navigation/session-selection-fixture.ts
+  h_4b47e9e4a8b456 1-9,139
+webview/src/client/session/navigation/session-selection.test.ts
+  h_4b47e9e4a8b456 5-6,12,21,29,38,52,87,102,107,112,129,134,143,152,164,169-170,174,181,184,193,198,205,211,218,224,233,245-246,251-252,256,275,333,342
+webview/src/client/session/navigation/session-stopped-workflow.test.ts
+  h_4b47e9e4a8b456 7,45,54
+webview/src/client/session/navigation/unused-session.test.ts
+  h_4b47e9e4a8b456 11-12,26,28,30,33,51,57,70,85,103,110,125,132,139,159-160,167,179-180,193,209,226,244,251-252,268,274
+webview/src/client/session/residents/resident-connection-fixture.ts
+  h_4b47e9e4a8b456 1-161
+webview/src/client/session/residents/session-holds.ts
+  h_4b47e9e4a8b456 51,78-82,85,120,130
+webview/src/client/session/residents/session-residency.test.ts
+  h_4b47e9e4a8b456 8-11,28,52,57,61,82,88,93,99-100,115,129,131,133,138,156,161,188,193,204,209,212,222-224,233-234,239,256,261,280,285,299,304,328,333,350,355,370,382,392,401,405,427
+webview/src/client/session/residents/session-residents.ts
+  h_4b47e9e4a8b456 39,42,46
+webview/src/client/session/session-input.test.ts
+  h_4b47e9e4a8b456 7,11,15-24,28,100,113,115,126,128,142,159,172,189,229,235,237,252,254
+webview/src/client/session/session-input.ts
+  h_4b47e9e4a8b456 3,5-6,57-58,65-67
+webview/src/client/session/session-readings.test.ts
+  h_4b47e9e4a8b456 12-13,32,36,60,105,136,164-186,204,209,214,223,228-229,233,236-238,240-241,249-250,265,270,279,284,291,294,308-309,314,320,324,335,351-352,358,363,380,387,411,416,434,442,445-446,451,460-461,466,475,478,481,486,499,504,514,528,537,539,546,562,567,570-572,576-578,581-582,588,605,611,649
+webview/src/client/session/session-readings.ts
+  h_4b47e9e4a8b456 6-7,11-12,21,28-32,37,47,51-66,69,75,121,139-142,158-161,163-164,172,193,197-198,203,226-227
+webview/src/client/session/session-send.test.ts
+  h_4b47e9e4a8b456 4,8,17,23,40,64,69,107-108,124,127,129,138,143,151,170,185
+webview/src/client/session/session-state.ts
+  h_4b47e9e4a8b456 1,7,16-18,20-21,27-29,31-184,196-201,203,219-220,235-240,244-245,254-292
+webview/src/client/session/session.test.ts
+  h_4b47e9e4a8b456 4,12,37,40,47,60,101,104,109,138,168,171,196,214,235,238,244,270,273,322,347,360-361,366,369-371,393,401,411,414-415,417-418,420
+webview/src/client/session/session.ts
+  h_4b47e9e4a8b456 2,4-8,12-14,16-28,35-37,39-60,62,65-81,83-86,88,92-95,97-98,100,108-110,116,124,135,139,142,144-148,152,159,161-162,166-167,170,178,184,188,191-192,195-196,198-210,213-214,218-219,221,223,239,244-246,253,257,265,267-268,270,275,300,302-303,315-372
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 9,12,18-19,22-23,63-66,71,73,84,86,89,98-99,103,120,122,130,132,134,136,139-140,149,158,163,170,178,181,184,187,189,192,200-201,204,209-212,229,233,238,241,286,294,299-302,313,327,329
+webview/src/client/session/view-state.ts
+  h_4b47e9e4a8b456 28,32,36,78,80,171,300,309,311-313,317-319,322-323,332,337,350,356-357,369-371,377,383,385,393-395,399-403,415,420-423,427,447-451,482,492
+webview/src/client/session/workspace/action-ledger.ts
+  h_4b47e9e4a8b456 1-69
+webview/src/client/session/workspace/outbox.ts
+  h_4b47e9e4a8b456 1-143
+webview/src/client/session/workspace/session-auth.test.ts
+  h_4b47e9e4a8b456 4,11,36,39,45,68,71,91,131,136,139,160,164,170,179
+webview/src/client/session/workspace/session-lanes.test.ts
+  h_4b47e9e4a8b456 11,72,80,93,109,118,128,134,150,242,246
+webview/src/client/session/workspace/session-live-patches.test.ts
+  h_4b47e9e4a8b456 5,46,54,57,79,91,100,103,123,140,147
+webview/src/client/session/workspace/session-updates.test.ts
+  h_4b47e9e4a8b456 7,41,43,47,52,54
+webview/src/client/session/workspace/session-views.test.ts
+  h_4b47e9e4a8b456 1-154
+webview/src/client/settings-actions.test.ts
+  h_4b47e9e4a8b456 16,146,225,229-234
+webview/src/host-commands.test.ts
+  h_4b47e9e4a8b456 7
+webview/src/index.ts
+  h_4b47e9e4a8b456 11,28-29,160,162,198-199,206-209,260,281,312-315,370,373
+webview/src/modules/definition-overrides/status-fixture.tsx
+  h_4b47e9e4a8b456 8,35
+webview/src/modules/workflows/activity-fixture.tsx
+  h_4b47e9e4a8b456 3,13,61-65,79,98,166
+webview/src/modules/workflows/index.tsx
+  h_4b47e9e4a8b456 28-29
+webview/src/modules/workflows/stability-fixture.tsx
+  h_4b47e9e4a8b456 10,143,457
+webview/src/session-host-loader-fixture.ts
+  h_4b47e9e4a8b456 7,67,90
+webview/src/test-support/budget-render-fixture.tsx
+  h_4b47e9e4a8b456 11,21,204,213,335,356,497
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 7,19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c3aa0ba789b6ea2214628bbdf865820adbbf29e0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
