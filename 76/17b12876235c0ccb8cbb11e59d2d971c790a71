@@ -1,0 +1,36 @@
+src/infra/platform/files/descriptor-directory/descriptor-directory-contract.ts
+  h_4b47e9e4a8b456 17-19,48-64,86-90,179-186
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix-entries.ts
+  h_4b47e9e4a8b456 1-47
+src/infra/platform/files/descriptor-directory/descriptor-directory-posix.ts
+  h_4b47e9e4a8b456 11-13,17,230-246
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32-native.ts
+  h_4b47e9e4a8b456 19-20,46,64,117,137-138,149-150,234,265-268,407-428,507-511,581-583,590-591,636,648
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32-path.ts
+  h_4b47e9e4a8b456 77-78,110
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32.ts
+  h_4b47e9e4a8b456 12,34,107,125,217-239
+src/infra/platform/files/descriptor-directory/descriptor-file-range.ts
+  h_4b47e9e4a8b456 1-29
+src/orchestration/app-service/projections/files/linked-files.ts
+  h_4b47e9e4a8b456 6-7,10-11,15,33-35,45-46,49-50,53,57-58,60-65,67-70,72-77,91-97
+tests/unit/infra/platform/files/descriptor-directory/descriptor-directory-posix.test.ts
+  h_4b47e9e4a8b456 3-5,9-12,112-185
+tests/unit/infra/platform/files/descriptor-directory/descriptor-directory-win32-native.test.ts
+  h_4b47e9e4a8b456 19,71-72,79,109,114,184,191-192,194-197,204-207,467-504
+tests/unit/infra/platform/files/descriptor-directory/descriptor-directory-win32.test.ts
+  h_4b47e9e4a8b456 3,10,255-291,376,397,427,461
+tests/unit/orchestration/app-service/projections/files/linked-files.test.ts
+  h_4b47e9e4a8b456 1-4,121-162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7617b12876235c0ccb8cbb11e59d2d971c790a71",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
