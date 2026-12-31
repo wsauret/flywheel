@@ -1,0 +1,18 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 95
+src/agent-skills/references/research-protocol.md
+  h_4b47e9e4a8b456 16
+src/agent-skills/research/SKILL.md
+  h_4b47e9e4a8b456 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3889bc593add39b6f7aa4a9d7b95716f395da8ad",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
