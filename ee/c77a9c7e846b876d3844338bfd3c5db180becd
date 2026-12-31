@@ -1,0 +1,60 @@
+src/orchestration/modules/experiments/upstream-ledger.json
+  h_4b47e9e4a8b456 299
+tests/unit/orchestration/agent-runtime/web-search/exa.test.ts
+  h_4b47e9e4a8b456 121-130
+src/orchestration/modules/papercuts/drain.ts
+  h_4b47e9e4a8b456 44
+src/orchestration/modules/experiments/tools/experiment-schemas.ts
+  h_4b47e9e4a8b456 15,48
+src/orchestration/agent-runtime/web-search/types.ts
+  h_4b47e9e4a8b456 94-96
+src/orchestration/agent-runtime/web-search/exa.ts
+  h_4b47e9e4a8b456 133,135
+src/orchestration/agent-runtime/web-search/select.ts
+  h_4b47e9e4a8b456 39-46,49,53
+tests/unit/orchestration/modules/experiments/chat-observer.test.ts
+  h_4b47e9e4a8b456 53-58,60,67,146-159
+  h_4b47e9e4a8b456 160-161
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.test.ts
+  h_4b47e9e4a8b456 613
+src/orchestration/modules/experiments/guards/tool-execution-gate.ts
+  h_4b47e9e4a8b456 20-21,24-25,41,44-48,56,60,64,67,72-77,83,85,90,97
+  h_4b47e9e4a8b456 22-23
+src/orchestration/modules/experiments.ts
+  h_4b47e9e4a8b456 166,169-170
+src/orchestration/modules/web-exa.ts
+  h_4b47e9e4a8b456 2,12-15
+src/orchestration/modules/mcp/cli/mcp.ts
+  h_4b47e9e4a8b456 9,89,204-208,403
+tests/unit/orchestration/modules/mcp/cli/import.test.ts
+  h_4b47e9e4a8b456 67,77-83
+  h_4b47e9e4a8b456 84-85
+src/orchestration/modules/experiments/chat-observer.ts
+  h_4b47e9e4a8b456 30-31,71-76
+  h_4b47e9e4a8b456 77-78
+tests/unit/orchestration/modules/experiments/chat-runtime-persistence.test.ts
+  h_4b47e9e4a8b456 337
+src/orchestration/modules/web.ts
+  h_4b47e9e4a8b456 31
+tests/unit/orchestration/agent-runtime/tools/web.test.ts
+  h_4b47e9e4a8b456 22,351,362-376
+tests/unit/orchestration/modules/experiments/tools/log-experiment.test.ts
+  h_4b47e9e4a8b456 76,105,110
+src/orchestration/agent-runtime/web-search/chatgpt.ts
+  h_4b47e9e4a8b456 19,45-47,50,52,56-70,76-77,87,96,104
+  h_4b47e9e4a8b456 71-72,97
+tests/unit/orchestration/modules/experiments/guards/tool-execution-gate.test.ts
+  h_4b47e9e4a8b456 10,12,14,44-45,47-48,52,123-146,148-149
+  h_4b47e9e4a8b456 46,147,150-151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "eec77a9c7e846b876d3844338bfd3c5db180becd",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
