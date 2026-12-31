@@ -1,0 +1,118 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 205,207-211
+src/infra/definitions/workflow/workflow-types.ts
+  h_4b47e9e4a8b456 26
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 13,479-500,650
+src/infra/providers/llm/access/provider-options.ts
+  h_4b47e9e4a8b456 214-215
+src/infra/substrate/events/session-notice.ts
+  h_4b47e9e4a8b456 47
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 153
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 26,224,231-232,283,290-292,444,466,476-477,502
+src/orchestration/agent-runtime/llm/routing/exhausted-chain.ts
+  h_4b47e9e4a8b456 49,108-111,123
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 94,522
+src/orchestration/agent-runtime/llm/routing/serving-candidates.ts
+  h_4b47e9e4a8b456 2,22,61-65,68-69,79-80,82-83,85-86
+src/orchestration/agent-runtime/llm/types.ts
+  h_4b47e9e4a8b456 377,604,762-763,766-767,769,804
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 200
+src/orchestration/agent-runtime/loop/turn/assistant-turn-stream.ts
+  h_4b47e9e4a8b456 172
+src/orchestration/agent-runtime/loop/turn/preparation/request-preparation.ts
+  h_4b47e9e4a8b456 106
+src/orchestration/agent-runtime/request/active-request-context.ts
+  h_4b47e9e4a8b456 45
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 531-534
+src/orchestration/agent-runtime/request/request-tool-surface.ts
+  h_4b47e9e4a8b456 214,382,384
+src/orchestration/agent-runtime/request/usage/turn-request-model-client.ts
+  h_4b47e9e4a8b456 26
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 342
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 171-172
+src/orchestration/app-service/auth/models/model-assignment-admission.ts
+  h_4b47e9e4a8b456 31,285,305-310,320,323-324,331-332,334,358,368,403,405-410,413-415,419
+src/orchestration/app-service/auth/models/role-assignment-projection.ts
+  h_4b47e9e4a8b456 64,66-67
+src/orchestration/app-service/definitions/commands/fast-command.ts
+  h_4b47e9e4a8b456 12,36-37
+src/orchestration/config/models/model-assignment-types.ts
+  h_4b47e9e4a8b456 25,27-29
+src/orchestration/config/models/model-assignments.ts
+  h_4b47e9e4a8b456 201,230,460
+src/orchestration/modules/learning/review/learning-review-runner.ts
+  h_4b47e9e4a8b456 202
+src/orchestration/modules/provider-opencode-go/catalog.ts
+  h_4b47e9e4a8b456 30,41
+src/orchestration/modules/provider-openrouter/module.ts
+  h_4b47e9e4a8b456 47
+src/orchestration/session/control/capacity-wait-cell.ts
+  h_4b47e9e4a8b456 4,21-23
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 40,117,124,136,160,249,300-301,304,315,318,322
+src/protocol/auth/model-assignment-protocol-schemas.ts
+  h_4b47e9e4a8b456 58,106-107
+src/protocol/auth/model-assignment-protocol-types.ts
+  h_4b47e9e4a8b456 62,88,99-100
+src/protocol/auth/role-protocol-types.ts
+  h_4b47e9e4a8b456 11,36
+src/protocol/client/copy/capacity-wait-copy.ts
+  h_4b47e9e4a8b456 10,12
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 476-478,480
+src/protocol/session/session-catalog-protocol-schemas.ts
+  h_4b47e9e4a8b456 3,17
+src/tui/modals/model/model-modal.tsx
+  h_4b47e9e4a8b456 24,84-92,188
+src/workflows/docs/configuration.md
+  h_4b47e9e4a8b456 2724
+tests/unit/orchestration/agent-runtime/llm/_provider-chain-harness.ts
+  h_4b47e9e4a8b456 328
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client.test.ts
+  h_4b47e9e4a8b456 1-7,9,119-139,141-185
+tests/unit/orchestration/agent-runtime/llm/routing/serving-candidates.test.ts
+  h_4b47e9e4a8b456 1-20
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 74-75,89-101,112,178
+tests/unit/orchestration/app-service/definitions/commands/fast-command.test.ts
+  h_4b47e9e4a8b456 35,41-42
+tests/unit/orchestration/app-service/executor/execution/capacity-wait-continuation.test.ts
+  h_4b47e9e4a8b456 114-115,132-133,147-148,175-176,181
+tests/unit/orchestration/app-service/model-assignment-read-admission.test.ts
+  h_4b47e9e4a8b456 395-397,422-429,439,486,488-491,495-498,515-519,533
+tests/unit/orchestration/config/model-assignment-controller-scopes.test.ts
+  h_4b47e9e4a8b456 514-516,523
+tests/unit/protocol/auth/model-assignment-protocol-schemas.test.ts
+  h_4b47e9e4a8b456 54
+tests/unit/tui/components/notices/capacity-wait-notice.test.tsx
+  h_4b47e9e4a8b456 34-38
+tests/unit/tui/modals/model/model-modal-in-place.test.tsx
+  h_4b47e9e4a8b456 50-53,455-467
+tests/unit/tui/modals/model/model-modal-regression-rendering.test.ts
+  h_4b47e9e4a8b456 211-212,215,268-269,280-281
+webview/src/app/sheets/models/model-option-list.tsx
+  h_4b47e9e4a8b456 24-27,45,47,60,156-158
+webview/src/app/sheets/models/model-sheet.tsx
+  h_4b47e9e4a8b456 104-105,107-113,209-212
+webview/src/app/sheets/models/models-sheet-fast.test.ts
+  h_4b47e9e4a8b456 6-11,31-32,36-37,48,106,128-132,134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "83af2689fd9880a26cd7ba0a82e0a7afa1d85056",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
