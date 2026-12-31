@@ -39,11 +39,13 @@ permissions:
   contents: read
 
 concurrency:
-  # One run per pull request or branch. A new push to a pull request cancels
-  # the run of the push that it replaces. An edit runs only the title check,
+  # One run at a time per pull request or branch. A new push to a pull request
+  # cancels the run of the push that it replaces. On main a run always ends, and
+  # the newest push waits for it: with frequent pushes, a run that each push
+  # cancels would never report. An edit runs only the title check,
   # so it has its own group and never cancels the gates of a push.
   group: ci-${{ github.event.action == 'edited' && 'edited-' || '' }}${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pr-title:
