@@ -11,8 +11,9 @@ import { AuthProfileManager, type AuthProfileManagerOptions } from "../../src/or
 import { openContainedDirectory, openExistingContainedDirectory } from "../../src/infra/platform/files/descriptor-directory.js"
 import { authDir, requireAuthProfileId } from "../../src/infra/platform/files/paths.js"
 import { osAccount } from "../../src/infra/platform/os-account.js"
+import { answersOriginFile, serveAnswerGate } from "./answer-proxy.js"
 import { resolveInstalledBinary } from "./installed-binary.js"
-import { attachApp, READY_PROMPT, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, openWindow, startSessionReaper, type PollOutcome, type TmuxApp, type WindowOptions } from "./tmux-driver.js"
+import { attachApp, READY_PROMPT, INSTALLED_LAUNCH_EXCLUDED_ENV, killTmuxSession, launchApp, PanePollError, openWindow, relaunchApp, sessionCompanionRuns, startSessionCompanion, type LaunchOptions, type PollOutcome, type TmuxApp, type WindowOptions } from "./tmux-driver.js"
 import { writeClaudeLoginReferences } from "../../src/orchestration/modules/provider-claude-agent-sdk/login/cli-login.js"
 import { shellRestrictionEnvironment } from "../../src/orchestration/agent-runtime/tools/bash/shell-restriction.js"
 
@@ -31,6 +32,8 @@ export interface TuiUatOptions {
   installationHome?: string
   /** Idle time without an active command. Defaults to twenty minutes. */
   idleTimeoutMs?: number
+  /** Puts an answer gate between the account service and its clients, so that a run can hold or fail a chosen answer. */
+  answers?: boolean
 }
 
 export interface TuiUatSandbox {
@@ -347,6 +350,7 @@ function decorateApp(bare: TmuxApp, sandbox: TuiUatSandbox, sessionName: string,
 /** Launch the installed TUI in an isolated account. Returns after readiness; stop explicitly or let the session-owned idle reaper stop it. Start failures retain diagnostics and remove credentials. */
 export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
   requireTmuxPlatform()
+  if (options.answers && process.platform === "win32") throw new Error("the answer gate needs a unix socket, which Flywheel does not use on Windows")
   const idleTimeoutMs = Schema.decodeUnknownSync(idleTimeoutSchema)(options.idleTimeoutMs ?? 20 * 60_000)
   await captureCommandOutput(["tmux", "-V"])
   const sandbox = await prepareTuiUatSandbox(options)
@@ -357,7 +361,7 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
     copyActiveBuild(options.installationHome ?? process.env.HOME ?? homedir(), sandbox.home)
     sessionName = sessionNameFor(sandbox.root)
     const env = sandboxEnvironment(sandbox, options.nonSecretEnv)
-    app = launchApp({
+    const launch: LaunchOptions = {
       server: sandbox.tmuxServer,
       sessionName,
       binaryPath,
@@ -366,7 +370,8 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
       projectRoot: sandbox.project,
       stderrFile: sandbox.stderrFile,
       env,
-    })
+    }
+    app = launchApp(launch)
     const state: SessionState = {
       binaryPath, idleTimeoutMs,
       ...(sandbox.authProfile === undefined ? {} : { authProfile: sandbox.authProfile }),
@@ -375,16 +380,35 @@ export async function startTuiUat(options: TuiUatOptions): Promise<TuiUatApp> {
     await writeFile(join(sandbox.root, STATE_FILE), JSON.stringify(state), { mode: 0o600 })
     await writeFile(join(sandbox.root, ACTIVITY_FILE), "", { mode: 0o600 })
     const running = decorateApp(app, sandbox, sessionName, state)
-    startSessionReaper(sandbox.tmuxServer, sessionName, [process.execPath, fileURLToPath(new URL("tui.ts", import.meta.url)), "_reap", sandbox.root])
+    const startCompanion = (name: string, verb: string, stderrFile?: string) => {
+      // Without this condition msgpackr loads a native addon that crashes Bun on Linux arm64.
+      startSessionCompanion(sandbox.tmuxServer, launch.sessionName, name, [process.execPath, "--conditions=browser", fileURLToPath(new URL("tui.ts", import.meta.url)), verb, sandbox.root], stderrFile)
+    }
+    startCompanion("reaper", "_reap")
     // The composer can paint before the service accepts the harness identity.
     // Only that service can record a hub in this fresh sandbox.
-    await running.pollPane("new session readiness", (pane) => {
+    const ready = () => running.pollPane("new session readiness", (pane) => {
       if (process.platform !== "darwin") return pane.includes(READY_PROMPT)
       if (pane.includes("isolated hub binding is reserved for the release performance harness")) {
         throw new PanePollError("This installed build does not support the macOS acceptance shell restriction. Install a build from this checkout.", pane)
       }
       return pane.includes(READY_PROMPT) && existsSync(env.FLYWHEEL_INTERNAL_RELEASE_HUB_RECORD)
     }, READY_TIMEOUT_MS, 50)
+    await ready()
+    if (options.answers) {
+      // The gate takes the address of a running service, and only a client that connects later passes it.
+      const gateErrors = join(sandbox.evidence, "answer-gate-stderr.log")
+      startCompanion("answers", "_answers", gateErrors)
+      try {
+        await running.pollPane("answer gate", () => existsSync(answersOriginFile(sandbox.root)), READY_TIMEOUT_MS, 50)
+        relaunchApp(launch)
+        await ready()
+      } catch (error) {
+        // Without the gate the client only says that its service refused it, which reads as a fault of the product.
+        if (sessionCompanionRuns(sandbox.tmuxServer, sessionName, "answers")) throw error
+        throw new Error(`the answer gate stopped: ${await readFile(gateErrors, "utf8") || "it said nothing, as after a native crash"}`, { cause: error })
+      }
+    }
     await utimes(join(sandbox.root, ACTIVITY_FILE), new Date(), new Date())
     return running
   } catch (error) {
@@ -452,6 +476,12 @@ export async function reapTuiUat(root: string): Promise<void> {
     await Bun.sleep(Math.min(remaining, 1_000))
   }
   await stopTuiUat(sandbox.root)
+}
+
+/** Run inside the session's answers window. */
+export async function runAnswerGate(root: string): Promise<void> {
+  const { sandbox } = await readSession(root)
+  await serveAnswerGate(sandbox.root, sandbox.home)
 }
 
 /** Run the installed binary with the sandbox account and project, never the operator's HOME. Returns its standard output and error; a nonzero exit throws with both. */

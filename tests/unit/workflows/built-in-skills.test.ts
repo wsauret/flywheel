@@ -65,6 +65,7 @@ const EXPECTED_IDS = [
 const INGREDIENT_IDS = [
   "design",
   "elegance-review-principles",
+  "late-answer-uat",
   "root-cause-analysis",
   "test-driven-development",
   "uat",
@@ -77,6 +78,7 @@ const COMPOSED_ONLY_IDS = [
   "code-review-method",
   "data-integrity-review-principles",
   "elegance-review-principles",
+  "late-answer-uat",
   "mechanism-verification",
   "performance-review-principles",
   "security-review-principles",
@@ -359,7 +361,8 @@ describe("deterministic composition", () => {
   it("composes the canonical method into the packages that run it", () => {
     expect(dependencies("implementation")).toEqual(["test-driven-development", "verification"]);
     expect(dependencies("systematic-debugging")).toEqual(["root-cause-analysis", "test-driven-development", "verification"]);
-    expect(dependencies("flywheel-uat")).toEqual(["uat"]);
+    expect(dependencies("flywheel-uat")).toEqual(["uat", "late-answer-uat"]);
+    expect(dependencies("webview-uat")).toEqual(["uat", "late-answer-uat"]);
     expect(dependencies("vscode-uat")).toEqual(["uat"]);
     expect(dependencies("tui-rendering")).toEqual([]);
     expect(dependencies("code-review")).toEqual(["elegance-review-principles"]);

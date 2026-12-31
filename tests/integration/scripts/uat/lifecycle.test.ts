@@ -61,7 +61,7 @@ async function setup() {
   const app = fakeApp()
   const launch = spyOn(driver, "launchApp").mockReturnValue(app)
   spyOn(driver, "attachApp").mockReturnValue(app)
-  spyOn(driver, "startSessionReaper").mockImplementation(() => {})
+  spyOn(driver, "startSessionCompanion").mockImplementation(() => {})
   spyOn(driver, "killTmuxSession").mockImplementation(() => {})
   spyOn(installed, "resolveInstalledBinary").mockResolvedValue("/installed/flywheel")
   const { installationHome } = fixtureBuild(scratchRoot)

@@ -190,6 +190,11 @@ export function launchApp(options: LaunchOptions): TmuxApp {
   return attachApp(options.server, options.sessionName, options.home ?? options.workDir)
 }
 
+/** End the program in the app window and start it again there. */
+export function relaunchApp(options: LaunchOptions): void {
+  tmux(options.server, ["respawn-window", "-k", "-t", `${options.sessionName}:app`, "-c", options.workDir, launchCommand(options)])
+}
+
 /** Open a window beside the app. Its program starts in the same way, and `dispose` of the app ends both.
  *
  *  tmux runs the whole sequence before it reads what the program prints, so the
@@ -210,10 +215,16 @@ export function openWindow(options: WindowOptions): TmuxApp {
   return attachApp(server, sessionName, options.home ?? workDir, window)
 }
 
-/** Start an owned companion. Killing the session also ends this process. */
-export function startSessionReaper(server: string, sessionName: string, command: string[]): void {
+/** Start an owned companion in the window `name`. Killing the session also ends this process. The window closes with
+ *  the process, so `stderrFile` keeps what it said at its end, also of a native crash. POSIX only. */
+export function startSessionCompanion(server: string, sessionName: string, name: string, command: string[], stderrFile?: string): void {
   const quote = process.platform === "win32" ? powershellQuote : shellQuote
-  tmux(server, ["new-window", "-d", "-t", sessionName, "-n", "reaper", `${process.platform === "win32" ? "& " : "exec "}${command.map(quote).join(" ")}`])
+  tmux(server, ["new-window", "-d", "-t", sessionName, "-n", name, `${process.platform === "win32" ? "& " : "exec "}${command.map(quote).join(" ")}${stderrFile === undefined ? "" : ` 2> ${quote(stderrFile)}`}`])
+}
+
+/** Whether the companion in the window `name` still runs. */
+export function sessionCompanionRuns(server: string, sessionName: string, name: string): boolean {
+  return tmux(server, ["list-windows", "-t", sessionName, "-F", "#{window_name}"]).split("\n").includes(name)
 }
 
 export function killTmuxSession(server: string, sessionName: string): void {

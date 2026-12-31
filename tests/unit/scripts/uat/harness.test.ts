@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { osAccount } from "../../../../src/infra/platform/os-account.js"
 import { resolveTuiUatAuthProfile, sandboxEnvironment, searchTuiUatEvents } from "../../../../scripts/uat/harness.js"
 import { AuthProfileStore } from "../../../../src/infra/providers/auth/store/auth-profile-store.js"
-import { attachApp, encodeSgrMouse, killTmuxSession, launchApp, launchCommand, openWindow, PanePollError, startSessionReaper, tmuxCommand } from "../../../../scripts/uat/tmux-driver.js"
+import { attachApp, encodeSgrMouse, killTmuxSession, launchApp, launchCommand, openWindow, PanePollError, startSessionCompanion, tmuxCommand } from "../../../../scripts/uat/tmux-driver.js"
 import { releaseHarnessRuntimeOptions } from "../../../../src/cli/account-service/serve.js"
 import { createHubKey } from "../../../../src/orchestration/app-service/account/web-serving/hub-key.js"
 import { temporaryDirectories } from "../../../helpers/directories.js"
@@ -165,7 +165,7 @@ describe("TUI UAT driver", () => {
         expect(server?.[2]?.env?.PSMUX_NO_WARM).toBe("1")
         expect(server?.[2]?.env?.USERPROFILE).toBe(process.env.USERPROFILE)
       }
-      startSessionReaper("/run/tmux", "uat", ["/bin/reaper"])
+      startSessionCompanion("/run/tmux", "uat", "reaper", ["/bin/reaper"])
       app.hasPane()
       app.capture()
       app.dispose()
