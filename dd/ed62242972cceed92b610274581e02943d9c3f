@@ -1,0 +1,84 @@
+tests/unit/infra/providers/auth/auth-context.test.ts
+  h_4b47e9e4a8b456 4,6,76-79,98-99
+tests/unit/infra/providers/llm/access/model-listing-pagination.test.ts
+  h_4b47e9e4a8b456 2-3,25-37
+  h_4b47e9e4a8b456 38-42
+src/orchestration/session/control/capacity-wait.ts
+  h_4b47e9e4a8b456 43-44
+src/orchestration/modules/provider-google-api/module.ts
+  h_4b47e9e4a8b456 21-26,77
+tests/unit/infra/providers/llm/catalog/openrouter-model-support.test.ts
+  h_4b47e9e4a8b456 33,50,57-72
+  h_4b47e9e4a8b456 73-77
+tests/unit/orchestration/auth/auth-actions.test.ts
+  h_4b47e9e4a8b456 175-181,196
+tests/unit/orchestration/app-service/auth/publication/auth-attention-publisher.test.ts
+  h_4b47e9e4a8b456 22-23,64-76
+  h_4b47e9e4a8b456 77-78
+tests/unit/orchestration/app-service/model-assignment-read-admission.test.ts
+  h_4b47e9e4a8b456 12,28,542,571-579,603
+src/infra/providers/llm/access/model-listing.ts
+  h_4b47e9e4a8b456 81-82,89,105-109,135,146,159,173
+src/orchestration/app-service/auth/publication/auth-attention-publisher.ts
+  h_4b47e9e4a8b456 136,198-200,203-204,206,209,219-220
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 279-280
+tests/unit/orchestration/app-service/auth/headless/headless-cached-catalog-ownership.test.ts
+  h_4b47e9e4a8b456 296,302-303,341-342,350-351,354,377-378,385,400
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-opencode-go.test.ts
+  h_4b47e9e4a8b456 9-11,117-119,125-130,132-134,138-141
+  h_4b47e9e4a8b456 142
+tests/unit/infra/providers/auth/resolve-key.test.ts
+  h_4b47e9e4a8b456 125-127,129-135,137-140,142-145
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 197,205,276-291
+tests/unit/orchestration/app-service/auth/auth-status-projection.test.ts
+  h_4b47e9e4a8b456 191,193-195,197,200,259-260,262,264-266,281,448,462
+tests/helpers/provider-authority.ts
+  h_4b47e9e4a8b456 27
+src/orchestration/agent-runtime/llm/routing/runtime-errors.ts
+  h_4b47e9e4a8b456 32-34
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 157-158
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 554
+src/orchestration/config/models/provider-model-eligibility.ts
+  h_4b47e9e4a8b456 3,86
+src/orchestration/agent-runtime/runner/failure-message.ts
+  h_4b47e9e4a8b456 64-65
+src/orchestration/agent-runtime/llm/routing/client-factory.ts
+  h_4b47e9e4a8b456 19-20,428,519-521,525-528
+src/infra/providers/auth/auth-context.ts
+  h_4b47e9e4a8b456 21,24-32,42,62,74-75,77-79,82-83,85-96,108,120,309-311,314-315,321-323,326-332,349,364
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 56,188-196,200,517
+tests/unit/orchestration/agent-runtime/runner/failure-message.test.ts
+  h_4b47e9e4a8b456 45-49
+src/orchestration/modules/provider-openrouter/module.ts
+  h_4b47e9e4a8b456 76-81
+tests/unit/orchestration/app-service/model-catalog-auth-eligibility.test.ts
+  h_4b47e9e4a8b456 5-6,151,169,190-191
+tests/helpers/auth-context.ts
+  h_4b47e9e4a8b456 2,45-51
+  h_4b47e9e4a8b456 52
+src/infra/providers/auth/resolve-key.ts
+  h_4b47e9e4a8b456 13-16,23-24,26-44,46-52,81-85,94-96,98-101,104-116,119-120,123,125-135
+  h_4b47e9e4a8b456 45
+src/infra/substrate/events/session-notice.ts
+  h_4b47e9e4a8b456 41-43
+src/orchestration/auth/auth-actions.ts
+  h_4b47e9e4a8b456 15,178-179,187-192,198,226,230,241
+src/orchestration/config/models/role-resolution.ts
+  h_4b47e9e4a8b456 4,13,61-64,165-171,176,181,193-207,211
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "dded62242972cceed92b610274581e02943d9c3f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
