@@ -1,0 +1,60 @@
+docs/architecture-intent/learning.md
+  h_4b47e9e4a8b456 118
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.ts
+  h_4b47e9e4a8b456 6,36
+tests/unit/cli/skills-cli.test.ts
+  h_4b47e9e4a8b456 133,330-361
+  h_4b47e9e4a8b456 362-364
+src/orchestration/app-service/auth/models/model-role-projection.ts
+  h_4b47e9e4a8b456 1-2,48-49
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-campaign.test.ts
+  h_4b47e9e4a8b456 3,133-146
+  h_4b47e9e4a8b456 147-148
+tests/unit/orchestration/modules/learning/skills/global-skill-consent.test.ts
+  h_4b47e9e4a8b456 169-185
+tests/unit/orchestration/modules/learning/skills/skill-store.test.ts
+  h_4b47e9e4a8b456 4,322-338,601
+tests/unit/orchestration/modules/learning/maintenance/skill-prune.test.ts
+  h_4b47e9e4a8b456 21-22,161-170
+  h_4b47e9e4a8b456 171-172
+tests/unit/orchestration/app-service/auth/models/model-role-projection.test.ts
+  h_4b47e9e4a8b456 31-42
+src/orchestration/modules/learning/cli/skills.ts
+  h_4b47e9e4a8b456 14,197-206,210,440-441
+src/orchestration/modules/learning/skills/global-skill-mutation-protocol.ts
+  h_4b47e9e4a8b456 27,180,187
+src/orchestration/modules/learning/maintenance/skill-prune.ts
+  h_4b47e9e4a8b456 1-4,38,70
+src/orchestration/modules/learning/skills/learned-skill-eligibility.ts
+  h_4b47e9e4a8b456 20,24,28,40,42,44,47
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-host.test.ts
+  h_4b47e9e4a8b456 2,6,13,66-81
+  h_4b47e9e4a8b456 82-87
+src/orchestration/modules/learning/skills/skill-mutation-plan.ts
+  h_4b47e9e4a8b456 358,727-728,739-740,754
+src/orchestration/modules/learning/skills/skill-store.ts
+  h_4b47e9e4a8b456 23,26,36,89-90,117-125
+  h_4b47e9e4a8b456 126-127
+src/orchestration/modules/learning.ts
+  h_4b47e9e4a8b456 17,207
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 90-91
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup.ts
+  h_4b47e9e4a8b456 52,86,153,169
+src/orchestration/modules/learning/skills/skill-mutation-publisher.ts
+  h_4b47e9e4a8b456 10-11,87-100
+  h_4b47e9e4a8b456 101-102
+tests/unit/orchestration/modules/learning/skills/global-skill-consent-recovery.test.ts
+  h_4b47e9e4a8b456 233-265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "284f3a06eafef5bcacd42c069cfb10172ffd2d82",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
