@@ -74,7 +74,7 @@ const definition = {
   configHints: ["flywheel auth login --omp-pass"],
   cli: { flag: "omp-pass", name: "OMP Pass" },
   billing: "subscription",
-  rank: 35,
+  rank: 25,
   catalogId: undefined,
   apiHosts: [new URL(OMP_PASS_ORIGIN).host],
   dynamicCatalog: {

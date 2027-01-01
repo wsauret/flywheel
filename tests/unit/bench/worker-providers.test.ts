@@ -16,7 +16,7 @@ import { testEligibility, testProviderRegistry, testProviderSessionLifetime } fr
 import { fakeAvailability, requestEvents } from "../orchestration/agent-runtime/llm/_provider-chain-harness.js";
 
 const DIRECTORIES = testDirectories("/scratch");
-const LISTED = "omp_pass,opencode_go";
+const LISTED = "opencode_go,omp_pass";
 const MODEL = "deepseek-v4.1-flash-1214";
 
 const account = (name: string) => [{
@@ -33,9 +33,9 @@ function completion(): Response {
   });
 }
 
-test("one worker snapshot lets Flywheel move a request to the next listed provider at a usage limit", async () => {
-  const bytes = JSON.stringify({ profile: "benchmark", modelAccess: [], credentials: { omp_pass: account("omp"), opencode_go: account("go") } });
-  expect(validateGuidanceSnapshot(bytes, LISTED).map(Redacted.value)).toEqual(["synthetic-omp", "synthetic-go"]);
+test("a worker tries OMP Pass first and falls back to OpenCode Go at a usage limit", async () => {
+  const bytes = JSON.stringify({ profile: "benchmark", modelAccess: [], credentials: { opencode_go: account("go"), omp_pass: account("omp") } });
+  expect(validateGuidanceSnapshot(bytes, LISTED).map(Redacted.value)).toEqual(["synthetic-go", "synthetic-omp"]);
   const providers = testProviderRegistry();
   const { connection } = await captureHeadlessSnapshotConnection(
     decodeHeadlessAuthSnapshot(bytes, providers.selection.definitions), authDir(DIRECTORIES.userDataRoot, "benchmark"), providers.selection.definitions,
@@ -52,8 +52,8 @@ test("one worker snapshot lets Flywheel move a request to the next listed provid
   globalThis.fetch = fakeFetch(async (input, init) => {
     const { host } = new URL(input instanceof Request ? input.url : input);
     requests.push({ host, key: new Headers(init?.headers).get("authorization") });
-    return host === "opencode.ai"
-      ? Response.json({ type: "error", error: { type: "GoUsageLimitError", message: "5-hour usage limit reached" } }, { status: 429, headers: { "retry-after": "10800" } })
+    return host === "cloud.stencil.so"
+      ? Response.json({ type: "error", error: { message: "usage limit reached" } }, { status: 429, headers: { "retry-after": "10800" } })
       : completion();
   });
   try {
@@ -72,8 +72,8 @@ test("one worker snapshot lets Flywheel move a request to the next listed provid
   }
   // Flywheel's provider rank decides the order, not the order of the setting.
   expect(requests).toEqual([
-    { host: "opencode.ai", key: "Bearer synthetic-go" },
     { host: "cloud.stencil.so", key: "Bearer synthetic-omp" },
+    { host: "opencode.ai", key: "Bearer synthetic-go" },
   ]);
 });
 
