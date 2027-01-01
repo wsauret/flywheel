@@ -24,6 +24,22 @@ describe("catalog settlement", () => {
     await expect(settle({ kind: "singleton", providerId: "exa" }, "/scratch/auth")).resolves.toBeUndefined()
   })
 
+  test.each([
+    { reason: "authentication-invalid", message: "OpenAI refused the key" },
+    { reason: "discovery-failed", message: "No usable model catalog is available for OpenAI API Key" },
+  ] as const)("says that the key was refused only when the provider refused it: $reason", async ({ reason, message }) => {
+    const key = { kind: "singleton", providerId: "openai_api", spendMode: "direct_api" } as const
+    const settle = createCatalogSettlement({
+      userDataRoot: "/scratch/catalog-settlement", resolveKey: async () => Redacted.make("key"), moduleSelection: composeFirstPartyModules, resolveAuth: async () => testAuthContext(),
+      resolveCatalog: async () => ({
+        providers: new Map(), accounts: new Map(), modelInfos: new Map(), enabledModels: new Map(),
+        inventoryCandidates: new Map([[accessProviderAccountKey(key), { candidate: key, configured: true, currentConnection: reason !== "authentication-invalid", enabledOfferings: null, inventoryOfferings: null, outcome: { kind: "unavailable", reason } }]]),
+      }),
+    })
+
+    await expect(settle(key, "/scratch/auth")).rejects.toThrow(message)
+  })
+
   test("rejects an unavailable catalog despite cached models for the exact account", async () => {
     const settle = createCatalogSettlement({
       userDataRoot: "/scratch/catalog-settlement",

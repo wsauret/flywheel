@@ -38,6 +38,14 @@ function accountAuth(auth: AuthContext, definition: AccessProviderDefinition, ac
   }
 }
 
+/** Why a login ended without a usable catalog. A provider that answered 401, 403, or its own equivalent refused the
+ *  key; every other cause leaves the key unjudged. */
+export function unusableCatalogError(account: AccessProviderAccountIdentity, provider: Pick<AccessProviderDefinition, "displayName" | "shortName">, reason: string | undefined): Error {
+  return new Error(account.kind === "singleton" && reason === "authentication-invalid"
+    ? `${provider.shortName} refused the key`
+    : `No usable model catalog is available for ${provider.displayName}`)
+}
+
 /** Settles the authenticated profile against the configured provider catalog
  *  before a login is reported as a success. Shared by every non-TUI login
  *  entry point (the headless CLI and the editor's login service), so a stored
@@ -70,7 +78,7 @@ export function createCatalogSettlement(options: CatalogSettlementOptions): Auth
       || (candidate.outcome?.kind === "unavailable" && candidate.outcome.reason !== "discovery-pending")
       || candidate.inventoryOfferings === null
       || candidate.inventoryOfferings.size === 0) {
-      throw new Error(`No usable model catalog is available for ${definition.displayName}`)
+      throw unusableCatalogError(account, definition, candidate?.outcome?.kind === "unavailable" ? candidate.outcome.reason : undefined)
     }
   }
 }

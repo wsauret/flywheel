@@ -4,6 +4,7 @@ import { accessProviderAccountKey, type AccessProviderAccountIdentity } from "..
 import { isWebProviderId } from "../../../../infra/providers/auth/web-providers.js"
 import type { SettledLogin } from "../../../auth/auth-actions.js"
 import type { AuthProfileResolution } from "../../../auth/auth-profile-manager.js"
+import { unusableCatalogError } from "../../../auth/catalog-settlement.js"
 import { accessProviderRegistry } from "../../../config/models/access-provider-registry.js"
 import type { FirstPartyModuleComposition, FirstPartyModuleSnapshot } from "../../../module-contract/module-catalog.js"
 import type { ProviderModelEligibilityState } from "./provider-model-preference-service.js"
@@ -55,6 +56,6 @@ function requireLoginCatalog(state: ProviderModelEligibilityState, account: Acce
     && (candidate.catalog.kind !== "unavailable" || candidate.catalog.reason === "discovery-pending")
     && candidate.inventoryOfferings !== null
     && candidate.inventoryOfferings.size > 0) return
-  const displayName = accessProviderRegistry(composition).selection.displayName(account.providerId)
-  throw new Error(`No usable model catalog is available for ${displayName}`)
+  const { selection } = accessProviderRegistry(composition)
+  throw unusableCatalogError(account, { displayName: selection.displayName(account.providerId), shortName: selection.shortName(account.providerId) }, candidate?.catalog.kind === "unavailable" ? candidate.catalog.reason : undefined)
 }
