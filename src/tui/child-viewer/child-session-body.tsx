@@ -20,6 +20,7 @@ import type { ComposerEditor } from "../components/composer/suggestions/composer
 import { ComposerBody, ComposerFrame, composerBodyGeometry } from "../components/composer/frame/composer-frame.js"
 import { CapacityWaitNotice } from "../components/notices/capacity-wait-notice.js"
 import { createPromptBorderChunks } from "../components/composer/frame/composer-border-labels.js"
+import { composerTopLabels } from "../components/composer/frame/composer-border-layout.js"
 import { READING_RETRY_HOTKEY } from "../components/modal/reading-retry.js"
 import { ReadingView } from "../components/modal/reading-view.js"
 import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat-input.js"
@@ -163,7 +164,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   const outcomeNoticeLines = () => { const notice = outcomeNotice(); return notice === undefined ? 0 : wrappedLineCount(notice, composerBodyGeometry(props.width, 1).width) }
   const showFrame = () => props.agentKind !== "workflow-agent" || props.messaging.shown()
   const border = createPromptBorderChunks({
-    theme, layout: () => ({ agents: agents(), modelLabel: props.modelLabel(), hints: [], update: undefined, sessionsClickHint: null }),
+    theme, layout: () => ({ ...composerTopLabels({ terminalWidth: props.width, agents: agents(), modelLabel: props.modelLabel(), update: undefined }), hints: [], sessionsClickHint: null }),
     lineWidth: () => props.width, status: () => props.active() ? spinnerStatus() : null,
   })
   return <box flexDirection="column" width={props.width} height={props.height} gap={1}>

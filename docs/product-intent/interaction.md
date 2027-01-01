@@ -536,7 +536,7 @@ The Agents tab groups its rows under Working, Failed, Unfinished and Finished, a
 
 ## PI-INTERACTION-314: The open session counts working agents
 
-The web header and the terminal prompt bar show how many agents work, including nested agents and those waiting on their parent, never commands. Choosing the count opens the list on Agents. The control stays visible while the session has agents, without a number when none work, regardless of the chosen readings or whether a prompt shows. In the terminal it sits beside the status, before the separate running command count that opens Commands. The terminal shows “Waiting” for the model and “Waiting on work” for background work. Reply waits keep their own labels.
+The web header and the terminal prompt bar show how many agents work, including nested and waiting agents, never commands. Choosing the count opens the list on Agents. The control stays visible while the session has agents, without a number when none work, regardless of the chosen readings or whether a prompt shows. In the terminal it sits beside the model name at the top of the prompt bar. The running command count beside the status opens Commands. The terminal shows “Waiting” for the model and “Waiting on work” for background work. Reply waits keep their own labels.
 
 ## PI-INTERACTION-311: The agents list opens where the person left it
 

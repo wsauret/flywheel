@@ -38,21 +38,21 @@ function commandSegments(count: number, lines = 0): MetadataSegment[] {
   return segments
 }
 
-/** Idle still has a status when a control follows it. */
+/** Idle has a status only when a control follows it. */
 export const IDLE_STATUS: SpinnerStatus = { verb: activityLabel(null), segments: [], indicator: "circle", intensity: 0, colorMode: "normal" }
 
 /** The width of a prompt status including the inset and spinner. */
-export function statusLineWidth(status: SpinnerStatus, agents?: string): number {
-  return 2 + statusLineParts(status, agents).reduce((sum, part) => sum + part.text.length, 0)
+export function statusLineWidth(status: SpinnerStatus): number {
+  return 2 + statusLineParts(status).reduce((sum, part) => sum + part.text.length, 0)
 }
 
 /** The columns that the key hints leave to the status: the spinner with a
- *  verb and the controls for agents, unread watch lines and running commands, or
- *  with the longest one-word verb when that is wider. The width is the same at
+ *  verb and the controls for unread watch lines and running commands, or with
+ *  the longest one-word verb when that is wider. The width is the same at
  *  rest, so no hint moves when a turn starts. */
-export function reservedStatusWidth(runningCommands: number, unreadWatchLines: number, agents?: string): number {
-  const controls = statusLineWidth({ ...IDLE_STATUS, segments: commandSegments(runningCommands, unreadWatchLines) }, agents)
-  return Math.max(statusLineWidth(DISCONNECTED, agents), controls)
+export function reservedStatusWidth(runningCommands: number, unreadWatchLines: number): number {
+  const controls = statusLineWidth({ ...IDLE_STATUS, segments: commandSegments(runningCommands, unreadWatchLines) })
+  return Math.max(statusLineWidth(DISCONNECTED), controls)
 }
 
 function buildSegments(s: SegmentInputs): MetadataSegment[] {
@@ -246,9 +246,8 @@ function displayVerb(verb: string): StatusLinePart[] {
 /** Ordered text pieces of the prompt-border status label, excluding the
  *  animated spinner frame. Details are separated by horizontal-rule cells so
  *  the label reads as text woven into the border instead of text surrounded by gaps. */
-export function statusLineParts(status: SpinnerStatus, agents?: string): StatusLinePart[] {
+export function statusLineParts(status: SpinnerStatus): StatusLinePart[] {
   const parts: StatusLinePart[] = displayVerb(status.verb)
-  if (agents) parts.push({ text: METADATA_SEP, tone: "border" }, { text: ` ${agents} `, tone: "metadata", action: "agents" })
   for (const seg of status.segments) {
     parts.push(
       { text: METADATA_SEP, tone: "border" },

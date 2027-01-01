@@ -66,6 +66,27 @@ export interface ComposerBorderUpdate {
   readonly tone: "error" | "success"
 }
 
+/** The labels that fit on the top-right border. The count of working agents is the way to them, so it takes
+ *  width first. The workspace update alert takes priority over the model label, and a count that asks for the
+ *  person over the module labels, which repeat surface information. */
+export function composerTopLabels(input: Pick<ComposerBorderLayoutInput, "terminalWidth" | "agents" | "modelLabel" | "update" | "composerStatus" | "needsYouCount">) {
+  const contentWidth = Math.max(0, input.terminalWidth - BORDER_LABEL_MARGIN)
+  let used = 0
+  const fits = (text: string): boolean => {
+    const width = (used > 0 ? PROMPT_LABEL_SEPARATOR.length : 0) + text.length
+    if (used + width > contentWidth) return false
+    used += width
+    return true
+  }
+  const agents = input.agents && fits(agentsCountText(input.agents)) ? input.agents : undefined
+  const update = input.update && fits(input.update.label) ? input.update : undefined
+  const modelLabel = (!input.update || update) && input.modelLabel && fits(input.modelLabel) ? input.modelLabel : undefined
+  const needsYouText = needsYouCountLabel(input.needsYouCount ?? 0)
+  const needsYouLabel = needsYouText && fits(needsYouText) ? needsYouText : undefined
+  const composerStatus = (input.composerStatus ?? []).filter((label) => fits(composerStatusText(label)))
+  return { agents, modelLabel, update, composerStatus, ...(needsYouLabel ? { needsYouLabel } : {}) }
+}
+
 /** The bar stays one line (PI-INTERACTION-192). Close tab never
  *  shortens to Close (PI-INTERACTION-021).
  *  The hints leave room for the status word and the controls beside it, so they
@@ -75,26 +96,9 @@ export interface ComposerBorderUpdate {
  *    primary hints.
  *  Resume outlives the tab verbs and sessions because it is the one control
  *  that matters while a session is interrupted; those teach navigation that
- *  stays reachable elsewhere.
- *  On the top-right border, the workspace update alert takes priority over the
- *  model label. */
+ *  stays reachable elsewhere. */
 export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): ComposerBorderLayout {
-  const contentWidth = Math.max(0, input.terminalWidth - BORDER_LABEL_MARGIN)
-  let used = 0
-  const fits = (text: string): boolean => {
-    const width = (used > 0 ? PROMPT_LABEL_SEPARATOR.length : 0) + text.length
-    if (used + width > contentWidth) return false
-    used += width
-    return true
-  }
-  const update = input.update && fits(input.update.label) ? input.update : undefined
-  const modelLabel = (!input.update || update) && input.modelLabel && fits(input.modelLabel) ? input.modelLabel : undefined
-  // The count asks for the person, so it takes width before
-  // the module labels, which repeat surface information.
-  const needsYouText = needsYouCountLabel(input.needsYouCount ?? 0)
-  const needsYouLabel = needsYouText && fits(needsYouText) ? needsYouText : undefined
-  const composerStatus = (input.composerStatus ?? []).filter((label) => fits(composerStatusText(label)))
-
+  const topLabels = composerTopLabels(input)
   const tabHint: KeyHintSpec | undefined =
     input.showGlobalHints && input.activeSessionCount >= 2 ? input.switchHint : undefined
   const { sessionsHint } = input
@@ -115,7 +119,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
 
   // The left and right labels need two corners, two rule cells and the
   // right label's two padding cells. The left width includes its padding.
-  const statusWidth = reservedStatusWidth(input.runningCommands ?? 0, input.unreadWatchLines ?? 0, input.agents && agentsCountText(input.agents))
+  const statusWidth = reservedStatusWidth(input.runningCommands ?? 0, input.unreadWatchLines ?? 0)
   const hintWidth = Math.max(0, input.terminalWidth - statusWidth - 6)
   for (const level of levels) {
     const hints: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
@@ -125,16 +129,12 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
     if (level.sessions && sessionsHint) hints.push(sessionsHint)
     if (keyHintPlainText(hints).length <= hintWidth) {
       return {
-        agents: input.agents,
-        modelLabel,
-        update,
-        composerStatus,
-        ...(needsYouLabel ? { needsYouLabel } : {}),
+        ...topLabels,
         hints,
         sessionsClickHint: level.sessions && sessionsHint ? sessionsHint : null,
       }
     }
   }
 
-  return { modelLabel, update, composerStatus, ...(needsYouLabel ? { needsYouLabel } : {}), hints: [], sessionsClickHint: null }
+  return { ...topLabels, hints: [], sessionsClickHint: null }
 }

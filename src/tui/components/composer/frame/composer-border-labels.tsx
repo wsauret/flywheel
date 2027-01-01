@@ -8,8 +8,8 @@ import { createMemo } from "solid-js"
 import { keyHintText, PROMPT_LABEL_SEPARATOR } from "./key-hint-row-state.js"
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
 import type { ComposerBorderLayout } from "./composer-border-layout.js"
-import { agentsCountChunks, agentsCountText } from "../../chrome/agents-count.js"
-import { IDLE_STATUS, statusLineParts, statusLineWidth } from "../../activity/spinner-status-animation.js"
+import { agentsCountChunks } from "../../chrome/agents-count.js"
+import { IDLE_STATUS, reservedStatusWidth, statusLineParts, statusLineWidth } from "../../activity/spinner-status-animation.js"
 import type { SpinnerStatus, StatusAction } from "../../activity/spinner-status-model.js"
 
 function lerpRgba(a: RGBA, b: RGBA, t: number): RGBA {
@@ -24,7 +24,6 @@ function lerpRgba(a: RGBA, b: RGBA, t: number): RGBA {
 interface PromptStatusChunksProps {
   theme: TuiTheme
   status: Accessor<SpinnerStatus | null>
-  agents: Accessor<ComposerBorderLayout["agents"]>
   maxWidth: Accessor<number>
 }
 
@@ -35,7 +34,7 @@ interface PromptBorderChunksDeps {
   status: Accessor<SpinnerStatus | null>
 }
 
-export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | StatusAction | "resume" | "run" | "chat"
+export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | "agents" | StatusAction | "resume" | "run" | "chat"
 export type ComposerControlLabel = "topRight" | "bottomLeft" | "bottomRight"
 
 export interface ComposerBorderControl {
@@ -66,25 +65,16 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
   const display = createMemo(() => {
     const maxWidth = props.maxWidth()
     if (maxWidth <= 0) return { chunks: [], controls: [] }
-    const agents = props.agents()
-    const status = props.status() ?? (agents && IDLE_STATUS)
+    const status = props.status()
     if (!status) return { chunks: [], controls: [] }
 
-    let parts = statusLineParts(status, agents && agentsCountText(agents))
+    let parts = statusLineParts(status)
     // Drop each separator with its metadata, then the optional rule fill
     // after a short verb. A narrow prompt still shows the spinner.
     while (parts.length > 1) {
       const overflow = 2 + parts.reduce((sum, part) => sum + (part.truncate ? displayWidth(part.text) : part.text.length), 0) - maxWidth
       if (overflow <= 0) break
       const last = parts.at(-1)
-      if (last?.action === "agents") {
-        // Drop the rule and excess spaces before shortening the wait.
-        const count = last.text.trimEnd()
-        const room = maxWidth - count.length - 3
-        const verb = truncateToWidth(status.verb.trim(), room, "…")
-        parts = [{ text: ` ${verb}`, tone: "status" }, { ...last, text: count }]
-        break
-      }
       if (last?.truncate) {
         const room = displayWidth(last.text) - overflow - 2
         if (room > 1) {
@@ -102,14 +92,6 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
     const controls: ComposerBorderControl[] = []
     let offset = 2
     for (const part of parts) {
-      if (part.action === "agents" && agents) {
-        const count = agentsCountChunks(props.theme, agents)
-        controls.push({ action: "agents", label: "bottomLeft", offset: offset + 1, chunks: count })
-        textChunks.push(stFg(props.theme.border)(" "), ...count)
-        if (part.text.endsWith(" ")) textChunks.push(stFg(props.theme.border)(" "))
-        offset += part.text.length
-        continue
-      }
       const chunk = stFg(partColor(part))(part.text)
       textChunks.push(chunk)
       if (part.action) {
@@ -133,10 +115,10 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
   return display
 }
 
-/** Update alert, the count of other chats that wait, module labels, then the model: the alert leads because it asks
- *  for an action, and the model sits at the corner where the eye settles. */
+/** Update alert, the count of other chats that wait, module labels, the count of working agents, then the model: the
+ *  alert leads because it asks for an action, and the model sits at the corner where the eye settles. */
 function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
-  const { update, modelLabel, composerStatus, needsYouLabel } = layout
+  const { update, agents, modelLabel, composerStatus, needsYouLabel } = layout
   const segments: BorderSegment[] = []
   if (update) segments.push({ action: "update", chunks: [stFg(theme[update.tone])(update.label)] })
   if (needsYouLabel) segments.push({ action: "sessions", chunks: [stFg(theme.warning)(needsYouLabel)] })
@@ -146,6 +128,7 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
     if (label.suffix) chunks.push(stFg(theme.textMuted)(" "), stFg(toneColor(label.suffix.tone))(label.suffix.text))
     segments.push({ ...(label.action ? { action: label.action } : {}), chunks })
   }
+  if (agents) segments.push({ action: "agents", chunks: agentsCountChunks(theme, agents) })
   if (modelLabel) segments.push({ action: "model", chunks: [stFg(theme.textMuted)(modelLabel)] })
   return joinBorderLabels(theme, "topRight", segments)
 }
@@ -186,20 +169,22 @@ function promptHintsDisplay(theme: TuiTheme, layout: ComposerBorderLayout) {
 
 export function createPromptBorderChunks(deps: PromptBorderChunksDeps) {
   const topRight = createMemo(() => promptTopRightLabel(deps.theme, deps.layout()))
-  const verb = createMemo(() => deps.status()?.verb ?? IDLE_STATUS.verb)
+  /** The columns that a wait with a long name and the controls beside it need, or 0 for an ordinary verb, which the
+   *  layout reserves room for. */
+  const longWaitWidth = createMemo(() => {
+    const { verb, segments } = deps.status() ?? IDLE_STATUS
+    if (statusLineWidth({ ...IDLE_STATUS, verb }) <= reservedStatusWidth(0, 0)) return 0
+    return statusLineWidth({ ...IDLE_STATUS, verb, segments: segments.filter((segment) => segment.action !== undefined) })
+  })
   const bottomRight = createMemo(() => {
     const layout = deps.layout()
     const hints = promptHintsDisplay(deps.theme, layout)
-    if (layout.agents && hints.chunks.length) {
-      // Named waits can exceed the ordinary verb reservation. Shell mode also supplies its own hints.
-      const needed = statusLineWidth({ ...IDLE_STATUS, verb: verb() }, agentsCountText(layout.agents))
-      if (needed + chunksLength(hints.chunks) > deps.lineWidth() - 4) return { chunks: [], controls: [] }
-    }
-    return hints
+    const needed = longWaitWidth()
+    return needed > 0 && needed + chunksLength(hints.chunks) > deps.lineWidth() - 4 ? { chunks: [], controls: [] } : hints
   })
   const statusMaxWidth = createMemo(() => Math.max(0, deps.lineWidth() - chunksLength(bottomRight().chunks) - 4))
   const topRightChunks = () => topRight().chunks
-  const bottomLeft = createPromptStatusDisplay({ theme: deps.theme, status: deps.status, agents: () => deps.layout().agents, maxWidth: statusMaxWidth })
+  const bottomLeft = createPromptStatusDisplay({ theme: deps.theme, status: deps.status, maxWidth: statusMaxWidth })
   const bottomLeftChunks = () => bottomLeft().chunks
   const bottomRightChunks = () => bottomRight().chunks
   const controls = createMemo(() => [...topRight().controls, ...bottomLeft().controls, ...bottomRight().controls])

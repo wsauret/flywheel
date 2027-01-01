@@ -58,9 +58,11 @@ test("follows the subagent's index while open, opens it on Commands and Agents f
     expect(render.captureCharFrame()).not.toMatch(/working|Agents/)
     setRows([command, { ...command, id: "nested", kind: "subagent" }])
     await render.renderOnce()
-    const statusLine = render.captureCharFrame().split("\n")[y]!
-    expect(statusLine).toMatch(/Waiting on work .*● 1 working .*1 command running/)
-    await render.mockMouse.click(statusLine.indexOf("1 working"), y)
+    const shown = render.captureCharFrame().split("\n")
+    expect(shown[y]).toMatch(/Waiting on work .*1 command running/)
+    const top = shown.findIndex((row) => row.includes("● 1 working"))
+    expect(shown[top]).toMatch(/● 1 working [─ ]+Child model ─╮/)
+    await render.mockMouse.click(shown[top]!.indexOf("1 working"), top)
     expect(onOpenBackground.mock.calls.at(-1)?.[1]).toBe("agents")
     onOpenBackground.mock.calls[0]![0].navigateToProcess("background-entry")
     await render.renderOnce()
@@ -69,7 +71,7 @@ test("follows the subagent's index while open, opens it on Commands and Agents f
     expect(render.captureCharFrame()).toContain("Background command output")
     render.renderer.resize(34, 32)
     await render.renderOnce()
-    expect(render.captureCharFrame()).toMatch(/Waiting .*● 1 working/)
+    expect(render.captureCharFrame()).toMatch(/● 1 working /)
     expect(unfollow).not.toHaveBeenCalled()
   } finally { render.renderer.destroy() }
   // The viewer's close ends its follow.
