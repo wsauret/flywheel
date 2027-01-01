@@ -5,6 +5,7 @@ import { Log } from "../../../../../infra/diagnostics/log.js"
 import { abortableSleep } from "../../../../../infra/timing/abort.js"
 import { computeBackoffMs } from "../../../../../infra/timing/backoff.js"
 import type { AwsClient } from "../../aws/aws-client.js"
+import { isUnreachable } from "../../aws/aws-error.js"
 import { terminateMachine } from "../../aws/machines.js"
 import { runHeld, type MachineHold, type MachineHolds } from "./machine-holds.js"
 
@@ -71,7 +72,8 @@ export function createMachineEnds({ awsOf, holds, signal, sleep = abortableSleep
           if (failures === 0) log.warn("cloud machine could not be ended; it is tried again", { sessionId, cause, error: errorMessage(error) })
           failed = { error }
           for (const hear of waiting) hear(error)
-          await sleep(computeBackoffMs(failures, RETRY), AbortSignal.any([signal, wait.signal])).catch(() => {})
+          // A network that returns is no load on AWS, so an unanswered question waits the shortest time.
+          await sleep(computeBackoffMs(isUnreachable(error) ? 0 : failures, RETRY), AbortSignal.any([signal, wait.signal])).catch(() => {})
           signal.throwIfAborted()
         }
       }

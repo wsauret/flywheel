@@ -104,7 +104,7 @@ export function createAwsClient(options: AwsClientOptions): AwsClient {
           renewed = true
           continue
         }
-        if (!(error instanceof AwsError) || (error.failure.kind !== "throttled" && error.failure.kind !== "service-fault")) throw error
+        if (!(error instanceof AwsError) || !["throttled", "unreachable", "service-fault"].includes(error.failure.kind)) throw error
         failures += 1
         if (failures >= MAX_ATTEMPTS) {
           log.warn("aws call failed", { permission, region, kind: error.failure.kind, attempts: failures })
@@ -124,7 +124,7 @@ export function createAwsClient(options: AwsClientOptions): AwsClient {
       response = await request(url, { method: operation.method, headers, ...(operation.body === undefined ? {} : { body: operation.body }), signal: mergeAbortSignals(signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)) })
       text = await response.text()
     } catch {
-      throw new AwsError({ kind: "service-fault", permission, detail: `${new URL(url).host} did not answer.` })
+      throw new AwsError({ kind: "unreachable", permission, host: new URL(url).host })
     }
     if (response.ok) return text
     throw refusal(permission, response.status, refusalOf(response, text))
@@ -222,6 +222,9 @@ export function xmlValues(xml: string, tag: string): readonly string[] {
 /** One attempt's answer that the credentials are no longer valid. `repeat` turns it into new credentials or a failure. */
 class RejectedCredentials extends Error {}
 
+/** The names that Bun's S3 client gives a connection that failed. */
+const UNREACHED = /^(?:Connection|DNS|FailedToOpenSocket|Timeout)/
+
 interface Refusal { readonly code: string; readonly message: string }
 
 function refusalOf(response: Response, body: string): Refusal {
@@ -239,6 +242,7 @@ function refusal(permission: string, status: number, { code, message }: Refusal)
   if (status === 429 || THROTTLED.test(code)) return new AwsError({ kind: "throttled", permission })
   if (DENIED.test(code)) return new AwsError({ kind: "permission-missing", permission: /not authorized to perform: ([\w-]+:\w+)/.exec(message)?.[1] ?? permission })
   if (QUOTA.test(code)) return new AwsError({ kind: "quota-exceeded", permission, detail })
+  if (status === 0 && UNREACHED.test(code)) return new AwsError({ kind: "unreachable", permission, host: "Amazon S3" })
   const uploadFault = status === 0 && !/^(?:NoSuch|Invalid)/.test(code)
   if (status >= 500 || uploadFault) return new AwsError({ kind: "service-fault", permission, detail })
   return new AwsError({ kind: "refused", permission, status, code, detail })

@@ -19,7 +19,7 @@ afterEach(() => { for (const close of closers.splice(0)) close() })
 
 /** An agent that asks for machines. `throttle` refuses that many requests first, `wait` says which sleeps the test holds, and
  *  AWS ends a machine only after `ending`. */
-function agent({ throttle = 0, wait = (ms) => ms > 60_000, ending = async () => {} }: { readonly throttle?: number; readonly wait?: (ms: number) => boolean; readonly ending?: () => Promise<void> } = {}) {
+function agent({ throttle = 0, wait = (ms) => ms > 60_000, ending = async () => {} }: { readonly throttle?: number; readonly wait?: (ms: number) => boolean; readonly ending?: () => Promise<Response | void> } = {}) {
   const store = createSqliteEventStore(join(directory("cloud-request-"), "store.sqlite"))
   const stop = new AbortController()
   closers.push(() => { stop.abort(); store.close() })
@@ -38,7 +38,7 @@ function agent({ throttle = 0, wait = (ms) => ms > 60_000, ending = async () => 
         refusals -= 1
         return new Response("{}", { status: 429 })
       }
-      if (init?.method === "DELETE") await ending()
+      if (init?.method === "DELETE") { const answer = await ending(); if (answer) return answer }
       return await cloud.fetch(input, init)
     }),
   })
@@ -107,7 +107,7 @@ describe("a machine for an agent", () => {
   })
 
   test("that AWS does not end gets no replacement, and the agent fails with the reason of the start", async () => {
-    const { input, holds, cloud } = agent({ wait: () => false, ending: never })
+    const { input, holds, cloud } = agent({ wait: () => false, ending: async () => new Response("{}", { status: 500 }) })
     await expect(requestMachine(input(startFailed))).rejects.toThrow("No cloud machine could start: it closed")
     expect(cloud.machines).toHaveLength(1)
     expect(await holds.of("agent")).toMatchObject([{ ending: true }])
@@ -132,7 +132,7 @@ describe("a machine for an agent", () => {
     const { input, ends, live, slept } = agent({ wait: () => false })
     await expect(requestMachine(input(never))).rejects.toThrow("did not answer within 90 seconds")
     await ends.settled()
-    expect(slept).toContain(90_000)
+    expect(slept.filter((ms) => ms === 1_000).length).toBeGreaterThanOrEqual(90)
     expect(live()).toEqual([])
   })
 
@@ -140,7 +140,7 @@ describe("a machine for an agent", () => {
     // The client itself repeats a call 8 times.
     const { input, cloud, slept } = agent({ throttle: 24 })
     const said: boolean[] = []
-    await requestMachine(input(async () => {}, { onThrottled: (waits) => { said.push(waits) } }))
+    await requestMachine(input(async () => {}, { onAwsWait: (waits) => { said.push(waits) } }))
     expect(cloud.machines).toHaveLength(1)
     expect(slept.filter((ms) => ms === 15_000)).toHaveLength(3)
     expect(said).toEqual([true, false])

@@ -172,7 +172,7 @@ async function throughOutage<T>(ports: ImageBuildPorts, target: ImageTarget, wor
     try {
       return await oncePermitted(ports, work)
     } catch (error) {
-      if (!(error instanceof AwsError) || (error.failure.kind !== "service-fault" && error.failure.kind !== "throttled")) throw error
+      if (!(error instanceof AwsError) || !["service-fault", "unreachable", "throttled"].includes(error.failure.kind)) throw error
       if (failures === 0) log.warn("machine image build waits for AWS", { image: imageNameOf(target.arn), error: error.message })
       await sleep(OUTAGE_POLL_MS, signal)
     }

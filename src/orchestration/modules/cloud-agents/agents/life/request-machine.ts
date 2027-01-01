@@ -5,7 +5,7 @@ import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import { abortableSleep, awaitWithAbortSignal, mergeAbortSignals } from "../../../../../infra/timing/abort.js"
 import type { AwsClient } from "../../aws/aws-client.js"
-import { AwsError } from "../../aws/aws-error.js"
+import { AwsError, isUnreachable } from "../../aws/aws-error.js"
 import { getMachine, hasEnded, type RunningMachine } from "../../aws/machines.js"
 import type { MachineEnds } from "./machine-ends.js"
 import { runHeld, type MachineHold, type MachineHolds } from "./machine-holds.js"
@@ -19,11 +19,10 @@ const LOOK_MS = 1_000
 /** The longest that a machine can take from AWS's answer until it opens. The slowest of 60 that started together took
  *  5 s, so one that takes this long does not come. */
 const OPEN_MS = 90_000
-/** The longest that a replacement waits until AWS ended the machine before it. The owner of the ends can ask three times in
- *  it, because its waits and those of the client's own repeats take at most 80 s together. */
-const END_MS = 90_000
-/** The wait between two requests that AWS throttles, after the client's own shorter ones. */
-const THROTTLED_MS = 15_000
+/** How often AWS can answer without ending a machine before its replacement is given up. */
+const END_ANSWERS = 3
+/** The wait between two requests that AWS throttles or does not answer, after the client's own shorter ones. */
+const BUSY_MS = 15_000
 
 /** No machine started for an agent. The message is for a person and holds the reason that AWS gave. */
 export class MachineNotStarted extends Error {
@@ -58,8 +57,10 @@ export interface MachineRequestInput<Opened> {
    *  bound here, because the project's setup script can run. */
   readonly prepare?: (requested: RequestedMachine<Opened>) => Promise<void>
   readonly signal?: AbortSignal
-  /** Hears that AWS throttles the request, and with false that it goes on. */
-  readonly onThrottled?: (waits: boolean) => void
+  /** Aborts when this runtime leaves the agent to the next one, which repeats the request, so its machine stays. */
+  readonly leaving?: AbortSignal
+  /** Hears that the agent waits because AWS is busy or does not answer, and with false that it goes on. */
+  readonly onAwsWait?: (waits: boolean) => void
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
@@ -74,7 +75,7 @@ export async function requestMachine<Opened>(input: MachineRequestInput<Opened>)
     try {
       const requested = await startHeld(input, hold)
       try { await awaitWithAbortSignal(input.prepare?.(requested) ?? Promise.resolve(), signal) } catch (error) {
-        await input.ends.end(requested.hold, "not-started")
+        if (!input.leaving?.aborted) await input.ends.end(requested.hold, "not-started")
         throw error
       }
       return requested
@@ -89,16 +90,27 @@ export async function requestMachine<Opened>(input: MachineRequestInput<Opened>)
 }
 
 /** Waits until AWS confirmed the end that is under way for an earlier machine of the agent, because no second one may run
- *  beside it (ARCH-RUNTIME-099). False when that takes too long: its end is asked for without a limit, and the agent must
- *  not wait so long for the reason of its failure. Rejects with AWS's refusal of the identity and with the abort. */
-export async function endsInTime({ ends, sessionId, signal, sleep = abortableSleep }: Pick<MachineRequestInput<unknown>, "ends" | "sessionId" | "signal" | "sleep">, hold: MachineHold): Promise<boolean> {
-  const stop = new AbortController()
+ *  beside it (ARCH-RUNTIME-099). False once AWS answered too often without ending it. While AWS does not answer, nothing
+ *  counts. Rejects with AWS's refusal of the identity and with the abort. */
+export async function endsInTime({ ends, sessionId, signal, onAwsWait }: Pick<MachineRequestInput<unknown>, "ends" | "sessionId" | "signal" | "onAwsWait">, hold: MachineHold): Promise<boolean> {
+  let answers = 0
+  let waits = false
+  const givesUp = (error: unknown): boolean => {
+    if (!isUnreachable(error)) return refusesIdentity(error) || ++answers >= END_ANSWERS
+    if (!waits) onAwsWait?.(true)
+    waits = true
+    return false
+  }
   try {
-    const ended = await Promise.race([ends.confirmed(hold, refusesIdentity).then(() => true), sleep(END_MS, mergeAbortSignals(signal, stop.signal)).then(() => false)])
-    if (!ended) log.warn("an agent gets no other cloud machine, because aws did not confirm the end of the one before", { sessionId, waitedMs: END_MS })
-    return ended
+    await awaitWithAbortSignal(ends.confirmed(hold, givesUp), signal)
+    return true
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (refusesIdentity(error)) throw error
+    log.warn("an agent gets no other cloud machine, because aws did not end the one before", { sessionId, answers, reason: errorMessage(error) })
+    return false
   } finally {
-    stop.abort()
+    if (waits) onAwsWait?.(false)
   }
 }
 
@@ -109,13 +121,14 @@ export async function startHeld<Opened>(input: MachineRequestInput<Opened>, hold
   const signal = mergeAbortSignals(input.signal, stop.signal)
   let current = hold
   try {
-    const machine = await requestThrottled(input, hold, sleep, signal)
+    const machine = await requestWaiting(input, hold, sleep, signal)
     const { microvmId } = machine
     const named = { ...await holds.name(hold, microvmId), machineId: microvmId }
     current = named
-    const opened = await Promise.race([awaitWithAbortSignal(open(machine, signal), signal), endOf(aws, microvmId, sleep, signal), tooLate(sleep, signal)])
+    const opened = await Promise.race([awaitWithAbortSignal(open(machine, signal), signal), neverOpens(aws, microvmId, sleep, signal)])
     return { hold: named, machine, opened }
   } catch (error) {
+    if (input.leaving?.aborted) throw error
     if (current.machineId === undefined && isRefused(error)) await holds.drop(current)
     else await ends.end(current, "not-started")
     throw error
@@ -126,44 +139,41 @@ export async function startHeld<Opened>(input: MachineRequestInput<Opened>, hold
 
 type Sleep = NonNullable<MachineRequestInput<unknown>["sleep"]>
 
-/** Throttling says that AWS is busy and not that a machine cannot start, so it waits as long as the agent does. */
-async function requestThrottled({ aws, sessionId, onThrottled }: Pick<MachineRequestInput<unknown>, "aws" | "sessionId" | "onThrottled">, hold: MachineHold, sleep: Sleep, signal: AbortSignal): Promise<RunningMachine> {
+/** Throttling and silence do not say that a machine cannot start, so the request waits as long as the agent does. */
+async function requestWaiting({ aws, sessionId, onAwsWait }: Pick<MachineRequestInput<unknown>, "aws" | "sessionId" | "onAwsWait">, hold: MachineHold, sleep: Sleep, signal: AbortSignal): Promise<RunningMachine> {
   for (let waits = 0; ; waits += 1) {
     try {
       const machine = await awaitWithAbortSignal(runHeld(aws, hold), signal)
       if (waits > 0) {
         log.info("aws takes requests for cloud machines again", { sessionId, waits })
-        onThrottled?.(false)
+        onAwsWait?.(false)
       }
       return machine
     } catch (error) {
-      if (!(error instanceof AwsError) || error.failure.kind !== "throttled") throw error
+      if (!(error instanceof AwsError) || (error.failure.kind !== "throttled" && !isUnreachable(error))) throw error
       if (waits === 0) {
-        log.info("aws throttles the request for a cloud machine, which waits", { sessionId })
-        onThrottled?.(true)
+        log.info("the request for a cloud machine waits for aws", { sessionId, kind: error.failure.kind })
+        onAwsWait?.(true)
       }
-      await sleep(THROTTLED_MS, signal)
+      await sleep(BUSY_MS, signal)
     }
   }
 }
 
 /** Rejects once AWS says that the machine ended, with its reason, or that it refuses the identity, without which no socket
- *  opens. Any other failed question says nothing about the machine. */
-async function endOf(aws: AwsClient, machineId: string, sleep: Sleep, signal: AbortSignal): Promise<never> {
-  for (;;) {
+ *  opens, and when the machine runs too long without opening. While AWS does not answer, no time counts. */
+async function neverOpens(aws: AwsClient, machineId: string, sleep: Sleep, signal: AbortSignal): Promise<never> {
+  for (let waited = 0; waited < OPEN_MS; waited += LOOK_MS) {
     await sleep(LOOK_MS, signal)
     let machine: RunningMachine | undefined
     try {
       machine = await getMachine(aws, machineId)
     } catch (error) {
       if (refusesIdentity(error)) throw error
+      if (isUnreachable(error)) waited = 0
       continue
     }
     if (machine === undefined || hasEnded(machine)) throw new Error(machine?.stateReason ?? "AWS ended the machine and gave no reason.")
   }
-}
-
-async function tooLate(sleep: Sleep, signal: AbortSignal): Promise<never> {
-  await sleep(OPEN_MS, signal)
   throw new Error(`The machine did not answer within ${OPEN_MS / 1_000} seconds.`)
 }

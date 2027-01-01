@@ -26,6 +26,7 @@ import { createBackgroundWorkRegistry } from "../../../../../../../src/orchestra
 import { createSessionFactWriter } from "../../../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { projectFolders, temporaryDirectories } from "../../../../../../helpers/directories.js"
 import { countStateRequests } from "../../../../../../helpers/state-requests.js"
+import { fakeFetch } from "../../../../../../helpers/fake-fetch.js"
 import { ACCOUNT, fakeAws, REGION, signIn } from "../../_fake-aws.js"
 import { inMemorySockets, toolHost } from "../../_in-memory-machine.js"
 
@@ -99,7 +100,7 @@ export function agentProject(root: string) {
     return made
   }
 
-  const aws = createAwsClient({ region: REGION, signal: stop.signal, credentials: signIn(), openBucket: cloud.openBucket, sleep: async () => {}, fetch: cloud.fetch })
+  const aws = createAwsClient({ region: REGION, signal: stop.signal, credentials: signIn(), openBucket: cloud.openBucket, sleep: async () => { await Bun.sleep(1) }, fetch: fakeFetch((input, init) => cloud.fetch(input, init)) })
   /** The identity that AWS refuses, for each question that it is asked. */
   const identity = { refused: false }
   const refusal = (): AwsError => new AwsError({ kind: "identity-refused", ...PLACE, detail: "Untrusted certificate." })

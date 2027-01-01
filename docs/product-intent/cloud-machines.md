@@ -72,7 +72,7 @@ At setup, Flywheel creates an AWS identity for this computer that can only run c
 
 ## PI-CLOUD-018: A machine that cannot start fails its agent with the reason
 
-When a cloud machine cannot start, Flywheel tries one replacement. If that fails too, the agent fails with the reason that AWS gave. The agent never moves to the project's computer unless the person or the launching agent says so.
+When a cloud machine cannot start, Flywheel tries one replacement. If that fails too, the agent fails with the reason that AWS gave. While AWS cannot be reached, the agent waits and no attempt counts. The agent never moves to the project's computer unless the person or the launching agent says so.
 
 ## PI-CLOUD-019: An agent can read files of the project's computer that it is told about
 

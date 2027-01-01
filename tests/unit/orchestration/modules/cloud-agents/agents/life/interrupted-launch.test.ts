@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { Redacted } from "effect"
 import { readOpeningAnswer } from "../../../../../../../src/orchestration/modules/cloud-agents/messages/handshake.js"
 import { runHeld } from "../../../../../../../src/orchestration/modules/cloud-agents/agents/life/machine-holds.js"
+import { fakeFetch } from "../../../../../../helpers/fake-fetch.js"
 import { AGENT, machineFixture, PLACE, type Project, type Runtime } from "./_agent-project.js"
 
 const { project, runtimeOf, agentOf } = machineFixture()
@@ -72,4 +73,60 @@ test.each(["after delivery", "on an older host"])("rejoins a launch cut %s witho
   expect(await again.read()).toBe("start")
   expect(order).toEqual(stage === "after delivery" ? ["setup", "delivered"] : ["setup"])
   expect(home.running()).toEqual(machines)
+})
+
+/** A launch whose files are on their way when its runtime leaves and AWS stops answering. The machine goes on with what it
+ *  received, and a capture there waits for it, as in the real tool host. */
+async function cutLaunch(home: Project, earlierEnd = false) {
+  const before = runtimeOf(home)
+  const begun = Promise.withResolvers<void>()
+  const arrived = Promise.withResolvers<void>()
+  home.answers.start = async () => { begun.resolve(); await arrived.promise }
+  home.answers.capture = async () => { await arrived.promise }
+  const first = await before.agent()
+  first.begin()
+  await begun.promise
+  const machines = home.running()
+  if (earlierEnd) for (const hold of await before.holds.of(AGENT)) await before.holds.ending(hold)
+  const answer = home.cloud.fetch
+  let asked = 0
+  home.cloud.fetch = fakeFetch(async () => { asked += 1; throw new Error("offline") })
+  await first.release("handed_over")
+  before.crash()
+  return {
+    machines, asked: () => asked,
+    reconnect() { home.cloud.fetch = answer; arrived.resolve() },
+  }
+}
+
+test.each([["rejoins its machine", false], ["waits for the end of an earlier machine", true]] as const)("a launch that a restart cut %s however long AWS does not answer", async (_what, earlierEnd) => {
+  const home = project()
+  const cut = await cutLaunch(home, earlierEnd)
+  const after = runtimeOf(home)
+  const agent = await agentOf(after)
+  const read = agent.read()
+  // Far more questions than the tries of a start or an end that AWS answers.
+  while (cut.asked() < 100 && !agent.failure) await Bun.sleep(1)
+  expect(agent.failure).toBeUndefined()
+  expect(after.waits).toContain("Waiting for AWS")
+  cut.reconnect()
+  expect(await read).toBe("start")
+  expect(home.running()).toHaveLength(1)
+  if (!earlierEnd) expect(home.running()).toEqual(cut.machines)
+})
+
+test("an agent that stops while AWS does not answer does not wait for it", async () => {
+  const home = project()
+  const cut = await cutLaunch(home, true)
+  const after = runtimeOf(home)
+  const agent = await agentOf(after)
+  agent.begin()
+  while (!after.waits.includes("Waiting for AWS")) await Bun.sleep(1)
+  await agent.land("end")
+  await agent.release("settled")
+  expect(agent.failure).toBeUndefined()
+  expect(await after.holds.of(AGENT)).toMatchObject([{ ending: true }])
+  cut.reconnect()
+  await after.ends.settled()
+  expect(home.running()).toEqual([])
 })

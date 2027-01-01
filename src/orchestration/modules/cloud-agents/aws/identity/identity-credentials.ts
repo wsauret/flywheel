@@ -47,7 +47,7 @@ export function createCloudIdentityCredentials({ place, identity, signal, ...opt
       text = await response.text()
     } catch {
       signal.throwIfAborted()
-      throw fault(`${host} did not answer.`)
+      throw new AwsError({ kind: "unreachable", permission: PERMISSION, host })
     }
     if (response.status === 429) throw new AwsError({ kind: "throttled", permission: PERMISSION })
     if (response.status >= 500) throw fault(`HTTP status ${response.status}`)

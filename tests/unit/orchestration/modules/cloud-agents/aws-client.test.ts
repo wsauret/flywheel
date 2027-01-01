@@ -117,6 +117,26 @@ describe("the AWS client", () => {
     expect(await upload).toBe(reason)
   })
 
+  test.each(["ConnectionRefused", "ConnectionClosed", "DNSResolveFailed"])("a shared file waits while its upload ends with %s", async (code) => {
+    let down = true
+    const said: boolean[] = []
+    const waited: number[] = []
+    const aws = createAwsClient({
+      credentials: signIn(), region: REGION, signal: new AbortController().signal, sleep: async () => {}, fetch: fakeFetch(async () => new Response()),
+      openBucket: () => ({ file: () => ({ presign: () => "address", writer: () => ({ write: () => 1, flush: () => 0, end: () => {
+        if (down) throw Object.assign(new Error("an unexpected error has occurred"), { code })
+        return 1
+      } }) }) }),
+    })
+    const shared = await shareFile(aws, "b", new Blob(["pack"]), {
+      signal: new AbortController().signal, onAwsWait: (waits) => { said.push(waits) },
+      sleep: async (ms) => { waited.push(ms); down = waited.length < 3 },
+    })
+    expect(shared.address).toBe("address")
+    expect(waited).toHaveLength(3)
+    expect(said).toEqual([true, false])
+  })
+
   test("each share of the same file gets its own key and is deleted after use or a signing failure", async () => {
     const fake = fakeAws()
     const bucket = "machine-files"
@@ -125,7 +145,7 @@ describe("the AWS client", () => {
     const aws = createAwsClient({ credentials: signIn(), region: REGION, signal, fetch: fake.fetch, openBucket: fake.openBucket })
     const file = new Blob(["abc"])
     {
-      await using shared = await shareFile(aws, bucket, file)
+      await using shared = await shareFile(aws, bucket, file, { signal: new AbortController().signal })
       const [key] = objects
       if (key === undefined) throw new Error("The first share left no object in the bucket.")
       expect(key).toMatch(/^[0-9a-f]{64}$/)
@@ -137,7 +157,7 @@ describe("the AWS client", () => {
         expect(objects.size).toBe(2)
         throw failure
       }
-      await expect(shareFile({ ...aws, address }, bucket, file)).rejects.toBe(failure)
+      await expect(shareFile({ ...aws, address }, bucket, file, { signal: new AbortController().signal })).rejects.toBe(failure)
       expect([...objects]).toEqual([key])
     }
     expect(objects.size).toBe(0)
@@ -228,7 +248,7 @@ describe("the cloud identity", () => {
     answer = () => Response.json({ message: "Untrusted certificate." }, { status: 403 })
     expect(await failureOf(source.current())).toEqual({ kind: "identity-refused", ...place, detail: "Untrusted certificate." })
     answer = () => { throw new Error("reset") }
-    expect(await failureOf(source.current())).toMatchObject({ kind: "service-fault" })
+    expect(await failureOf(source.current())).toMatchObject({ kind: "unreachable" })
     expect(await failureOf(createCloudIdentityCredentials({ ...options, identity: () => undefined }).current())).toEqual({ kind: "identity-missing", ...place })
   })
 })

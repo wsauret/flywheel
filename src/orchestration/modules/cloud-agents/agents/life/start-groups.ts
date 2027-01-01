@@ -5,7 +5,7 @@
  *  work tree gather for a moment, and also while an earlier reading of it runs. A reading that began takes nobody, because
  *  it can miss a change from before that agent's launch: the agent gets the next reading. */
 
-import type { SharedFile } from "../../aws/shared-file.js"
+import type { ShareOptions, SharedFile } from "../../aws/shared-file.js"
 import type { ImageInputs } from "../../image/refresh-rule.js"
 import type { Capture, WorkLandings } from "../../landing/work-landings.js"
 import type { StartCapture } from "../../landing/start-files.js"
@@ -24,9 +24,11 @@ export interface ServingImage {
 
 /** What brings machines to one state of a directory. */
 export interface StartSource {
-  /** What a machine of `image` needs to hold the files. A later machine asks again, because the address of a pack ends. */
-  start(image: ServingImage): Promise<MachineStart>
-  /** No machine needs the files any more, so the shared packs are deleted. */
+  /** What a machine of `image` needs to hold the files. A later machine asks again, because the address of a pack ends.
+   *  `onAwsWait` hears whether the upload of a pack waits for AWS. */
+  start(image: ServingImage, onAwsWait?: (waits: boolean) => void): Promise<MachineStart>
+  /** No machine needs the files any more, so the shared packs are deleted. A pack that is still on its way is deleted
+   *  once it arrived, and nobody waits for that. */
   release(): Promise<void>
 }
 
@@ -36,27 +38,41 @@ interface StartSourceInput {
   /** Another state for the same checkout, which `WorkLandings.restore` made. */
   readonly commit?: string
   /** Puts a file into the private store of the image's account and region. */
-  readonly share: (image: ServingImage, file: Blob) => Promise<SharedFile>
+  readonly share: (image: ServingImage, file: Blob, waiting?: Omit<ShareOptions, "sleep">) => Promise<SharedFile>
   readonly now?: (() => number) | undefined
 }
 
 /** Prepares one pack for each image and gives it to every machine that asks while its address works. */
 export function createStartSource({ landings, capture, commit, share, now = Date.now }: StartSourceInput): StartSource {
-  const newest = new Map<string, { readonly start: Promise<MachineStart>; readonly atMs: number }>()
-  const made: Promise<MachineStart>[] = []
+  const newest = new Map<string, { readonly start: Promise<MachineStart>; readonly atMs: number; readonly hears: Set<(waits: boolean) => void>; waits: boolean }>()
+  const made: MachineStart[] = []
+  const released = new AbortController()
   return {
-    start(image) {
+    start(image, onAwsWait) {
       const key = `${image.arn} ${image.version}`
       const known = newest.get(key)
-      if (known && now() - known.atMs < PACK_MS) return known.start
-      const start = prepareMachineStart({ landings, capture, ...(commit === undefined ? {} : { commit }), image: image.inputs, share: (file) => share(image, file) })
-      made.push(start)
-      newest.set(key, { start, atMs: now() })
-      start.catch(() => { if (newest.get(key)?.start === start) newest.delete(key) })
+      if (known && now() - known.atMs < PACK_MS) {
+        if (onAwsWait) known.hears.add(onAwsWait)
+        if (known.waits) onAwsWait?.(true)
+        return known.start
+      }
+      const hears = new Set(onAwsWait ? [onAwsWait] : [])
+      const waiting = { signal: released.signal, onAwsWait(waits: boolean) {
+        entry.waits = waits
+        for (const hear of hears) hear(waits)
+      } }
+      const start = prepareMachineStart({ landings, capture, ...(commit === undefined ? {} : { commit }), image: image.inputs, share: (file) => share(image, file, waiting) })
+      const entry = { start, atMs: now(), hears, waits: false }
+      newest.set(key, entry)
+      start.then(async (prepared) => {
+        if (released.signal.aborted) await prepared[Symbol.asyncDispose]()
+        else made.push(prepared)
+      }, () => { if (newest.get(key) === entry) newest.delete(key) })
       return start
     },
     async release() {
-      await Promise.all(made.splice(0).map(async (start) => { await (await start.catch(() => undefined))?.[Symbol.asyncDispose]() }))
+      released.abort()
+      await Promise.all(made.splice(0).map((prepared) => prepared[Symbol.asyncDispose]()))
     },
   }
 }

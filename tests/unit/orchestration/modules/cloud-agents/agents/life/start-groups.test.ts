@@ -53,6 +53,29 @@ describe("agents that start in one directory", () => {
     expect(shared).toEqual({ made: 1, deleted: 1 })
   })
 
+  test("release a pack that waits for AWS at once, and each of them hears of the wait", async () => {
+    const heard: string[] = []
+    const made = createStartGroups({
+      gatherMs: 1,
+      landings: {
+        capture: async (directory) => ({ directory, commit: "first", ignoreRules: { excludes: "", pathspecs: [] }, unread: [], withheld: [], submodules: [], setup: NONE, checkout: { format: "sha1", head: "head", shallow: "", lineEndings: {} } }),
+        startOf: async () => ({ pack: new Uint8Array(2 * 1024 * 1024), setup: NONE }),
+      },
+      share: async (_image, _file, waiting) => {
+        waiting?.onAwsWait?.(true)
+        return await new Promise((_resolve, reject) => { waiting?.signal.addEventListener("abort", () => { reject(new Error("released")) }) })
+      },
+    })
+    const [first, second] = await Promise.all([made.join("/tree", "a"), made.join("/tree", "b")])
+    const failed = first.start(IMAGE, (waits) => { heard.push(`a ${waits}`) }).catch((error: unknown) => error)
+    while (heard.length === 0) await Bun.sleep(1)
+    second.start(IMAGE, (waits) => { heard.push(`b ${waits}`) }).catch(() => {})
+    expect(heard).toEqual(["a true", "b true"])
+    await first.release()
+    await second.release()
+    expect(await failed).toMatchObject({ message: "released" })
+  })
+
   test("get the next reading when one runs already, which can miss a change from before their launch", async () => {
     const { groups: made, reading, readings } = groups()
     const first = made.join("/tree", "a")

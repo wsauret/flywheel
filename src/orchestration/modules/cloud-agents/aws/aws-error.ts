@@ -1,6 +1,6 @@
 /** Why a call to AWS did not succeed. A caller decides by `kind`: a person can repair the first four at the
  *  AWS CLI, which only setup and removal use, the next one in the AWS console, and the next two with a new setup. An
- *  administrator can grant the missing permission, and time can repair the last three. */
+ *  administrator can grant the missing permission, and time can repair the last four. */
 export type AwsFailure =
   | { readonly kind: "cli-missing" }
   | { readonly kind: "profile-unknown"; readonly profile: string }
@@ -12,8 +12,8 @@ export type AwsFailure =
   | { readonly kind: "region-off"; readonly region: string }
   /** This computer has no cloud identity for the account and region. */
   | { readonly kind: "identity-missing"; readonly account: string; readonly region: string }
-  /** AWS refuses the cloud identity, for example because an administrator removed it. A network fault is a
-   *  `service-fault` instead. */
+  /** AWS refuses the cloud identity, for example because an administrator removed it. A network fault is
+   *  `unreachable` instead. */
   | { readonly kind: "identity-refused"; readonly account: string; readonly region: string; readonly detail: string }
   /** `permission` is the IAM action, such as `s3:CreateBucket`. */
   | { readonly kind: "permission-missing"; readonly permission: string }
@@ -21,7 +21,9 @@ export type AwsFailure =
   | { readonly kind: "refused"; readonly permission: string; readonly status: number; readonly code: string; readonly detail: string }
   | { readonly kind: "quota-exceeded"; readonly permission: string; readonly detail: string }
   | { readonly kind: "throttled"; readonly permission: string }
-  /** AWS failed, had no capacity, could not be reached, or gave an answer that Flywheel cannot read. */
+  /** No answer came, so nobody knows what AWS did. The network of this computer can be the cause. */
+  | { readonly kind: "unreachable"; readonly permission: string; readonly host: string }
+  /** AWS failed, had no capacity, or gave an answer that Flywheel cannot read. */
   | { readonly kind: "service-fault"; readonly permission: string; readonly detail: string }
 
 /** A failed AWS call. The message is for a person. It never holds a credential or the body of an answer,
@@ -46,9 +48,13 @@ function describe(failure: AwsFailure): string {
     case "refused": return `AWS refused ${failure.permission}: ${failure.detail}`
     case "quota-exceeded": return `The AWS account reached a limit at ${failure.permission}: ${failure.detail}`
     case "throttled": return `AWS limited the rate of ${failure.permission}, also after repeated attempts.`
+    case "unreachable": return `AWS could not complete ${failure.permission}: ${failure.host} did not answer.`
     case "service-fault": return `AWS could not complete ${failure.permission}: ${failure.detail}`
   }
 }
+
+/** Whether no answer came from AWS, which says nothing about the request. */
+export const isUnreachable = (error: unknown): boolean => error instanceof AwsError && error.failure.kind === "unreachable"
 
 /** Whether `error` is AWS's refusal under one of `codes`. */
 export function isRefusal(error: unknown, ...codes: readonly string[]): boolean {

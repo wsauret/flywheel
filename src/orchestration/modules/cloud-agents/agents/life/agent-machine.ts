@@ -338,12 +338,12 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
     if (unneeded.aborted) return { kind: "absent" }
     starting = true
     const again = state?.placedOn !== undefined
-    const waiting = (throttled: boolean) => onWait(throttled ? "Waiting for AWS" : again ? "Replacing machine" : "Starting machine")
+    const waiting = (forAws: boolean) => onWait(forAws ? "Waiting for AWS" : again ? "Replacing machine" : "Starting machine")
     waiting(false)
     const source = prepareAgentSource({ project, sessionId, workTree, save, resume: state === undefined ? undefined : { own, held } })
     try {
       const placed = await launcher.launch<Placed>({
-        source, events, used: state?.placedOn?.request, signal: over.signal, onThrottled: waiting,
+        source, events, used: state?.placedOn?.request, signal: over.signal, onAwsWait: waiting,
         async place(machine, hold, files, fresh) {
           await identify()
           const work = workOn(machine)

@@ -519,7 +519,7 @@ A cloud machine captures its agent's execution directory after each call that ca
 
 ## ARCH-RUNTIME-101: One hold names each cloud machine
 
-A main chat requests a worker only on workspace use and releases it after changes land and active commands settle. A subagent or workflow agent requests a machine once it has a session and a slot, so that its start overlaps the first model request. A hold (ARCH-SUBSTRATE-024) that names the request is written first, so a repeated request returns the same machine. The machine ends when its agent settles, after its landing. A planned replacement keeps it.
+A main chat requests a worker only on workspace use and releases it after changes land and active commands settle. A subagent or workflow agent requests a machine once it has a session and a slot, so that its start overlaps the first model request. A hold (ARCH-SUBSTRATE-024) that names the request is written first, so a repeated request returns the same machine. A runtime that leaves during a launch keeps the hold, and the next one repeats the request. The machine ends when its agent settles, after its landing. A planned replacement keeps it.
 
 ## ARCH-RUNTIME-102: A runtime ends only unclaimed machines of its own
 

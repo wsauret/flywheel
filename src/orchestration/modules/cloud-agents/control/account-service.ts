@@ -223,7 +223,7 @@ export function createCloudMachinesAccountService(options: CloudMachinesAccountS
         refusals.delete(keyOf(place))
         return
       } catch (error) {
-        const passes = error instanceof AwsError && ["identity-refused", "service-fault", "throttled"].includes(error.failure.kind)
+        const passes = error instanceof AwsError && ["identity-refused", "service-fault", "unreachable", "throttled"].includes(error.failure.kind)
         if (!passes || polls >= FIRST_SESSION_POLLS) throw error
         await sleep(FIRST_SESSION_POLL_MS, stop.signal)
       }

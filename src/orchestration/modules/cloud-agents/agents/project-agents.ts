@@ -150,9 +150,9 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
       },
     }
     const ends = createMachineEnds({ awsOf: ({ imageArn }) => awsOf(placeOf(imageArn)), holds, signal, sleep })
-    const share: MachineProject["share"] = async ({ arn }, file) => {
+    const share: MachineProject["share"] = async ({ arn }, file, waiting) => {
       const place = placeOf(arn)
-      return await shareFile(awsOf(place), bucketName(place.account, place.region), file)
+      return await shareFile(awsOf(place), bucketName(place.account, place.region), file, { sleep, ...waiting, signal: waiting?.signal ? AbortSignal.any([signal, waiting.signal]) : signal })
     }
     const project: MachineProject = {
       repositoryObservers: served.repositoryObservers,

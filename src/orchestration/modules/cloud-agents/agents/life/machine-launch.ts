@@ -12,7 +12,7 @@ import { isRefusal, type AwsError } from "../../aws/aws-error.js"
 import type { MachineMemory } from "../../../../../protocol/modules/cloud-agents.js"
 import type { CloudPlace } from "../../aws/identity/identity-store.js"
 import { getMachine, hasEnded, type RunningMachine } from "../../aws/machines.js"
-import type { SharedFile } from "../../aws/shared-file.js"
+import type { ShareOptions, SharedFile } from "../../aws/shared-file.js"
 import type { MachineConnectionInput, MachineLost } from "../../connection/machine-connection.js"
 import { openMachine, type Machine, type MachineInput } from "../../connection/machine.js"
 import type { ToolHostBundle } from "../../connection/tool-host-bundle.js"
@@ -52,7 +52,7 @@ export interface MachineProject {
   access(place: CloudPlace, install: Machine["installAccess"], signal: AbortSignal): Promise<string | undefined>
   /** The image that serves now. Undefined when the project has none any more. */
   imageOf(place: CloudPlace): ServingImage | undefined
-  share(image: ServingImage, file: Blob): Promise<SharedFile>
+  share(image: ServingImage, file: Blob, waiting?: Omit<ShareOptions, "sleep">): Promise<SharedFile>
   /** The tool host of this build. */
   bundle(): Promise<ToolHostBundle>
   /** Its address for a machine of `image`, until the caller disposes of it. */
@@ -104,8 +104,8 @@ export async function prepareAgentSource({ project, workTree, sessionId, save, r
       if (submodules.length > 0) throw new Error(`Cloud agents cannot work in a project with Git submodules: ${submodules.join(", ")}`)
       await save(() => ({ start: { directory, commit, ignoreRules, checkout }, work: firstWorkState(commit), losses: 0 }))
       let judged = false
-      return { release, from: [commit], start: async (image) => {
-        const prepared = await start(image)
+      return { release, from: [commit], start: async (image, onWait) => {
+        const prepared = await start(image, onWait)
         if (!judged) project.judge(image, prepared, workTree)
         judged = true
         return prepared
@@ -141,7 +141,7 @@ export interface MachineLauncher {
     readonly place: (machine: Machine, hold: MachineHold, start: MachineStart, fresh: boolean) => Promise<Placed>
     readonly events: MachineEvents
     readonly used: string | undefined
-    readonly onThrottled: (waits: boolean) => void
+    readonly onAwsWait: (waits: boolean) => void
     readonly signal: AbortSignal
   }): Promise<Placed>
 }
@@ -196,19 +196,19 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
 
   /** The request without an answer that a crash left, which is repeated. It settles once each other machine of the agent
    *  ended, also one whose end an earlier use of the agent left under way (ARCH-RUNTIME-099). */
-  async function openRequest(image: ServingImage, used: string | undefined, stop: AbortSignal): Promise<MachineHold | undefined> {
+  async function openRequest(image: ServingImage, used: string | undefined, stop: AbortSignal, onAwsWait: (waits: boolean) => void): Promise<MachineHold | undefined> {
     const all = await holds.of(sessionId)
     const repeated = all.find(({ imageArn, imageVersion, clientToken, ending }) => !ending && imageArn === image.arn && imageVersion === image.version && clientToken !== used)
     await Promise.all(all.filter((hold) => hold !== repeated).map(async (hold) => {
       await ends.end(hold, "replaced")
-      if (!await endsInTime({ ends, sessionId, signal: stop, ...(project.sleep ? { sleep: project.sleep } : {}) }, hold)) throw new MachineNotStarted(new Error("AWS did not confirm the end of the agent's earlier machine."))
+      if (!await endsInTime({ ends, sessionId, signal: stop, onAwsWait }, hold)) throw new MachineNotStarted(new Error("AWS did not end the agent's earlier machine."))
     }))
     return repeated
   }
 
   return {
     connect,
-    async launch({ source, place, events, used, onThrottled, signal: left }) {
+    async launch({ source, place, events, used, onAwsWait, signal: left }) {
       const begun = performance.now()
       const times: { [step: string]: number } = {}
       const step = (name: string): void => { times[name] ??= Math.round(performance.now() - begun) }
@@ -216,13 +216,18 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
       // which the machine cannot be reached again.
       const failure = new AbortController()
       const stop = AbortSignal.any([signal, left, failure.signal])
+      let token = ""
+      const awsWaits = (waits: boolean): void => {
+        if (stop.aborted) return
+        live.change(token, { detail: waits ? "Waiting for AWS" : undefined })
+        onAwsWait(waits)
+      }
       try {
         const image = project.imageOf(at)
         if (image === undefined) throw new Error("The project has no machine image any more. Set up cloud agents again.")
-        source.then(async ({ start }) => { await start(image) }).then(() => { step("filesReady") }, (error: unknown) => { failure.abort(error) })
+        source.then(async ({ start }) => { await start(image, awsWaits) }).then(() => { step("filesReady") }, (error: unknown) => { failure.abort(error) })
         const agent = await project.nameOf(sessionId)
-        const held = await openRequest(image, used, stop)
-        let token = ""
+        const held = await openRequest(image, used, stop, awsWaits)
         const show = ({ clientToken, machineId, requestedAtMs }: MachineHold): void => {
           token = clientToken
           live.add(clientToken, { agent, region: at.region, id: machineId, startedAt: requestedAtMs }, "starting")
@@ -232,11 +237,8 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
         let named: MachineHold | undefined
         let placed: { readonly value: Awaited<ReturnType<typeof place>> } | undefined
         const { hold } = await requestMachine<Machine>({
-          aws, sessionId, image, ends, held, signal: stop, ...(project.sleep ? { sleep: project.sleep } : {}),
-          onThrottled(waits) {
-            live.change(token, { detail: waits ? "Waiting for AWS" : undefined })
-            onThrottled(waits)
-          },
+          aws, sessionId, image, ends, held, signal: stop, leaving: signal, ...(project.sleep ? { sleep: project.sleep } : {}),
+          onAwsWait: awsWaits,
           holds: {
             async write(request) {
               const written = await holds.write(request)
@@ -277,7 +279,7 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
             try {
               // A request without a machine id never reached the socket: naming precedes opening.
               const fresh = held?.machineId === undefined || request.clientToken !== held.clientToken
-              placed = { value: await place(machine, request, await (await source).start(image), fresh) }
+              placed = { value: await place(machine, request, await (await source).start(image, awsWaits), fresh) }
               step("files")
             } catch (error) {
               machine.close()

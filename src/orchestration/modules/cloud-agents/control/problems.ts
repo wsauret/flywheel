@@ -17,7 +17,7 @@ export function problemOf(error: unknown): CloudAgentsProblem {
     case "region-off": return { message, advice: "Choose another region, or turn this one on in the account settings of the AWS console, which takes some minutes." }
     case "permission-missing": return { message, advice: "Choose a profile that has this right, or ask the administrator of the AWS account for it." }
     case "quota-exceeded": return { message, advice: "Ask AWS for a higher limit in the Service Quotas console, or choose another region." }
-    case "throttled": case "service-fault": return { message, advice: AGAIN }
+    case "throttled": case "unreachable": case "service-fault": return { message, advice: AGAIN }
     // The message of these says what to do, or AWS's own words are all there is.
     case "identity-missing": case "identity-refused": case "refused": return { message }
   }
