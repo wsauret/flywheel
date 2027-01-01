@@ -3,6 +3,12 @@ import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { Schema } from "effect"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
+import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js"
+import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
+import { createProjectNotificationJournal } from "../../../../../src/orchestration/modules/project-notifications/journal.js"
+import { PROJECT_NOTIFICATION_AGGREGATE_ID } from "../../../../../src/orchestration/modules/project-notifications/projection.js"
+import { createProjectNotificationSink } from "../../../../../src/orchestration/modules/project-notifications/sink.js"
 import { ensureProjectsDir } from "../../../../../src/infra/projects/project-records.js"
 import { CONFIG_DEFAULTS, type FlywheelConfig } from "../../../../../src/orchestration/config/schema/schema.js"
 import { projectSettings } from "../../../../../src/orchestration/config/schema/setting-definitions.js"
@@ -551,7 +557,11 @@ monthly_credit_cap = 200
       dispose: async () => {},
     })
     const patches: unknown[] = []
-    const notifications: unknown[] = []
+    const notifications: NotificationEpisodeInput[] = []
+    const store = createSqliteEventStore(":memory:")
+    let clock = 0
+    const journal = createProjectNotificationJournal({ reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), aggregateId: PROJECT_NOTIFICATION_AGGREGATE_ID, sessionId: "config-notices", now: () => ++clock })
+    const sink = createProjectNotificationSink({ journal, profileJournal: () => journal, retireProjectCopies: async () => {} })
     const projection = createRuntimeConfigProjection({
       owner, userDataRoot: ACCOUNT, projectRoot: PROJECT,
       publish: (patch) => { patches.push(patch) },
@@ -572,25 +582,41 @@ monthly_credit_cap = 200
       { payload: { kind: "config.changed", config: { revision: 6, status: { kind: "valid" }, warnings: [] } } },
     ])
     expect(JSON.stringify(patches)).not.toContain("raw TOML sentinel")
+    // What the person sees is read through the notification sink, which keeps the text of an active notice.
+    const shown = async () => {
+      for (const episode of notifications.splice(0)) await sink.apply(episode)
+      const { episodes } = journal.projection()
+      return episodes.map(({ title, message, severity, action, resolvedAt }) => ({ title, message, severity, action, resolved: resolvedAt !== undefined })).toReversed()
+    }
+    const notice = (message: string, resolved: boolean) => ({ title: "Configuration needs attention", message, severity: "warning" as const, action: { kind: "open-settings" as const }, resolved })
+    const highlighted = "Open Settings to review highlighted configuration values."
+    const malformed = `The configuration is malformed. The last valid values remain active. ${highlighted}`
     // The healthy first read ends a notice that an earlier process left active.
-    expect(notifications.splice(0)).toEqual([{ type: "resolve", sourceId: "runtime:config-warning" }])
+    await journal.raise({ sourceId: "runtime:config-warning", title: "Configuration needs attention", message: "earlier process", severity: "warning", action: { kind: "open-settings" } })
+    expect(await shown()).toEqual([notice("earlier process", true)])
 
     current = snapshot({ revision: 7, diagnostics: [{ kind: "setting", settingId: "showThinking", path: ["show_thinking"], reason: "invalid-value" }] })
     await subscriber?.(current)
+    expect((await shown()).slice(1)).toEqual([notice(highlighted, false)])
     current = snapshot({ revision: 8, diagnostics: [{ kind: "document", reason: "unmapped-setting" }] })
     await subscriber?.(current)
     current = snapshot({ revision: 9, diagnostics: [{ kind: "setting", settingId: "moduleSelection", path: ["disabled_modules"], reason: "normalized-value" }] })
     await subscriber?.(current)
+    expect((await shown()).slice(1)).toEqual([notice(highlighted, true)])
     // A rejected file drops its valid edits too, so the notice says so.
     current = snapshot({ revision: 10, diagnostics: [{ kind: "setting", settingId: "diffColors", path: ["diff_colors"], reason: "invalid-value" }], status: { kind: "malformed", fallback: "last-valid", message: "raw config error" } })
     await subscriber?.(current)
-
-    expect(notifications).toEqual([
-      { type: "raise", occurrence: { sourceId: "runtime:config-warning", title: "Configuration needs attention", message: "Open Settings to review highlighted configuration values.", severity: "warning", action: { kind: "open-settings" } } },
-      { type: "resolve", sourceId: "runtime:config-warning" },
-      { type: "raise", occurrence: { sourceId: "runtime:config-warning", title: "Configuration needs attention", message: "The configuration is malformed. The last valid values remain active. Open Settings to review highlighted configuration values.", severity: "warning", action: { kind: "open-settings" } } },
-    ])
-    expect(JSON.stringify(notifications)).not.toContain("raw")
+    expect((await shown()).slice(2)).toEqual([notice(malformed, false)])
+    // A valid file that still has a highlighted value no longer says that the file is malformed.
+    current = snapshot({ revision: 11, diagnostics: [{ kind: "setting", settingId: "showThinking", path: ["show_thinking"], reason: "invalid-value" }], status: { kind: "valid" } })
+    await subscriber?.(current)
+    expect((await shown()).slice(2)).toEqual([notice(malformed, true), notice(highlighted, false)])
+    // Another problem under the same text keeps the one notice.
+    current = snapshot({ revision: 12, diagnostics: [{ kind: "setting", settingId: "diffColors", path: ["diff_colors"], reason: "invalid-value" }], status: { kind: "valid" } })
+    await subscriber?.(current)
+    expect(await shown()).toHaveLength(4)
+    expect(JSON.stringify(journal.projection())).not.toContain("raw")
     await projection.dispose()
+    store.close()
   })
 })

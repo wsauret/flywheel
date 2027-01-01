@@ -9,7 +9,7 @@ import { dataPlaceInForce } from "../../../infra/projects/project-place.js"
 import type { FlywheelConfig } from "../../config/schema/schema.js"
 import type { RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import { runtimeConfigCursor, type RuntimeConfigDiagnostic, type RuntimeConfigMutation, type RuntimeConfigMutationResult, type RuntimeConfigStatusView, type RuntimeConfigView, type RuntimeConfigValues } from "../../../protocol/settings/runtime-config-protocol-types.js"
-import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
+import type { NotificationEpisodeInput, NotificationOccurrence } from "../../../infra/substrate/events/notification-episode.js"
 
 const NORMALIZED_WARNING = { code: "config-normalized", message: "Some configuration values were ignored or normalized." } as const
 const CONFIG_WARNING_SOURCE = "runtime:config-warning"
@@ -17,9 +17,13 @@ const CONFIG_WARNING = { sourceId: CONFIG_WARNING_SOURCE, title: "Configuration 
 const log = Log.create({ service: "runtime-config-protocol" })
 
 /** The notice for highlighted values. A rejected file also drops every valid
- *  edit made in it, so the notice says which values remain in force. */
-function configWarning(status: RuntimeConfigStatusView): Extract<NotificationEpisodeInput, { readonly type: "raise" }>["occurrence"] {
-  return status.kind === "malformed" ? { ...CONFIG_WARNING, message: `${status.message} ${CONFIG_WARNING.message}` } : CONFIG_WARNING
+ *  edit made in it, so the notice says which values remain in force. An active
+ *  notice keeps the text that it was raised with, so each such statement is a
+ *  source of its own under the one prefix. */
+function configWarning(status: RuntimeConfigStatusView): NotificationOccurrence {
+  return status.kind === "malformed"
+    ? { ...CONFIG_WARNING, sourceId: `${CONFIG_WARNING_SOURCE}:${status.message}`, message: `${status.message} ${CONFIG_WARNING.message}` }
+    : CONFIG_WARNING
 }
 
 /** The diagnostic as the attached project's Settings shows it: another project's problem is not this project's. */
@@ -175,14 +179,15 @@ export function createRuntimeConfigProjection(options: {
   readonly notify?: (episode: NotificationEpisodeInput) => void
 }): RuntimeConfigProjection {
   let view = projectRuntimeConfig(options.owner.snapshot(), options)
-  // The first statement is never skipped: an earlier process can have left the
+  // The first statement is never skipped: an earlier process can have left a
   // notice active for a problem that was fixed since (PI-INTERACTION-015).
-  let warningActive: boolean | undefined
+  let statedSource: string | null | undefined
   const publishWarningCondition = (next: RuntimeConfigView): void => {
-    const hasWarnings = next.diagnostics.length > 0
-    if (hasWarnings === warningActive) return
-    options.notify?.(hasWarnings ? { type: "raise", occurrence: configWarning(next.status) } : { type: "resolve", sourceId: CONFIG_WARNING_SOURCE })
-    warningActive = hasWarnings
+    const warning = next.diagnostics.length > 0 ? configWarning(next.status) : undefined
+    const source = warning?.sourceId ?? null
+    if (source === statedSource) return
+    options.notify?.({ type: "reconcile", prefix: CONFIG_WARNING_SOURCE, desired: warning ? [warning] : [] })
+    statedSource = source
   }
   publishWarningCondition(view)
   const publish = (snapshot: RuntimeConfigSnapshot): RuntimeConfigView => {
