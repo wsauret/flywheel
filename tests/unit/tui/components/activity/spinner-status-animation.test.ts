@@ -42,7 +42,6 @@ it("holds each centered spinner frame for 125 ms and completes a rotation in 500
 const baseLive = {
   terminalWidth: 120,
   compacting: false,
-  runningCommands: 0,
 }
 
 describe("initialAnimationState", () => {
@@ -139,11 +138,11 @@ describe("advanceAnimation — stall tracking", () => {
     const stalled = advanceAnimation(start, stream, 11_000)
     expect(stalled.timeSinceLastToken).toBe(11_000)
     expect(stalled.easedStallIntensity).toBeGreaterThan(0)
-    expect(buildStatus(stalled, { ...baseLive, runningCommands: 1 })).toMatchObject({
+    expect(buildStatus(stalled, { ...baseLive, unreadWatchLines: 1 })).toMatchObject({
       colorMode: "stalled",
       intensity: stalled.easedStallIntensity,
       segments: [
-        { text: "1 command running", colored: false, action: "background" },
+        { text: "Watch · 1 new line", colored: false, action: "watch" },
         { text: "↓ 1.0k tokens", colored: false },
       ],
     })
@@ -261,26 +260,26 @@ describe("buildStatus — compaction and idle", () => {
   })
 })
 
-describe("buildStatus — background processes", () => {
-  it("adds persistent process metadata to active, idle, and parked status without changing Waiting precedence", () => {
+describe("buildStatus — unread watch lines", () => {
+  it("adds unread watch lines to active, idle, and parked status without changing Waiting precedence", () => {
     const active = { ...initialAnimationState(0, 0), agentActive: true, activity: "generating" as const }
     const idle = { ...initialAnimationState(0, 0), agentActive: false }
     const parked = { ...idle, backgroundWaitActive: true }
-    const live = { ...baseLive, runningCommands: 2 }
+    const live = { ...baseLive, unreadWatchLines: 2 }
 
     expect(buildStatus(idle, baseLive)).toBeNull()
-    const processes = [{ text: "2 commands running", colored: false, action: "background" as const }]
-    expect(buildStatus(active, live)?.segments).toEqual(processes)
-    expect(buildStatus(idle, live)).toMatchObject({ verb: expect.stringContaining("Idle"), indicator: "circle", segments: processes })
+    const unread = [{ text: "Watch · 2 new lines", colored: false, action: "watch" as const }]
+    expect(buildStatus(active, live)?.segments).toEqual(unread)
+    expect(buildStatus(idle, live)).toMatchObject({ verb: expect.stringContaining("Idle"), indicator: "circle", segments: unread })
     expect(buildStatus(parked, baseLive)).toEqual({ verb: "Waiting on work", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
-    expect(buildStatus(parked, live)).toMatchObject({ verb: "Waiting on work", indicator: "spinner", segments: processes })
+    expect(buildStatus(parked, live)).toMatchObject({ verb: "Waiting on work", indicator: "spinner", segments: unread })
   })
 
-  it("names the session a parked wait is for in place of Waiting, and keeps its processes", () => {
+  it("names the session a parked wait is for in place of Waiting, and keeps its unread watch lines", () => {
     const parked = { ...initialAnimationState(0, 0), backgroundWaitActive: true }
     expect(buildStatus(parked, { ...baseLive, waitingOn: "Waiting on parent" })).toEqual({ verb: "Waiting on parent", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
-    expect(buildStatus(parked, { ...baseLive, waitingOn: "Waiting on Spec review", runningCommands: 1 })).toMatchObject({
-      verb: "Waiting on Spec review", segments: [{ text: "1 command running", colored: false, action: "background" }],
+    expect(buildStatus(parked, { ...baseLive, waitingOn: "Waiting on Spec review", unreadWatchLines: 1 })).toMatchObject({
+      verb: "Waiting on Spec review", segments: [{ text: "Watch · 1 new line", colored: false, action: "watch" }],
     })
     // A turn that runs again shows its own activity, not the wait.
     expect(buildStatus({ ...initialAnimationState(0, 0), agentActive: true, activity: "generating" }, { ...baseLive, waitingOn: "Waiting on parent" })!.verb).toBe("Generating")
@@ -304,9 +303,9 @@ describe("buildStatus — normal and thinking", () => {
     const start = advanceAnimation(initialAnimationState(0, 0), thinking, 0)
     const sustained = advanceAnimation(start, thinking, 61_000)
     expect(sustained.timeSinceLastToken).toBe(0)
-    const status = buildStatus(sustained, { ...baseLive, runningCommands: 2 })
+    const status = buildStatus(sustained, { ...baseLive, unreadWatchLines: 2 })
     expect(status?.segments).toEqual([
-      { text: "2 commands running", colored: false, action: "background" },
+      { text: "Watch · 2 new lines", colored: false, action: "watch" },
       { text: "for 1m 1s", colored: false },
     ])
   })

@@ -31,11 +31,8 @@ interface SegmentInputs {
   completedThinkingMs: number | null
 }
 
-function commandSegments(count: number, lines = 0): MetadataSegment[] {
-  const segments: MetadataSegment[] = []
-  if (lines > 0) segments.push({ text: `Watch · ${lines} new ${lines === 1 ? "line" : "lines"}`, colored: false, action: "watch" })
-  if (count > 0) segments.push({ text: `${count} ${count === 1 ? "command" : "commands"} running`, colored: false, action: "background" })
-  return segments
+function watchSegments(lines = 0): MetadataSegment[] {
+  return lines > 0 ? [{ text: `Watch · ${lines} new ${lines === 1 ? "line" : "lines"}`, colored: false, action: "watch" }] : []
 }
 
 /** Idle has a status only when a control follows it. */
@@ -47,12 +44,12 @@ export function statusLineWidth(status: SpinnerStatus): number {
 }
 
 /** The columns that the key hints leave to the status: the spinner with a
- *  verb and the controls for unread watch lines and running commands, or with
- *  the longest one-word verb when that is wider. The width is the same at
- *  rest, so no hint moves when a turn starts. */
-export function reservedStatusWidth(runningCommands: number, unreadWatchLines: number): number {
-  const controls = statusLineWidth({ ...IDLE_STATUS, segments: commandSegments(runningCommands, unreadWatchLines) })
-  return Math.max(statusLineWidth(DISCONNECTED), controls)
+ *  verb and the control for unread watch lines, or with the longest one-word
+ *  verb when that is wider. The width is the same at rest, so no hint moves
+ *  when a turn starts. */
+export function reservedStatusWidth(unreadWatchLines: number): number {
+  const withWatch = statusLineWidth({ ...IDLE_STATUS, segments: watchSegments(unreadWatchLines) })
+  return Math.max(statusLineWidth(DISCONNECTED), withWatch)
 }
 
 function buildSegments(s: SegmentInputs): MetadataSegment[] {
@@ -86,7 +83,6 @@ function connectionStatus(state: ConnectionState): SpinnerStatus | null {
 interface BuildStatusInputs {
   terminalWidth: number
   compacting: boolean
-  runningCommands: number
   unreadWatchLines?: number
   /** What a parked session waits on ("Waiting on parent"), which replaces
    *  the bare Waiting while the session waits on a reply. */
@@ -165,14 +161,14 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
     return { verb: "Compacting", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" }
   }
 
-  const runningSegments = commandSegments(live.runningCommands, live.unreadWatchLines)
+  const unreadWatch = watchSegments(live.unreadWatchLines)
   if (state.backgroundWaitActive) {
     const verb = live.waitingOn ?? "Waiting on work"
-    return { verb, segments: composeSegments(verb, runningSegments, live.terminalWidth), colorMode: "normal", intensity: 0, indicator: "spinner" }
+    return { verb, segments: composeSegments(verb, unreadWatch, live.terminalWidth), colorMode: "normal", intensity: 0, indicator: "spinner" }
   }
   if (!state.agentActive) {
-    if (runningSegments.length === 0) return null
-    return { ...IDLE_STATUS, segments: composeSegments(IDLE_STATUS.verb, runningSegments, live.terminalWidth) }
+    if (unreadWatch.length === 0) return null
+    return { ...IDLE_STATUS, segments: composeSegments(IDLE_STATUS.verb, unreadWatch, live.terminalWidth) }
   }
 
   const activity = state.displayActivity ?? state.activity
@@ -182,7 +178,7 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
 
   if (state.timeSinceLastToken >= STALL_THRESHOLD_MS) {
     const stalledSegments = [
-      ...runningSegments,
+      ...unreadWatch,
       ...buildSegments({
         activity,
         streamedChars: state.displayedChars,
@@ -196,7 +192,7 @@ export function buildStatus(state: AnimationState, live: BuildStatusInputs): Spi
 
   const thinkingElapsedMs = state.thinkingStartedAt !== null ? state.lastSampledAt - state.thinkingStartedAt : null
   const allSegments = [
-    ...runningSegments,
+    ...unreadWatch,
     ...buildSegments({
       activity,
       streamedChars: state.displayedChars,

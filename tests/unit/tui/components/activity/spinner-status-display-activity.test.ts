@@ -8,7 +8,6 @@ import {
 const baseLive = {
   terminalWidth: 120,
   compacting: false,
-  runningCommands: 0,
 }
 
 const connected = "connected" as const

@@ -3,6 +3,7 @@ import { testRender } from "@opentui/solid"
 import { createComponent } from "solid-js/web"
 
 import type { ModuleComposerStatus, ModuleRowAction } from "../../../../../../src/protocol/protocol-module.js"
+import type { AgentsHeader } from "../../../../../../src/protocol/client/work/background-index.js"
 import type { SpinnerStatus } from "../../../../../../src/tui/components/activity/spinner-status-model.js"
 import flywheelTheme from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
@@ -107,6 +108,8 @@ export async function renderPromptLabelsFrame(input: {
   update?: ComposerBorderUpdate
   composerStatus?: readonly ModuleComposerStatus[]
   needsYouLabel?: string
+  agents?: AgentsHeader
+  commandsLabel?: string
   width?: number
   onDismissUpdate?: () => void
   onModuleAction?: (action: ModuleRowAction) => void
@@ -115,6 +118,7 @@ export async function renderPromptLabelsFrame(input: {
   onNew?: () => void
   onClose?: () => void
   onNextTab?: () => void
+  onOpenAgents?: () => void
   onOpenBackground?: () => void
   onRevealWatch?: () => void
   onResume?: () => void
@@ -135,6 +139,8 @@ export async function renderPromptLabelsFrame(input: {
         update: input.update,
         composerStatus: input.composerStatus,
         ...(input.needsYouLabel ? { needsYouLabel: input.needsYouLabel } : {}),
+        agents: input.agents,
+        ...(input.commandsLabel ? { commandsLabel: input.commandsLabel } : {}),
         hints: input.hints,
         sessionsClickHint: input.hints.find((hint) => hint.label.includes("session")) ?? null,
       }),
@@ -157,6 +163,7 @@ export async function renderPromptLabelsFrame(input: {
         new: () => input.onNew?.(),
         close: () => input.onClose?.(),
         switch: () => input.onNextTab?.(),
+        agents: () => input.onOpenAgents?.(),
         background: () => input.onOpenBackground?.(),
         watch: () => input.onRevealWatch?.(),
         resume: () => input.onResume?.(),

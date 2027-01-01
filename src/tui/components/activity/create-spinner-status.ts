@@ -22,8 +22,6 @@ export interface SpinnerStatusSource {
    *  transcript; undefined while the count is not known yet. */
   streamingOutputChars: Accessor<number | undefined>
   unreadWatchLines?: Accessor<number>
-  /** How many commands of the session's agents list run (PI-INTERACTION-314). */
-  runningCommands: Accessor<number>
   agentState: Accessor<"idle" | "active">
   waitingOnBackgroundWork: Accessor<boolean>
   /** The session that started this one, which a wait names "parent". */
@@ -147,7 +145,6 @@ export function createSpinnerStatus(deps: SpinnerStatusDeps) {
         compacting: source.compactionStartedAt() !== null,
         notice: liveNotice(),
         nowMs: Date.now(),
-        runningCommands: source.runningCommands(),
         unreadWatchLines: source.unreadWatchLines?.() ?? 0,
         waitingOn: replyWaitLabel({ waitingOnBackgroundWork: liveBackgroundWait(), replyWaits: liveStatus()?.replyWaits ?? [] }, source.parentSessionId()),
       }),

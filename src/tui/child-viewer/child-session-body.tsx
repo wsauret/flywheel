@@ -151,7 +151,6 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
     status: surface.status,
     streamingOutputChars: surface.streamingOutputChars,
     unreadWatchLines: () => surface.transcript.unreadWatch?.()?.newLines ?? 0,
-    runningCommands,
     agentState: surface.agentState,
     waitingOnBackgroundWork: surface.waitingOnBackgroundWork,
     parentSessionId: () => surface.summary()?.parentSessionId,
@@ -164,7 +163,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   const outcomeNoticeLines = () => { const notice = outcomeNotice(); return notice === undefined ? 0 : wrappedLineCount(notice, composerBodyGeometry(props.width, 1).width) }
   const showFrame = () => props.agentKind !== "workflow-agent" || props.messaging.shown()
   const border = createPromptBorderChunks({
-    theme, layout: () => ({ ...composerTopLabels({ terminalWidth: props.width, agents: agents(), modelLabel: props.modelLabel(), update: undefined }), hints: [], sessionsClickHint: null }),
+    theme, layout: () => ({ ...composerTopLabels({ terminalWidth: props.width, agents: agents(), runningCommands: runningCommands(), modelLabel: props.modelLabel(), update: undefined }), hints: [], sessionsClickHint: null }),
     lineWidth: () => props.width, status: () => props.active() ? spinnerStatus() : null,
   })
   return <box flexDirection="column" width={props.width} height={props.height} gap={1}>

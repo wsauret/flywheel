@@ -151,35 +151,32 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
-  it.each([false, true])("keeps Watch and the running commands in place and clickable at 80 columns (active: %s)", async (agentActive) => {
-    const layout = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, primaryHints: [], unreadWatchLines: 3, runningCommands: 1 })
-    const clicks: string[] = []
+  it.each([false, true])("keeps Watch in place and clickable at 80 columns (active: %s)", async (agentActive) => {
+    const layout = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, primaryHints: [], unreadWatchLines: 3 })
+    let reveals = 0
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme, width: 80, modelLabel: "model", hints: layout.hints,
       status: buildStatus({ ...initialAnimationState(0, 0), agentActive, activity: agentActive ? "tool_executing" : null }, {
-        terminalWidth: 80, compacting: false, runningCommands: 1, unreadWatchLines: 3,
+        terminalWidth: 80, compacting: false, unreadWatchLines: 3,
       }),
-      onRevealWatch: () => clicks.push("watch"),
-      onOpenBackground: () => clicks.push("background"),
+      onRevealWatch: () => { reveals++ },
     })
     try {
       await result.renderOnce()
       const line = result.captureCharFrame().split("\n")[2]!
       expect(line).toContain("Watch · 3 new lines")
-      expect(line).toContain("1 command running")
       expect(line.indexOf("Watch")).toBe(19)
       expect(line).toContain(agentActive ? "Executing" : "◌ Idle")
       await result.mockMouse.click(line.indexOf("new lines"), 2)
-      await result.mockMouse.click(line.indexOf("command running"), 2)
-      expect(clicks).toEqual(["watch", "background"])
+      expect(reveals).toBe(1)
     } finally { result.renderer.destroy() }
   })
 
-  it("retains bottom hint and background labels through hover and routes each control once", async () => {
-    const counts = { sessions: 0, resume: 0, new: 0, close: 0, switch: 0, background: 0, parent: 0 }
+  it("retains bottom hint and watch labels through hover and routes each control once", async () => {
+    const counts = { sessions: 0, resume: 0, new: 0, close: 0, switch: 0, watch: 0, parent: 0 }
     const status: SpinnerStatus = {
       verb: "Executing ",
-      segments: [{ text: "2 commands running", colored: false, action: "background" }],
+      segments: [{ text: "Watch · 2 new lines", colored: false, action: "watch" }],
       colorMode: "normal",
       indicator: "spinner",
       intensity: 0,
@@ -201,23 +198,23 @@ describe("computeComposerBorderLayout", () => {
       onNew: () => { counts.new++ },
       onClose: () => { counts.close++ },
       onNextTab: () => { counts.switch++ },
-      onOpenBackground: () => { counts.background++ },
+      onRevealWatch: () => { counts.watch++ },
       onResume: () => { counts.resume++ },
       onMouseDown: () => { counts.parent++ },
     })
     try {
       await result.renderOnce()
       const original = result.captureCharFrame().split("\n")[2]!
-      expect(original).toContain(" Executing ─── 2 commands running ")
+      expect(original).toContain(" Executing ─── Watch · 2 new lines ")
       expect(original).toContain("ctrl+r resume ── ctrl+n new ── ctrl+w close tab ── tab switch ── ctrl+s sessions")
       const originalSpans = result.captureSpans()
-      const backgroundColumn = original.indexOf("2 commands running")
-      await result.mockMouse.moveTo(backgroundColumn, 2)
+      const watchColumn = original.indexOf("Watch · 2 new lines")
+      await result.mockMouse.moveTo(watchColumn, 2)
       await result.renderOnce()
       expect(result.captureCharFrame().split("\n")[2]).toBe(original)
       expect(sameColor(
-        spanColor(result.captureSpans(), "2 commands running")!,
-        spanColor(originalSpans, "2 commands running")!,
+        spanColor(result.captureSpans(), "Watch · 2 new lines")!,
+        spanColor(originalSpans, "Watch · 2 new lines")!,
       )).toBe(true)
 
       const targets = [
@@ -226,7 +223,7 @@ describe("computeComposerBorderLayout", () => {
         ["ctrl+w close tab", "close"],
         ["tab switch", "switch"],
         ["ctrl+s sessions", "sessions"],
-        ["2 commands running", "background"],
+        ["Watch · 2 new lines", "watch"],
       ] as const
       for (const [text, action] of targets) {
         const column = original.indexOf(text)
@@ -435,23 +432,53 @@ describe("computeComposerBorderLayout", () => {
     } finally { result.renderer.destroy() }
   })
 
-  it.each([120, 60])("keeps the running commands of a resting session with several tabs and Resume at %s columns, and drops hints for them", async (width) => {
-    const status = buildStatus(initialAnimationState(0, 0), { terminalWidth: width, compacting: false, runningCommands: 2 })
-    const { hints } = computeComposerBorderLayout({ ...baseInput, primaryHints: [], terminalWidth: width, runningCommands: 2, resumeHint: { key: "ctrl+r", label: "resume" } })
-    const result = await renderPromptLabelsFrame({ theme: resolvedTheme, width, modelLabel: "model", hints, status })
+  it("puts the command count between the agents and the model, with its own press and the same hover", async () => {
+    const clicks: string[] = []
+    const agents = { working: 3, label: "3 working" }
+    const { commandsLabel } = computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, agents, runningCommands: 2 })
+    const result = await renderPromptLabelsFrame({
+      theme: resolvedTheme, width: 80, modelLabel: "model-x", hints: [], agents, commandsLabel: commandsLabel!,
+      onOpenAgents: () => clicks.push("agents"), onOpenBackground: () => clicks.push("commands"),
+    })
     try {
       await result.renderOnce()
-      const line = result.captureCharFrame().split("\n")[2]!
-      expect(line).toContain("2 commands running")
-      expect(line).toContain("ctrl+r resume")
+      const line = result.captureCharFrame().split("\n")[0]!
+      expect(line).toContain(" ● 3 working ── 2 commands ── model-x ")
+      for (const label of ["3 working", "2 commands"]) {
+        await result.mockMouse.moveTo(line.indexOf(label), 0)
+        await result.renderOnce()
+        expect(result.captureCharFrame().split("\n")[0]).toBe(line)
+        expect(result.captureSpans().lines[0]?.spans.some((span) => span.text.includes(label) && sameColor(span.bg, resolvedTheme.backgroundRaised))).toBe(true)
+        await result.mockMouse.click(line.indexOf(label), 0)
+      }
+      expect(clicks).toEqual(["agents", "commands"])
     } finally { result.renderer.destroy() }
+  })
+
+  it("counts commands in the singular and plural, and only while one runs", () => {
+    const label = (runningCommands: number) => computeComposerBorderLayout({ ...baseInput, terminalWidth: 80, runningCommands }).commandsLabel
+    expect([0, 1, 2].map(label)).toEqual([undefined, "1 command", "2 commands"])
+  })
+
+  it("gives width to the agents, then the commands, then the update and the model", () => {
+    const labels = (terminalWidth: number) => {
+      const layout = computeComposerBorderLayout({
+        ...baseInput, terminalWidth, agents: { working: 3, label: "3 working" }, runningCommands: 2, update: { label: "update ×", tone: "error" },
+      })
+      return [layout.agents?.label, layout.commandsLabel, layout.update?.label, layout.modelLabel]
+    }
+    // 5 margin, 11 agents, then 4 separator columns with each of 10 commands, 8 update and 13 model.
+    expect(labels(59)).toEqual(["3 working", "2 commands", "update ×", "claude-opus-4"])
+    expect(labels(58)).toEqual(["3 working", "2 commands", "update ×", undefined])
+    expect(labels(41)).toEqual(["3 working", "2 commands", undefined, undefined])
+    expect(labels(27)).toEqual(["3 working", undefined, undefined, undefined])
   })
 
   it("keeps the status word beside the hints of two tabs", async () => {
     const statuses = [
-      buildStatus({ ...initialAnimationState(0, 0), agentActive: true, activity: "tool_executing" }, { terminalWidth: 80, compacting: false, runningCommands: 0 }),
-      buildStatus(initialAnimationState(0, 0), { terminalWidth: 80, compacting: true, runningCommands: 0 }),
-      buildStatus({ ...initialAnimationState(0, 0), connectionState: "down" }, { terminalWidth: 80, compacting: false, runningCommands: 0 }),
+      buildStatus({ ...initialAnimationState(0, 0), agentActive: true, activity: "tool_executing" }, { terminalWidth: 80, compacting: false }),
+      buildStatus(initialAnimationState(0, 0), { terminalWidth: 80, compacting: true }),
+      buildStatus({ ...initialAnimationState(0, 0), connectionState: "down" }, { terminalWidth: 80, compacting: false }),
     ]
     for (const width of [40, 57, 70, 80, 85]) {
       const { hints } = computeComposerBorderLayout({ ...baseInput, primaryHints: [], activeSessionCount: 2, terminalWidth: width })

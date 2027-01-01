@@ -37,11 +37,11 @@ function createDeps(overrides: {
   waitingOnBackgroundWork?: boolean
   replyWaits?: readonly { sessionId: string; name: string }[]
   parentSessionId?: string
-  runningCommands?: number
+  unreadWatchLines?: number
 } = {}) {
   const [tick, setTick] = createSignal(overrides.tick ?? 0)
   const [terminalWidth, setTerminalWidth] = createSignal(overrides.terminalWidth ?? 120)
-  const [runningCommands, setRunningCommands] = createSignal(overrides.runningCommands ?? 0)
+  const [unreadWatchLines, setUnreadWatchLines] = createSignal(overrides.unreadWatchLines ?? 0)
   const [waitingOnBackgroundWork, setWaitingOnBackgroundWork] = createSignal(overrides.waitingOnBackgroundWork ?? false)
   const [compactionStartedAt, setCompactionStartedAt] = createSignal<number | null>(overrides.compactionStartedAt ?? null)
   const [notice, setNotice] = createSignal<SessionNotice | null>(null)
@@ -53,7 +53,7 @@ function createDeps(overrides: {
       connectionState: connectionState(),
       replyWaits: overrides.replyWaits ?? [],
     }),
-    runningCommands,
+    unreadWatchLines,
     streamingOutputChars: () => overrides.streamingChars ?? 0,
     sessionId: createSignal<string | undefined>("session-a")[0],
     agentState: createSignal<"idle" | "active">(overrides.agentState ?? "idle")[0],
@@ -63,7 +63,7 @@ function createDeps(overrides: {
     notice,
   }
 
-  return { source, terminalWidth, setTerminalWidth, tick, setTick, setRunningCommands, setWaitingOnBackgroundWork, setCompactionStartedAt, setNotice, setConnectionState }
+  return { source, terminalWidth, setTerminalWidth, tick, setTick, setUnreadWatchLines, setWaitingOnBackgroundWork, setCompactionStartedAt, setNotice, setConnectionState }
 }
 
 function segmentTexts(s: { segments: { text: string }[] }): string[] {
@@ -145,26 +145,21 @@ describe("spinner status", () => {
     })
   })
 
-  it("keeps the count of running commands visible while streaming, idle, and parked, then removes it reactively", async () => {
+  it("keeps the unread watch lines visible while streaming, idle, and parked, then removes it reactively", async () => {
     for (const state of [
       { activity: "generating" as const, agentState: "active" as const },
       { activity: null, agentState: "idle" as const },
       { activity: null, agentState: "idle" as const, waitingOnBackgroundWork: true },
     ]) {
-      const deps = createDeps({ ...state, runningCommands: 1 })
-      const [lines, setLines] = createSignal(3)
-      deps.source.unreadWatchLines = lines
+      const deps = createDeps({ ...state, unreadWatchLines: 3 })
       const { spinner, dispose } = createRoot((innerDispose) => ({ spinner: createSpinnerStatus(deps), dispose: innerDispose }))
       try {
-        expect(segmentTexts(spinner.status()!)).toContain("1 command running")
         expect(spinner.status()?.segments[0]).toMatchObject({ action: "watch", text: "Watch · 3 new lines" })
 
-        deps.setRunningCommands(0)
-        setLines(1)
+        deps.setUnreadWatchLines(1)
         await flush()
-        expect(spinner.status()?.segments.some((segment) => segment.action === "background") ?? false).toBe(false)
         expect(spinner.status()?.segments[0]).toMatchObject({ action: "watch", text: "Watch · 1 new line" })
-        setLines(0)
+        deps.setUnreadWatchLines(0)
         expect(spinner.status()?.segments.some((segment) => segment.action === "watch") ?? false).toBe(false)
         if (state.waitingOnBackgroundWork) {
           expect(spinner.status()).toEqual({ verb: "Waiting on work", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
@@ -173,12 +168,12 @@ describe("spinner status", () => {
     }
   })
 
-  it("pluralizes and width-budgets the count of running commands", () => {
+  it("width-budgets the unread watch lines", () => {
     createRoot((dispose) => {
       try {
-        const deps = createDeps({ agentState: "idle", runningCommands: 2, terminalWidth: 40 })
+        const deps = createDeps({ agentState: "idle", unreadWatchLines: 2, terminalWidth: 40 })
         const spinner = createSpinnerStatus(deps)
-        expect(segmentTexts(spinner.status()!)).toEqual(["2 commands running"])
+        expect(segmentTexts(spinner.status()!)).toEqual(["Watch · 2 new lines"])
         deps.setTerminalWidth(20)
         expect(spinner.status()!.segments).toEqual([])
       } finally { dispose() }
@@ -258,7 +253,6 @@ describe("spinner status", () => {
     const { spinner, dispose } = createRoot((innerDispose) => {
       const source: SpinnerStatusSource = {
         status,
-        runningCommands: () => 0,
         // The switched-to transcript has not read its count yet.
         streamingOutputChars: () => foregroundId() === "idle-session" ? 0 : activeChars(),
         sessionId: foregroundId,
@@ -304,7 +298,6 @@ describe("spinner status", () => {
       const { spinner, dispose } = createRoot((innerDispose) => {
         const source: SpinnerStatusSource = {
           status: () => statusView({ activity: "generating" }),
-          runningCommands: () => 0,
           streamingOutputChars: chars,
           sessionId: foregroundId,
           agentState: createSignal<"idle" | "active">("active")[0],

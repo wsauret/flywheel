@@ -23,11 +23,18 @@ export function needsYouCountLabel(count: number): string | undefined {
   return count === 1 ? "1 needs you" : `${count} need you`
 }
 
+/** The label that counts the commands that run, or none while no command runs (PI-INTERACTION-314). */
+function runningCommandsLabel(count: number): string | undefined {
+  if (count <= 0) return undefined
+  return count === 1 ? "1 command" : `${count} commands`
+}
+
 export interface ComposerBorderLayoutInput {
   terminalWidth: number
   agents?: AgentsHeader | undefined
-  /** How many commands run, and how many lines of a watch are unread. The status names both. */
+  /** How many commands run. */
   runningCommands?: number
+  /** How many lines of a watch are unread, which the status names. */
   unreadWatchLines?: number
   modelLabel: string | undefined
   update: ComposerBorderUpdate | undefined
@@ -51,6 +58,8 @@ export interface ComposerBorderLayoutInput {
 
 export interface ComposerBorderLayout {
   agents?: AgentsHeader | undefined
+  /** Says how many commands run; it opens the Commands tab. */
+  commandsLabel?: string
   modelLabel: string | undefined
   update: ComposerBorderUpdate | undefined
   composerStatus?: readonly ModuleComposerStatus[]
@@ -66,10 +75,10 @@ export interface ComposerBorderUpdate {
   readonly tone: "error" | "success"
 }
 
-/** The labels that fit on the top-right border. The count of working agents is the way to them, so it takes
- *  width first. The workspace update alert takes priority over the model label, and a count that asks for the
- *  person over the module labels, which repeat surface information. */
-export function composerTopLabels(input: Pick<ComposerBorderLayoutInput, "terminalWidth" | "agents" | "modelLabel" | "update" | "composerStatus" | "needsYouCount">) {
+/** The labels that fit on the top-right border. The counts of working agents and of running commands are
+ *  the way to them, so they take width first, in that order. The workspace update alert takes priority over the
+ *  model label, and a count that asks for the person over the module labels, which repeat surface information. */
+export function composerTopLabels(input: Pick<ComposerBorderLayoutInput, "terminalWidth" | "agents" | "runningCommands" | "modelLabel" | "update" | "composerStatus" | "needsYouCount">) {
   const contentWidth = Math.max(0, input.terminalWidth - BORDER_LABEL_MARGIN)
   let used = 0
   const fits = (text: string): boolean => {
@@ -79,18 +88,20 @@ export function composerTopLabels(input: Pick<ComposerBorderLayoutInput, "termin
     return true
   }
   const agents = input.agents && fits(agentsCountText(input.agents)) ? input.agents : undefined
+  const commandsText = runningCommandsLabel(input.runningCommands ?? 0)
+  const commandsLabel = commandsText && fits(commandsText) ? commandsText : undefined
   const update = input.update && fits(input.update.label) ? input.update : undefined
   const modelLabel = (!input.update || update) && input.modelLabel && fits(input.modelLabel) ? input.modelLabel : undefined
   const needsYouText = needsYouCountLabel(input.needsYouCount ?? 0)
   const needsYouLabel = needsYouText && fits(needsYouText) ? needsYouText : undefined
   const composerStatus = (input.composerStatus ?? []).filter((label) => fits(composerStatusText(label)))
-  return { agents, modelLabel, update, composerStatus, ...(needsYouLabel ? { needsYouLabel } : {}) }
+  return { agents, modelLabel, update, composerStatus, ...(commandsLabel ? { commandsLabel } : {}), ...(needsYouLabel ? { needsYouLabel } : {}) }
 }
 
 /** The bar stays one line (PI-INTERACTION-192). Close tab never
  *  shortens to Close (PI-INTERACTION-021).
- *  The hints leave room for the status word and the controls beside it, so they
- *  drop before those do.
+ *  The hints leave room for the status word and the watch control beside it, so
+ *  they drop before those do.
  *  Removal hierarchy on width pressure (first dropped → last dropped):
  *    Tab switch → new/close tab verbs → ctrl+s sessions → ctrl+r resume →
  *    primary hints.
@@ -119,7 +130,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
 
   // The left and right labels need two corners, two rule cells and the
   // right label's two padding cells. The left width includes its padding.
-  const statusWidth = reservedStatusWidth(input.runningCommands ?? 0, input.unreadWatchLines ?? 0)
+  const statusWidth = reservedStatusWidth(input.unreadWatchLines ?? 0)
   const hintWidth = Math.max(0, input.terminalWidth - statusWidth - 6)
   for (const level of levels) {
     const hints: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []

@@ -34,7 +34,7 @@ interface PromptBorderChunksDeps {
   status: Accessor<SpinnerStatus | null>
 }
 
-export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | "agents" | StatusAction | "resume" | "run" | "chat"
+export type ComposerControlAction = "update" | "model" | "sessions" | "new" | "close" | "switch" | "agents" | "background" | StatusAction | "resume" | "run" | "chat"
 export type ComposerControlLabel = "topRight" | "bottomLeft" | "bottomRight"
 
 export interface ComposerBorderControl {
@@ -115,10 +115,11 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
   return display
 }
 
-/** Update alert, the count of other chats that wait, module labels, the count of working agents, then the model: the
- *  alert leads because it asks for an action, and the model sits at the corner where the eye settles. */
+/** Update alert, the count of other chats that wait, module labels, the counts of working agents and running
+ *  commands, then the model: the alert leads because it asks for an action, and the model sits at the corner where
+ *  the eye settles. */
 function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
-  const { update, agents, modelLabel, composerStatus, needsYouLabel } = layout
+  const { update, agents, commandsLabel, modelLabel, composerStatus, needsYouLabel } = layout
   const segments: BorderSegment[] = []
   if (update) segments.push({ action: "update", chunks: [stFg(theme[update.tone])(update.label)] })
   if (needsYouLabel) segments.push({ action: "sessions", chunks: [stFg(theme.warning)(needsYouLabel)] })
@@ -129,6 +130,7 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
     segments.push({ ...(label.action ? { action: label.action } : {}), chunks })
   }
   if (agents) segments.push({ action: "agents", chunks: agentsCountChunks(theme, agents) })
+  if (commandsLabel) segments.push({ action: "background", chunks: [stFg(theme.text)(commandsLabel)] })
   if (modelLabel) segments.push({ action: "model", chunks: [stFg(theme.textMuted)(modelLabel)] })
   return joinBorderLabels(theme, "topRight", segments)
 }
@@ -173,7 +175,7 @@ export function createPromptBorderChunks(deps: PromptBorderChunksDeps) {
    *  layout reserves room for. */
   const longWaitWidth = createMemo(() => {
     const { verb, segments } = deps.status() ?? IDLE_STATUS
-    if (statusLineWidth({ ...IDLE_STATUS, verb }) <= reservedStatusWidth(0, 0)) return 0
+    if (statusLineWidth({ ...IDLE_STATUS, verb }) <= reservedStatusWidth(0)) return 0
     return statusLineWidth({ ...IDLE_STATUS, verb, segments: segments.filter((segment) => segment.action !== undefined) })
   })
   const bottomRight = createMemo(() => {

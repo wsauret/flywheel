@@ -15,24 +15,24 @@ describe("the count of working agents", () => {
   const border = (t: Awaited<ReturnType<typeof terminal>>) => t.screen().split("\n").find(line => line.startsWith("╰"))
   const top = (t: Awaited<ReturnType<typeof terminal>>) => t.screen().split("\n").findLast(line => line.startsWith("╭"))
 
-  it("sits beside the model name, apart from the command count, stays at narrow widths and opens each tab separately", async () => {
+  it("sits beside the command count and the model name, stays at narrow widths and opens each tab separately", async () => {
     const t = await terminal(({ alpha, beta }) => {
       alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [agent("a", "running"), agent("b", "waiting_on_parent", { parentRowId: "a" }), command] })
       beta.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [command] })
     })
     await waitUntil(t, "● 2 working")
-    expect(top(t)).toMatch(/● 2 working [─ ]+\S.* ─╮$/)
-    expect(border(t)).toMatch(/Idle .*1 command running/)
+    expect(top(t)).toMatch(/ ● 2 working ── 1 command ── \S.* ─╮$/)
+    expect(border(t)).not.toMatch(/Idle|command/)
     expect(t.screen().match(/● 2 working/g)).toHaveLength(1)
     expect(sameColor(spanColor(t.captureSpans(), "●")!, resolvedTheme.primary)).toBe(true)
     for (const width of [48, 34]) {
       t.renderer.resize(width, 30)
       await t.settle()
-      expect(top(t)).toContain("● 2 working")
+      expect(top(t)).toContain("● 2 working ── 1 command ")
     }
     t.renderer.resize(120, 30)
     await t.settle()
-    await click(t, "1 command running")
+    await click(t, "1 command")
     await waitUntil(t, "Dev server")
     expect(t.screen()).toContain("tab agents")
     t.mockInput.pressEscape()
@@ -55,6 +55,16 @@ describe("the count of working agents", () => {
     t.mockInput.pressEscape()
     await t.settle()
     expect(t.screen()).not.toContain("○ Agents")
+
+    // The command count needs no agent, and it goes with the last running command.
+    expect(top(t)).toMatch(/─ 1 command ── \S/)
+    await click(t, "1 command")
+    await waitUntil(t, "Dev server")
+    t.mockInput.pressEscape()
+    await t.settle()
+    t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.updated", row: { ...command, status: "completed" } } })
+    await t.settle()
+    expect(top(t)).not.toContain("command")
   })
 
   it.each([false, true])("distinguishes model and background waits with the same three working agents (parked: %s)", async (waitingOnBackgroundWork) => {
@@ -71,8 +81,8 @@ describe("the count of working agents", () => {
       expect(border(t)).toMatch(expected)
       expect(top(t)).toContain("● 3 working")
       if (width === 60) {
-        expect(border(t)).toContain("1 command running")
-        await click(t, "1 command running")
+        expect(top(t)).toContain("● 3 working ── 1 command ")
+        await click(t, "1 command")
         await waitUntil(t, "Dev server")
         t.mockInput.pressEscape()
         await t.settle()
