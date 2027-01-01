@@ -208,6 +208,7 @@ function OrdinaryBlock(props: BlockProps) {
             onTerminateBackground={props.onTerminateBackground}
             working={props.working}
             statuses={props.statuses}
+            roleAssignments={props.roleAssignments}
             nestedAgents={props.nestedAgents}
             sessionId={props.sessionId}
           />

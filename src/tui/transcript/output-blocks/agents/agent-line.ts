@@ -54,19 +54,11 @@ export function head(state: WorkflowAgentState, role: "phaseName" | "agentName",
   ]
 }
 
-/** Where the facts of the subagent lines start, as a share of the row, so the facts of lines that follow each other align. */
-const FACT_SHARE = 0.4
-/** The columns that a current step keeps before the goal gives up any of its own. */
-const STEP_COLUMNS = 12
-const GAP = 2
-
-/** One subagent: its goal, and its one fact in a column of its own. A long goal takes room from a current step first,
- *  and from no other fact. `end` takes the place of the fact, such as the controls under the pointer. */
-export function agentLineChunks(goal: readonly TextChunk[], fact: WorkflowAgentDetail, width: number, theme: AgentLineTheme, end?: readonly TextChunk[]): TextChunk[] {
-  const right = end ?? detailChunks(fact, theme)
-  const rightWidth = chunksWidth(right)
-  const kept = end === undefined && fact.kind === "activity" ? Math.min(rightWidth, STEP_COLUMNS) : rightWidth
-  const start = Math.max(0, Math.min(Math.max(Math.floor(width * FACT_SHARE), chunksWidth(goal) + GAP), width - kept))
-  const shown = fitChunks(goal, Math.max(0, start - GAP))
-  return [...shown, stFg(theme.text)(" ".repeat(Math.max(0, start - chunksWidth(shown)))), ...fitChunks(right, width - start)]
+/** Nested entries share their compact goal and state layout at every depth. */
+export function agentLineChunks(goal: readonly TextChunk[], fact: WorkflowAgentDetail, width: number, theme: AgentLineTheme): TextChunk[] {
+  const right = detailChunks(fact, theme)
+  const gap = 2
+  const start = Math.max(0, Math.min(Math.max(Math.floor(width * 0.4), chunksWidth(goal) + gap), width - chunksWidth(right)))
+  const shown = fitChunks(goal, Math.max(0, start - gap))
+  return [...shown, stFg(theme.text)(" ".repeat(start - chunksWidth(shown))), ...fitChunks(right, width - start)]
 }

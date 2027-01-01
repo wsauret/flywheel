@@ -263,6 +263,7 @@ function ProjectLayout(props: ProjectShellProps) {
   openTarget.bind(navigation.openTarget)
 
   const subagentControls = {
+    roleView: signals.roleView,
     details: services.sessionDetails,
     client: appService,
     report: (message: string, variant: "info" | "warning" | "error") => services.showToast({ message, variant }),

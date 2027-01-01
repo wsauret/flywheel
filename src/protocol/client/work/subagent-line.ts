@@ -1,5 +1,6 @@
 import { INITIALIZING_DESCRIPTION, isAgentInFlight, type AgentGroupBlock, type Interruption } from "../../../infra/substrate/events/output-blocks.js"
 import { RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../infra/substrate/output/run-labels.js"
+import { sessionServingLabel, type RoleAssignmentView } from "../../auth/role-protocol-types.js"
 import { formatElapsed } from "../format.js"
 import { agentGroupInitializing } from "./agent-group-summary.js"
 import type { BackgroundMark } from "./background-index.js"
@@ -12,8 +13,7 @@ import { environmentMark, workflowAgentDetail, type WorkflowAgentDetail } from "
 export interface SubagentLine {
   readonly mark: BackgroundMark
   readonly goal: string
-  /** The one fact at the end of the line. An `activity` is the current step, which gives up its width before the goal
-   *  does. Any other kind is a state or a duration, which keeps its width. */
+  /** The latest activity, state or recorded completion preview under the header. */
   readonly fact: WorkflowAgentDetail
   /** Why the subagent failed with what the provider said, what a partial one handed over, or who or what interrupted it. */
   readonly quiet?: { readonly text: string; readonly detail?: string }
@@ -47,7 +47,7 @@ function lineState(block: AgentGroupBlock, child: ChildCardStatus | undefined): 
       if (agentGroupInitializing(block)) return { mark: "waiting", fact: startingFact(child), initializing: true }
       return { mark: child?.waitingOn === undefined ? "running" : "waiting", fact: workingFact(block, child) }
     case "queued": return { mark: "waiting", fact: word("Queued") }
-    case "completed": return { mark: "done", fact: word(subagentTime(block, 0) || "Completed") }
+    case "completed": return { mark: "done", fact: word(markdownPreview(block.summary ?? "") || "Completed") }
     case "partial": {
       const handedOver = markdownPreview(block.summary ?? "")
       return { mark: "held", fact: word("Partial"), ...(handedOver === "" ? {} : { quiet: { text: handedOver } }) }
@@ -79,8 +79,24 @@ export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | un
   return { goal: subagentGoal(block), ...lineState(block, child) }
 }
 
+interface HeaderPart {
+  readonly kind: "persona" | "goal" | "model" | "time"
+  readonly text: string
+}
+
+/** The header wraps as a whole. Use the recorded model until the linked child supplies its serving selection. */
+export function subagentHeader(block: AgentGroupBlock, goal: string, now: number, roles?: RoleAssignmentView): readonly HeaderPart[] {
+  const parts: HeaderPart[] = [{ kind: "persona", text: block.label }]
+  if (goal !== block.label) parts.push({ kind: "goal", text: goal })
+  const model = sessionServingLabel(roles) ?? block.model
+  if (model) parts.push({ kind: "model", text: model })
+  const time = subagentTime(block, now)
+  if (time) parts.push({ kind: "time", text: time })
+  return parts
+}
+
 /** How long a subagent worked, up to `now` while it runs. Empty while nothing recorded a time. */
-export function subagentTime(block: Pick<AgentGroupBlock, "status" | "duration" | "activeStartedAt">, now: number): string {
+function subagentTime(block: AgentGroupBlock, now: number): string {
   const inFlight = isAgentInFlight(block.status)
   const activeMs = activeTimeMs(block.duration ?? 0, inFlight ? block.activeStartedAt : undefined, now)
   return inFlight || activeMs > 0 ? formatElapsed(activeMs) : ""

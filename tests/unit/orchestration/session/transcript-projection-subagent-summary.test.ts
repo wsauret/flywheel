@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore, type EventStoreAppend } from "../../../../src/infra/substrate/store/event-store-types"
+import { subagentHeader, subagentLine } from "../../../../src/protocol/client/work/subagent-line.js"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
 import { resolveEventStoreDbFile } from "../../../../src/infra/platform/files/paths"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
@@ -48,7 +49,7 @@ it.each([
   const createAttempt = (childRunId: string) => append(childId, { type: "child_run.created", version: 4, actor: "flywheel", payload: {
     childSessionId: childId, childRunId, conversationId: `${childId}-conversation`, parentSessionId: sessionId, parentConversationId: conversationId, parentToolCallId: "dispatch",
     persona: { name: "explorer", kind: "persona" }, capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: childRunId },
-    admittedModuleIds: [], skillsRevision: 0, model: "test", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Finish the work",
+    admittedModuleIds: [], skillsRevision: 0, model: "test", effort: "high", tools: [], executionCwd: baseDir, budget: { maxTurns: 1, maxTokens: 1 }, parentDepth: 0, description: "Finish the work",
   } })
   const completeAttempt = (childRunId: string, status: "partial" | "failed" | "completed", content: string) => append(childId, { type: "subagent.completed", version: 6, actor: "flywheel", payload: { publications: [],
     childRunId, status, isError: status === "failed", durationMs: 10, result: content, resultBytes: content.length, resultSha256: "sha", resultPreview: content,
@@ -69,7 +70,11 @@ it.each([
     const saved = await history?.readBlock(history.indexOf("tool:dispatch"))
     for (const block of [resident, saved]) {
       expect(block).toMatchObject({ kind: "agentGroup", status: laterStatus })
-      expect(block?.kind === "agentGroup" ? block.summary : "missing card").toBe(expected)
+      if (block?.kind !== "agentGroup") throw new Error("Missing card")
+      expect(block.summary).toBe(expected)
+      const line = subagentLine(block, undefined)
+      expect(subagentHeader(block, line.goal, 0)).toContainEqual({ kind: "model", text: "test high" })
+      if (laterStatus === "completed") expect(line.fact.text).toBe(expected ?? "Completed")
     }
   } finally { await cache.dispose() }
 })

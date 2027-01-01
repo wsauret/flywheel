@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, it } from "bun:test"
+import { TextAttributes } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
 import type { AgentGroupBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
@@ -7,7 +8,7 @@ import type { RuntimeSessionDetailView } from "../../../../../../src/protocol/se
 import type { SubagentControls } from "../../../../../../src/tui/context/agent-cards/subagent-controls.js"
 import { SubagentControlsProvider } from "../../../../../../src/tui/context/agent-cards/subagent-controls.js"
 import { AgentGroupBlock as AgentBlock } from "../../../../../../src/tui/transcript/output-blocks/agents/agent-group-block.js"
-import type { BackgroundIndexState } from "../../../../../../src/protocol/client/work/background-index.js"
+import type { BackgroundIndexState, NestedAgentsFeed } from "../../../../../../src/protocol/client/work/background-index.js"
 import type { BackgroundWorkRow } from "../../../../../../src/protocol/session/background-index-protocol-types.js"
 import { createNestedAgents, NestedAgentsProvider } from "../../../../../../src/tui/context/agent-cards/nested-agents.js"
 import type { ChildCardStatus } from "../../../../../../src/protocol/client/work/session-controls.js"
@@ -58,7 +59,7 @@ const spanWith = (render: Awaited<ReturnType<typeof renderBlock>>, words: string
 it.each([
   [{ status: "active" }, "●", "primary", "Read src/file.ts", undefined],
   [{ status: "queued" }, "○", "textMuted", "Queued", undefined],
-  [{ status: "completed" }, "✓", "success", "7s", undefined],
+  [{ status: "completed" }, "✓", "success", "Fixed the issue", undefined],
   [{ status: "partial" }, "‖", "textMuted", "Partial", "Fixed the issue"],
   [{ status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "" } }, "✗", "error", "Failed", "Rate limited"],
   [{ status: "paused", pausedBy: "person" }, "‖", "textMuted", "Interrupted", "Interrupted by you"],
@@ -67,9 +68,12 @@ it.each([
   [{ status: "interrupted" }, "‖", "textMuted", "Interrupted", undefined],
   [{ status: "stopped" }, "–", "textMuted", "Canceled", undefined],
   [{ status: "cancelled" }, "–", "textMuted", "Canceled by the parent", undefined],
-] as const)("shows %j as its mark, its goal and one fact, with a quiet line only when it has more to say", async (state, mark, color, fact, quiet) => {
+] as const)("shows %j as an identity above its state, with a quiet line only when it has more to say", async (state, mark, color, fact, quiet) => {
   const render = await renderBlock(() => ({ ...base, ...state }), 70)
-  expect(rowsOf(render)).toEqual([`${mark} Trace rendering${" ".repeat(27 - "Trace rendering".length)}${fact}`, ...(quiet === undefined ? [] : [`  ${quiet}`])])
+  expect(rowsOf(render)).toEqual(["• Explorer · Trace rendering · model high · 7s", `  └ ${mark} ${fact}`, ...(quiet === undefined ? [] : [`  ${quiet}`])])
+  const persona = spanWith(render, "Explorer")
+  expect(persona?.fg.equals(resolvedTheme.accent)).toBe(true)
+  expect((persona?.attributes ?? 0) & (TextAttributes.BOLD | TextAttributes.BLINK)).toBe(TextAttributes.BOLD)
   expect(spanWith(render, mark)?.fg.equals(resolvedTheme[color])).toBe(true)
   if (state.status === "active") {
     expect(spanWith(render, "Read")?.fg.equals(resolvedTheme.chatCodeType)).toBe(true)
@@ -81,36 +85,35 @@ it("shows the wait of an agent that still initializes, then leads its step with 
   const [block, setBlock] = createSignal<AgentGroupBlock>({ ...base, duration: 0, activity: undefined })
   const [status, setStatus] = createSignal<ChildCardStatus>({ waitingOn: undefined, environmentWait: "Starting machine" })
   const render = await renderBlock(block, 70, undefined, status)
-  expect(rowsOf(render)).toEqual([expect.stringMatching(/^○ Trace rendering +Starting machine$/)])
+  expect(rowsOf(render)).toEqual(["• Explorer · Trace rendering · model high · 0s", "  └ ○ Starting machine"])
   setBlock(base)
   setStatus({ waitingOn: undefined, environmentLabel: "cloud" })
   await render.renderOnce()
-  expect(rowsOf(render)).toEqual([expect.stringMatching(/^● Trace rendering +cloud · Read src\/file\.ts$/)])
+  expect(rowsOf(render)[1]).toBe("  └ ● cloud · Read src/file.ts")
   expect(spanWith(render, "cloud")?.fg.equals(resolvedTheme.textMuted)).toBe(true)
   setStatus({ waitingOn: undefined })
   await render.renderOnce()
-  expect(rowsOf(render)).toEqual([expect.stringMatching(/^● Trace rendering +Read src\/file\.ts$/)])
+  expect(rowsOf(render)[1]).toBe("  └ ● Read src/file.ts")
 })
 
-it("shortens the step before the goal, and always keeps the mark and a state or a duration", async () => {
-  const goal = "Trace how a transcript row keeps its height"
-  const row = async (width: number, block: AgentGroupBlock) => rowsOf(await renderBlock(() => block, width))[0]
-  const running: AgentGroupBlock = { ...base, description: goal, activity: { name: "Read", detail: "src/transcript/row-height.ts" } }
-  expect(await row(100, running)).toBe(`● ${goal}  Read src/transcript/row-height.ts`)
-  expect(await row(60, running)).toMatch(new RegExp(`^● ${goal}  Read src/tr.*…$`))
-  expect(await row(40, running)).toMatch(/^● Trace how a transcript.*… {2}Read src\/tr.*…$/)
-  expect(await row(40, { ...running, status: "cancelled" })).toMatch(/^– Trace.*… {2}Canceled by the parent$/)
-  expect(await row(30, { ...running, status: "completed" })).toMatch(/^✓ Trace how a transcript.*… {2}7s$/)
+it.each([48, 80])("wraps the stored model, effort and completed or partial result at %i columns", async width => {
+  const description = "Trace how a transcript row keeps its height across a reconnect"
+  const summary = "Fixed the height of the transcript and verified that the scroll position stays where the reader left it."
+  const model = "long-serving-model-name medium"
+  for (const status of ["completed", "partial"] as const) {
+    const render = await renderBlock(() => ({ ...base, description, model, summary, status }), width)
+    const state = status === "completed" ? "✓" : "‖ Partial"
+    expect(rowsOf(render).map(row => row.trim()).join(" ")).toBe(`• Explorer · ${description} · ${model} · 7s └ ${state} ${summary}`)
+  }
 })
 
-it("puts the controls in place of the fact under the pointer without moving the row", async () => {
+it("puts the controls beside the state under the pointer without moving the row", async () => {
   const render = await renderBlock(() => ({ ...base, status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "" }, linkUri: "flywheel://session/child" }), 100, heldChild(["subagent.resume", "background.terminate"]))
   const rest = rowsOf(render)
-  expect(rest).toEqual([expect.stringMatching(/^✗ Trace rendering +Failed$/), "  Rate limited"])
+  expect(rest).toEqual(["• Explorer · Trace rendering · model high · 7s", "  └ ✗ Failed", "  Rate limited"])
   await render.mockMouse.moveTo(5, 0)
   await render.renderOnce()
-  expect(rowsOf(render)).toEqual([expect.stringMatching(/^✗ Trace rendering\s+Resume\s+Cancel/), "  Rate limited"])
-  expect(rowsOf(render)[0]).not.toContain("Failed")
+  expect(rowsOf(render)).toEqual([rest[0], expect.stringMatching(/^  └ ✗ Failed\s+Resume\s+Cancel/), "  Rate limited"])
   expect(spanWith(render, "Trace rendering")?.fg.equals(resolvedTheme.textBright)).toBe(true)
   await render.mockMouse.moveTo(5, 5)
   await render.renderOnce()
@@ -122,28 +125,51 @@ it("hangs the agents of a subagent under it at every depth, also when they arriv
     id, kind: "subagent", status, startedAtMs, title: `Goal of ${id}`, cardToolUseId: "dispatch", target: { kind: "session", sessionId: id }, ...(parentRowId === undefined ? {} : { parentRowId }),
   })
   const [index, setIndex] = createSignal<BackgroundIndexState>({ status: "loading" })
+  const [block, setBlock] = createSignal<AgentGroupBlock>({ ...base, status: "partial" })
+  let railReads = 0
+  function countedFeed(): NestedAgentsFeed {
+    const feed = createNestedAgents(index)
+    return {
+      get: feed.get,
+      subscribe: (id, notify) => feed.subscribe(id, entries => notify(entries?.map(entry => ({
+        ...entry, get rails() { railReads++; return entry.rails },
+      })))),
+    }
+  }
   const opened: string[] = []
   const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => 70, report() {} }}>
-    <NestedAgentsProvider value={createNestedAgents(index)}><NavigationProvider value={(uri) => { opened.push(uri) }}>
-      <AgentBlock block={{ ...base, status: "partial" }} />
+    <NestedAgentsProvider value={countedFeed()}><NavigationProvider value={(uri) => { opened.push(uri) }}>
+      <AgentBlock block={block()} />
     </NavigationProvider></NestedAgentsProvider>
   </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width: 70, height: 10 })
   renders.push(render)
   await render.renderOnce()
   const alone = rowsOf(render)
-  expect(alone).toHaveLength(2)
+  expect(alone).toHaveLength(3)
   setIndex({ status: "ready", rows: [child("root", "partial", 1), { ...child("first", "running", 2, "root"), title: "Goal of **first**\nin two lines" }, child("deep", "waiting_on_parent", 3, "first"), { ...child("second", "completed", 4, "root"), durationMs: 65_000 }] })
   await render.renderOnce()
   const rows = rowsOf(render)
   expect(rows[0]).toBe(alone[0])
   expect(rows.slice(1)).toEqual([
+    "│ └ ‖ Partial",
     "│ Fixed the issue",
     expect.stringMatching(/^├─ ● Goal of first +Running$/),
     expect.stringMatching(/^│ {2}└─ ○ Goal of deep +Waiting on parent$/),
     expect.stringMatching(/^└─ ✓ Goal of second +1m 5s$/),
   ])
-  await render.mockMouse.click(rows[3]!.indexOf("deep"), 3)
+  await render.mockMouse.click(rows[4]!.indexOf("deep"), 4)
   expect(opened).toEqual(["flywheel://session/deep"])
+  expect(railReads).toBeGreaterThan(0)
+  railReads = 0
+  setBlock({ ...block(), duration: 8000 })
+  await render.renderOnce()
+  expect(rowsOf(render)[0]).toEndWith("8s")
+  expect(railReads).toBe(0)
+  setBlock({ ...block(), description: "Trace how a transcript row keeps its height across a reconnect", summary: "Fixed the height of the transcript and verified that the scroll position stays where the reader left it." })
+  await render.renderOnce()
+  const wrapped = rowsOf(render)
+  expect(wrapped.slice(1, 5).map(row => row[0])).toEqual(["│", "│", "│", "│"])
+  expect(wrapped.slice(5)).toEqual(rows.slice(3))
 })
 
 it("dispatches admitted Interrupt and person Resume, preserving the held detail across line updates", async () => {
@@ -153,9 +179,11 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
   const [row, setRow] = createSignal({ ...original, admittedActions: ["subagent.interrupt", "subagent.resume"] as const })
   const dispatched: unknown[] = []
   const answered = async (mutation: FrontendMutation) => { dispatched.push(mutation); return { ok: true as const } }
+  const [model, setModel] = createSignal("current")
   let retains = 0
   let releases = 0
   const render = await renderBlock(block, 100, {
+    roleView: () => ({ assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: model(), effort: "low" } } }),
     details: {
       retain: () => { retains++; return { release: () => { releases++ } } },
       view: (): RuntimeSessionDetailView => ({
@@ -173,7 +201,7 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
     report: (message) => { throw new Error(message) },
   })
   const click = async (label: string) => {
-    const y = 0
+    const y = 1
     await render.mockMouse.moveTo(3, y)
     await render.renderOnce()
     const rows = render.captureCharFrame().split("\n")
@@ -186,10 +214,14 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
     await render.renderOnce()
     expect(span(label).bg.equals(resolvedTheme.primary)).toBe(true)
     // The control, not the line, is what a press here would use.
-    expect(span("Trace rendering").fg.equals(resolvedTheme.text)).toBe(true)
+    expect(spanWith(render, "Trace rendering")!.fg.equals(resolvedTheme.text)).toBe(true)
     if (label === "Interrupt") expect(span("Cancel").bg.equals(resolvedTheme.warning)).toBe(false)
     await render.mockMouse.click(rows[y]!.indexOf(label) + 1, y)
   }
+  expect(rowsOf(render)[0]).toContain("current low")
+  setModel("next")
+  await render.renderOnce()
+  expect(rowsOf(render)[0]).toContain("next low")
   await click("Interrupt")
   setBlock({ ...base, activity: { name: "Tested", detail: "rendering" }, totalTokens: 901 })
   await render.renderOnce()
@@ -198,7 +230,7 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
   setBlock({ ...base, status: "paused", pausedBy: "person" })
   setRow({ ...row(), admittedActions: ["subagent.interrupt", "subagent.resume"] as const })
   await render.renderOnce()
-  expect(render.captureCharFrame()).toMatch(/^‖ Trace rendering[^]*\n {2}Interrupted by you/)
+  expect(render.captureCharFrame()).toMatch(/└ ‖ Interrupted[^]*\n {2}Interrupted by you/)
   expect(render.captureCharFrame()).not.toContain("Cancel")
   await click("Resume")
   expect(dispatched).toEqual([{ type: "subagent.interrupt", sessionId: "child" }, { type: "subagent.resume", sessionId: "child" }])
@@ -212,10 +244,13 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
 })
 
 it("leaves the controls on the later Resume only", async () => {
-  const render = await renderBlock(() => ({ ...base, status: "interrupted", interruption: "resumed" }), 100, heldChild(["subagent.resume", "background.terminate"]))
+  const render = await renderBlock(() => ({ ...base, status: "interrupted", interruption: "resumed" }), 100, {
+    ...heldChild(["subagent.resume", "background.terminate"]),
+    roleView: () => { throw new Error("The prior run read the current model") },
+  })
   await render.mockMouse.moveTo(5, 0)
   await render.renderOnce()
-  expect(rowsOf(render)[0]).toMatch(/Interrupted$/)
+  expect(rowsOf(render)).toEqual(["• Explorer · Trace rendering · model high · 7s", "  └ ‖ Interrupted", "  Resumed"])
 })
 
 it("offers a forked chat's copy no control and no reading of the child, and opens it only while the child exists", async () => {
@@ -227,12 +262,12 @@ it("offers a forked chat's copy no control and no reading of the child, and open
   }, undefined, (uri) => { opened.push(uri) })
   await render.mockMouse.click(5, 0)
   await render.renderOnce()
-  expect(rowsOf(render)).toEqual([expect.stringMatching(/^‖ Trace rendering +Interrupted$/)])
+  expect(rowsOf(render)).toEqual(["• Explorer · Trace rendering · model high · 7s", "  └ ‖ Interrupted"])
   const { linkUri: _linkUri, ...gone } = block()
   setBlock(gone)
   await render.renderOnce()
   await render.mockMouse.click(5, 0)
   await render.renderOnce()
-  expect(rowsOf(render)).toEqual([expect.stringMatching(/^‖ Trace rendering +Interrupted$/)])
+  expect(rowsOf(render)).toEqual(["• Explorer · Trace rendering · model high · 7s", "  └ ‖ Interrupted"])
   expect(opened).toEqual(["flywheel://session/child"])
 })

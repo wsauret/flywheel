@@ -1,6 +1,5 @@
-/* A subagent in the conversation: one line with its mark, its goal and one fact, a quiet line, and its own agents on
-   the line that leaves its mark. Every line keeps its height through every state, so nothing below it moves. */
-.subagent-block, .agent-line { --agent-step: var(--fw-gutter); --agent-rail-x: var(--fw-marker-x); --agent-turn: 50%; --agent-fade: linear-gradient(to left, transparent, var(--fw-fg) var(--fw-s5)); }
+/* The owning run wraps. Its nested rows keep their compact goal and state. */
+.subagent-block, .agent-line { --agent-step: var(--fw-gutter); --agent-rail-x: var(--fw-marker-x); --agent-turn: 50%; }
 .subagent-block { --agent-line-height: calc(var(--fw-s6) + 2px); --card-action-size: var(--fw-s6); position: relative; margin: var(--fw-s2) 0; }
 .agent-line-root { position: relative; min-width: 0; }
 .agent-line { display: flex; align-items: center; min-width: 0; min-height: var(--agent-line-height); border-radius: var(--fw-radius); font-size: var(--fw-text); line-height: var(--fw-leading-tight); -webkit-touch-callout: none; user-select: none; }
@@ -9,53 +8,54 @@
 /* The ring stays inside the line, clear of the quiet line under it. */
 .agent-line-open:focus-visible { outline-offset: -2px; }
 .agent-line-open > .work-mark { align-self: stretch; display: grid; place-items: center; }
-.agent-line-goal { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-line-fact { flex: none; margin-inline-start: auto; padding-inline-start: var(--fw-s3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-variant-numeric: tabular-nums; }
-/* The current step gives up its width before the goal does, down to no text. */
-.agent-line-fact[data-fact="activity"] { flex: 1 1 0; min-width: 0; text-align: end; }
+.agent-line-own .agent-line-open { flex-direction: column; align-items: stretch; gap: 0; padding: var(--fw-s1) var(--fw-s2) var(--fw-s1) var(--fw-gutter); overflow-wrap: anywhere; }
+.agent-line-header, .agent-line-fact { color: var(--fw-fg-muted); font-variant-numeric: tabular-nums; }
+.agent-line-persona { color: var(--fw-link); font-weight: bold; }
+.agent-line-goal { color: var(--fw-fg); }
+.agent-line-status { position: relative; display: flex; gap: var(--fw-s2); padding-inline-start: var(--fw-marker-x); }
+.agent-line-status > .work-mark { margin-top: calc(0.5lh - var(--fw-s2)); line-height: inherit; }
+.agent-line-status::before { content: ""; position: absolute; left: 0; top: 0; height: 0.5lh; width: var(--fw-s2); border: 0 solid var(--fw-hairline); border-width: 0 0 1px 1px; border-end-start-radius: var(--fw-radius); }
+.nested .agent-line-goal { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nested .agent-line-fact { flex: none; margin-inline-start: auto; padding-inline-start: var(--fw-s3); white-space: nowrap; }
 .agent-line-fact[data-fact="reason"] { color: var(--fw-error); }
 
-/* The quiet line stays on one row, and its title holds what the row cuts. */
-.agent-line-quiet { position: relative; margin-top: calc(-1 * var(--fw-s1)); padding: 0 var(--fw-s2) var(--fw-s1) var(--fw-gutter); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); }
+/* A handoff wraps in full. A failure stays on one row, with or without provider detail. */
+.agent-line-quiet { position: relative; margin-top: calc(-1 * var(--fw-s1)); padding: 0 var(--fw-s2) var(--fw-s1) var(--fw-gutter); overflow-wrap: anywhere; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); }
+.agent-line-own:has(.agent-line-fact[data-fact="reason"]) > .agent-line-quiet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-line-quiet.detailed { color: var(--fw-fg); }
 .agent-line-provider { color: var(--fw-fg-muted); }
 
 /* The subagent that stands in the panel: one band behind its line and its quiet line. */
 .agent-line-own[data-beside], .agent-line.nested[data-beside] { border-radius: var(--fw-radius); background: var(--fw-list-active-bg); }
 
-/* The line from a mark to the agents under it. */
-.subagent-block[data-opens] > .agent-line-own .work-mark::after, .agent-line[data-opens] .work-mark::after, .subagent-block[data-opens] > .agent-line-own > .agent-line-quiet::before {
-  content: ""; position: absolute; left: calc(var(--fw-s2) - 0.5px); top: calc(50% + var(--fw-s3) - 2px); bottom: 0; border-inline-start: 1px solid var(--fw-hairline); pointer-events: none;
+/* The outer rail passes the whole run, including a wrapped result and any failure detail. */
+.agent-line-own { position: relative; }
+.agent-line-own::after {
+  content: ""; position: absolute; left: var(--fw-marker-x); top: var(--fw-s3); transform: translate(-50%, -50%); width: 6px; height: 6px; border-radius: var(--fw-radius-pill); background: var(--fw-fg-muted); pointer-events: none;
 }
-.subagent-block[data-opens] > .agent-line-own > .agent-line-quiet::before { left: calc(var(--fw-marker-x) - 0.5px); top: calc(-1 * var(--fw-s1)); }
+.subagent-block[data-opens] > .agent-line-own::before, .agent-line[data-opens] .work-mark::after {
+  content: ""; position: absolute; left: calc(var(--fw-marker-x) - 0.5px); top: var(--fw-s4); bottom: 0; border-inline-start: 1px solid var(--fw-hairline); pointer-events: none;
+}
+.agent-line[data-opens] .work-mark::after { left: calc(var(--fw-s2) - 0.5px); top: calc(50% + var(--fw-s3) - 2px); }
 
-/* The controls stand in for the fact while the pointer or the focus is on a wide line, and the menu has not taken
-   their place. The fact stays in the name of the button. */
+/* Reserve the controls' width so hover and keyboard focus never rewrap the header. */
 .agent-line-controls, .agent-line-menu { display: none; flex: none; align-items: center; gap: var(--fw-s2); }
 .agent-line-controls { padding-inline: var(--fw-s1) var(--fw-s2); }
 .agent-line-controls > .workflow-action { min-height: 24px; }
 @media (hover: hover) {
   :is(.agent-line-own, .agent-line.nested):hover:has(.agent-line-open:not([aria-disabled="true"], [aria-current])) { background: var(--fw-list-hover); border-radius: var(--fw-radius); }
   @container pane (min-width: 40rem) {
-    .agent-line:not([data-menu]):is(:hover:not([data-acted]), :has(:focus-visible)) > .agent-line-controls:not(:empty) { display: flex; }
-    .agent-line:not([data-menu]):is(:hover:not([data-acted]), :has(:focus-visible)):has(> .agent-line-controls:not(:empty)) .agent-line-fact { position: absolute; width: 1px; min-width: 0; height: 1px; padding: 0; clip-path: inset(50%); }
+    /* Keep actions in the tab order while focus moves off Open. */
+    .agent-line-controls:not(:empty) { display: flex; opacity: 0; pointer-events: none; }
+    .agent-line:not([data-menu]):is(:hover:not([data-acted]), :has(:focus-visible)) > .agent-line-controls:not(:empty) { opacity: 1; pointer-events: auto; }
   }
 }
-/* Without a pointer that hovers, and on a narrow pane, one control holds them. A cut goal and a cut newest call fade out
-   there, the call behind the control. The fade lies in an end padding, so words that fit are whole, and a state or a
-   duration never fades. */
 .agent-line-menu { position: relative; }
-@container pane (max-width: 40rem) {
+@container pane (width < 40rem) {
   .agent-line-menu { display: flex; }
-  .agent-line:has(> .agent-line-menu) :is(.agent-line-goal, .agent-line-fact[data-fact="activity"]) { padding-inline-end: var(--fw-s5); text-overflow: clip; mask-image: var(--agent-fade); }
-  .agent-line:has(> .agent-line-menu) .agent-line-fact { padding-inline-start: 0; }
-  .agent-line:has(> .agent-line-menu) .agent-line-fact[data-fact="activity"] { margin-inline-end: calc(-1 * var(--fw-s5)); }
 }
 @media (hover: none) {
   .agent-line-menu { display: flex; }
-  .agent-line:has(> .agent-line-menu) :is(.agent-line-goal, .agent-line-fact[data-fact="activity"]) { padding-inline-end: var(--fw-s5); text-overflow: clip; mask-image: var(--agent-fade); }
-  .agent-line:has(> .agent-line-menu) .agent-line-fact { padding-inline-start: 0; }
-  .agent-line:has(> .agent-line-menu) .agent-line-fact[data-fact="activity"] { margin-inline-end: calc(-1 * var(--fw-s5)); }
 }
 
 /* Lines that follow each other read as one list. */

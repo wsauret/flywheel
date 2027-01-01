@@ -83,7 +83,7 @@ describe("AgentGroupBlock read runs", () => {
     expect(frame).not.toContain("after")
   })
 
-  it("cuts a long newest call to the end of the one line", async () => {
+  it("cuts only the long newest call under a wrapped header", async () => {
     const children = Array.from({ length: 6 }, (_, index) =>
       exec(`command-${index + 1} ${"argument ".repeat(8)}`, ""),
     )
@@ -106,10 +106,10 @@ describe("AgentGroupBlock read runs", () => {
     }
 
     const rows = (await renderToolGroup(block, { width: 48 })).split("\n").map((line) => line.trimEnd()).filter((line) => line !== "")
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toStartWith("● Trace rendering   Ran command-6 argument")
-    expect(rows[0]).not.toMatch(/7s|Explorer|gpt-6-astra|command-1/)
-    expect(displayWidth(rows[0]!)).toBe(48)
+    expect(rows.slice(0, -1).map(row => row.trim()).join(" ")).toBe("• Explorer · Trace rendering · gpt-6-astra high · 7s")
+    expect(rows.at(-1)).toStartWith("  └ ● Ran command-6 argument")
+    expect(rows.join(" ")).not.toContain("command-1")
+    expect(displayWidth(rows.at(-1)!)).toBe(48)
   })
 
   it("starts at live work, then shows the newest call in place, and never a call of the child", async () => {
@@ -123,11 +123,11 @@ describe("AgentGroupBlock read runs", () => {
     const frame = await renderToolGroup(block(), {
       block, childStatus: () => ({ waitingOn: undefined, activity: "thinking" }), width: 140,
       updateAfterFirstRender(first) {
-        expect(lines(first)).toEqual([expect.stringMatching(/^● Trace rendering {2,}Thinking$/)])
+        expect(lines(first)).toEqual(["• Explorer · Trace rendering · gpt-6-astra high · 7s", "  └ ● Thinking"])
         setBlock({ ...block(), activity: { name: "Read", detail: "src/d.ts" }, children: [exec("command-1", ""), read("src/a.ts")], totalToolCount: 2 })
       },
     })
-    expect(lines(frame)).toEqual([expect.stringMatching(/^● Trace rendering {2,}Read src\/d\.ts$/)])
+    expect(lines(frame)).toEqual(["• Explorer · Trace rendering · gpt-6-astra high · 7s", "  └ ● Read src/d.ts"])
     await renderToolGroup({ ...block(), activity: undefined }, {
       childStatus: () => ({ waitingOn: undefined, activity: "thinking" }),
       inspectSpans(spans) { expect(sameColor(spanColor(spans, "Thinking")!, resolvedTheme.textMuted)).toBe(true) },
@@ -155,7 +155,7 @@ describe("AgentGroupBlock read runs", () => {
     const options = { navigateUri: (uri: string) => navigated.push(uri) }
 
     const goalClick = await renderToolGroup(block, { ...options, click: { x: 4, y: 0 } })
-    const stepClick = await renderToolGroup(block, { ...options, click: { x: goalClick.indexOf("bun run test"), y: 0 } })
+    const stepClick = await renderToolGroup(block, { ...options, click: { x: goalClick.split("\n")[1]!.indexOf("bun run test"), y: 1 } })
 
     expect(stepClick).toContain("Ran bun run test")
     expect(stepClick).not.toMatch(/secret output line|show all|show less|▸|▾/)
@@ -182,7 +182,7 @@ describe("AgentGroupBlock read runs", () => {
       navigateUri: (uri) => navigated.push(uri),
     })
 
-    expect(frame).toMatch(/^✓ Trace rendering {2,}7s *$/m)
+    expect(frame).toMatch(/^• Explorer · Trace rendering · 7s *\n  └ ✓ Completed *$/m)
     expect(frame).not.toMatch(/bun run test|▸|▾/)
     expect(navigated).toEqual(["flywheel://session/child-1"])
   })

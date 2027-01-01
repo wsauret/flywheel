@@ -530,6 +530,8 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
   return createRoot((dispose) => {
     const nestedAgents = createNestedAgentsFeed()
     const [block, setBlock] = createSignal(initial)
+    type Roles = import("../../../../src/protocol/auth/role-protocol-types.js").RoleAssignmentView
+    const roleListeners = new Map<string, (view: Roles | undefined) => void>()
     const statusListeners = new Map<string, (view: import("../../../../src/protocol/session/status-protocol-types.js").StatusView | undefined) => void>()
     const root = createElement("root")
     const selectedSessions: string[] = []
@@ -550,7 +552,13 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       onDetachBash() {},
       working: () => false,
       onSelectSession(sessionId) { selectedSessions.push(sessionId) },
-      roleAssignments: { get: () => undefined, subscribe: () => () => {} },
+      roleAssignments: {
+        get: () => undefined,
+        subscribe(sessionId, listener) {
+          roleListeners.set(sessionId, listener)
+          return () => { roleListeners.delete(sessionId) }
+        },
+      },
       nestedAgents,
       statuses: {
         get: () => undefined,
@@ -579,6 +587,7 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       setBlock,
       /** Publishes the background index of the session. */
       setIndex: nestedAgents.publish,
+      setRoles(sessionId: string, roles: Roles) { roleListeners.get(sessionId)?.(roles) },
       /** Publishes the status of a child that the card watches. */
       setChildStatus(sessionId: string, status: Pick<import("../../../../src/protocol/session/status-protocol-types.js").StatusView, "waitingOnBackgroundWork" | "replyWaits" | "activeBackgroundCommands" | "activeForegroundBashToolCallIds">) {
         statusListeners.get(sessionId)?.({ ...statusView(), ...status })

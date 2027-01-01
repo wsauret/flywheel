@@ -126,13 +126,13 @@ A code-tool script never has a row or a name on any client, live or reopened. On
 
 On every client, a script's file read, file write, file search and web request each show as a row, or as part of one line for repeated calls (PI-INTERACTION-254). A file write shows its change or its size. A web request shows its method, address, status and size, and never shows header values.
 
-## PI-INTERACTION-150: A subagent reads as one line
+## PI-INTERACTION-150: A subagent shows its identity and result
 
-A subagent appears in the parent transcript as one line: its state mark, its goal, and at the right end its newest call while it runs, else its state or how long it ran. A failed, partial or interrupted subagent adds one quiet line with the reason, what it handed over, or who stopped it. Its own subagents show under it, joined to it by a line, each with its goal and state. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
+A subagent in the parent transcript shows its type in bold accent color, its goal, model, effort and elapsed time. An indented second line shows its state mark and newest call while running or its completion message preview when done. Failed, partial and interrupted agents show the reason, handoff or who stopped them. Its own subagents show under it, joined to it by a line, each with its goal and state. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
 
 ## PI-INTERACTION-151: A subagent line fits a narrow width
 
-A narrow subagent line shortens the newest call before the goal, and always keeps the mark and the state or duration. The persona, model and effort show in the opened agent and in the agents list. Choosing the line opens the agent, also after it settled, and the line never shows an expand or collapse control. Interrupt, Resume and Cancel show as the agent's state admits: on hover or focus on a wide web pane and in the terminal, else in a menu at the end of the line.
+A narrow subagent row keeps its state mark and wraps its header and completion preview rather than hiding the model or cutting the result. The persona, model and effort show in the opened agent and in the agents list. Choosing the line opens the agent, also after it settled, and the line never shows an expand or collapse control. Interrupt, Resume and Cancel show as the agent's state admits: on hover or focus on a wide web pane and in the terminal, else in a menu at the end of the line.
 
 ## PI-INTERACTION-152: A subagent row follows its start and each resume
 
@@ -150,9 +150,9 @@ In the terminal, a subagent's line opens its ordinary transcript in a nested vie
 
 On every client, a subagent or workflow opened from a card, a transcript row, or a link opens over the view in front, or beside it in the docked panel, whichever session started it. Closing it returns to that view, and the next message goes to the session the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. One opened from a notification, a search hit, or the agents list opens over the session that started it. A run opened from a session's preview opens over that session.
 
-## PI-INTERACTION-155: Agent rows stay on one line on a phone
+## PI-INTERACTION-155: Agent controls fit a phone
 
-On a phone-width web client, a workflow's card header and a subagent's line stay on one line that never wraps, and their controls never take a row of their own. One ⋯ control stays at the end of the line, and the text fades out behind it. The control, a long press, or a right-click opens a menu of the actions that the agent admits, each with what it does. A wider web client shows each control of a workflow as its own button on the header line.
+On a phone-width web client, a workflow header stays on one line and its text fades behind its ⋯ control. A subagent header wraps beside its ⋯ control. Neither control takes a row of its own. The control, a long press, or a right-click opens a menu of the actions that the agent admits, each with what it does. A wider web client shows each control of a workflow as its own button on the header line.
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 

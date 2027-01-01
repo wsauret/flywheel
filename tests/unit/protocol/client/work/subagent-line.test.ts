@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { INITIALIZING_DESCRIPTION, type AgentGroupBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
-import { subagentLine, subagentTime } from "../../../../../src/protocol/client/work/subagent-line.js"
+import { subagentHeader, subagentLine } from "../../../../../src/protocol/client/work/subagent-line.js"
 import { childCardStatus, subagentCardControls } from "../../../../../src/protocol/client/work/session-controls.js"
 
 const base: Omit<AgentGroupBlock, "status"> = {
@@ -13,7 +13,7 @@ describe("subagent line", () => {
   it.each([
     ["active", "running", { kind: "activity", tool: "Read", text: "a.ts" }, undefined],
     ["queued", "waiting", { kind: "state", text: "Queued" }, undefined],
-    ["completed", "done", { kind: "state", text: "2s" }, undefined],
+    ["completed", "done", { kind: "state", text: "Fixed the issue" }, undefined],
     ["partial", "held", { kind: "state", text: "Partial" }, "Fixed the issue"],
     ["interrupted", "held", { kind: "state", text: "Interrupted" }, undefined],
     ["stopped", "ended", { kind: "state", text: "Canceled" }, undefined],
@@ -63,9 +63,11 @@ describe("subagent line", () => {
   })
 
   it("counts the time of the active run only while the agent works", () => {
-    expect(subagentTime({ ...base, status: "active", activeStartedAt: 5000 }, 8000)).toBe("5s")
-    expect(subagentTime({ ...base, status: "completed", activeStartedAt: 5000 }, 8000)).toBe("2s")
-    expect(subagentTime({ status: "completed" }, 8000)).toBe("")
+    const time = (block: AgentGroupBlock) => subagentHeader(block, "Trace the issue", 8000).find(part => part.kind === "time")?.text
+    expect(time({ ...base, status: "active", activeStartedAt: 5000 })).toBe("5s")
+    expect(time({ ...base, status: "completed", activeStartedAt: 5000 })).toBe("2s")
+    const { duration: _duration, ...untimed } = base
+    expect(time({ ...untimed, status: "completed" })).toBeUndefined()
   })
 
   it.each([

@@ -227,15 +227,19 @@ const index = (id: string, status: BackgroundWorkRow["status"], startedAtMs: num
 
 test("the line keeps its nodes while the agent runs, waits, settles, resumes and gets agents of its own", async () => {
   const mounted = mountAgentGroup({ ...group, activity: { name: "Read", detail: "first.ts" } }, undefined, ["subagent.interrupt", "subagent.resume"])
-  const cells = () => ["agent-line", "agent-line-open", "work-mark", "agent-line-goal", "agent-line-fact", "agent-line-controls", "agent-line-menu", "row-duration"]
+  const cells = () => ["agent-line", "agent-line-open", "work-mark", "agent-line-persona", "agent-line-goal", "agent-line-model", "agent-line-time", "agent-line-fact", "agent-line-controls", "agent-line-menu"]
     .map(name => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name)))
   const mark = () => mounted.elements().find(node => node.properties.class === "work-mark")?.properties["data-mark"]
   try {
     await settle()
+    assert.match(mounted.text(), /Explorer ·\sInspect files ·\stest high ·\s2s/)
     const kept = cells()
     assert.ok(kept.every(node => node !== undefined))
     const same = (state: string) => assert.ok(cells().every((node, at) => node === kept[at]), `a cell remounted after ${state}`)
-    assert.match(mounted.text(), /Inspect filesRead first\.ts/)
+    assert.match(mounted.text(), /Read first\.ts/)
+    mounted.setRoles("child", { assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "current", effort: "medium" } } })
+    assert.match(mounted.text(), /Explorer ·\sInspect files ·\scurrent medium ·\s2s/)
+    same("a serving model change")
     mounted.setBlock({ ...group, activity: { name: "Tested", detail: "the renderer" } })
     assert.match(mounted.text(), /Tested the renderer/)
     same("a new step")
@@ -259,6 +263,12 @@ test("the line keeps its nodes while the agent runs, waits, settles, resumes and
     mounted.setBlock({ ...group, status: "partial", summary: "Two of three" })
     assert.match(mounted.text(), /Partial.*Two of three/)
     same("a partial end")
+    const preview = "Inspected " + "path/".repeat(40) + "last.ts"
+    mounted.setBlock({ ...group, status: "completed", duration: 61000, summary: preview })
+    assert.ok(mounted.text().includes(preview))
+    assert.match(mounted.text(), /current medium ·\s1m 1s/)
+    const settled = mounted.elements()
+    assert.ok(kept.every(node => node !== undefined && (node.properties.class === "agent-line-menu" || settled.includes(node))), "only the action menu leaves on completion")
   } finally { mounted.dispose() }
 })
 

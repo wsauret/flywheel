@@ -34,19 +34,19 @@ it("a subagent shows its goal and nothing of its work while it initializes, then
   for (const partial of partials) {
     setBlock(partial)
     await render.renderOnce()
-    expect(rows()).toEqual([expect.stringMatching(/^○ Read the files {2,}Initializing\.\.\.$/)])
+    expect(rows()).toEqual([`• Explorer · Read the files${partial.model ? ` · ${partial.model}` : ""} · 0s`, "  └ ○ Initializing..."])
     await render.mockMouse.moveTo(4, 0)
     await render.renderOnce()
-    expect(rows()).toEqual([expect.stringMatching(/^○ Read the files {2,}Initializing\.\.\.$/)])
+    expect(rows()).toEqual([`• Explorer · Read the files${partial.model ? ` · ${partial.model}` : ""} · 0s`, "  └ ○ Initializing..."])
   }
   setBlock({ ...initial, description: "" })
   await render.renderOnce()
-  expect(rows()[0]).toStartWith("○ Explorer")
+  expect(rows()[0]).toStartWith("• Explorer")
   const ready: AgentGroupBlock = { ...initial, status: "active", linkUri: "flywheel://session/child", activeStartedAt: Date.now() }
   await render.mockMouse.moveTo(4, 6)
   setBlock(ready)
   await render.renderOnce()
-  expect(rows()).toEqual([expect.stringMatching(/^○ Read the files {2,}Waiting on parent$/)])
+  expect(rows()).toEqual(["• Explorer · Read the files · 0s", "  └ ○ Waiting on parent"])
   const waits = render.captureSpans().lines.flatMap(({ spans }) => spans).find(({ text }) => text.includes("Waiting on parent"))
   expect(waits?.fg.equals(theme.textMuted)).toBe(true)
   for (const preserved of [

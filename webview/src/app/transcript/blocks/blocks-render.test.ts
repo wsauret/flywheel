@@ -157,7 +157,7 @@ test("the text of an opened row wraps inside the row, so the note that ends a li
 })
 
 describe("running work reads as running", () => {
-  test("a subagent's line shows one mark, its goal and one fact in every state, and a quiet line only when it has more to say", () => {
+  test("a subagent shows its identity, time and one marked fact in every state, and a quiet line only when it has more to say", () => {
     const base = {
       kind: "agentGroup" as const, id: "states", toolUseId: "states", containerKind: "subagent" as const,
       label: "Explorer", description: "Inspect", model: "test", duration: 2000,
@@ -168,7 +168,7 @@ describe("running work reads as running", () => {
     const cases = [
       [{ status: "active" }, "running", "Read a.ts", ""],
       [{ status: "queued" }, "waiting", "Queued", ""],
-      [{ status: "completed" }, "done", "2s", ""],
+      [{ status: "completed" }, "done", "Found the cause", ""],
       [{ status: "partial" }, "held", "Partial", "Found the cause"],
       [{ status: "error", failure }, "failed", "Failed", "Provider refused the request · HTTP 500"],
       [{ status: "paused", pausedBy: "person" }, "held", "Interrupted", "Interrupted by you"],
@@ -183,15 +183,15 @@ describe("running work reads as running", () => {
       const line = html.slice(html.indexOf('class="agent-line-root"'))
       assert.match(line, new RegExp(`class="work-mark" data-mark="${mark}"`))
       const controls = state.status === "active" || state.status === "queued" ? "Cancel⋯" : ""
-      assert.equal(textOf(line).replace(/^[^>]*>/, ""), `Inspect${fact}${controls}${quiet}`)
+      assert.equal(textOf(line).replace(/^[^>]*>/, "").replaceAll(/\s/g, " "), `Explorer · Inspect · test · 2s${fact}${controls}${quiet}`)
       assert.match(line, /title="Open this agent"/)
-      assert.doesNotMatch(line, /Explorer|operation|Send a message|disclosure/)
-      assert.match(textOf(html), / · 2s/, "the row's time keeps the duration")
+      assert.doesNotMatch(line, /operation|Send a message|disclosure/)
+      assert.equal(textOf(html).match(/ ·\s2s/g)?.length, 1, "the header alone shows the duration")
       // One row can cut the words, so a pointer reads them whole.
       if (quiet !== "") assert.ok(line.includes(`title="${quiet}"`))
     }
     const live = renderBlock({ ...base, status: "active", activeStartedAt: 15000 }, { now: 20000 })
-    assert.match(textOf(live), / · 7s/)
+    assert.match(textOf(live), / ·\s7s/)
   })
 
   test("a running tool row with nothing to open is never dimmed and its marker pulses", () => {
@@ -270,12 +270,13 @@ describe("running work reads as running", () => {
     }
     for (const partial of [card, { ...card, model: "gpt-6-astra high" }]) {
       const html = renderBlock(partial)
-      assert.match(textOf(html), /Find the foldInitializing\.\.\./)
+      assert.match(textOf(html), /Explorer ·\sFind the fold.*Initializing\.\.\./)
+      assert.equal(textOf(html).includes("gpt-6-astra high"), "model" in partial)
       assert.match(html, /data-mark="waiting"/)
-      assert.doesNotMatch(html, /gpt-6-astra|private-preview|Open this agent/)
+      assert.doesNotMatch(html, /private-preview|Open this agent/)
     }
     const ready = { ...card, status: "active" as const, linkUri: "flywheel://session/child", activeStartedAt: 1, activity: { name: "Read", detail: "private-preview.ts" } }
-    assert.match(textOf(renderBlock(ready)), /Find the foldRead private-preview\.ts/)
+    assert.match(textOf(renderBlock(ready)), /Find the fold.*Read private-preview\.ts/)
     for (const preserved of [ready, { ...card, status: "queued" as const }, { ...card, status: "completed" as const }, { ...card, status: "interrupted" as const }, { ...ready, activeStartedAt: undefined, duration: 10 }]) {
       assert.doesNotMatch(renderBlock(preserved), /Initializing/)
     }
@@ -292,11 +293,11 @@ describe("running work reads as running", () => {
     const processes = { activeBackgroundCommands: [{ id: "process", toolUseId: "reshape", description: "Shell", startedAtMs: 0 }], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [] }
     const childStatus: StatusView = { ...processes, activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null }
     const live = renderBlock(card, { childStatus, now: 5_000 })
-    assert.match(textOf(live), /GenerateEdited 3 files/)
-    assert.match(textOf(renderBlock(card, { childStatus: { ...childStatus, environmentLabel: "cloud" }, now: 5_000 })), /Generatecloud · Edited 3 files/)
-    assert.match(textOf(renderBlock({ ...card, activeStartedAt: undefined }, { childStatus: { ...childStatus, environmentWait: "Starting machine" }, now: 5_000 })), /GenerateStarting machine/)
+    assert.match(textOf(live), /Generate ·\sgpt-6-astra high.*Edited 3 files/)
+    assert.match(textOf(renderBlock(card, { childStatus: { ...childStatus, environmentLabel: "cloud" }, now: 5_000 })), /Generate ·\sgpt-6-astra high.*cloud · Edited 3 files/)
+    assert.match(textOf(renderBlock({ ...card, activeStartedAt: undefined }, { childStatus: { ...childStatus, environmentWait: "Starting machine" }, now: 5_000 })), /Generate ·\sgpt-6-astra high.*Starting machine/)
     assert.doesNotMatch(live, /python3/)
-    assert.match(live, /class="row-duration"/)
+    assert.match(live, /class="agent-line-time"/)
     for (const settled of [renderBlock(card), renderBlock(card, { processStatus: processes })]) {
       assert.match(textOf(settled), /Edited 3 files/)
       assert.doesNotMatch(settled, /bash command is running/)

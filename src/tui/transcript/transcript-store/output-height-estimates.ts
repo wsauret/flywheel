@@ -17,7 +17,7 @@ const TEXT_BYTES_PER_ROW = 800
 const THINKING_ESTIMATE = 4
 const TOOL_ESTIMATE = 3
 const METADATA_ESTIMATE = 3
-/** One line and the blank row above it. */
+/** Header and status. Consecutive subagents share no blank row between them. */
 const SUBAGENT_ESTIMATE = 2
 
 const estimatedRowsByBlock = new WeakMap<FrontendOutputBlock, { readonly text: string; readonly lineBreaks: number; readonly rows: number }>()

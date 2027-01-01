@@ -66,7 +66,7 @@ function spanContaining(frame: CapturedFrame, text: string) {
 describe("AgentGroupBlock error detail", () => {
   it("shows the message with the provider detail in a quieter color under the line, without generic advice", async () => {
     const { text, spans } = await renderErrorBlock(120, "Provider overloaded: capacity exhausted")
-    expect(text).toMatch(/^✗ Trace tab bar rendering {2,}Failed *\n {2}The OpenAI API key was rejected[^\n]*invalid\. · Provider overloaded: cap[^\n]*… *\n *\n/)
+    expect(text).toMatch(/^• Explorer · Trace tab bar rendering *\n  └ ✗ Failed *\n {2}The OpenAI API key was rejected[^\n]*invalid\. · Provider overloaded: cap[^\n]*… *\n *\n/)
     expect(spanContaining(spans, "Failed")?.fg.equals(theme.error)).toBe(true)
     expect(spanContaining(spans, "The OpenAI API key")?.fg.equals(theme.textSubtle)).toBe(true)
     expect(spanContaining(spans, "Provider overloaded")?.fg.equals(theme.textMuted)).toBe(true)
@@ -82,7 +82,7 @@ describe("AgentGroupBlock error detail", () => {
 
   it("cuts the quiet line to one row, with and without a detail", async () => {
     const rows = (text: string) => text.split("\n").map((line) => line.trimEnd()).filter((line) => line !== "")
-    expect(rows((await renderErrorBlock(50)).text)).toEqual([expect.stringContaining("Failed"), expect.stringMatching(/^ {2}The OpenAI API key.*…$/)])
-    expect(rows((await renderErrorBlock(50, "word ".repeat(40), "Rejected.")).text)).toEqual([expect.stringContaining("Failed"), expect.stringMatching(/^ {2}Rejected\. · word .*…$/)])
+    expect(rows((await renderErrorBlock(50)).text)).toEqual(["• Explorer · Trace tab bar rendering", "  └ ✗ Failed", expect.stringMatching(/^ {2}The OpenAI API key.*…$/)])
+    expect(rows((await renderErrorBlock(50, "word ".repeat(40), "Rejected.")).text)).toEqual(["• Explorer · Trace tab bar rendering", "  └ ✗ Failed", expect.stringMatching(/^ {2}Rejected\. · word .*…$/)])
   })
 })
