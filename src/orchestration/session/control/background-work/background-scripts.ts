@@ -71,9 +71,10 @@ function commandMeta({ processId, toolUseId, description, summary, parentToolUse
 const LOST_SCRIPT = "The script ended without a result, because Flywheel stopped unexpectedly while it ran. It saved no variables and no store() values. The effects of the tool calls that it made remain. Check them before you run it again.";
 const LOST_COMMAND = "The command ended without a recorded exit status, because Flywheel stopped unexpectedly while it ran. It may have partly completed. Check its effects before you run it again.";
 
-function lostContent({ processId, description, summary, watch }: RunningRecord): string {
+function lostContent({ processId, description, summary, watch }: RunningRecord, reboot: boolean): string {
   if (isBackgroundScript(processId)) return LOST_SCRIPT;
-  return watch ? formatWatchEnded({ processId, description, ...(summary === undefined ? {} : { commandSummary: summary }), summary: LOST_COMMAND, dropped: 0, unfinished: "", stoppedByPerson: false }) : LOST_COMMAND;
+  const reason = reboot ? "This local command was interrupted. The computer rebooted. The cause is unknown. Check for partial effects and reduce the work before retrying." : LOST_COMMAND;
+  return watch ? formatWatchEnded({ processId, description, ...(summary === undefined ? {} : { commandSummary: summary }), summary: reason, dropped: 0, unfinished: "", stoppedByPerson: false }) : reason;
 }
 
 /** Whether the end of the recorded work is the runtime's to report when the runtime crashed. A person's command owes no
@@ -92,9 +93,10 @@ interface LostWork {
 
 /** Each script and each command of an agent that its session records as running, that this host does not `own`, and that
  *  no planned replacement moved: the process that ran it crashed. Work that a replacement moved has a row until its end
- *  is recorded, and the host that adopts the row reports it. Work whose notice is held already ended. */
-export async function lostWork(reader: AsyncEventStateReadSurface, sessionId: string, owns: (processId: string) => boolean): Promise<LostWork[]> {
-  const records = [...(await readRunningCommands(reader, sessionId)).values()].filter(endsWithRuntime);
+ *  is recorded, and the host that adopts the row reports it. Work whose notice is held already ended.
+ *  A reboot sweep reports only local commands. The host still reports scripts at attach. */
+export async function lostWork(reader: AsyncEventStateReadSurface, sessionId: string, owns: (processId: string) => boolean, cause: "crash" | "reboot" = "crash"): Promise<LostWork[]> {
+  const records = [...(await readRunningCommands(reader, sessionId)).values()].filter(endsWithRuntime).filter(record => cause !== "reboot" || !isBackgroundScript(record.processId));
   if (records.length === 0) return [];
   const rows = await Promise.all([
     reader.readInFlight(sessionId, SAVED_WORK_IN_FLIGHT_KIND),
@@ -106,7 +108,7 @@ export async function lostWork(reader: AsyncEventStateReadSurface, sessionId: st
     const { processId, toolUseId } = running;
     const meta = isBackgroundScript(processId) ? backgroundScriptMeta(running) : commandMeta(running);
     if (owns(processId) || accounted.has(processId) || accounted.has(meta.notificationKey)) return [];
-    log.info("a crash ended background work", { sessionId, processId, toolUseId, type: meta.type });
-    return [{ meta, result: { status: "failed", content: lostContent(running) }, record: unseenEnd(running) }];
+    log.info("a crash ended background work", { sessionId, processId, toolUseId, type: meta.type, cause });
+    return [{ meta, result: { status: "failed", content: lostContent(running, cause === "reboot") }, record: unseenEnd(running) }];
   });
 }

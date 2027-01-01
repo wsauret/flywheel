@@ -3,6 +3,60 @@ import { DebugLog } from "../../../../../src/infra/diagnostics/debug-log.js"
 import { claim, harness, type ProcessorTurns } from "./_processor-governor-fixture.js"
 
 describe("processor governor", () => {
+  test("samples claimed memory every quarter second, counting handovers once and stopping only the largest under pressure", () => {
+    const samples: string[][] = []
+    const stops: unknown[] = []
+    const bytes = new Map([["a", 45], ["b", 50]])
+    let critical = false
+    const h = harness({ budget: 2, memory: {
+      limitBytes: 100,
+      measure(refs) {
+        samples.push(refs.map(({ token }) => token))
+        return { bytes, critical }
+      },
+      stop(ref, figures) { stops.push([ref.token, figures]); return true },
+    } })
+    const first = h.executor("first").member
+    const second = h.executor("second").member
+    first.claim([claim("a", 1), claim("b", 2, true)])
+    second.claim([claim("b", 2, true)])
+    critical = true
+    h.sampleMemory()
+    expect(samples).toEqual([["a", "b"]])
+    expect(stops).toEqual([])
+    bytes.set("b", 60)
+    critical = false
+    h.sampleMemory()
+    expect(stops).toEqual([])
+    critical = true
+    h.sampleMemory()
+    expect(stops).toEqual([["b", { bytes: 60, combinedBytes: 105, limitBytes: 100 }]])
+    bytes.set("a", 100)
+    h.sampleMemory()
+    expect(stops).toHaveLength(1)
+    bytes.set("a", 101)
+    critical = false
+    h.sampleMemory()
+    expect(stops.at(-1)).toEqual(["a", { bytes: 101, limitBytes: 100 }])
+    expect(h.sampled).toEqual([])
+    const recovering = h.executor("recovering")
+    const settling = [{ ...claim("b", 2, true), settling: true }, { ...claim("unseen", 3), settling: true }]
+    recovering.member.claim(settling)
+    first.leave()
+    second.claim([])
+    // The original answer was lost. The retry must not claim a dead pid.
+    recovering.member.claim(settling)
+    expect(recovering.sent.at(-1)).toEqual([
+      { token: "b", held: false, heldMs: 0, memoryStop: { bytes: 60, combinedBytes: 105, limitBytes: 100 } },
+      { token: "unseen", held: false, heldMs: 0, memoryStop: null },
+    ])
+    expect(h.continued).toEqual(["a", "b"])
+    recovering.member.claim([])
+    h.sampleMemory()
+    expect(samples).toHaveLength(5)
+    expect(h.ticking()).toBe(false)
+  })
+
   test("holds the newer heavy containers after one full interval, then the two halves take turns", () => {
     const h = harness({ budget: 4 })
     const { member, sent } = h.executor("p")

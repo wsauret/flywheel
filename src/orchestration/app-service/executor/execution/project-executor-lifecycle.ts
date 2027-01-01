@@ -40,7 +40,7 @@ interface ProjectExecutorLifecycle {
  *  ends the generation, since nothing serves until a start succeeds. A stop
  *  ends the generation on its own terms. */
 export function serveProjectExecutorLifecycle(input: {
-  readonly lifecycle: Pick<ReattachableProcessEndpoint<unknown, unknown>, "send" | "onMessage" | "onDetach" | "onReattach">
+  readonly lifecycle: Pick<ReattachableProcessEndpoint<unknown, unknown>, "send" | "onMessage" | "onDetach" | "onReattach" | "onClose">
   readonly handlers: ProjectExecutorLifecycleHandlers
   /** The executor's shell containers, which the account admits to processor
    *  time (ARCH-TOOLS-051). */
@@ -82,7 +82,7 @@ export function serveProjectExecutorLifecycle(input: {
       await lifecycle.send({ kind: "processor_claims", claims: [...input.processor.claims()] })
     }).catch((error: unknown) => { log.warn("processor claims report failed", { error: errorMessage(error) }) })
   }
-  input.processor.onClaimsChanged(sendClaims)
+  lifecycle.onClose(input.processor.onClaimsChanged(sendClaims, "account"))
   // The account keeps the last time to arrive as the project's wake time,
   // so times are sent in the order they were asked.
   let wakeRequestId = 0

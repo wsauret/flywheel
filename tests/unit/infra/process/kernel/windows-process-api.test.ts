@@ -24,6 +24,7 @@ function processMemory(environment: string, environmentSize = environment.length
  *  present on Windows, and what needs proving here is the mapping from return
  *  values and error codes to answers, which is platform-independent. */
 function fakeKernel32(script: {
+  readonly bootGuid?: string
   readonly handle?: number
   readonly lastError?: number
   readonly timesWritten?: boolean
@@ -103,6 +104,14 @@ function fakeKernel32(script: {
     },
   }
   const ntdll = {
+    NtQuerySystemInformation: (informationClass: number, information: Pointer, size: number, returned: Pointer) => {
+      expect(informationClass).toBe(90)
+      if (script.bootGuid === undefined) return STATUS_ACCESS_DENIED
+      const guid = Buffer.from(script.bootGuid, "hex")
+      new Uint8Array(toArrayBuffer(information, 0, size)).set(guid)
+      new Uint32Array(toArrayBuffer(returned, 0, 4))[0] = guid.length
+      return 0
+    },
     NtQueryInformationProcess: (_handle: number, informationClass: number, information: Pointer, size: number) => {
       expect(informationClass).toBe(0)
       if (script.peb === undefined) return STATUS_ACCESS_DENIED
@@ -129,6 +138,13 @@ function fakeKernel32(script: {
 }
 
 describe("windows process api", () => {
+  test("reads only a complete boot GUID from the kernel", () => {
+    const bootGuid = "0123456789abcdef0123456789abcdef"
+    expect(fakeKernel32({ bootGuid }).api.bootId?.()).toBe(bootGuid)
+    expect(fakeKernel32({ bootGuid: bootGuid.slice(0, 30) }).api.bootId?.()).toBeUndefined()
+    expect(fakeKernel32({}).api.bootId?.()).toBeUndefined()
+  })
+
   test("identifies a running process and reports it absent after exit even while openable", () => {
     // Windows keeps a process openable until its last handle closes, so a
     // container asking whether it is empty would otherwise be told its own
@@ -283,6 +299,7 @@ describe("windows process api on this host", () => {
   const api = windowsProcessApi()
 
   test.skipIf(process.platform !== "win32")("is available on Windows and identifies this process", () => {
+    expect(api?.bootId?.()).toMatch(/^[0-9a-f]{32}$/)
     const query = api?.query(process.pid)
 
     expect(query?.kind).toBe("process")

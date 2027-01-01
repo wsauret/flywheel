@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { writeFileSync } from "node:fs"
+import { encodeHolderText, processHolders } from "../../../../../../src/infra/process/process-holder.js"
 import { asAsyncEventReadSurface } from "../../../../../../src/infra/substrate/store/event-store-types.js"
 import { resolveEventStoreDbFile, resolveOwnerPidPath } from "../../../../../../src/infra/platform/files/paths.js"
 import { isStorageFailure } from "../../../../../../src/infra/platform/files/system-error.js"
@@ -126,6 +127,53 @@ describe("project recovery behind the writer lane", () => {
     expect(await manager.read(chat.sessionId)).toMatchObject({ lifecycleState: continues ? "active" : "inactive" })
     expect(isSessionOwnedBy(chat.sessionId, directories.stateDir, process.pid)).toBe(continues)
     expect(await crashRecords(reader, chat.conversationId)).toHaveLength(1)
+  })
+
+  const own = processHolders.own()
+  const recoveryCases = [
+    { boot: "same", assistantSaved: true },
+    { boot: "missing", assistantSaved: true },
+    ...(own?.boot ? [{ boot: "another", assistantSaved: true }, { boot: "another", assistantSaved: false }] : []),
+  ]
+  test.each(recoveryCases)("automatic recovery reports a reboot only with proof: $boot boot, assistant saved: $assistantSaved", async ({ boot, assistantSaved }) => {
+    const state = laneFixture()
+    const { directories, reader, store } = state
+    const { sessionId, conversationId } = await cutChat(state, "shell calls")
+    if (boot !== "missing") {
+      const prior = boot === "another" ? { v: 1, start: "1", boot: "0".repeat(32) } as const : own
+      writeFileSync(resolveOwnerPidPath(sessionId, directories.stateDir), encodeHolderText(2 ** 30, prior))
+    }
+    const tree = await tryOpenConversationTree({ sessionId, conversationId, store: reader, writer: store })
+    if (!tree) throw new Error("missing tree")
+    const facts = createSessionFactWriter({ sessionId, writer: store })
+    try {
+      const command = { toolUseId: "bg", processId: "bash-bg-lost", description: "make docs", startedAtMs: 1, state: "running" } as const
+      await facts.record({ type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...command, owner: "host" } })
+      await facts.record({ type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...command, owner: "host", watch: true, toolUseId: "watch", processId: "bash-bg-watch", description: "make watch" } })
+      await facts.record({ type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: { ...command, toolUseId: "cloud", processId: "bash-bg-cloud", description: "make remote" } })
+      await facts.record({ type: "model.requested", version: 6, actor: "flywheel", payload: {
+        requestId: "request", identity: { providerSessionKey: conversationId, conversationId }, turn: 1,
+        model: "test-model", accessProvider: "openai_api", modelFamily: "openai", interactionProfileId: "default",
+      } })
+      const input = { command: "make all", summary: "Build targets" }
+      await facts.record({ type: "tool.input.completed", version: 2, actor: "agent", payload: {
+        toolUseId: "build", providerCallId: "build", providerToolName: "bash", modelRequestId: "request", toolName: "bash", input,
+        inputBytes: JSON.stringify(input).length, inputSha256: "input", inputPreview: JSON.stringify(input), executionMode: "foreground", traceKind: "tool", childHasOwnViewport: false,
+      } })
+      if (assistantSaved) await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", name: "bash", id: "build", input }] })
+      expect(await recoverProject({ directories, reader, writer: store }, true)).toEqual({ sessionIds: [sessionId], degraded: [] })
+      expect(await readOwedWork(reader, sessionId)).toEqual({ kind: "chat", sessionId, conversationId })
+      const notices = (await tree.getBranch()).flatMap((entry) => entry.kind === "message" && entry.message.kind === "user" && entry.message.origin === "system" ? [String(entry.message.content)] : [])
+      if (boot === "another") {
+        expect(notices).toContainEqual(expect.stringMatching(/reboot.*unconfirmed.*make all/i))
+        expect(notices).toContainEqual(expect.stringMatching(/make docs[\s\S]*interrupted[\s\S]*reboot/i))
+        expect(notices).toContainEqual(expect.stringMatching(/make watch[\s\S]*interrupted[\s\S]*reboot/i))
+        expect(notices.join(" ")).not.toMatch(/make remote|memory limit/i)
+      } else {
+        expect(notices.join(" ")).toContain("exited before the turn finished")
+        expect(notices.join(" ")).not.toMatch(/reboot/i)
+      }
+    } finally { tree.dispose(); facts.dispose() }
   })
 
   test("a restarted claim preserves the wait deadline and does not revive an older crash record", async () => {

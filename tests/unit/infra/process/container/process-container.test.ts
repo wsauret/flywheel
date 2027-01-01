@@ -24,6 +24,7 @@ import { trustedProbeLaunch } from "../../../../../src/infra/platform/trusted-pr
 import type { DarwinBootSession, DarwinExecutable, DarwinProcessApi, DarwinProcessQuery } from "../../../../../src/infra/process/kernel/darwin-process-api.js"
 import type { ProcRead, Procfs } from "../../../../../src/infra/process/kernel/linux-procfs.js"
 import type { WindowsProcessApi, WindowsProcessQuery } from "../../../../../src/infra/process/kernel/windows-process-api.js"
+import { processHoldersOver } from "../../../../helpers/process-holders.js"
 import { fakePid } from "../../../../helpers/fake-pid.js"
 
 /** The grace every escalation here is given. One absolute bound covers TERM,
@@ -349,7 +350,7 @@ interface WindowsRow {
  *  records each kill as the pid and the creation time it was asked for. */
 function windowsProbe(
   alive: () => readonly WindowsRow[] | undefined,
-  options: { readonly now?: bigint; readonly terminated?: string[]; readonly executables?: { readonly [pid: number]: string } } = {},
+  options: { readonly boot?: string; readonly now?: bigint; readonly terminated?: string[]; readonly executables?: { readonly [pid: number]: string } } = {},
 ): ContainerProbe {
   const query = (pid: number): WindowsProcessQuery => {
     const rows = alive()
@@ -361,6 +362,7 @@ function windowsProbe(
   const windows: WindowsProcessApi = {
     query,
     list: alive,
+    bootId: () => options.boot,
     now: () => options.now ?? 1_000_000n,
     terminate: (pid, createdFileTime) => {
       options.terminated?.push(`${pid} ${createdFileTime}`)
@@ -725,15 +727,32 @@ describe("procfs container membership", () => {
 describe("host boot identity", () => {
   const BOOT = "2507fc47f1c3430b8bc31e1bc9887e94"
 
-  test("reads the macOS boot session and the Linux boot_id as 32 lowercase hex characters", () => {
+  test("reads the kernel boot identifier on each platform as 32 lowercase hex characters", () => {
+    expect(bootIdentity(windowsProbe(() => [], { boot: BOOT }))).toEqual({ kind: "boot", id: BOOT })
     expect(bootIdentity(libprocProbe({ boot: { kind: "boot", id: BOOT } }))).toEqual({ kind: "boot", id: BOOT })
     expect(bootIdentity(procProbe(fakeProcfs({}, [], { kind: "content", text: "2507fc47-f1c3-430b-8bc3-1e1bc9887e94\n" })))).toEqual({ kind: "boot", id: BOOT })
   })
 
-  test("reads a kernel that names no boot as none, and Windows, whose creation time is absolute, as none", () => {
+  test("reads a kernel that names no boot as none", () => {
     expect(bootIdentity(libprocProbe({ boot: { kind: "none" } }))).toEqual({ kind: "none" })
     expect(bootIdentity(procProbe(fakeProcfs({}, [], { kind: "absent" })))).toEqual({ kind: "none" })
-    expect(bootIdentity(windowsProbe(() => []))).toEqual({ kind: "none" })
+  })
+
+  test("keeps Windows FILETIME when the boot query fails and retries before claiming another boot", async () => {
+    const alive = () => [{ pid: process.pid, parentPid: 1, created: 123n }]
+    const start = processStart(process.pid, windowsProbe(alive))
+    let boot = bootIdentity(windowsProbe(alive))
+    const holders = await processHoldersOver({ start: () => start, boot: () => boot })
+    const legacy = { kind: "identified", pid: process.pid, identity: { v: 1, start: "123" } } as const
+    const recorded = { ...legacy, identity: { ...legacy.identity, boot: BOOT } }
+    expect(holders.own()).toEqual(legacy.identity)
+    expect(holders.recordedBoot(recorded)).toBe("unproven")
+    expect(holders.state(recorded).kind).toBe("unknown")
+
+    boot = bootIdentity(windowsProbe(alive, { boot: "1".repeat(32) }))
+    expect(holders.own()?.boot).toBe("1".repeat(32))
+    expect(holders.state(recorded)).toEqual({ kind: "gone", proof: "another-boot" })
+    expect(holders.state(legacy)).toEqual({ kind: "alive" })
   })
 
   test("proves nothing when the boot could not be read or did not decode, or no kernel surface can be asked", () => {

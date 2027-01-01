@@ -52,6 +52,7 @@ export function createShellRuntime(tasks: CommandRegistry, dependencies: ShellRu
         const owned = await input.spawnOwned(...launch);
         return claims.claim(owned, {
           order: Date.now(), exempt,
+          ...(launch[1]?.stopHold ? { stopHold: launch[1].stopHold } : {}),
           ...(context.sessionId === undefined ? {} : { sessionId: context.sessionId }),
           ...(context.toolUseId === undefined ? {} : { toolUseId: context.toolUseId }),
         });

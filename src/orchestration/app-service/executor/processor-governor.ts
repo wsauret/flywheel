@@ -1,4 +1,8 @@
-import { availableParallelism } from "node:os"
+import { availableParallelism, totalmem } from "node:os"
+import { measureCommandMemory } from "../../../infra/process/container/container-memory.js"
+import { waitForStopHolds, type StopHold } from "../../../infra/process/container/stop-hold.js"
+import type { MemoryStop } from "../../../infra/supervision/launch/owned-subprocess.js"
+import { stopForMemory } from "../../../infra/supervision/launch/command-memory-stop.js"
 import { containerProcessor, type ContainerProcessor, type ProcessorReading } from "../../../infra/process/container/container-processor.js"
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js"
 import type { ContainerRef } from "../../../infra/process/container/process-container.js"
@@ -60,7 +64,7 @@ export interface ProcessorAdmission {
 }
 
 export interface ProcessorGovernor extends ProcessorAdmission {
-  /** Stops the timer and continues every held container. */
+  /** Stops both timers and continues every held container. */
   dispose(): void
 }
 
@@ -69,6 +73,9 @@ interface Member {
   readonly generation: number
   readonly send: (turns: ProcessorTurns) => void
   claims: ReadonlyMap<string, Claimed>
+  /** Retain each final answer until the executor drops the token, including
+   *  across a lost answer and reattach. Never admit an exited pid again. */
+  settling: ReadonlyMap<string, MemoryStop | null>
   sent: ProcessorTurns
   left: boolean
 }
@@ -86,6 +93,9 @@ interface Claimed {
 /** What the governor knows of one claimed container. */
 interface Container {
   readonly ref: ContainerRef
+  readonly stopHold?: StopHold
+  stopping?: boolean
+  memoryStop?: MemoryStop
   /** Its place in the queue: when it last gave way, else its launch time. */
   place: number
   /** Its position among those that gave way at that same time. */
@@ -132,13 +142,16 @@ type Filled = Pick<AdmissionDecision, "admitted" | "admittedCores" | "exempt" | 
  *  It serves every project and every executor generation of the account, and
  *  it stops and continues containers itself, so a container that one
  *  generation registered is never left stopped by that generation's end. The
- *  timer runs only while some generation claims a container. */
+ *  timers run only while some generation claims a container. The same
+ *  claims govern memory, including held and processor-exempt commands. */
 export function createProcessorGovernor(options: {
   readonly processor?: ContainerProcessor
+  readonly memory?: { readonly measure: typeof measureCommandMemory; readonly stop: typeof stopForMemory; readonly limitBytes: number }
   readonly clock?: ProcessorGovernorClock
   readonly budget?: number
 } = {}): ProcessorGovernor {
   const processor = options.processor ?? containerProcessor()
+  const memory = options.memory ?? { measure: measureCommandMemory, stop: stopForMemory, limitBytes: Math.floor(totalmem() / 2) }
   const clock = options.clock ?? systemClock
   const budget = options.budget ?? availableParallelism()
   const members = new Set<Member>()
@@ -225,10 +238,10 @@ export function createProcessorGovernor(options: {
    *  as a service that crashed, can have left a container stopped that an
    *  executor now claims again. Continuing a running container does nothing,
    *  so every container new to this governor is continued once. */
-  const containerOf = ({ token, pid, order }: ProcessorClaims[number]): Container => {
+  const containerOf = ({ token, pid, order, stopHold }: ProcessorClaims[number]): Container => {
     const known = containers.get(token)
     if (known !== undefined) return known
-    const container: Container = { ref: { token, pid }, place: order, rank: 0, last: undefined, load: undefined, ready: 0, heavy: false, heldSince: undefined, heldMs: 0, turns: undefined }
+    const container: Container = { ref: { token, pid }, ...(stopHold ? { stopHold } : {}), place: order, rank: 0, last: undefined, load: undefined, ready: 0, heavy: false, heldSince: undefined, heldMs: 0, turns: undefined }
     containers.set(token, container)
     processor.release(container.ref)
     return container
@@ -248,8 +261,43 @@ export function createProcessorGovernor(options: {
       })
       if (member !== reporter && sameTurns(member.sent, next)) continue
       member.sent = next
-      member.send(next)
+      member.send(member.settling.size === 0 ? next : [
+        ...next,
+        ...Array.from(member.settling, ([token, memoryStop]) => ({ token, held: false, heldMs: 0, memoryStop })),
+      ])
     }
+  }
+
+  // Stop at most one command per sample. Do not charge its bytes against
+  // another while the executor collects its exit or a stop hold delays it.
+  const sampleMemory = (): void => {
+    const active = [...containers.values()].filter((entry) => !entry.stopping)
+    if (active.length === 0) return
+    const { bytes, critical } = memory.measure(active.map(({ ref }) => ref))
+    let combinedBytes = 0
+    let largest: Container | undefined
+    let peak = 0
+    for (const entry of active) {
+      const used = bytes.get(entry.ref.token) ?? 0
+      combinedBytes += used
+      if (used > peak) {
+        peak = used
+        largest = entry
+      }
+    }
+    const { limitBytes } = memory
+    if (!largest || (peak <= limitBytes && (!critical || combinedBytes <= limitBytes))) return
+    const victim = largest
+    const { ref, stopHold } = victim
+    victim.stopping = true
+    const stop = (): void => {
+      if (containers.get(ref.token) !== victim) return
+      const figures = { bytes: peak, limitBytes, ...(peak <= limitBytes ? { combinedBytes } : {}) }
+      victim.stopping = memory.stop(ref, figures)
+      if (victim.stopping) victim.memoryStop = figures
+    }
+    if (!stopHold) stop()
+    else void waitForStopHolds([{ stopHold, populated: () => containers.get(ref.token) === victim }], 20, Bun.sleep).then(stop)
   }
 
   const stopTicking = (): void => {
@@ -326,19 +374,33 @@ export function createProcessorGovernor(options: {
 
   return {
     join(executor) {
-      const member: Member = { projectId: executor.projectId, generation: executor.generation, send: executor.send, claims: new Map(), sent: [], left: false }
+      const member: Member = { projectId: executor.projectId, generation: executor.generation, send: executor.send, claims: new Map(), settling: new Map(), sent: [], left: false }
       members.add(member)
       return {
         claim(claims) {
           if (member.left) return
           const previous = member.claims
           const now = clock.now()
-          member.claims = new Map(claims.map((claim) => {
+          const active = new Map<string, Claimed>()
+          const settling = new Map<string, MemoryStop | null>()
+          for (const claim of claims) {
+            const { token } = claim
+            if (claim.settling) {
+              settling.set(token, member.settling.get(token) ?? containers.get(token)?.memoryStop ?? null)
+              continue
+            }
             const container = containerOf(claim)
-            return [claim.token, { claim, container, heldBeforeMs: previous.get(claim.token)?.heldBeforeMs ?? heldTotal(container, now) }]
-          }))
+            active.set(token, { claim, container, heldBeforeMs: previous.get(token)?.heldBeforeMs ?? heldTotal(container, now) })
+          }
+          member.claims = active
+          member.settling = settling
           for (const [token, { container }] of previous) if (!member.claims.has(token)) forget(container, member, "claim_ended")
-          if (member.claims.size > 0 && cancelTick === undefined) cancelTick = clock.every(tick, READING_MS)
+          if (containers.size === 0) stopTicking()
+          else if (cancelTick === undefined) {
+            const cancelMemory = clock.every(sampleMemory, 250)
+            const cancelProcessor = clock.every(tick, READING_MS)
+            cancelTick = () => { cancelMemory(); cancelProcessor() }
+          }
           publish(member)
         },
         leave() {

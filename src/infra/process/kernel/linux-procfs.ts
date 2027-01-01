@@ -60,7 +60,8 @@ export function procExited(stat: ProcStat): boolean {
   return stat.state.startsWith("Z") && stat.threads <= 1
 }
 
-function readProcFile(filePath: string): ProcRead {
+/** Reads a procfs text file, distinguishing an absent file from a refused read. */
+export function readProcFile(filePath: string): ProcRead {
   try {
     return { kind: "content", text: fs.readFileSync(filePath, "utf8") }
   } catch (err) {

@@ -396,6 +396,28 @@ describe("bash tool: mutation commands", () => {
     expect(fs.readFileSync(path.join(root, "sub", "out.txt"), "utf8")).toBe(`${root}/sub/a.txt ${root}x/b\n${path.join(root, "sub")}\n`);
   });
 
+  it("reports a memory stop in the result and history and discards the private edits", async () => {
+    const root = project([["a.txt", "original"]]);
+    const exited = Promise.resolve<OwnedExit>({
+      code: null, signal: "SIGKILL", statusOf: "payload", ownership: "surrendered",
+      memoryStop: { bytes: 96 * 1024 ** 2, limitBytes: 64 * 1024 ** 2 },
+    });
+    const { result } = await runMutation(root, cwd => fs.writeFileSync(path.join(cwd, "a.txt"), "partial"), {}, {}, {
+      make: () => makeMockOwnedProcess({ exited }),
+    });
+
+    expect(result.outcome).toBe("error");
+    for (const text of [result.content, result.commandOutput?.output, result.executionOutputTail]) {
+      expect(text).toContain("Stopped: memory limit");
+      expect(text).toContain("96 MB");
+      expect(text).toContain("64 MB");
+    }
+    expect(result.content).toContain("less work");
+    expect(result.content).toContain("discarded");
+    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("original");
+    expect(await remainingCopies(root)).toEqual([]);
+  });
+
   it("lands a command a planned replacement handed over on the build that adopted it, once, with the edit result the launching build lands", async () => {
     const files = [["a.txt", "a\n"], ["gone.txt", "bye\n"]] as const;
     const mutate = (cwd: string): void => {

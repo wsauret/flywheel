@@ -8,7 +8,7 @@ type ProcessorClaims = Parameters<ReturnType<ProcessorGovernor["join"]>["claim"]
  *  while they run, and neither while held, and a timer the test fires. A
  *  reading, and the check that follows the stops of a hold, each take
  *  `listingMs`. */
-export function harness(options: { readonly budget: number; readonly holdFails?: ReadonlySet<string>; readonly listingMs?: number }) {
+export function harness(options: { readonly budget: number; readonly holdFails?: ReadonlySet<string>; readonly listingMs?: number; readonly memory?: NonNullable<Parameters<typeof createProcessorGovernor>[0]>["memory"] }) {
   const running = new Map<string, { readonly threads: number; readonly used: number }>()
   const seconds = new Map<string, number>()
   const stopped = new Set<string>()
@@ -30,6 +30,7 @@ export function harness(options: { readonly budget: number; readonly holdFails?:
   const continued: string[] = []
   const sampled: string[][] = []
   let holdCalls = 0
+  let memoryTick: (() => void) | undefined
   let tick: (() => void) | undefined
   let cancels = 0
   const processor: ContainerProcessor = {
@@ -58,10 +59,15 @@ export function harness(options: { readonly budget: number; readonly holdFails?:
   }
   const governor = createProcessorGovernor({
     processor,
+    ...(options.memory ? { memory: options.memory } : {}),
     budget: options.budget,
     clock: {
       now: () => now,
-      every(run) {
+      every(run, ms) {
+        if (ms === 250) {
+          memoryTick = run
+          return () => { memoryTick = undefined }
+        }
         tick = run
         return () => { cancels += 1; tick = undefined }
       },
@@ -99,7 +105,8 @@ export function harness(options: { readonly budget: number; readonly holdFails?:
       pass(ms)
       tickMs += ms
     },
-    ticking: () => tick !== undefined,
+    sampleMemory: () => memoryTick?.(),
+    ticking: () => tick !== undefined || memoryTick !== undefined,
     /** How often the governor asked for holds. */
     holdCalls: () => holdCalls,
     cancels: () => cancels,

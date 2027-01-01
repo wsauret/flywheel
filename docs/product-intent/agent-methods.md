@@ -838,3 +838,7 @@ When an agent's shell command exits and Flywheel stops processes that the comman
 ## PI-AGENT-210: A headless run can name its data folder
 
 A headless run can name the folder for its project's data, by an option or the matching environment setting. The run then keeps the project's sessions, memory, and settings only there.
+
+## PI-AGENT-214: Flywheel stops a command that uses too much memory
+
+Flywheel stops a local command that uses over half the computer’s memory. Under critical memory pressure, if its commands together exceed half, it stops the largest first. The person and agent see the reason and figures. After a reboot the agent learns which command was interrupted.

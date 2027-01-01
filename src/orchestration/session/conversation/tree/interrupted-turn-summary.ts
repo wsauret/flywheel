@@ -3,6 +3,7 @@ import type { AsyncEventStateReadSurface, StoredFact } from "../../../../infra/s
 import { parseFileMutationFact } from "../../file-mutations/file-mutation-facts.js"
 import { parseProviderRequestAuditFact } from "../../runtime-facts/provider-request-audit-facts.js"
 import { parseStoredSessionRuntimeFact } from "../../runtime-facts/session-runtime-event-types.js"
+import type { ToolExecutionState } from "../../runtime-facts/tool-execution-types.js"
 import { turnEndEntryId, type TurnEnd } from "../turn-end-record.js"
 
 /** Facts a turn leaves behind that outlive the turn itself. Tool inputs,
@@ -27,6 +28,7 @@ const INTERRUPTED_WORK_FACT_TYPES = [
 export interface InterruptedWork {
   readonly finishedTools: readonly string[]
   readonly unconfirmedTools: readonly string[]
+  readonly unconfirmedShellIds?: readonly string[]
   readonly paths: readonly string[]
 }
 
@@ -124,16 +126,18 @@ export async function readInterruptedWork(store: AsyncEventStateReadSurface, sco
   }
   const finishedTools = new Set<string>()
   const unconfirmedTools = new Set<string>()
+  const unconfirmedShellIds: string[] = []
   for (const [toolUseId, call] of calls) {
     if (!named.has(toolUseId) || !isOwn(toolUseId)) continue
     const bucket = finished.has(toolUseId) ? finishedTools : unconfirmedTools
+    if (call.toolName === "bash" && !finished.has(toolUseId)) unconfirmedShellIds.push(toolUseId)
     bucket.add(call.parentToolUseId === undefined ? call.toolName : `${call.toolName} [${toolUseId}]`)
   }
   const paths: string[] = []
   for (const { toolUseId, path } of changes) {
     if (isOwn(toolUseId) && !paths.includes(path)) paths.push(path)
   }
-  return { finishedTools: [...finishedTools], unconfirmedTools: [...unconfirmedTools], paths }
+  return { finishedTools: [...finishedTools], unconfirmedTools: [...unconfirmedTools], paths, ...(unconfirmedShellIds.length ? { unconfirmedShellIds } : {}) }
 }
 
 /** Requests are read newest first, one page at a time, because the requests
@@ -189,8 +193,21 @@ export function hasInterruptedWork(work: InterruptedWork): boolean {
  *  standing order to "continue where you left off" would be wrong. The list is
  *  capped because this is orientation, not an inventory, and the tool timeline
  *  holds the rest. */
-export function interruptedWorkMessage(work: InterruptedWork): string {
+export function interruptedWorkMessage(work: InterruptedWork, reboot?: ToolExecutionState, closingIds: readonly string[] = []): string {
   const parts = ["The process running this turn exited before the turn finished."]
+  if (reboot) {
+    parts.push("The computer rebooted. The cause is unknown.")
+    // Input can precede both dispatch and the assistant watermark. Include
+    // calls closed by this repair without claiming that they started.
+    const commands: string[] = []
+    for (const id of new Set([...closingIds, ...(work.unconfirmedShellIds ?? [])])) {
+      const tool = reboot.tools[id]
+      if (tool?.toolName !== "bash" || tool.status !== "called") continue
+      const command = tool.input?.command
+      commands.push(typeof command === "string" ? `[${id}] ${JSON.stringify(command.length > 160 ? `${command.slice(0, 160)}...` : command)}` : `[${id}]`)
+    }
+    if (commands.length) parts.push(`Shell requests with unconfirmed execution: ${summarize(commands)}. Check their effects and reduce the work before retrying.`)
+  }
   if (work.finishedTools.length > 0) parts.push(`Tools that finished: ${summarize(work.finishedTools)}.`)
   if (work.unconfirmedTools.length > 0) {
     parts.push(`Tools that were called but whose results were lost, so they may not have run: ${summarize(work.unconfirmedTools)}.`)

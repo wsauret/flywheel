@@ -32,6 +32,7 @@ function lifecycleFixture(handlers: Partial<ProjectExecutorLifecycleHandlers> = 
   const served = serveProjectExecutorLifecycle({
     lifecycle: {
       async send(message) { sent.push(message) },
+      onClose: () => () => {},
       onMessage(handler) { deliver = handler; return () => { deliver = undefined } },
       onDetach(handler) { detached.add(handler); return () => { detached.delete(handler) } },
       onReattach(handler) { reattached.add(handler); return () => { reattached.delete(handler) } },
@@ -181,6 +182,28 @@ describe("executor lifecycle commands", () => {
 })
 
 describe("executor processor admission messages", () => {
+  test.each([null, { bytes: 80, limitBytes: 100, combinedBytes: 120 }])("an ambiguous exit waits for the account decision across reattach: %p", async (memoryStop) => {
+    const claims = await freshProcessorClaims()
+    const executor = lifecycleFixture({}, claims)
+    const token = `owned:${crypto.randomUUID()}`
+    const status = { code: null, signal: "SIGKILL", statusOf: "payload", ownership: "surrendered" } as const
+    const exit = Promise.withResolvers<typeof status>()
+    const owned = claims.claim(makeMockOwnedProcess({ token, pid: 41, exited: exit.promise }), { order: 10, exempt: true })
+    await Bun.sleep(0)
+    exit.resolve(status)
+    await Bun.sleep(0)
+    const request = { kind: "processor_claims", claims: [{ token, pid: 41, order: 10, exempt: true, settling: true }] }
+    expect(executor.sent.at(-1)).toEqual(request)
+    await executor.command({ kind: "processor_turns", turns: [] })
+    executor.detach()
+    executor.reattach()
+    await Bun.sleep(0)
+    expect(executor.sent.at(-1)).toEqual(request)
+    await executor.command({ kind: "processor_turns", turns: [{ token, held: false, heldMs: 0, memoryStop }] })
+    expect(await owned.exited).toEqual(memoryStop ? { ...status, memoryStop } : status)
+    expect(claims.claims()).toEqual([])
+  })
+
   test("the whole claimed set is sent at each change and again at each reattach, and the account's word on which take turns, and its absence during a detach, reach the claims", async () => {
     const claims = await freshProcessorClaims()
     const executor = lifecycleFixture({}, claims)

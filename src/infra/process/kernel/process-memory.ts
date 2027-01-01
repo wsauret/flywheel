@@ -16,10 +16,9 @@
  * projections per family names the largest owners of that heap.
  */
 
-import * as fs from "node:fs";
-
 import { darwinProcess } from "./darwin-process-api.js";
 import { Log } from "../../diagnostics/log.js";
+import { readProcFile } from "./linux-procfs.js";
 import { windowsProcessApi } from "./windows-process-api.js";
 
 const log = Log.create({ service: "process-memory" });
@@ -85,16 +84,18 @@ function recordStep(step: MemoryStep, heldProjections: ReadonlyMap<string, numbe
   log.info("process memory footprint moved a step", { ...step, heapUsedBytes: heapUsed, externalBytes: external, heldProjections: Object.fromEntries(heldProjections) });
 }
 
-/** The footprint of this process in bytes, swapped-out memory included, or
- *  nothing when the platform did not answer. */
-function readFootprintBytes(): number | undefined {
+/** The footprint of `pid` (default: this process) in bytes, swapped-out memory
+ *  included, or nothing when the platform did not answer. */
+function readFootprintBytes(pid?: number): number | undefined {
   switch (process.platform) {
     case "darwin":
-      return darwinProcess.footprintBytes(process.pid);
+      return darwinProcess.footprintBytes(pid ?? process.pid);
     case "win32":
-      return windowsProcessApi()?.commitBytes(process.pid);
-    case "linux":
-      return linuxFootprintBytes(fs.readFileSync("/proc/self/status", "utf8"));
+      return windowsProcessApi()?.commitBytes(pid ?? process.pid);
+    case "linux": {
+      const status = readProcFile(`/proc/${pid ?? "self"}/status`);
+      return status.kind === "content" ? linuxFootprintBytes(status.text) : undefined;
+    }
     default:
       return undefined;
   }
@@ -107,4 +108,19 @@ function linuxFootprintBytes(status: string): number | undefined {
   const swapped = /^VmSwap:\s+(\d+) kB$/m.exec(status)?.[1];
   if (resident === undefined || swapped === undefined) return undefined;
   return (Number(resident) + Number(swapped)) * 1024;
+}
+
+/** Linux shares the charge for a mapped page among its users, including
+ *  forked processes. Fall back to the status counters when the kernel
+ *  withholds the rollup, rather than making the process invisible. */
+export function commandFootprintBytes(pid: number): number | undefined {
+  if (process.platform === "linux") {
+    const rollup = readProcFile(`/proc/${pid}/smaps_rollup`);
+    if (rollup.kind === "content") {
+      const resident = /^Pss:\s+(\d+) kB$/m.exec(rollup.text)?.[1];
+      const swapped = /^SwapPss:\s+(\d+) kB$/m.exec(rollup.text)?.[1];
+      if (resident !== undefined && swapped !== undefined) return (Number(resident) + Number(swapped)) * 1024;
+    }
+  }
+  return readFootprintBytes(pid);
 }

@@ -84,6 +84,8 @@ export interface WindowsProcessHold {
 }
 
 export interface WindowsProcessApi {
+  /** The kernel boot GUID in byte order as lowercase hex, or nothing when unavailable. */
+  bootId?(): string | undefined
   /** The creation time of `pid`, which with the pid forms a stable identity. */
   query(pid: number): WindowsProcessQuery
   /** The system time now, as a FILETIME: the unit and clock a creation time
@@ -177,6 +179,12 @@ const BASIC_INFORMATION_OFFSET_PEB = 8
 const PEB_OFFSET_PROCESS_PARAMETERS = 0x20n
 const PARAMETERS_OFFSET_ENVIRONMENT = 0x80n
 const PARAMETERS_OFFSET_ENVIRONMENT_SIZE = 0x3f0n
+/** SYSTEM_BOOT_ENVIRONMENT_INFORMATION starts with the 16-byte BootIdentifier
+ *  GUID, followed by firmware type, padding, and boot flags. */
+const SYSTEM_BOOT_ENVIRONMENT_INFORMATION_CLASS = 90
+const BOOT_ENVIRONMENT_SIZE = 32
+const GUID_SIZE = 16
+
 /** `SystemProcessInformation`: a chain of `SYSTEM_PROCESS_INFORMATION`
  *  records on x64, each followed by one `SYSTEM_THREAD_INFORMATION` per
  *  thread. A record names the offset of the next one, or 0 when it is the
@@ -278,6 +286,13 @@ export function createWindowsProcessApi(kernel32: Kernel32, ntdll: Ntdll): Windo
   // trips a lint rule that reads any `...Error()` call as an error constructor.
   const lastError = symbols.GetLastError
   return {
+    bootId() {
+      const buffer = Buffer.alloc(BOOT_ENVIRONMENT_SIZE)
+      const returned = new Uint32Array(1)
+      const status = ntdll.symbols.NtQuerySystemInformation(SYSTEM_BOOT_ENVIRONMENT_INFORMATION_CLASS, ptr(buffer), buffer.byteLength, ptr(returned))
+      if (status !== 0 || (returned[0] ?? 0) < GUID_SIZE) return undefined
+      return buffer.toString("hex", 0, GUID_SIZE)
+    },
     query(pid) {
       const handle = symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
       if (!handle) {

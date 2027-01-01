@@ -163,7 +163,8 @@ const ReplacementStateSchema: Schema.Codec<ReplacementState> = Schema.Union([
  *  it is held now. `heldMs` is how long it was held in all since this
  *  executor claimed it, as the account measured it: a duration, because the
  *  message can arrive late. The set answers every `processor_claims`, and is
- *  sent whenever anything but a duration changes. */
+ *  sent whenever anything but a duration changes. A settling token gets
+ *  the account's final memory decision, null for an unrelated exit. */
 const PROJECT_EXECUTOR_COMMAND_KINDS = ["start", "start_chat_default", "stop", "blockers", "replacement", "capacity_wake_recorded", "continue_saved_work", "login_shell_path", "processor_turns"] as const
 const ProjectExecutorCommandSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("start"), chatDefault: RuntimeChatDefaultSchema }),
@@ -174,7 +175,12 @@ const ProjectExecutorCommandSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("capacity_wake_recorded"), id: PositiveInteger, error: Schema.optionalKey(NonEmptyString) }),
   Schema.Struct({ kind: Schema.Literal("continue_saved_work"), id: PositiveInteger }),
   Schema.Struct({ kind: Schema.Literal("login_shell_path"), path: NonEmptyString }),
-  Schema.Struct({ kind: Schema.Literal("processor_turns"), turns: Schema.Array(Schema.Struct({ token: NonEmptyString, others: Schema.optionalKey(NonNegativeInteger), held: Schema.Boolean, heldMs: NonNegativeInteger })) }),
+  Schema.Struct({ kind: Schema.Literal("processor_turns"), turns: Schema.Array(Schema.Struct({
+    token: NonEmptyString, others: Schema.optionalKey(NonNegativeInteger), held: Schema.Boolean, heldMs: NonNegativeInteger,
+    memoryStop: Schema.optionalKey(Schema.NullOr(Schema.Struct({
+      bytes: NonNegativeInteger, limitBytes: NonNegativeInteger, combinedBytes: Schema.optionalKey(NonNegativeInteger),
+    }))),
+  })) }),
 ])
 
 /** `process` names the executor's own pid, once, as its first lifecycle
@@ -193,10 +199,11 @@ const ProjectExecutorCommandSchema = Schema.Union([
  *  project's earliest owed time, and the earliest time of a wait the
  *  continuation left for later, at which the account wakes the project next.
  *  `processor_claims` is the complete set of shell containers this executor
- *  owns, for processor admission: each container's ownership token, its
+ *  owns, for processor admission and memory limits: each ownership token, its
  *  supervisor's pid, which names its process group, its launch time in epoch
- *  milliseconds, and whether a chat's own turn started it. It is sent whenever
- *  the set changes and again on every reattach.
+ *  milliseconds, any stop hold, and whether a chat's own turn started it. It is sent whenever
+ *  the set changes and again on every reattach. A settling token asks for
+ *  its final decision only: its process is gone and must not be admitted.
  *  `command_failed` answers one command that could not be done, under its id
  *  when it has one, while the generation keeps serving; a command the
  *  executor could not read names no kind. `failed` ends the generation. */
@@ -209,7 +216,10 @@ const ProjectExecutorEventSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("blockers"), id: Schema.optionalKey(PositiveInteger), blockers: Schema.Array(ReplacementBlockerSchema) }),
   Schema.Struct({ kind: Schema.Literal("capacity_wake"), id: PositiveInteger, at: Schema.NullOr(NonNegativeInteger) }),
   Schema.Struct({ kind: Schema.Literal("saved_work_continued"), id: PositiveInteger, pending: NonNegativeInteger, at: Schema.NullOr(NonNegativeInteger), next: Schema.NullOr(NonNegativeInteger) }),
-  Schema.Struct({ kind: Schema.Literal("processor_claims"), claims: Schema.Array(Schema.Struct({ token: NonEmptyString, pid: PositiveInteger, order: NonNegativeInteger, exempt: Schema.Boolean })) }),
+  Schema.Struct({ kind: Schema.Literal("processor_claims"), claims: Schema.Array(Schema.Struct({
+    token: NonEmptyString, pid: PositiveInteger, order: NonNegativeInteger, exempt: Schema.Boolean,
+    settling: Schema.optionalKey(Schema.Boolean), stopHold: Schema.optionalKey(Schema.Struct({ path: NonEmptyString, boundMs: NonNegativeInteger })),
+  })) }),
   Schema.Struct({ kind: Schema.Literal("command_failed"), command: Schema.optionalKey(Schema.Literals(PROJECT_EXECUTOR_COMMAND_KINDS)), id: Schema.optionalKey(PositiveInteger), reason: NonEmptyString }),
 ])
 

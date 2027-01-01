@@ -224,20 +224,17 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     // left to move.
     if (first === "aborted") foregroundHold?.cleanup();
     if (first === "exited") commandEnded?.();
-    if (first === "aborted") {
-      await managed.interrupt();
-      const settled = await managed.settlement;
-      const { foreground: foregroundOutput } = settled.output;
-      if (!managed.isTracked()) await releaseSpool(foregroundOutput.kind === "bounded");
-      return withSettlement(interruptedForegroundResult(command, foregroundOutput, rawOutput), settled);
-    }
-    if (first === "exited") {
-      const settled = await settleHeldCommand(managed, context.signal, turnOwnership);
+    if (first === "aborted" || first === "exited") {
+      if (first === "aborted") await managed.interrupt();
+      const settled = first === "aborted" ? await managed.settlement : await settleHeldCommand(managed, context.signal, turnOwnership);
       const foregroundOutput = settled.output.foreground;
-      onForegroundSettled?.({ foreground: foregroundOutput, executionOutputTail: settled.displayOutput });
+      if (first === "exited") onForegroundSettled?.({ foreground: foregroundOutput, executionOutputTail: settled.displayOutput });
       if (!managed.isTracked()) await releaseSpool(foregroundOutput.kind === "bounded");
+      // An interrupt can join a memory stop that already owns the exit.
+      const exit = await owned.exited;
+      if (first === "aborted" && !exit.memoryStop) return withSettlement(interruptedForegroundResult(command, foregroundOutput, rawOutput), settled);
       const ranking = await rankForegroundLines({ rankLines: options.rankLines, command, summary: options.summary, foreground: foregroundOutput, rawOutput, sessionKey: context.retrievalSessionId, signal: context.signal });
-      return withSettlement(settledForegroundResult({ command, rawOutput, ranking, settled: { ...settled, exit: await owned.exited }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined, serverLaunch: options.serverLaunch }), settled);
+      return withSettlement(settledForegroundResult({ command, rawOutput, ranking, settled: { ...settled, exit }, stderrTail: managed.stderrTail(), expiredDeadlineSec: managed.deadlineExpired() ? timeoutSec : undefined, serverLaunch: options.serverLaunch }), settled);
     }
     releaseReason = first;
     await managed.track().finally(() => foregroundHold?.cleanup());

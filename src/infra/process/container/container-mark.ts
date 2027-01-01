@@ -1,4 +1,4 @@
-import { bunContainerProbe, namedProcesses, processStart, unixProcessFacts, type ContainerProbe, type ManagedContainer } from "./process-container.js"
+import { bunContainerProbe, namedProcesses, processStart, unixProcessFacts, type ContainerProbe, type ContainerRef, type ManagedContainer } from "./process-container.js"
 import { parseProcStat, procExited } from "../kernel/linux-procfs.js"
 
 /** The mark that every process an owned command starts carries, so that
@@ -79,6 +79,7 @@ export function ownContainerMark(): string | undefined {
 /** One read of the process table, from the platform's kernel surface. */
 interface ProcessTable {
   readonly pids: readonly number[]
+  start(pid: number): string | undefined
   group(pgid: number): readonly number[]
   children(pid: number): readonly number[]
   environment(pid: number): readonly string[] | undefined
@@ -91,17 +92,20 @@ function readTable(probe: ContainerProbe): ProcessTable | undefined {
     if (pids === undefined) return undefined
     const children = new Map<number, number[]>()
     const groups = new Map<number, number[]>()
+    const starts = new Map<number, string>()
     for (const pid of pids) {
       const read = procfs.readStat(pid)
       const stat = read.kind === "content" ? parseProcStat(read.text) : undefined
       // A process that exited and waits to be reaped holds nothing, and its
       // environment reads empty, as a withheld one does.
       if (stat === undefined || procExited(stat)) continue
-      children.set(stat.ppid, [...(children.get(stat.ppid) ?? []), pid])
-      groups.set(stat.pgid, [...(groups.get(stat.pgid) ?? []), pid])
+      starts.set(pid, stat.startTime)
+      append(children, stat.ppid, pid)
+      append(groups, stat.pgid, pid)
     }
     return {
       pids,
+      start: (pid) => starts.get(pid),
       group: (pgid) => groups.get(pgid) ?? [],
       children: (pid) => children.get(pid) ?? [],
       environment(pid) {
@@ -115,10 +119,20 @@ function readTable(probe: ContainerProbe): ProcessTable | undefined {
   if (libproc === undefined || pids === undefined) return undefined
   return {
     pids,
+    start(pid) {
+      const query = libproc.query(pid)
+      return query.kind === "process" ? query.start : undefined
+    },
     group: (pgid) => libproc.group(pgid) ?? [],
     children: (pid) => libproc.children(pid) ?? [],
     environment: (pid) => libproc.environment(pid),
   }
+}
+
+function append(index: Map<number, number[]>, key: number, pid: number): void {
+  const members = index.get(key)
+  if (members) members.push(pid)
+  else index.set(key, [pid])
 }
 
 type MarkReading = "marked" | "unmarked" | "withheld"
@@ -132,9 +146,10 @@ function markReading(environment: readonly string[] | undefined, entry: string, 
   return environment.includes(entry) || environment.some((value) => value.startsWith(`${STRICT_DESCENDANT_SETTLEMENT_VARIABLE}=`) && value.includes(strictEntry)) ? "marked" : "unmarked"
 }
 
-/** Every process other than this one that the command marked `mark`, whose
- *  process group is `pgid`, started, or nothing when the process table did
- *  not answer.
+/** One listing for all commands. Read each environment at most once, and
+ *  never for a process older than every claimed supervisor. Do not cache
+ *  environments across samples: exec can replace one without changing pid
+ *  or start time. Ending a command must also work after its leader exited.
  *
  *  A process belongs to the command when its environment carries the mark,
  *  in whatever group it runs, and when the kernel withholds its environment
@@ -142,31 +157,59 @@ function markReading(environment: readonly string[] | undefined, entry: string, 
  *  environment carries no matching mark or strict ancestor is not the
  *  command's: another owner holds it, or it must outlive the command.
  *
- *  With `throughGroup` false, group `pgid` is not the command's, so a child of
- *  one of its members belongs to that group's owner and is never reached. */
-function markedProcesses(mark: string, pgid: number, probe: ContainerProbe, throughGroup: boolean): readonly number[] | undefined {
+ *  For an outside-only sweep, the group number is no longer ours, so its
+ *  members do not establish ownership of their children. */
+function markedProcesses(containers: readonly ContainerRef[], probe: ContainerProbe, mode: "sample" | "end" | "outside"): Map<string, Set<number>> {
+  const members = new Map<string, Set<number>>()
   const table = readTable(probe)
-  if (table === undefined) return undefined
-  const entry = `${CONTAINER_MARK_VARIABLE}=${mark}`
-  const strictEntry = `/${encodeURIComponent(mark)}/`
-  const readings = new Map<number, MarkReading>()
-  const reading = (pid: number): MarkReading => {
-    const known = readings.get(pid)
-    if (known !== undefined) return known
-    const read = markReading(table.environment(pid), entry, strictEntry)
-    readings.set(pid, read)
-    return read
+  if (table === undefined) return members
+  const strict = new Map<string, Set<number>>()
+  let oldest = Infinity
+  for (const { pid, token } of containers) {
+    const group = new Set<number>(mode === "sample" ? table.group(pid) : [])
+    members.set(token, group)
+    strict.set(encodeURIComponent(token), group)
+    if (mode === "sample") oldest = Math.min(oldest, Number(table.start(pid) ?? 0))
   }
-  const members = new Set(table.pids.filter((pid) => pid !== process.pid && reading(pid) === "marked"))
-  const parents = throughGroup ? [...members, ...table.group(pgid)] : [...members]
-  for (let parent = parents.pop(); parent !== undefined; parent = parents.pop()) {
-    for (const child of table.children(parent)) {
-      if (child === process.pid || members.has(child) || reading(child) !== "withheld") continue
-      members.add(child)
-      parents.push(child)
+  const withheld = new Set<number>()
+  const mark = `${CONTAINER_MARK_VARIABLE}=`
+  const ancestry = `${STRICT_DESCENDANT_SETTLEMENT_VARIABLE}=`
+  for (const pid of table.pids) {
+    if (pid === process.pid || (mode === "sample" && Number(table.start(pid)) < oldest)) continue
+    const environment = table.environment(pid)
+    if (!environment?.length) {
+      withheld.add(pid)
+      continue
+    }
+    for (const value of environment) {
+      if (value.startsWith(mark)) members.get(value.slice(mark.length))?.add(pid)
+      if (value.startsWith(ancestry)) {
+        for (const token of value.slice(ancestry.length).split("/").slice(1, -1)) strict.get(token)?.add(pid)
+      }
     }
   }
-  return [...members]
+  for (const { pid, token } of containers) {
+    const group = members.get(token)
+    if (!group) continue
+    // The group signal already reaches its members. Only use them as
+    // parents when looking for workers to signal individually.
+    const parents = mode === "end" ? [...group, ...table.group(pid)] : [...group]
+    for (const parent of parents) {
+      for (const child of table.children(parent)) {
+        if (!withheld.has(child) || group.has(child)) continue
+        group.add(child)
+        parents.push(child)
+      }
+    }
+    group.delete(process.pid)
+  }
+  return members
+}
+
+/** POSIX groups and marked descendants by launch token, or no readings if
+ *  the process table did not answer. */
+export function commandMembers(containers: readonly ContainerRef[]): ReadonlyMap<string, ReadonlySet<number>> {
+  return markedProcesses(containers, bunContainerProbe, "sample")
 }
 
 /** What the environments of a process group's members say about the launch
@@ -311,7 +354,8 @@ function reachingOutside(group: ManagedContainer | undefined, pgid: number, mark
   let observed = false
   const observe = (): void => {
     observed = true
-    for (const pid of markedProcesses(mark, pgid, probe, group !== undefined) ?? []) {
+    const members = markedProcesses([{ token: mark, pid: pgid }], probe, group ? "end" : "outside")
+    for (const pid of members.get(mark) ?? []) {
       const facts = unixProcessFacts(pid, probe)
       if (facts.kind === "facts" && facts.pgid !== pgid) escaped.set(pid, facts.start)
     }

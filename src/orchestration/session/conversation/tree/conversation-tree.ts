@@ -1,6 +1,7 @@
 import type { ConversationMessage } from "../../../../infra/providers/llm/conversation/conversation-message.js";
 import { createConversationMessageEntries, createConversationMessageEntry, isChatInputEntry } from "./conversation-message-entry.js";
 import { hasInterruptedWork, interruptedTurnEntryId, interruptedWorkMessage } from "./interrupted-turn-summary.js";
+import type { ToolExecutionState } from "../../runtime-facts/tool-execution-types.js";
 import { acceptedHandoffInBatch, chatTurnEndOf, continuedSinceTurnEnd, crashedBeforeProgress, endsAtTurnEnd, isAutomaticCut, isSkippedByWalk, lastExchangeOf, questionExchangeOf, restoreDecision, tailDecision, type TailDecider } from "../turn-end-record.js";
 import { decodeQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND, queuedInputDrops, queuedInputMessage, type QueuedUserInputCell, type QueuedUserInputCommitResult } from "../queued-user-inputs.js";
 import { decodeQueuedBackgroundNotification, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND, queuedBackgroundNotificationDrops, queuedBackgroundNotificationMessage, type QueuedBackgroundNotification } from "../queued-background-notifications.js";
@@ -353,6 +354,8 @@ export class ConversationTree {
      *  model step; a workflow's agent has its run's own restart limits. */
     readonly recovery?: "session" | "workflow-agent";
     readonly waitingOnWork?: boolean;
+    /** Execution evidence from a session whose owner names another boot. */
+    readonly reboot?: ToolExecutionState;
   } = {}): Promise<void> {
     const boundary = await this.storage.getInterruptionBoundary();
     // Only a dead owner's record reads how the turn ended, which needs every
@@ -376,7 +379,8 @@ export class ConversationTree {
       // (`BranchEvidence.hasResult`, "own-turn"). The results closed here are read the
       // same way: the work is read before they commit.
       const evidence = this.branchEvidence();
-      const work = await this.storage.readInterruptedWorkAfter(boundary, (toolUseId) => evidence.hasResult(toolUseId, "own-turn"), closing.map(result => result.toolUseId));
+      const closingIds = closing.map(result => result.toolUseId);
+      const work = await this.storage.readInterruptedWorkAfter(boundary, (toolUseId) => evidence.hasResult(toolUseId, "own-turn"), closingIds);
       // Only recovery over a dead owner may read an unanswered message as an
       // unfinished turn: a live writer commits a task and its held input at
       // consecutive idle boundaries with no request between them. For the
@@ -403,7 +407,9 @@ export class ConversationTree {
       // ends at a person's question, answered or not, is that question's
       // exchange: its turn was not interrupted.
       const unrecorded = hasInterruptedWork(work) && !endsAtTurnEnd(tail) && question === undefined;
-      if (unrecorded || unfinished || cutAnswer || cutWait || continued || parked) record = { kind: "user", content: interruptedWorkMessage(work), origin: "system" };
+      if (unrecorded || unfinished || cutAnswer || cutWait || continued || parked) {
+        record = { kind: "user", content: interruptedWorkMessage(work, options.reboot, closingIds), origin: "system" };
+      }
     }
     // A person's message after a cut supersedes it. Input accepted before
     // this exit must not look like that newer decision. Keep the original

@@ -3,7 +3,7 @@ import { errnoCode } from "../../infra/platform/files/system-error.js";
 import { Log } from "../../infra/diagnostics/log.js";
 import { ownerPidRelativePath, resolveOwnerPidPath } from "../../infra/platform/files/paths.js";
 import { stateDirLocation, type ProjectStateDir } from "../../infra/platform/files/project-state-directory.js";
-import { decodeHolderText, encodeHolderText, processHolders } from "../../infra/process/process-holder.js";
+import { decodeHolderText, encodeHolderText, processHolders, type GoneProof } from "../../infra/process/process-holder.js";
 import { readFileUnder, removeFileUnder, writeFileUnder, type ContainedFileLocation } from "../../infra/platform/files/write-file-under.js";
 
 const log = Log.create({ service: "session-pid-lock" });
@@ -66,24 +66,30 @@ function readOwnerPid(sessionId: string, stateDir: ProjectStateDir): Buffer | un
  *  in-flight turn twice. A bare pid that an earlier build wrote is kept while
  *  that pid runs. */
 export function isSessionOwnerGone(sessionId: string, stateDir: ProjectStateDir): boolean {
+  return sessionOwnerAbsence(sessionId, stateDir) !== undefined;
+}
+
+/** The proof that permits recovery. Only another boot proves a reboot;
+ *  a missing record and a dead process do not. */
+export function sessionOwnerAbsence(sessionId: string, stateDir: ProjectStateDir): GoneProof | "missing" | undefined {
   const pidPath = resolveOwnerPidPath(sessionId, stateDir);
   let bytes: Buffer | undefined;
   try {
     bytes = readOwnerPid(sessionId, stateDir);
   } catch (err) {
     warnUnknownOnce({ sessionId, pidPath, code: errnoCode(err), reason: errorMessage(err) });
-    return false;
+    return undefined;
   }
-  if (bytes === undefined) return true;
+  if (bytes === undefined) return "missing";
   const content = bytes.toString("utf-8");
   const holder = decodeHolderText(content);
   if (holder === undefined) {
     log.info("owner pid lock contains invalid pid", { sessionId, pidPath, bytes: bytes.length });
-    return true;
+    return "missing";
   }
   const state = processHolders.state(holder);
   if (state.kind === "unknown") warnUnknownOnce({ sessionId, pidPath, pid: holder.pid, reason: state.reason });
-  return state.kind === "gone";
+  return state.kind === "gone" ? state.proof : undefined;
 }
 
 /** A missing or unreadable lock proves no ownership, even when it permits

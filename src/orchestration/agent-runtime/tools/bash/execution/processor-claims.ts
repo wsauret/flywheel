@@ -15,12 +15,16 @@
  * its word can reach a stalled or detached executor long after the hold.
  */
 
-import type { OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
+import type { StopHold } from "../../../../../infra/process/container/stop-hold.js";
+import { readMemoryStop } from "../../../../../infra/supervision/launch/command-memory-stop.js";
+import type { MemoryStop, OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
 
 /** One claimed container as the account's governor reads it. `order` is the
  *  launch time in epoch milliseconds, so a container a later build adopts
  *  keeps its place in the queue. */
 interface ProcessorClaimView {
+  readonly settling?: boolean;
+  readonly stopHold?: StopHold;
   readonly token: string;
   readonly pid: number;
   readonly order: number;
@@ -51,6 +55,7 @@ export interface ProcessorTime extends HeldTime {
 
 /** One container that takes turns or was held, as the account states it. */
 interface ProcessorTurn {
+  readonly memoryStop?: MemoryStop | null;
   readonly token: string;
   /** Absent once its turns ended. */
   readonly others?: number;
@@ -61,6 +66,7 @@ interface ProcessorTurn {
 
 /** What one claim states besides its container. */
 interface ProcessorClaimInput {
+  readonly stopHold?: StopHold;
   readonly order: number;
   /** A chat's own turn started the command, so the governor never holds it. */
   readonly exempt: boolean;
@@ -81,8 +87,10 @@ export interface ProcessorClaims {
   heldTime(token: string): ProcessorTime;
   /** Every claimed container, oldest first. */
   claims(): readonly ProcessorClaimView[];
-  /** Told each time the claimed set or an exemption changes. */
-  onClaimsChanged(listener: () => void): () => void;
+  /** Told each time the claimed set or an exemption changes. The account
+   *  also answers final stop decisions. Unsubscribe it only on permanent
+   *  close, not when its transport detaches. */
+  onClaimsChanged(listener: () => void, role?: "account"): () => void;
   /** Takes the account's complete set of this executor's containers that take
    *  turns or were held. A token this executor no longer claims is ignored. */
   applyTurns(turns: readonly ProcessorTurn[]): void;
@@ -98,6 +106,7 @@ export interface ProcessorClaims {
 }
 
 interface Claim extends ProcessorClaimInput, ProcessorTime {
+  settling?: PromiseWithResolvers<MemoryStop | null>;
   readonly token: string;
   readonly pid: number;
   /** Set while the container takes turns. */
@@ -128,6 +137,7 @@ function createProcessorClaims(): ProcessorClaims {
     if (session.size === 0) turnsBySession.delete(claim.sessionId);
     else turnsBySession.set(claim.sessionId, session);
   };
+  let report: (() => void) | undefined;
   const claimListeners = new Set<() => void>();
   const holdListeners = new Set<(sessionId: string) => void>();
   const claimsChanged = (): void => { for (const listener of claimListeners) listener(); };
@@ -192,6 +202,7 @@ function createProcessorClaims(): ProcessorClaims {
           token: owned.token,
           pid: owned.pid,
           order: input.order,
+          ...(input.stopHold ? { stopHold: input.stopHold } : {}),
           exempt: input.exempt,
           turns: undefined,
           released: undefined,
@@ -212,32 +223,69 @@ function createProcessorClaims(): ProcessorClaims {
         claimsChanged();
       }
       const release = (): void => { unclaim(owned.token); };
-      void owned.exited.then(release, release);
+      const exited = owned.exited.then(async (exit) => {
+        try {
+          // A group kill reports SIGKILL, a terminated job exits with 1, and
+          // an adopted supervisor can only report a closed channel.
+          if (exit.memoryStop || (exit.statusOf === "payload" && exit.signal !== "SIGKILL" && !(process.platform === "win32" && exit.code === 1))) return exit;
+          const memoryStop = readMemoryStop(owned.token);
+          if (memoryStop) return { ...exit, memoryStop };
+          const claim = claims.get(owned.token);
+          if (!report || !claim) return exit;
+          // The kernel can deliver the exit before the account can send a
+          // decision. Ask after exit, before dropping this token. An earlier
+          // report of turns cannot answer this question.
+          claim.settling ??= Promise.withResolvers<MemoryStop | null>();
+          report();
+          const decision = await claim.settling.promise;
+          return decision ? { ...exit, memoryStop: decision } : exit;
+        } finally {
+          release();
+        }
+      }, (error: unknown) => { release(); throw error; });
       const handOver = owned.handOver;
-      if (handOver === undefined) return owned;
-      return {
+      const claimed: OwnedProcess = {
         ...owned,
+        exited,
+        async terminate(end) {
+          await owned.terminate(end);
+          return exited;
+        },
+      };
+      if (handOver === undefined) return claimed;
+      return {
+        ...claimed,
         handOver: async (request) => {
           const answer = await handOver(request);
           // The next build claims the command again when it adopts it.
           if (answer.kind === "handed_over") release();
-          return answer;
+          return answer.kind === "exited" ? { kind: "exited", exit: await exited } : answer;
         },
       };
     },
     heldTime: (token) => claims.get(token) ?? NEVER_HELD,
     claims: () => [...claims.values()]
       .sort((a, b) => a.order - b.order)
-      .map(({ token, pid, order, exempt }) => ({ token, pid, order, exempt })),
-    onClaimsChanged(listener) {
+      .map(({ token, pid, order, exempt, stopHold, settling }) => ({ token, pid, order, exempt, ...(stopHold ? { stopHold } : {}), ...(settling ? { settling: true } : {}) })),
+    onClaimsChanged(listener, role) {
       claimListeners.add(listener);
-      return () => { claimListeners.delete(listener); };
+      if (role === "account") report = listener;
+      return () => {
+        claimListeners.delete(listener);
+        if (report !== listener) return;
+        report = undefined;
+        for (const claim of claims.values()) claim.settling?.resolve(null);
+      };
     },
     applyTurns(turns) {
       const byToken = new Map(turns.map((turn) => [turn.token, turn]));
       const changed: (string | undefined)[] = [];
       for (const claim of claims.values()) {
         const next = byToken.get(claim.token);
+        if (claim.settling) {
+          if (next?.memoryStop !== undefined) claim.settling.resolve(next.memoryStop);
+          continue;
+        }
         setHeld(claim, next?.held ?? false, next?.heldMs ?? 0);
         if (next?.others === undefined) {
           if (endTurns(claim)) changed.push(claim.sessionId);

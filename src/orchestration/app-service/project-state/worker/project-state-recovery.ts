@@ -25,7 +25,10 @@ import { loadSessionPendingFileMutations, reconcilePendingFileMutations } from "
 import { recoverFinalizedToolResultCheckpoints } from "../../../agent-runtime/loop/tool-calls/finalized-tool-result-checkpoint.js"
 import { FINALIZED_TOOL_RESULT_IN_FLIGHT_KIND } from "../../../session/history/finalized-tool-result-checkpoint-schema.js"
 import { createSessionManager, type SessionManager } from "../../../session/manager.js"
-import { isSessionOwnedBy, isSessionOwnerGone } from "../../../session/pid-lock.js"
+import { isSessionOwnedBy, isSessionOwnerGone, sessionOwnerAbsence } from "../../../session/pid-lock.js"
+import { lostWork } from "../../../session/control/background-work/background-scripts.js"
+import { commandCompletionText } from "../../../session/control/background-work/background-work-notifications.js"
+import { holdNoticedEnd } from "../../../agent-runtime/background-execution/noticed-end.js"
 import type { DurableSessionCatalogRow } from "../../../session/metadata/catalog/session-catalog-types.js"
 import { workflowMembershipReader } from "../../../session/metadata/workflow-membership.js"
 import { createSessionFactWriter } from "../../../session/persistence/session-fact-writer.js"
@@ -174,12 +177,14 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
     parentSessionId, reader: projectionReader, projectionReader, writer,
   })
 
-  /** Whether nothing serves the session any more. The project has one state
+  /** Why nothing serves the session any more. The project has one state
    *  Worker, so before a claim is repaired, a record of this process names a
    *  service generation that ended. Another process, such as a one-shot run,
    *  keeps its own sessions. */
-  const unserved = (sessionId: string): boolean =>
-    isSessionOwnerGone(sessionId, directories.stateDir) || isSessionOwnedBy(sessionId, directories.stateDir, process.pid)
+  const recoveryProof = (sessionId: string, requireGone: boolean) =>
+    sessionOwnerAbsence(sessionId, directories.stateDir)
+    ?? (!requireGone && isSessionOwnedBy(sessionId, directories.stateDir, process.pid) ? "previous-generation" : undefined)
+  const unserved = (sessionId: string): boolean => recoveryProof(sessionId, false) !== undefined
 
   /** `continues` says that an account service served the project until the
    *  exit. A one-shot run's exit continues nothing. */
@@ -207,8 +212,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
     const row = workflow ? undefined : (await manager.listForIds([sessionId])).sessions[0]
     // Every write of this service waits for the repair, so only another
     // process can have taken the session since its claim.
-    const mayRecover = () => onUse === "gone" ? isSessionOwnerGone(sessionId, directories.stateDir) : unserved(sessionId)
-    if (!workflow && !mayRecover()) {
+    if (!workflow && recoveryProof(sessionId, onUse === "gone") === undefined) {
       log.info("session recovery left to a new owner", { sessionId })
       return null
     }
@@ -239,7 +243,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
         const recovery = continues && !onUse && !pendingDeletion && errors.length === 0 && row ? await continuedWork(row) : undefined
         // A damaged page of a saved fold repeats the conversation repairs
         // over the facts; each repair reads what an earlier one committed.
-        await recoverProjectionPages(() => recoverSessionConversations(sessionId, { row, mayRecover, onUse: onUse !== undefined, cut, recovery }))
+        await recoverProjectionPages(() => recoverSessionConversations(sessionId, { row, onUse, cut, recovery }))
       }
     } catch (error) {
       if (!unreadableRecoveryHistory(error)) throw error
@@ -306,14 +310,14 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
     return conversationId !== undefined && await hasOpenChatTurn(projectionReader, sessionId, conversationId) ? "session" : undefined
   }
 
-  async function recoverSessionConversations(sessionId: string, { row, mayRecover, onUse, cut, recovery }: {
+  async function recoverSessionConversations(sessionId: string, { row, onUse, cut, recovery }: {
     readonly row: DurableSessionCatalogRow | undefined
-    readonly mayRecover: () => boolean
-    readonly onUse: boolean
+    readonly onUse: OwedRecovery["onUse"]
     /** The exit found the session active. */
     readonly cut: boolean
     readonly recovery: "session" | "workflow-agent" | undefined
   }): Promise<void> {
+    const mayRecover = () => recoveryProof(sessionId, onUse === "gone") !== undefined
     const fallbackConversationId = row?.conversationId
     const owner = { kind: "session" as const, sessionId }
     const facts = createSessionFactWriter({ owner, writer })
@@ -351,7 +355,16 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
         const tree = await tryOpenConversationTree(options)
         if (!tree) continue
         try {
-          if (!mayRecover()) return
+          const proof = recoveryProof(sessionId, onUse === "gone")
+          if (proof === undefined) return
+          // Activation replaces the owner record before a host can report
+          // lost commands. Hold their notices while the boot proof survives.
+          const reboot = cut && proof === "another-boot" && conversationId === fallbackConversationId
+          if (reboot) {
+            for (const { meta, result, record } of await lostWork(projectionReader, sessionId, () => false, "reboot")) {
+              await holdNoticedEnd(writer, options, { key: meta.notificationKey, text: commandCompletionText(meta, result) }, { record })
+            }
+          }
           const hadExchange = abandonedExchangeResults(tree.lastExchange()).length > 0
           await recoverFinalizedToolResultCheckpoints({ ...options, tree })
           const executions = await projection.replay()
@@ -364,6 +377,7 @@ function createProjectRecovery(input: ProjectRecoveryPorts & ProjectStateStartup
             // Close the exchange in the record's own batch. A separate
             // interruption result would hide the work that the cut lost.
             await tree.recordInterruptedTurn({
+              ...(reboot ? { reboot: executions } : {}),
               ownerDead: !onUse || hadExchange, cutsRestoredWait: !continued, holdsWait: (id) => openReplyWaits.has(id), protectedToolUseIds,
               ...(recovery !== undefined && conversationId === fallbackConversationId ? { recovery } : {}),
               waitingOnWork: recovery !== undefined && (openReplyWaits.size > 0 || [...executions.unfinished].some((id) => {

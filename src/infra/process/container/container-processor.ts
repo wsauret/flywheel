@@ -119,7 +119,9 @@ export function containerProcessor(platform: ProcessorPlatform | undefined = hos
   }
 }
 
-function hostProcessorPlatform(): ProcessorPlatform | undefined {
+/** Host operations, including a membership listing independent of CPU sampling.
+ *  An unavailable kernel API leaves the platform unanswered. */
+export function hostProcessorPlatform(): ProcessorPlatform | undefined {
   if (process.platform === "win32") {
     const jobs = windowsJobApi()
     const processes = windowsProcessApi()

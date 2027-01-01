@@ -1,6 +1,9 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import * as path from "node:path"
+import { tmpdir } from "node:os"
+import { privateTemporaryRoot } from "../../../../../src/infra/platform/files/private-temporary-root.js"
+import type { OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
 
 import { asAsyncEventReadSurface, asAsyncEventWriter, CorruptEventRowError, type AsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { readOutcomeRecord, writeOutcomeRecord } from "../../../../../src/infra/supervision/launch/command-handover.js"
@@ -269,20 +272,29 @@ describe("the executor's keeper of handed-over commands", () => {
     expect(fixture.keeper.sessions()).toEqual([])
   })
 
-  test.each(["running", "recovering"] as const)("a rejected settled-output write while %s leaves the row and supervisor evidence for a later keeper to recover", async (source) => {
+  test.each(["running", "recovering", "stopped for memory"] as const)("a rejected settled-output write while %s leaves the row and supervisor evidence for a later keeper to recover", async (source) => {
+    const memory = source === "stopped for memory"
+    const exit = Promise.withResolvers<OwnedProcessExit>()
+    const token = `owned:${crypto.randomUUID()}`
     const fixture = await kept({
-      row: { kept: true },
+      row: { kept: true, token },
+      ...(memory ? { adopt: (): AdoptionAnswer => ({ kind: "adopted", owned: { ...fixture.container.owned, token, exited: exit.promise } }) } : {}),
       ...(source === "recovering" ? { adopt: (): AdoptionAnswer => ({ kind: "ended", record: readOutcomeRecord(fixture.row.recordPath) }) } : {}),
       writeOutput: async () => { throw new Error("final output write refused") },
     })
-    writeOutcomeRecord(fixture.row.recordPath, {
+    const marker = path.join(privateTemporaryRoot(tmpdir(), "flywheel-leases"), `${encodeURIComponent(token)}.memory`)
+    if (!memory) writeOutcomeRecord(fixture.row.recordPath, {
       version: 1, handedOverAtMs: 1,
       outcome: { code: 0, signal: null, deadlineExpired: false, endedAtMs: Date.now() },
     })
     const evidence = readFileSync(fixture.row.recordPath, "utf8")
 
     await fixture.keep()
-    fixture.container.end(0)
+    if (memory) {
+      closing.push(async () => { rmSync(marker, { force: true }) })
+      writeFileSync(marker, JSON.stringify({ bytes: 8192, limitBytes: 4096 }))
+      exit.resolve({ statusOf: "supervisor", code: null, signal: null, ownership: "surrendered" })
+    } else fixture.container.end(0)
     await until(() => fixture.commandRecords().some((record) => record.state === "settled"))
     await fixture.keeper.close()
 
@@ -304,6 +316,11 @@ describe("the executor's keeper of handed-over commands", () => {
     await recovery.keep(authority, await commandHandoversOfAsync(authority.reader, STEP.sessionId, STEP.conversationId))
     await recovery.close()
 
+    if (memory) {
+      expect(fixture.heldText()[0]).toContain("Stopped: memory limit")
+      expect(fixture.heldText()[0]).toContain("8 KB")
+      expect(existsSync(marker)).toBe(false)
+    }
     expect(fixture.recordedOutputs()).toEqual(["toolu_previous"])
     expect(await fixture.rows()).toEqual([])
     expect(existsSync(fixture.row.recordPath)).toBe(false)

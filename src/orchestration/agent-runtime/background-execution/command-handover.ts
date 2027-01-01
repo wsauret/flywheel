@@ -35,6 +35,7 @@ import type { ServeLane } from "../../../infra/platform/cli-subprocess.js"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
+import { forgetMemoryStop, readMemoryStop } from "../../../infra/supervision/launch/command-memory-stop.js"
 import type { OwnedProcess } from "../../../infra/supervision/launch/owned-subprocess.js"
 import { backgroundLauncher, type LauncherScope } from "../../../infra/process-supervisor.js"
 import { commandHandoverRetirement, commandHandoversOfAsync, markCommandKept, retireCommandHandover, writeCommandHandover, type CommandCompletion, type CommandHandoverRow, type StoredCommandHandover } from "../../session/command-handover.js"
@@ -173,7 +174,8 @@ async function handOverCommand(host: CommandHandoverScope, command: ManagedComma
     // a close. Its completion is held for its conversation as the row
     // retires, so the conversation's next run reads it once.
     if (answer.kind === "unacknowledged") command.stop()
-    await retireEndedCommand(authority, stored, command, await command.done, await waiterOf(command.meta.id))
+    const retired = await retireEndedCommand(authority, stored, command, await command.done, await waiterOf(command.meta.id))
+    if (retired) forgetMemoryStop(owned.token)
     record(answer.kind, answer.kind === "exited" ? "it ended before its supervisor took it" : "its supervisor did not acknowledge the handover")
   } catch (err) {
     record("failed", errorMessage(err))
@@ -270,7 +272,10 @@ async function adoptCommand(host: CommandHandoverHost, stored: StoredCommandHand
       rowState = await retireCommandHandover(host.authority.writer, stored) ? "retired" : "lost"
       // The supervisor records the command's end once more when it exits,
       // for no reader: this host publishes that end itself.
-      void command.done.then(() => removeHandoverRemains({ recordPath: row.recordPath }))
+      if (rowState === "retired") void command.done.then(() => {
+        forgetMemoryStop(row.token)
+        return removeHandoverRemains({ recordPath: row.recordPath })
+      })
     }
   }
   log.info("adopted a handed-over command", {
@@ -316,9 +321,10 @@ async function adoptRow(host: CommandHandoverHost, stored: StoredCommandHandover
  *  retired the row. */
 async function settleRow(host: CommandHandoverHost, stored: StoredCommandHandover, record: Exclude<OutcomeRecordRead, { kind: "unreadable" }>, registry: AdoptingRegistry): Promise<boolean> {
   const { row } = stored
+  const memoryStop = record.kind === "record" && record.record.outcome ? undefined : readMemoryStop(row.token)
   const command = startManagedCommand({
     ...handedOverCommandInput(host, row, registry.privateCopies),
-    source: { observed: Promise.resolve(recordedEnd(record)) },
+    source: { observed: Promise.resolve<ManagedCommandEnd>(memoryStop === undefined ? recordedEnd(record) : { kind: "exited", code: null, signal: null, memoryStop }) },
     // The command has ended: nothing streams, and no stderr pipe remains.
     executionOutputThrottleMs: 0,
     postExitDrainGraceMs: 0,
@@ -338,7 +344,10 @@ async function settleRow(host: CommandHandoverHost, stored: StoredCommandHandove
 export async function settleCommandHandover(authority: Pick<CommandHandoverAuthority, "projectionReader" | "writer">, stored: StoredCommandHandover, command: TrackedCommand, result: BackgroundWorkResult, waiter: string | undefined, output: void | Promise<void>): Promise<RetiredEnd> {
   await output
   const retired = await retireEndedCommand(authority, stored, command, result, waiter)
-  if (retired) await Promise.all([removeHandoverRemains(stored.row), removePersonShellFiles(stored.row)])
+  if (retired) {
+    forgetMemoryStop(stored.row.token)
+    await Promise.all([removeHandoverRemains(stored.row), removePersonShellFiles(stored.row)])
+  }
   return retired
 }
 
@@ -354,6 +363,7 @@ export function handedOverCommandInput(host: CommandHandoverScope, row: CommandH
     ...(row.modelRequestId ? { modelRequestId: row.modelRequestId } : {}),
   }
   return {
+    handedOver: true,
     processId: row.processId,
     description: row.description,
     ...(row.summary === undefined ? {} : { summary: row.summary }),

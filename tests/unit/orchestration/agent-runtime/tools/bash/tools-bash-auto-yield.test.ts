@@ -277,7 +277,7 @@ describe("bash automatic yield", () => {
     expect(registry.activeTaskCount()).toBe(0);
   });
 
-  it("terminates and settles an aborted candidate before background transfer", async () => {
+  it.each([false, true])("settles an aborted candidate before background transfer (memory stop already in progress: %p)", async (memoryStop) => {
     const exit = Promise.withResolvers<OwnedExit>();
     const launched = Promise.withResolvers<void>();
     const turn = new AbortController();
@@ -300,8 +300,11 @@ describe("bash automatic yield", () => {
     expect(notifications).toEqual([]);
 
     await waitUntil(() => spawn.terminated.length === 1);
-    exit.resolve({ code: 143, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" });
-    await expect(execution).resolves.toMatchObject({ outcome: "interrupted" });
+    exit.resolve(memoryStop
+      ? { code: null, signal: "SIGKILL", statusOf: "payload", ownership: "surrendered", memoryStop: { bytes: 8192, limitBytes: 4096 } }
+      : { code: 143, signal: "SIGTERM", statusOf: "payload", ownership: "surrendered" });
+    if (memoryStop) await expect(execution).resolves.toMatchObject({ outcome: "error", content: expect.stringContaining("Stopped: memory limit") });
+    else await expect(execution).resolves.toMatchObject({ outcome: "interrupted" });
     expect(spawn.terminated).toEqual([8082]);
     expect(registry.activeTaskCount()).toBe(0);
     expect(notifications).toEqual([]);

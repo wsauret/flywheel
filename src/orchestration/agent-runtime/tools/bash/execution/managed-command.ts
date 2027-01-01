@@ -1,14 +1,15 @@
 import { rm, stat } from "node:fs/promises";
 
+import { forgetMemoryStop } from "../../../../../infra/supervision/launch/command-memory-stop.js";
 import type { CommandHandover } from "../../../../../infra/supervision/launch/command-handover.js";
 import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
 import { isPersonShellId } from "../../../../../infra/substrate/person-shell.js";
-import type { HandoverAnswer, OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
+import type { HandoverAnswer, MemoryStop, OwnedProcess } from "../../../../../infra/supervision/launch/owned-subprocess.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import { formatNotAppliedFiles } from "../../../../../infra/substrate/file-mutations/not-applied-files.js";
 import type { CommandRegistry, SettledProjectMutation } from "../../../../session/control/background-work/background-work.js";
 import type { BackgroundKillSource, BackgroundWorkResult, CommandExit, ToolCallIdentity } from "../../../../session/control/background-work/background-work-types.js";
-import { boundOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, openSpoolFile, type OutputTail, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote, withOmissionMarker } from "./bash-output-tail.js";
+import { boundOutputTail, createShellOutputAccumulator, createTailEmitter, isNoOutput, memoryStopNote, openSpoolFile, type OutputTail, readBackgroundProcessOutput, readSpoolGrowth, type ServerLaunch, type SettledShellOutput, shellObservation, stoppedAtExitNote, withOmissionMarker } from "./bash-output-tail.js";
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import type { PrivateCopy, ProjectMutationLanding } from "./shell-runtime-types.js";
 import { createStderrTail, drainStderr, silentFailureStderr } from "./shell-stderr.js";
@@ -70,6 +71,7 @@ export type ManagedCommandEnd =
       readonly kind: "exited";
       readonly code: number | null;
       readonly signal: NodeJS.Signals | null;
+      readonly memoryStop?: MemoryStop;
       readonly recorded?: { readonly deadlineExpired: boolean; readonly endedAtMs: number };
       /** The processes the command left running, which its exit stopped. */
       readonly stoppedAtExit?: readonly TerminatedProcess[];
@@ -83,6 +85,8 @@ type ManagedCommandSource =
   | { readonly observed: Promise<ManagedCommandEnd> };
 
 interface ManagedCommandInput {
+  /** The handover owner retires evidence together with the durable row. */
+  readonly handedOver?: boolean;
   readonly source: ManagedCommandSource;
   readonly processId: string;
   /** The command text, as the notification states it. */
@@ -259,7 +263,7 @@ const STOPPED_BY = { user: "the person", agent: "the agent", runtime: "the runti
 
 /** How a watch ended, as its last notice and its transcript row state it. */
 interface WatchSummary {
-  readonly cause: "too_much_output" | "deadline" | "stopped" | "exit" | "ended";
+  readonly cause: "memory_limit" | "too_much_output" | "deadline" | "stopped" | "exit" | "ended";
   readonly text: string;
 }
 
@@ -273,6 +277,9 @@ function watchSummary(input: {
 }): WatchSummary {
   const delivered = `It delivered ${eventCount(input.events)}.`;
   const after = formatDuration(input.durationMs);
+  if (input.end.kind === "exited" && input.end.memoryStop) {
+    return { cause: "memory_limit", text: `${memoryStopNote(input.end.memoryStop)} ${delivered}` };
+  }
   if (input.overLimit) {
     return { cause: "too_much_output", text: `The watch was stopped because the command wrote too much output: ${eventCount(input.overLimit.dropped)} dropped over ${Math.round(input.overLimit.overLimitMs / 1000)}s. ${delivered} Start it again with a more selective command.` };
   }
@@ -291,6 +298,7 @@ function endLine(end: ManagedCommandEnd, durationMs: number, description: string
       ? `Background command ended without a recorded exit status: ${description}`
       : `Background command ended with the previous runtime: ${description}`;
   }
+  if (end.memoryStop) return `${memoryStopNote(end.memoryStop)}\nBackground command ran for ${formatDuration(durationMs)}: ${description}`;
   const how = end.code !== null ? `exited with code ${end.code}` : `ended by ${end.signal === null ? "a signal" : `signal ${end.signal}`}`;
   return `Background command ${how} after ${formatDuration(durationMs)}: ${description}`;
 }
@@ -311,6 +319,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
   const interruption = new AbortController();
   // Set at the command's exit. An interrupt after it has only the landing left to cut.
   let commandExited = false;
+  let handoverOwnsEvidence = input.handedOver;
   let stoppedBy: BackgroundKillSource | undefined;
   // Set once another presence holds the command, in this process or in a
   // later build, so this one lands nothing either.
@@ -460,10 +469,15 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     return finishTailerPromise;
   };
   const ended: Promise<ManagedCommandEnd> = "owned" in source
-    ? source.owned.exited.then((exit) => ({ kind: "exited", code: exit.code, signal: exit.signal, ...(exit.stoppedAtExit === undefined ? {} : { stoppedAtExit: exit.stoppedAtExit }) }))
+    ? source.owned.exited.then((exit) => ({ kind: "exited", ...exit }))
     : source.observed;
   const settlement = (async (): Promise<ManagedSettlement> => {
     const end = await ended;
+    const memoryStop = end.kind === "exited" ? end.memoryStop : undefined;
+    if (memoryStop) {
+      watchHalted = true;
+      deadlineExpired = false;
+    }
     commandExited = true;
     clearDeadline();
     // A launch that died before the script ran leaves its reason on the
@@ -472,13 +486,11 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     await finishTailer();
     const endedAtMs = end.kind === "exited" && end.recorded ? end.recorded.endedAtMs : Date.now();
     const output = settlementOutput.finalize(logPath);
-    const evidence = end.kind === "exited"
+    const evidence = end.kind === "exited" && !memoryStop
       ? await exitEvidence({ exitCode: end.code, command: description, logPath, statusSource: input.statusSource, silent: isNoOutput(output.foreground), platform: input.platform })
       : {};
-    // A command whose own exit no one recorded ended with a runtime that
-    // died, as a crash ends one, so its changes are discarded as an
-    // interrupt's are.
-    if (end.kind !== "exited") interruption.abort();
+    // Neither a memory stop nor a runtime crash can publish a partial edit.
+    if (memoryStop || end.kind !== "exited") interruption.abort();
     let landing: ProjectMutationLanding | undefined;
     if (input.commandFiles) {
       const signal = mergeAbortSignals(interruption.signal, input.landingSignal);
@@ -488,10 +500,11 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     } else if (!released && input.privateCopy) {
       landing = await input.privateCopy.land({ signal: mergeAbortSignals(interruption.signal, input.landingSignal), output: shellObservation(description, output.foreground, true).text });
     }
-    const report = displayedLandingReport(landing);
+    const report = [displayedLandingReport(landing), memoryStop && memoryStopNote(memoryStop)].filter(Boolean).join("\n");
     const shown = boundOutputTail(withReport(output.displayTail, report));
     const displayOutput = watchPlace === undefined ? withOmissionMarker(shown) : shown.text;
     if (!released && report) emitTail?.(displayOutput);
+    if (memoryStop && owned && !handoverOwnsEvidence) forgetMemoryStop(owned.token);
     return { end, output, displayOutput, durationMs: ranMs(startedAtMs, heldTime, endedAtMs), evidence, ...(landing ? { landing } : {}) };
   })();
   /** Whether the watch's deadline passed, which bounds how long its ending
@@ -563,7 +576,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     try {
       const { end, output: { notificationTail }, displayOutput: executionOutputTail, durationMs, evidence, landing } = await settlement;
       const exit = end.kind === "exited" ? commandExit(end) : undefined;
-      const status = exit !== undefined && "code" in exit && exit.code === 0 && !landing?.failed ? "completed" : "failed";
+      const status = end.kind === "exited" && !end.memoryStop && end.code === 0 && !landing?.failed ? "completed" : "failed";
       // No agent message. Even an empty tail tells the keeper's clients to
       // replace the live row with its durable outcome.
       if (isPersonShellId(meta.toolUseId)) return { status, content: "", executionOutputTail, ...(exit ? { exit } : {}) };
@@ -624,6 +637,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     settlement,
     get done() { done ??= completion(); return done; },
     copyHomeForHandover() {
+      handoverOwnsEvidence = true;
       input.privateCopy?.withhold?.();
       return input.privateCopy?.home;
     },

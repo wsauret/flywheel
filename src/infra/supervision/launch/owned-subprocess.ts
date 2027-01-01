@@ -12,7 +12,16 @@ const log = Log.create({ service: "owned-subprocess" })
  *  so an owner still holding it has not become settled. */
 type OwnershipSettlement = "surrendered" | "unacknowledged"
 
+/** Command use and the half-machine limit at a memory stop. Combined use
+ *  is present only for a stop under critical pressure. */
+export interface MemoryStop {
+  readonly bytes: number
+  readonly limitBytes: number
+  readonly combinedBytes?: number
+}
+
 export interface OwnedProcessExit extends OwnedExitStatus {
+  readonly memoryStop?: MemoryStop
   /** Ownership is part of the settlement, not a detail of it. */
   readonly ownership: OwnershipSettlement
 }

@@ -8,13 +8,13 @@ import { bootIdentity, processStart, type BootIdentity, type ProcessStart } from
  *  pid to the next process, so a record that names only a pid can keep a
  *  resource held by a stranger, or can wait for ever on one. A holder record
  *  therefore names its process by pid, the kernel's start stamp, and the
- *  boot the stamp counts from.
+ *  boot in which it started.
  *
  *  The format is durable. Records outlive the build that wrote them, and
  *  earlier and later builds read them. Version 1 is `{v: 1, start, boot?}`:
  *  `start` is the decimal start stamp (at most 20 digits), and `boot` is the
- *  host boot as 32 lowercase hex characters, present on macOS and Linux and
- *  absent on Windows, whose creation FILETIME is absolute. A record without
+ *  host boot as 32 lowercase hex characters. Windows records from earlier
+ *  builds or without a boot GUID carry only the absolute FILETIME. A record without
  *  `v` names no identity: an earlier build wrote it, or a process that could
  *  not read its own identity. It is a valid shape for good, not a shape to
  *  convert. It has two encodings:
@@ -125,7 +125,7 @@ function createProcessHolders(kernel: HolderKernel): ProcessHolders {
     if (start.kind === "unproven") return { kind: "unreadable", reason: "the kernel did not answer for this process's start stamp" }
     if (!START.test(start.start)) return { kind: "unreadable", reason: `the kernel's start stamp ${start.start} is not a decimal of at most 20 digits` }
     const boot = readHostBoot()
-    if (boot.kind === "unproven") return { kind: "unreadable", reason: "this host's boot identity could not be read" }
+    if (boot.kind === "unproven" && !boot.absoluteStart) return { kind: "unreadable", reason: "this host's boot identity could not be read" }
     return { kind: "read", identity: { v: 1, start: start.start, ...(boot.kind === "boot" ? { boot: boot.id } : {}) } }
   }
 
@@ -153,8 +153,9 @@ function createProcessHolders(kernel: HolderKernel): ProcessHolders {
       if (own !== undefined) return own
       const read = readOwn()
       if (read.kind === "read") {
-        own = read.identity
-        return own
+        // A FILETIME alone is usable, but retry the missing boot GUID on the next write.
+        if (hostBoot !== undefined) own = read.identity
+        return read.identity
       }
       if (!ownUnreadableRecorded) {
         ownUnreadableRecorded = true

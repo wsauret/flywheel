@@ -54,7 +54,7 @@ export interface TerminationDecision extends TerminationCause {
 
 const terminationListeners = new Set<(decision: TerminationDecision) => void>()
 
-/** Records one termination decision just before its signal is sent. Records
+/** Records one termination decision for one or more signals. Records
  *  only process identities, the cause with its evidence, and a bounded call
  *  site, never command arguments. In a process that listens through
  *  `onTermination`, the listeners get the decision. Anywhere else it goes to
@@ -326,9 +326,36 @@ async function killOverrun(task: Bun.Subprocess, reason: string): Promise<void> 
   await withDeadline(task.exited, KILL_OBSERVATION_MS).catch(() => undefined)
 }
 
+/** One POSIX group kill, including marked workers found in later sweeps.
+ *  Signals go out at once. Close the decision after the last sweep so the
+ *  record names every additional target. */
+export class GroupKill implements TerminationCause {
+  readonly reason: string
+  readonly #cause: TerminationCause
+  readonly #workers = new Set<number>()
+  #group?: number
+
+  constructor(cause: TerminationCause) {
+    this.#cause = cause
+    this.reason = cause.reason
+  }
+
+  target(pid: number): void {
+    if (pid < 0) this.#group = -pid
+    else this.#workers.add(pid)
+  }
+
+  [Symbol.dispose](): void {
+    if (this.#group === undefined) return
+    const members = Array.from(this.#workers, (pid) => ({ pid }))
+    recordTermination({ container: this.#group, target: -this.#group, signal: "SIGKILL", ...this.#cause, ...(members.length ? { members } : {}) })
+  }
+}
+
 export const bunContainerProbe: ContainerProbe = {
   signal(pid, signal, container, cause, members) {
-    recordTermination({ container, target: pid, signal, ...cause, ...(members === undefined ? {} : { members }) })
+    if (cause instanceof GroupKill) cause.target(pid)
+    else recordTermination({ container, target: pid, signal, ...cause, ...(members === undefined ? {} : { members }) })
     signalProcess(pid, signal)
   },
   groupExists(pgid) {
@@ -485,21 +512,23 @@ export function processStart(pid: number, probe: ContainerProbe = bunContainerPr
 }
 
 /** The boot this host runs, as 32 lowercase hex characters. `none` is a
- *  kernel that states it names no boot, and Windows, whose creation FILETIME
- *  is absolute and needs no boot beside it. `unproven` is a read that did not
- *  answer. */
+ *  kernel that states it names no boot. An unanswered query is `unproven`;
+ *  Windows can still identify a process by its absolute creation FILETIME. */
 export type BootIdentity =
   | { readonly kind: "boot"; readonly id: string }
   | { readonly kind: "none" }
-  | { readonly kind: "unproven" }
+  | { readonly kind: "unproven"; readonly absoluteStart?: true }
 
 const BOOT_NONE = { kind: "none" } as const satisfies BootIdentity
 const BOOT_UNPROVEN = { kind: "unproven" } as const satisfies BootIdentity
 
-/** The boot this host runs: `kern.bootsessionuuid` on macOS, and the
- *  `boot_id` UUID on Linux. */
+/** The boot this host runs: BootIdentifier on Windows, kern.bootsessionuuid
+ *  on macOS, or boot_id on Linux. */
 export function bootIdentity(probe: ContainerProbe = bunContainerProbe): BootIdentity {
-  if (probe.windows !== undefined) return BOOT_NONE
+  if (probe.windows !== undefined) {
+    const id = probe.windows.bootId?.()
+    return id === undefined ? { kind: "unproven", absoluteStart: true } : { kind: "boot", id }
+  }
   if (probe.procfs) return procBootIdentity(probe.procfs.bootId())
   if (probe.libproc) return probe.libproc.bootSession() ?? BOOT_UNPROVEN
   return BOOT_UNPROVEN

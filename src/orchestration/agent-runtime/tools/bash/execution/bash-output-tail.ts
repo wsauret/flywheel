@@ -9,6 +9,8 @@ import { stat } from "node:fs/promises";
 import type { TerminatedProcess } from "../../../../../infra/process/container/process-container.js";
 import { redactSecrets } from "../../../../../infra/redact-secrets.js";
 import { createTerminalOutputSanitizer } from "../../../../../infra/substrate/output/control-characters.js";
+import type { MemoryStop } from "../../../../../infra/supervision/launch/owned-subprocess.js";
+import { formatBytes } from "../../../../../protocol/client/chat/attachments.js";
 import { formatDuration } from "../../../../../protocol/client/format.js";
 import type { BackgroundOutputRequest } from "../../../../session/control/background-work/background-work-processes.js";
 import { omissionMarker, rankableLines, renderShellLines, type ShellGap, type ShellLines } from "./bash-compressor.js";
@@ -527,6 +529,14 @@ export function stoppedAtExitNote(stopped: readonly TerminatedProcess[], launch:
   return `[The command left ${stopped.length} ${one ? "process" : "processes"} running: ${listed}. ${one ? "It was" : "They were"} stopped when the command exited.${advice}]`;
 }
 
+/** The same explanation goes to the agent and the command's settled transcript tail. */
+export function memoryStopNote({ bytes, limitBytes, combinedBytes }: MemoryStop): string {
+  const usage = combinedBytes === undefined
+    ? `This command used ${formatBytes(bytes)}`
+    : `Under critical memory pressure, Flywheel commands used ${formatBytes(combinedBytes)} together. This command was the largest at ${formatBytes(bytes)}`;
+  return `Stopped: memory limit (${formatBytes(limitBytes)}). ${usage}. Use smaller batches or run less work in parallel before retrying.`;
+}
+
 /** The tool result of a command that settled in its tool call, whichever
  *  path ran it: its output, a note when its lines were chosen by relevance, a
  *  note when its deadline ended it, a stderr note when it failed with no
@@ -540,7 +550,7 @@ export function settledForegroundResult(input: {
   readonly rawOutput: boolean;
   readonly ranking: LineRanking | undefined;
   readonly settled: {
-    readonly exit: { readonly code: number | null; readonly stoppedAtExit?: readonly TerminatedProcess[] };
+    readonly exit: { readonly code: number | null; readonly memoryStop?: MemoryStop; readonly stoppedAtExit?: readonly TerminatedProcess[] };
     readonly output: SettledShellOutput;
     readonly durationMs: number;
     readonly evidence: ExitEvidence;
@@ -551,11 +561,12 @@ export function settledForegroundResult(input: {
   readonly serverLaunch: ServerLaunch | undefined;
 }): ToolResult {
   const { command, rawOutput, ranking, settled: { exit, output, durationMs, evidence }, expiredDeadlineSec } = input;
-  const timedOut = expiredDeadlineSec !== undefined;
+  const timedOut = !exit.memoryStop && expiredDeadlineSec !== undefined;
   const { hiddenFailure, noMatch } = timedOut ? {} : evidence;
   const { text, ...recovery } = shellObservation(command, output.foreground, rawOutput, ranking?.scores);
   const exitCode = timedOut ? 124 : (exit.code ?? 1);
   const parts: string[] = [];
+  if (exit.memoryStop) parts.push(memoryStopNote(exit.memoryStop));
   if (timedOut) parts.push(`[Command timed out after ${expiredDeadlineSec}s; killed] Inspect useful partial output or artifacts, and complete required work without blindly repeating the destructive deadline.`);
   if (text) parts.push(text);
   else if (!timedOut) parts.push("(no output)");
@@ -568,7 +579,7 @@ export function settledForegroundResult(input: {
   const exitLine = durationMs >= DURATION_SUFFIX_THRESHOLD_MS ? `[exit code: ${exitCode} in ${formatDuration(durationMs)}]` : `[exit code: ${exitCode}]`;
   return {
     content: commandOutput === "" ? exitLine : `${commandOutput}\n${exitLine}`,
-    outcome: timedOut ? "error" : "ok",
+    outcome: timedOut || exit.memoryStop ? "error" : "ok",
     details: { background: false, exitCode, durationMs, ...(noMatch ? { noMatch } : {}), ...(hiddenFailure ? { hiddenFailure: true } : {}) },
     commandOutput: { output: commandOutput },
     ...recovery,

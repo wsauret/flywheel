@@ -479,3 +479,9 @@ Not: Asking the machine for its memory after a failure.
 The commands of a cloud machine share one memory limit, including those that run with administrator rights. The limit reserves space for the tool host, the starter, and the provider's programs. Linux can end command processes at the limit without ending those programs.
 Because: A collection of small processes can exhaust the machine and end it.
 Not: Changing which process Linux prefers to end, because the machine can still be lost.
+
+## ARCH-TOOLS-105: The account service measures command memory
+
+The account service measures each claimed shell container as a whole, counts each process once, and ends only a verified owner’s container. A memory stop keeps its cause through handover and history.
+Because: A command can start many processes and replace any one that ends.
+Not: A limit on the shell alone.
