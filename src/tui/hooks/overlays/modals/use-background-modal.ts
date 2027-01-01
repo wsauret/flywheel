@@ -13,6 +13,7 @@ import {
   stopBackgroundRow as dispatchStop,
   type BackgroundIndexState,
   type BackgroundTab,
+  type WorkList,
 } from "../../../../protocol/client/work/background-index.js"
 import { markdownPreview } from "../../../../protocol/client/work/markdown-preview.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
@@ -26,8 +27,7 @@ import type { ModuleSlots } from "../create-module-slots.js"
 /** Lines of live output shown for each expanded process. */
 const TAIL_LINES = 12
 const NO_LINES: readonly string[] = []
-/** How many commands the list draws before the person asks for the rest: the newest ones, and every older one that
- *  still runs or shows its output. */
+/** How many commands the list draws before the person asks for the rest. */
 const DRAWN_COMMANDS = 200
 const PULL_REQUEST_PREVIEW = 3
 
@@ -87,6 +87,13 @@ function isRunningCommand(row: BackgroundWorkRow): boolean {
 const selectable = (row: BackgroundListRow): boolean => row.kind !== "heading"
 const keysOf = (rows: readonly BackgroundListRow[]) => rows.map((row) => selectable(row) ? row.id : undefined)
 
+/** The groups of a tab as rows: each heading, the rows under it, and the control of a long group. */
+const groupedRows = <Entry>(list: WorkList<Entry>, rowOf: (entry: Entry) => BackgroundListRow): readonly BackgroundListRow[] => list.groups.flatMap((group) => [
+  { kind: "heading", id: `heading:${group.kind}`, label: group.label, count: group.count },
+  ...group.entries.map(rowOf),
+  ...(group.more === undefined ? [] : [{ kind: "more" as const, id: "more", label: group.more.label }]),
+])
+
 export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHook {
   const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
   const [target, setTarget] = createSignal<BackgroundModalTarget>()
@@ -109,15 +116,11 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   })
 
   const agents = createMemo(() => agentsList(allRows(), allFinished()))
-  const groupedRows = createMemo(() => agents().groups.flatMap((group): BackgroundListRow[] => [
-    { kind: "heading", id: `heading:${group.kind}`, label: group.label, count: group.count },
-    ...group.entries.map((entry): BackgroundListRow => {
-      const { roleSessionId } = entry.row
-      const words = agentRowWords(entry.row, roleSessionId === undefined ? undefined : deps.signals.roleView(roleSessionId))
-      return { kind: "agent", id: entry.row.id, entry, words }
-    }),
-    ...(group.more === undefined ? [] : [{ kind: "more" as const, id: "more", label: group.more.label }]),
-  ]))
+  const agentGroups = createMemo(() => groupedRows(agents(), (entry) => {
+    const { roleSessionId } = entry.row
+    const words = agentRowWords(entry.row, roleSessionId === undefined ? undefined : deps.signals.roleView(roleSessionId))
+    return { kind: "agent", id: entry.row.id, entry, words }
+  }))
   const questionRows = createMemo((): BackgroundListRow[] => {
     const sessionId = target()?.sessionId
     if (sessionId === undefined || sessionId !== deps.signals.foregroundId()) return []
@@ -170,28 +173,24 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     return id === undefined ? [] : deps.moduleAgentRows?.(id) ?? []
   })
   const agentRows = createMemo(() => {
-    const rows = [...questionRows(), ...linkRows(), ...moduleRows(), ...groupedRows()]
+    const rows = [...questionRows(), ...linkRows(), ...moduleRows(), ...agentGroups()]
     untrack(() => agentSelection.reconcile(keysOf(rows)))
     return rows
   })
-  const commands = createMemo(() => commandsList(allRows()))
-  const commandRows = createMemo((): readonly BackgroundListRow[] => {
-    const all = commands()
-    const older = all.length - DRAWN_COMMANDS
-    const preview = older <= 0 ? all : all.filter((row, position) => position >= older || row.status === "running" || expanded().has(row.id))
-    const left = all.length - preview.length
-    const label = allCommands() ? "Show fewer" : `Show ${left} older ${left === 1 ? "command" : "commands"}`
-    return [
-      ...(left === 0 ? [] : [{ kind: "more" as const, id: "more", label }]),
-      ...(allCommands() ? all : preview).map((row): BackgroundListRow => ({ kind: "command", id: row.id, row, ...commandRowWords(row) })),
-    ]
+  const commandSelection = createKeyedListSelection()
+  const commands = createMemo(() => {
+    const open = expanded()
+    // The highlighted command stays drawn when it ends or newer ones push it past the limit.
+    const highlighted = untrack(commandSelection.key)
+    return commandsList(allRows(), { limit: DRAWN_COMMANDS, showAll: allCommands(), keeps: (rowId) => open.has(rowId) || rowId === highlighted })
+  })
+  const commandRows = createMemo(() => {
+    const rows = groupedRows(commands(), (row) => ({ kind: "command", id: row.id, row, ...commandRowWords(row) }))
+    untrack(() => commandSelection.reconcile(keysOf(rows)))
+    return rows
   })
 
-  const selections = {
-    agents: agentSelection,
-    // Commands stand in start order, so the first highlight brings the first one that runs into view.
-    commands: createKeyedListSelection(() => keysOf(commandRows()), { initial: () => (commands().find(isRunningCommand) ?? commandRows().find((row) => row.kind === "command"))?.id }),
-  }
+  const selections = { agents: agentSelection, commands: commandSelection }
   const rowsOf = (of: BackgroundTab) => of === "agents" ? agentRows() : commandRows()
   const selection = () => selections[tab()]
 
@@ -385,7 +384,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
       get rows() { return rowsOf(of) },
       get cursor() { return selections[of].cursor() },
       get revision() { return selections[of].revision() },
-      get count() { return of === "agents" ? agents().count : commands().length },
+      get count() { return (of === "agents" ? agents() : commands()).count },
       get empty() { return emptyWords(of) },
     }),
     backgroundModalTail: tailOf,

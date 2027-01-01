@@ -520,7 +520,7 @@ When the background service cannot start for a cause that the kill command alone
 
 ## PI-INTERACTION-037: The agents list shows a session's background work
 
-Each session has one list of its subagents, workflows and commands, including those a script started. The Agents tab holds the subagents and workflows, and the Commands tab holds the commands in start order. Neither the list nor its counts include scripts. A subagent or workflow that another child started shows under that child, joined to it by a line. A workflow is one row and its agents have no rows of their own. The list includes work outside the loaded part of the transcript and work that finished before Flywheel restarted.
+Each session has one list of its subagents, workflows and commands, including those a script started. The Agents tab holds the subagents and workflows, and the Commands tab holds the commands. Neither the list nor its counts include scripts. A subagent or workflow that another child started shows under that child, joined to it by a line. A workflow is one row and its agents have no rows of their own. The list includes work outside the loaded part of the transcript and work that finished before Flywheel restarted.
 
 ## PI-INTERACTION-316: The Agents tab shows what needs attention
 
@@ -533,6 +533,10 @@ Watching in Agents shows each watch, its owner, status, instructions and stoppin
 ## PI-INTERACTION-092: The agents list groups agents by their state
 
 The Agents tab groups its rows under Working, Failed, Unfinished and Finished, and hides an empty group. Working holds agents that run or wait on their parent. Unfinished holds interrupted and partial agents, which can resume. Finished holds completed and canceled agents, newest first, and a long Finished group shows its newest agents with a control that shows the rest. A child stays under its parent, and both stand in the first of these groups that either one belongs to.
+
+## PI-INTERACTION-327: The Commands tab shows running commands first
+
+The Commands tab groups its rows under Working and Finished, with the headings and counts of the Agents tab, and hides an empty group. Working holds the running commands in start order. Finished holds every command that ended, in any way, newest first, and each row states its own outcome. A command that ends moves to Finished with its open output, and the highlight or the focus stays on it. In the terminal, a long list ends with a control that shows the older commands.
 
 ## PI-INTERACTION-314: The open session counts working agents
 
@@ -560,7 +564,7 @@ On the web client, an agent row's menu offers Interrupt, Resume and Cancel as th
 
 ## PI-INTERACTION-096: Command output expands in the list
 
-Commands in the agents list start with their output collapsed. Each running command can show or hide its recent live output directly under it, independently of other commands. In the terminal, select it with the arrow keys and press Space.
+Commands in the agents list start with their output collapsed. Each running command can show or hide its recent live output directly under it, independently of other commands. In the terminal, select it with the arrow keys and press Space. A command that ends keeps its open output until the person hides it.
 
 ## PI-INTERACTION-038: Kill progress distinguishes planned and completed work
 

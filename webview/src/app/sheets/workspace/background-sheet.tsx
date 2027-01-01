@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, ErrorBoundary, For, onCleanup, Show, untrack, type Accessor, type Component } from "solid-js"
+import { createMemo, createSignal, createUniqueId, ErrorBoundary, For, onCleanup, Show, untrack, type Accessor, type Component, type JSX } from "solid-js"
 import { currentOf, hold, IDLE, isReading, offersRetry, READING, shownOf, standsIn, type Current, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
 
@@ -9,10 +9,10 @@ import {
   commandsList,
   stopBackgroundRow,
   type AgentEntry,
-  type AgentGroup,
-  type AgentsList,
   type BackgroundIndexState,
   type HeldBackgroundIndex,
+  type WorkGroup,
+  type WorkList,
 } from "../../../../../src/protocol/client/work/background-index.js"
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { actionKey } from "../../../client/action-key.js"
@@ -35,12 +35,18 @@ function readingOfIndex(index: BackgroundIndexState | undefined): Reading<HeldBa
   return index.rows === undefined ? failed : { kind: "ready", value: index, newer: failed }
 }
 
-/** One line of the Agents tab. The lines of every group stand in one parent, so a row that changes its group moves and
- *  keeps its nodes. */
-type AgentsLine =
-  | { readonly key: string; readonly kind: "heading"; readonly group: AgentGroup }
-  | { readonly key: string; readonly kind: "agent"; readonly entry: AgentEntry }
-  | { readonly key: string; readonly kind: "more"; readonly more: NonNullable<AgentGroup["more"]> }
+/** One line of a tab. The lines of every group stand in one parent, so a row that changes its group moves and keeps its
+ *  nodes. */
+type GroupLine<Entry> =
+  | { readonly key: string; readonly kind: "heading"; readonly group: WorkGroup<Entry> }
+  | { readonly key: string; readonly kind: "entry"; readonly entry: Entry }
+  | { readonly key: string; readonly kind: "more"; readonly more: NonNullable<WorkGroup<Entry>["more"]> }
+
+const groupLines = <Entry,>(list: WorkList<Entry>, idOf: (entry: Entry) => string): readonly GroupLine<Entry>[] => list.groups.flatMap((group): GroupLine<Entry>[] => [
+  { key: `heading:${group.kind}`, kind: "heading", group },
+  ...group.entries.map((entry): GroupLine<Entry> => ({ key: `entry:${idOf(entry)}`, kind: "entry", entry })),
+  ...(group.more === undefined ? [] : [{ key: `more:${group.kind}`, kind: "more", more: group.more } as const]),
+])
 
 /** What the person last asked of the long group of one chat. Each press is a new one. */
 interface GroupChoice {
@@ -50,7 +56,7 @@ interface GroupChoice {
 
 /** The Agents tab as it is drawn. `whole` says that the long group shows all of its agents. */
 interface DrawnAgents extends DrawnGroup {
-  readonly list: AgentsList
+  readonly list: WorkList<AgentEntry>
 }
 
 interface DrawnGroup extends GroupChoice {
@@ -164,15 +170,12 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
     return { ...now, list: whole ? agentsList(all, true) : list, whole }
   })
   const agents = () => drawnAgents().list
-  const lines = createMemo(() => agents().groups.flatMap((group): AgentsLine[] => [
-    { key: `heading:${group.kind}`, kind: "heading", group },
-    ...group.entries.map((entry): AgentsLine => ({ key: `agent:${entry.row.id}`, kind: "agent", entry })),
-    ...(group.more === undefined ? [] : [{ key: `more:${group.kind}`, kind: "more", more: group.more } as const]),
-  ]))
+  const agentLines = createMemo(() => groupLines(agents(), (entry) => entry.row.id))
   const commands = createMemo(() => commandsList(rows() ?? []))
   // A chat can hold hundreds of commands, so their rows wait for the first look at them.
   const commandsSeen = createMemo<boolean>((seen) => seen || tab() === "commands", false)
-  const counts = { agents: () => agents().count, commands: () => commands().length }
+  const commandLines = createMemo(() => commandsSeen() ? groupLines(commands(), (row) => row.id) : [])
+  const counts = { agents: () => agents().count, commands: () => commands().count }
 
   const act = (action: (index: Current<HeldBackgroundIndex>) => void) => {
     const index = currentOf(held())
@@ -207,18 +210,20 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
     }),
   }
 
-  const agentsLine = (line: Accessor<AgentsLine>) => {
+  const agentRow = (entry: Accessor<AgentEntry>) => {
+    const { id: rowId } = untrack(entry).row
+    onCleanup(() => inUse.delete(rowId))
+    return <AgentRow entry={entry()} waiting={waiting()} on={on} inUse={(asked) => { inUse.set(rowId, asked) }} />
+  }
+
+  const groupLine = <Entry,>(line: Accessor<GroupLine<Entry>>, drawEntry: (entry: Accessor<Entry>) => JSX.Element) => {
     // A key names one kind of line for as long as it stands, so the line is drawn once.
     const first = untrack(line)
     switch (first.kind) {
-      case "agent": {
-        const entry = createMemo<AgentEntry>((last) => { const now = line(); return now.kind === "agent" ? now.entry : last }, first.entry)
-        const { id: rowId } = first.entry.row
-        onCleanup(() => inUse.delete(rowId))
-        return <AgentRow entry={entry()} waiting={waiting()} on={on} inUse={(asked) => { inUse.set(rowId, asked) }} />
-      }
+      case "entry":
+        return drawEntry(createMemo<Entry>((last) => { const now = line(); return now.kind === "entry" ? now.entry : last }, first.entry))
       case "heading": {
-        const group = createMemo<AgentGroup>((last) => { const now = line(); return now.kind === "heading" ? now.group : last }, first.group)
+        const group = createMemo<WorkGroup<Entry>>((last) => { const now = line(); return now.kind === "heading" ? now.group : last }, first.group)
         return <h3 class="agents-heading">{group().label} <span class="agents-heading-count">{group().count}</span></h3>
       }
       case "more": {
@@ -253,10 +258,10 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
       </ReadingView>
       <div class="agents-panel" role="tabpanel" id={`${id}-agents`} aria-labelledby={`${id}-agents-tab`} hidden={tab() !== "agents"}>
         <Show when={overview()}><AgentsOverview question={question()} index={held()} scope={scope()} sections={sections()} /></Show>
-        <div class="agents-groups" ref={(parent) => keyedRows(parent, lines, line => line.key, agentsLine)} />
+        <div class="agents-groups" ref={(parent) => keyedRows(parent, agentLines, line => line.key, line => groupLine(line, agentRow))} />
       </div>
       <div class="agents-panel" role="tabpanel" id={`${id}-commands`} aria-labelledby={`${id}-commands-tab`} hidden={tab() !== "commands"}
-        ref={(parent) => keyedRows(parent, () => commandsSeen() ? commands() : [], row => row.id, row => <CommandRow row={row()} waiting={waiting()} on={on} />)} />
+        ref={(parent) => keyedRows(parent, commandLines, line => line.key, line => groupLine(line, row => <CommandRow row={row()} waiting={waiting()} on={on} />))} />
     </WorkspaceSurface>
   )
 }

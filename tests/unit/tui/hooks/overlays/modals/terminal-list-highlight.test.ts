@@ -180,7 +180,8 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
       appService: { dispatch: runtimeDispatch({ "background.terminate": async ({ toolUseId }) => { acted(toolUseId); return { ok: true } } }) },
     })
     hook.openBackgroundModal({ tab: "commands" })
-    return { highlighted: () => ids()[hook.backgroundModalView("commands").cursor], act: () => { modal.input({ name: "x" }) }, press: (id) => hook.stopBackgroundRow(ids().indexOf(id)) }
+    const view = () => hook.backgroundModalView("commands")
+    return { highlighted: () => view().rows[view().cursor]?.id, act: () => { modal.input({ name: "x" }) }, press: (id) => hook.stopBackgroundRow(view().rows.findIndex((row) => row.id === id)) }
   }],
   ["MCP servers", (ids, acted, modal) => {
     const list = createMcpList({

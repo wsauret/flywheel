@@ -179,13 +179,15 @@ export function BackgroundModal(props: BackgroundModalProps) {
       const command = () => { const item = at.item(); return item.kind === "command" ? item : undefined }
       const action = () => { const item = at.item(); return item.kind === "action" ? item : undefined }
       const more = () => { const item = at.item(); return item.kind === "more" ? item : undefined }
+      // A blank line follows each command, so the heading below it needs none of its own.
+      const spaced = () => list.tab === "commands" && at.item().kind !== "heading"
       const label = () => {
         const item = at.item()
         if (item.kind !== "heading") return undefined
         return item.count === undefined ? item.label : `${item.label} ${item.count}`
       }
       return (
-        <box id={at.item().id} flexDirection="column" flexShrink={0} paddingBottom={list.tab === "commands" ? 1 : 0}>
+        <box id={at.item().id} flexDirection="column" flexShrink={0} paddingBottom={spaced() ? 1 : 0}>
           <Show when={label()} fallback={
             <box
               id={`${at.item().id}:header`}
@@ -210,7 +212,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
                 <Match when={more()}>{(item) => <text selectable={false} fg={theme.textMuted} attributes={selected() ? BOLD : undefined}>{`  ${item().label}`}</text>}</Match>
               </Switch>
             </box>
-          }>{(text) => <text selectable={false} fg={theme.textMuted} paddingTop={at.index() > 0 ? 1 : 0}>{text()}</text>}</Show>
+          }>{(text) => <text selectable={false} fg={theme.textMuted} paddingTop={list.tab === "agents" && at.index() > 0 ? 1 : 0}>{text()}</text>}</Show>
           <Show when={tail()}>
             <box flexDirection="column" flexShrink={0} paddingLeft={3 * MARK_WIDTH} paddingRight={1} paddingTop={1}>
               <text fg={theme.textSubtle}>Recent output</text>

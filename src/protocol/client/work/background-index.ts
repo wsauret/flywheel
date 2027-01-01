@@ -36,17 +36,17 @@ const NO_ROWS: readonly BackgroundWorkRow[] = []
 export const BACKGROUND_TABS = [{ id: "agents", label: "Agents" }, { id: "commands", label: "Commands" }] as const
 export type BackgroundTab = (typeof BACKGROUND_TABS)[number]["id"]
 
-/** The groups of the Agents tab, in the order they show (PI-INTERACTION-092). */
-const AGENT_GROUPS = ["working", "failed", "unfinished", "finished"] as const
-type AgentGroupKind = (typeof AGENT_GROUPS)[number]
+/** The groups of a tab, in the order they show. Commands have only the first and the last (PI-INTERACTION-092, PI-INTERACTION-327). */
+const WORK_GROUPS = ["working", "failed", "unfinished", "finished"] as const
+type WorkGroupKind = (typeof WORK_GROUPS)[number]
 
-const GROUP_LABELS = { working: "Working", failed: "Failed", unfinished: "Unfinished", finished: "Finished" } as const satisfies { readonly [G in AgentGroupKind]: string }
+const GROUP_LABELS = { working: "Working", failed: "Failed", unfinished: "Unfinished", finished: "Finished" } as const satisfies { readonly [G in WorkGroupKind]: string }
 
 /** The group of an agent's own state. `ended` is a state of commands alone. */
 const GROUP_OF = {
   running: "working", waiting_on_parent: "working", failed: "failed", interrupted: "unfinished", partial: "unfinished",
   completed: "finished", stopped: "finished", cancelled: "finished", ended: "finished",
-} as const satisfies { readonly [S in BackgroundWorkStatus]: AgentGroupKind }
+} as const satisfies { readonly [S in BackgroundWorkStatus]: WorkGroupKind }
 
 /** How many families of a long Finished group show before the person asks for the rest. */
 const FINISHED_PREVIEW = 5
@@ -64,21 +64,33 @@ export interface AgentEntry {
   readonly opens: boolean
 }
 
-export interface AgentGroup {
-  readonly kind: AgentGroupKind
+/** One group of a tab, whose entries are agents or commands. */
+export interface WorkGroup<Entry> {
+  readonly kind: WorkGroupKind
   readonly label: string
   /** The rows of the group that are in its state themselves. */
   readonly count: number
-  readonly entries: readonly AgentEntry[]
-  /** The control of a long group: what it says, and whether it shows the rest or folds it. */
+  readonly entries: readonly Entry[]
+  /** The control at the end of a long group: what it says, and whether it shows the rest or folds it. */
   readonly more?: { readonly label: string; readonly shown: boolean }
 }
 
-export interface AgentsList {
+/** One tab of the agents list. */
+export interface WorkList<Entry> {
   /** The groups that hold a row. */
-  readonly groups: readonly AgentGroup[]
+  readonly groups: readonly WorkGroup<Entry>[]
   /** How many rows the tab holds, also those that a preview leaves out. */
   readonly count: number
+}
+
+/** Puts what a tab lists, given in start order, in its groups. Finished starts with the newest, and the other groups
+ *  keep start order. An empty group is left out. */
+function workGroups<Item>(items: readonly Item[], groupOf: (item: Item) => WorkGroupKind) {
+  const held = Map.groupBy(items, groupOf)
+  return WORK_GROUPS.flatMap((kind) => {
+    const members = held.get(kind)
+    return members === undefined ? [] : [{ kind, label: GROUP_LABELS[kind], members: kind === "finished" ? members.toReversed() : members }]
+  })
 }
 
 const isAgent = (row: BackgroundWorkRow): boolean => row.kind !== "command"
@@ -173,29 +185,45 @@ export function createNestedAgentsFeed(): NestedAgentsFeed & { publish(rows: rea
 /** The Agents tab from the rows of an index in any order. A family, which is
  *  a root with every row under it, stands whole in the first group that one
  *  of its rows belongs to, so a working or failed child stays in view.
- *  Finished starts with the family that started last and shows a preview
- *  until `showAll`. The other groups keep start order. */
-export function agentsList(rows: readonly BackgroundWorkRow[], showAll: boolean): AgentsList {
-  const families = Map.groupBy(agentFamilies(rows), (family): AgentGroupKind =>
-    AGENT_GROUPS.find((group) => family.some(({ row }) => GROUP_OF[row.status] === group)) ?? "finished")
-  const groups = AGENT_GROUPS.flatMap((kind): AgentGroup[] => {
-    const members = families.get(kind)
-    if (members === undefined) return []
-    const ordered = kind === "finished" ? members.toReversed() : members
-    const count = ordered.flat().filter(({ row }) => GROUP_OF[row.status] === kind).length
-    const long = kind === "finished" && ordered.length > FINISHED_PREVIEW
-    return [{
-      kind, label: GROUP_LABELS[kind], count,
-      entries: (long && !showAll ? ordered.slice(0, FINISHED_PREVIEW) : ordered).flat(),
+ *  Finished shows a preview until `showAll`. */
+export function agentsList(rows: readonly BackgroundWorkRow[], showAll: boolean): WorkList<AgentEntry> {
+  const grouped = workGroups(agentFamilies(rows), (family) =>
+    WORK_GROUPS.find((group) => family.some(({ row }) => GROUP_OF[row.status] === group)) ?? "finished")
+  const groups = grouped.map(({ kind, label, members }): WorkGroup<AgentEntry> => {
+    const count = members.flat().filter(({ row }) => GROUP_OF[row.status] === kind).length
+    const long = kind === "finished" && members.length > FINISHED_PREVIEW
+    return {
+      kind, label, count,
+      entries: (long && !showAll ? members.slice(0, FINISHED_PREVIEW) : members).flat(),
       ...(long ? { more: { label: showAll ? "Show fewer" : `Show all ${count}`, shown: showAll } } : {}),
-    }]
+    }
   })
   return { groups, count: rows.filter(isAgent).length }
 }
 
-/** The Commands tab: every command of the index in start order, also one that a subagent runs. */
-export function commandsList(rows: readonly BackgroundWorkRow[]): readonly BackgroundWorkRow[] {
-  return rows.filter((row) => !isAgent(row)).toSorted(byStart)
+/** How many commands a client draws before the person asks for the rest. */
+interface CommandsLimit {
+  /** Running commands take their places first and always show. The newest finished ones take the places left. */
+  readonly limit: number
+  readonly showAll: boolean
+  /** Whether a finished command stays drawn past the limit, such as one whose output is open. */
+  readonly keeps: (rowId: string) => boolean
+}
+
+/** The Commands tab from the rows of an index in any order, also with the commands that subagents run
+ *  (PI-INTERACTION-327). Without `drawn` it shows every command. */
+export function commandsList(rows: readonly BackgroundWorkRow[], drawn?: CommandsLimit): WorkList<BackgroundWorkRow> {
+  const commands = rows.filter((row) => !isAgent(row)).toSorted(byStart)
+  const working = commands.filter((row) => row.status === "running").length
+  const groups = workGroups(commands, (row) => row.status === "running" ? "working" : "finished").map(({ kind, label, members }): WorkGroup<BackgroundWorkRow> => {
+    const whole = { kind, label, count: members.length, entries: members }
+    if (drawn === undefined || kind === "working" || commands.length <= drawn.limit) return whole
+    if (drawn.showAll) return { ...whole, more: { label: "Show fewer", shown: true } }
+    const entries = members.filter((row, place) => working + place < drawn.limit || drawn.keeps(row.id))
+    const older = members.length - entries.length
+    return older === 0 ? whole : { ...whole, entries, more: { label: `Show ${older} older ${older === 1 ? "command" : "commands"}`, shown: false } }
+  })
+  return { groups, count: commands.length }
 }
 
 /** The subagent that runs a command, whose session streams its output, or

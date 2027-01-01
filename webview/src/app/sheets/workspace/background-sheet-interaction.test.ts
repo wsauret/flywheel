@@ -51,7 +51,7 @@ async function withSheet(rows: readonly Row[], run: (mounted: Awaited<ReturnType
   }
 }
 
-test("the Agents tab groups families by state with the lines between them, and the Commands tab holds the commands", () => withSheet([
+test("the Agents tab groups families by state with the lines between them, and the Commands tab shows the running ones first", () => withSheet([
   ...ROWS,
   agent("Child", 210, "waiting_on_parent", { parentRowId: "Reviewer" }),
   agent("Last child", 220, "completed", { parentRowId: "Reviewer", persona: "Fork", durationMs: 451_000, model: "opus", effort: "low" }),
@@ -68,7 +68,7 @@ test("the Agents tab groups families by state with the lines between them, and t
   assert.equal(mounted.mark("Child"), "waiting")
   assert.equal(mounted.detail("Last child"), "Subagent · Fork · 7m 31s · opus low")
   mounted.tab("Commands")
-  assert.deepEqual(mounted.outline(), ["bun run dev", "bun test"])
+  assert.deepEqual(mounted.outline(), ["[Working 1]", "bun run dev", "[Finished 1]", "bun test"])
   assert.equal(mounted.detail("bun run dev"), "Running · watch")
   assert.equal(mounted.detail("bun test"), "Failed · exit 2 · 1.5s")
   assert.throws(() => mounted.click("Stop", "bun test"), /Missing button/)
@@ -402,6 +402,35 @@ test("output that cannot be read says why and is read again on Retry", () => wit
   assert.match(mounted.text(), /child line/)
 }))
 
+test("a command that ends moves to Finished with its nodes, its open output and the focus", () => withSheet([
+  SERVER, { ...SERVER, id: "other", title: "Build", startedAtMs: 110 }, TESTS,
+], async (mounted) => {
+  mounted.tab("Commands")
+  mounted.stream(SERVER.id, "last line")
+  mounted.click("Output", "bun run dev")
+  const row = mounted.row("bun run dev")
+  const output = mounted.part("bun run dev", "command-row-output")
+  const open = mounted.part("bun run dev", "agent-row-open")
+  const { stop: _, ...rest } = SERVER
+  const end = async () => {
+    mounted.patch({ kind: "background.row.updated", row: { ...rest, status: "stopped", durationMs: 1_500 } })
+    await mounted.ready()
+    assert.deepEqual(mounted.outline(), ["[Working 1]", "Build", "[Finished 2]", "bun test", "bun run dev"])
+    assert.ok(mounted.row("bun run dev") === row && mounted.part("bun run dev", "command-row-output") === output)
+    assert.match(mounted.text(), /last line/)
+    assert.ok(open.ownerDocument.activeElement === open)
+  }
+  open.focus()
+  await end()
+  mounted.patch({ kind: "background.row.updated", row: SERVER })
+  await mounted.ready()
+  // Its Stop leaves with the end, so the row takes the focus.
+  const stop = mounted.elements().find((node) => node.properties["aria-label"] === "Stop bun run dev")
+  assert.ok(stop)
+  stop.focus()
+  await end()
+}))
+
 test("a streamed frame costs nothing for a command whose output is not open", () => withSheet(
   [...Array.from({ length: 20 }, (_, index): Row => ({ ...TESTS, id: `old-${index}`, title: `old ${index}` })), SERVER], (mounted) => {
     mounted.tab("Commands")
@@ -429,8 +458,11 @@ test("running commands show their output independently, and a press finds the ca
   assert.doesNotMatch(mounted.text(), /first line/)
   assert.match(mounted.text(), /second line/)
   mounted.patch({ kind: "background.row.updated", row: { ...SERVER, id: "other", title: "Build", status: "completed" } })
+  // A command that ends keeps its open output until the person hides it, for good.
+  assert.match(mounted.text(), /second line/)
+  mounted.click("Hide", "Build")
   assert.doesNotMatch(mounted.text(), /second line/)
-  assert.throws(() => mounted.click("Hide", "Build"), /Missing button/)
+  assert.throws(() => mounted.click("Output", "Build"), /Missing button/)
   assert.deepEqual([mounted.closed(), mounted.landings()], [0, []])
   mounted.click("Stop", "bun run dev")
   mounted.settleConfirmation(true)

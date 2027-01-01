@@ -102,12 +102,35 @@ describe("background index rows", () => {
     expect(agentsList(rows.slice(0, 5), false).groups[0]?.more).toBeUndefined()
   })
 
-  test("rows that start together order by id, a row whose parent row is missing is a root, and Commands keeps start order at every depth", () => {
+  test("rows that start together order by id, and a row whose parent row is missing is a root", () => {
     expect(groups([agent("b", "running", 10), agent("orphan", "running", 5, { parentRowId: "gone" }), agent("a", "running", 10)])).toEqual([["Working 3", "orphan", "a", "b"]])
-    const commands = commandsList([row({ id: "late", status: "running", startedAtMs: 900, parentRowId: "reviewer" }), ...SHUFFLED])
-    expect(commands.map(({ id }) => id)).toEqual(["server", "test", "late"])
-    expect(runningCommandCount({ status: "ready", rows: commands })).toBe(2)
+  })
+
+  /** The Commands tab as each group with its count, its rows and its control. */
+  const commandGroups = (...list: Parameters<typeof commandsList>) => commandsList(...list).groups
+    .map(({ label, count, entries, more }) => [`${label} ${count}`, ...entries.map(({ id }) => id), ...(more === undefined ? [] : [`[${more.label}]`])])
+
+  test("Commands shows the running ones in start order, then every one that ended with the newest first, at every depth", () => {
+    const ended = (["completed", "stopped", "cancelled", "ended"] as const).map((status, index) => row({ id: status, status, startedAtMs: 310 + index }))
+    const rows = [row({ id: "late", status: "running", startedAtMs: 900, parentRowId: "reviewer" }), ...ended, ...SHUFFLED]
+    expect(commandGroups(rows)).toEqual([["Working 2", "server", "late"], ["Finished 5", "ended", "cancelled", "stopped", "completed", "test"]])
+    expect(commandsList(rows).count).toBe(7)
+    expect(commandGroups([ROWS[4]!])).toEqual([["Finished 1", "test"]])
+    expect(commandsList([ROWS[0]!])).toEqual({ groups: [], count: 0 })
+    expect(runningCommandCount({ status: "ready", rows })).toBe(2)
     expect(runningCommandCount({ status: "error", error: "late", rows: ROWS })).toBe(1)
+  })
+
+  test("a limited Commands tab leaves out the oldest finished ones but none that runs or is kept, and its control ends Finished", () => {
+    const rows = [...Array.from({ length: 5 }, (_, index) => row({ id: `done-${index}`, status: "completed", startedAtMs: index })), row({ id: "a", status: "running", startedAtMs: 8 }), row({ id: "b", status: "running", startedAtMs: 9 })]
+    const limited = (limit: number, showAll = false, kept?: string) => commandGroups(rows, { limit, showAll, keeps: (id) => id === kept })
+    const all = ["done-4", "done-3", "done-2", "done-1", "done-0"]
+    expect(limited(4)).toEqual([["Working 2", "a", "b"], ["Finished 5", "done-4", "done-3", "[Show 3 older commands]"]])
+    expect(limited(4, false, "done-0")[1]).toEqual(["Finished 5", "done-4", "done-3", "done-0", "[Show 2 older commands]"])
+    expect(limited(6)[1]?.at(-1)).toBe("[Show 1 older command]")
+    expect(limited(1)).toEqual([["Working 2", "a", "b"], ["Finished 5", "[Show 5 older commands]"]])
+    expect(limited(4, true)[1]).toEqual(["Finished 5", ...all, "[Show fewer]"])
+    expect(limited(7)[1]).toEqual(["Finished 5", ...all])
   })
 
   test("a command states its status, its exit code and its duration, and a stopped one no exit code", () => {

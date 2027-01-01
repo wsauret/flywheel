@@ -190,9 +190,9 @@ describe("BackgroundModal", () => {
 
   it("draws a command with its outcome, its output and a Stop of its own", async () => {
     using list = await mount(WORK, { tab: "commands", output: { serve: { content: "GET / 200\nOUTPUT-END" } } })
-    expect(list.body().slice(1, 5)).toEqual([
-      expect.stringMatching(/^> ▸ ● Serve the preview page +Stop$/), "      Running · watch",
-      "    ✓ Run the web client tests", "      Completed · exit 0 · 48.2s",
+    expect(list.body().slice(1, 7)).toEqual([
+      "Working 1", expect.stringMatching(/^> ▸ ● Serve the preview page +Stop$/), "      Running · watch",
+      "Finished 1", "    ✓ Run the web client tests", "      Completed · exit 0 · 48.2s",
     ])
     expect(list.screen()).toContain("enter show in conversation · space output · x stop · tab agents")
     await list.press("space")
@@ -201,17 +201,40 @@ describe("BackgroundModal", () => {
     // The Stop is no press on the row, which would show the command's card.
     await list.click("Stop")
     expect([list.stopped, list.landed]).toEqual([["serve"], []])
+    // A command that ends moves under Finished with its highlight and its open output.
+    list.setRows([...WORK, command("lint", "Lint", "running", 3)].map((row) => row.id === "serve" ? command("serve", row.title, "stopped", 1, { durationMs: 1_000 }) : row))
+    await list.rendered.flush()
+    expect(list.body().slice(1)).toEqual([
+      "Working 1", expect.stringMatching(/^  ▸ ● Lint +Stop$/), "      Running",
+      "Finished 2", "    ✓ Run the web client tests", "      Completed · exit 0 · 48.2s",
+      "> ▾ – Serve the preview page", "      Stopped · 1.0s", "      Recent output", "      GET / 200", "      OUTPUT-END",
+      expect.stringContaining("enter show in conversation · space output · tab agents"),
+    ])
     await list.click("Run the web client tests")
     expect(list.landed).toEqual(["tests"])
   })
 
-  it("a click on the control of a long tab shows the older commands above, and the footer names what Enter does there", async () => {
+  it("stands each group of commands right under its heading, with one blank line between rows", async () => {
+    using list = await mount([
+      command("a", "Serve", "running", 1), command("b", "Watch", "running", 2),
+      command("c", "Build", "completed", 3, { exitCode: 0, durationMs: 2_000 }), command("d", "Test", "failed", 4, { exitCode: 1, durationMs: 29_700 }), command("e", "Measure", "cancelled", 5, { durationMs: 124_000 }),
+    ], { tab: "commands", height: 30 })
+    const text = list.lines().filter((line) => line.includes("│")).map((line) => line.slice(line.indexOf("│") + 3, line.lastIndexOf("│")).replace(/ +Stop *$/, " Stop").trimEnd())
+    expect(text.slice(text.indexOf("Working 2"), text.indexOf("Working 2") + 17)).toEqual([
+      "Working 2", "> ▸ ● Serve Stop", "      Running", "", "  ▸ ● Watch Stop", "      Running", "",
+      "Finished 3", "    – Measure", "      Canceled · 2m 4s", "", "    ✗ Test", "      Failed · exit 1 · 29.7s", "", "    ✓ Build", "      Completed · exit 0 · 2.0s", "",
+    ])
+  })
+
+  it("a click on the control of a long tab shows the older commands above it, and the footer names what Enter does there", async () => {
     using list = await mount(Array.from({ length: 202 }, (_, index) => command(`tool-${index}`, `Process ${index}.`, "completed", index)), { tab: "commands" })
-    expect(list.body().slice(1, 3)).toEqual(["    Show 2 older commands", "> ✓ Process 2.".replace(">", ">  ")])
+    expect(list.body().slice(1, 3)).toEqual(["Finished 202", ">   ✓ Process 201."])
     await list.press("up")
     expect(list.screen()).toContain("enter show 2 older commands · tab agents")
     await list.click("Show 2 older commands")
-    expect(list.screen()).toContain("Process 0.")
+    await list.press("up")
+    expect(list.screen()).toMatch(/> +✓ Process 0\./)
+    await list.press("down")
     expect(list.screen()).toContain("enter show fewer · tab agents")
   })
 
