@@ -11,6 +11,8 @@
 .initial-message-row {
   display: flex;
   gap: var(--fw-s2);
+  border: 0;
+  padding: var(--disclosure-pad-y) var(--fw-s2);
   background: transparent;
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-sm);
@@ -141,9 +143,9 @@
 
 /* Why the open agent failed, after the last row of its conversation, on the
    text column that the rows share. */
-.workflow-agent-failure { padding-left: var(--fw-gutter); margin-top: var(--fw-s3); font-size: var(--fw-text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-agent-failure { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workflow-agent-sessionless > .workflow-agent-failure { margin-top: var(--fw-s3); }
 .workflow-agent-failure > p { margin: 0; }
-.workflow-agent-failure-reason { color: var(--fw-error); }
 .workflow-agent-failure-detail { color: var(--fw-fg-muted); }
 /* The same words for an agent that has no conversation to scroll. */
 .workflow-agent-sessionless { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-inline: var(--fw-workflow-inset); padding-bottom: var(--fw-composer-height, 0px); }

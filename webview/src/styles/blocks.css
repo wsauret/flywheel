@@ -20,7 +20,7 @@
   align-self: stretch;
   /* The bar is the band's own left edge on the marker gutter, and the text
      keeps the shared content edge: 11px margin + 3px bar + 12px padding. */
-  margin: var(--fw-s3) 0 var(--fw-s3) 11px;
+  margin: var(--entry-reach) 0 var(--entry-reach) 11px;
   border-left: 3px solid var(--fw-user-accent);
   padding: var(--fw-s2) var(--fw-s3) var(--fw-s2) 12px;
   background: var(--fw-bg-raised-strong);
@@ -70,19 +70,20 @@
   white-space: nowrap;
   transition: opacity var(--fw-motion) var(--fw-ease);
 }
-.timed-block, .tool-group, .agent-group-block { position: relative; }
-.timed-block:has(> .row-meta), .tool-group, .agent-group-block { padding-top: calc(var(--fw-row-meta-space) - var(--disclosure-pad-y)); }
-.timed-block:has(> .message > .block.user) { padding-top: 0; }
-.timed-block:has(> .message > .block.assistant) { padding-top: calc(var(--fw-row-meta-space) - var(--fw-s2)); }
+/* The box that an entry's time stands on. It holds the margins of its entry. */
+.timed-block, .tool-group, .agent-group-block { display: flow-root; position: relative; }
+/* A time stands in the space above its entry, so it covers no text and asks for no height. */
+@container pane (width < 60rem) {
+  .row-meta:not(.inline-time) { top: auto; bottom: 100%; height: var(--entry-space); line-height: 1; }
+}
 .row-meta .message-copy { position: relative; font-size: var(--fw-text-2xs); padding: 0; min-height: 0; line-height: inherit; }
 .message-copy[data-copied] { color: var(--fw-success); }
 .row-meta.inline-time { position: static; margin-left: auto; flex: none; visibility: hidden; opacity: 1; font-variant-numeric: tabular-nums; }
-.tool-head > .inline-time { align-self: flex-start; padding-block: var(--disclosure-pad-y); padding-right: var(--fw-s2); }
-/* The 60rem pane leaves a gutter beside the reading column, so metadata costs no row height. */
+.tool-head > .inline-time { align-self: flex-start; padding-block: calc(var(--disclosure-pad-y) - 1px); padding-right: var(--fw-s2); }
+/* The 60rem pane leaves a gutter beside the reading column. The time stands there, level with the entry's first line. */
 @container pane (min-width: 60rem) {
-  .timed-block:has(> .row-meta), .tool-group, .agent-group-block,
-  .timed-block:has(> .message > .block.assistant) { padding-top: 0; }
   .row-meta:not(.inline-time) {
+    top: calc(var(--entry-text-pad) + (var(--fw-text) * var(--fw-leading) - var(--fw-text-2xs) * var(--fw-leading-tight)) / 2);
     left: calc(100% + var(--fw-s1));
     right: auto;
     width: max-content;
@@ -100,9 +101,6 @@
   .row-meta:not(.inline-time):has(.row-date) .row-clock { grid-row: 2; }
   .row-meta:not(.inline-time) .message-copy { grid-column: 2; grid-row: 2; justify-self: end; }
   .row-meta:not(.inline-time):has(.row-date) .message-copy { grid-row: 1; }
-  .timed-block:has(> .message > .block.user) > .row-meta { top: var(--fw-s3); }
-  .timed-block:has(> .message > .block.assistant) > .row-meta,
-  .tool-group > .row-meta, .agent-group-block > .row-meta { top: var(--fw-s2); }
 }
 .timed-block:hover > .row-meta, .timed-block:focus-within > .row-meta,
 .tool-group:hover > .row-meta, .tool-group:focus-within > .row-meta,
@@ -185,6 +183,13 @@
   opacity: 0.85;
 }
 .block.system.error::before { background: var(--fw-error); opacity: 1; }
+/* An entry of text reaches past its lines as far as a disclosure row does. */
+.transcript-content :is(.message > .block.assistant, .row > .timed-block > :is(.block.system, .divider)), .transcript-content > .block.system { padding-block: var(--entry-text-pad); }
+.transcript-content :is(.message > .block.assistant, .row > .timed-block > .block.system)::before, .transcript-content > .block.system::before { top: calc(var(--entry-text-pad) + 7px); }
+.row > .timed-block > .block.system > .disclosure:first-child { margin-top: calc(-1 * var(--entry-text-pad)); }
+.row > .timed-block > .block.system > .disclosure:last-child { margin-bottom: calc(-1 * var(--entry-text-pad)); }
+/* Its rows are lines of text, which a static row does not set tighter as a button does. */
+.question-record { margin-block: calc(-1 * var(--entry-lead)); }
 
 /* Contiguous tool rows read as one run: a hairline rail joins their markers,
    split into a tail below each row that has a successor and a head above each
@@ -209,8 +214,6 @@
   width: 1px;
   background: var(--fw-rail);
 }
-.chain + .block.agent-group-block, .chain + .block.question-record, .chain + .block.tool-group { margin-top: 0; }
-.block.agent-group-block:has(+ .chain), .block.question-record:has(+ .chain), .block.tool-group:has(+ .chain) { margin-bottom: 0; }
 
 /* The conversation itself is the brightest text on the surface; tool rows sit
    below it. The host supplies the lift through the prose token. */
@@ -221,7 +224,9 @@
 .block.system.error { color: var(--fw-error); }
 .block.system .provider-words { color: var(--fw-fg-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* Its line starts where a message's bar stands, in the marker gutter. */
 .divider {
+  margin-left: 11px;
   display: flex;
   align-items: center;
   gap: var(--fw-s3);
@@ -232,17 +237,18 @@
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--fw-hairline); }
 
 /* Disclosure rows: tools, groups, injected messages. A one-line row is one
-   line of its text plus twice this padding, which is also how the activity
-   preview below counts its rows. A row is a tap target on a phone, and 3px of
-   padding is not one. */
-:root { --disclosure-pad-y: 3px; }
-@media (pointer: coarse) { :root { --disclosure-pad-y: 6px; } }
+   line of its text plus twice this padding. A row is a tap target on a phone,
+   and 4px of padding is not one. */
+:root { --disclosure-pad-y: 4px; }
+@media (pointer: coarse) { :root { --disclosure-pad-y: 7px; } }
 .disclosure {
   display: flex;
   align-items: center;
   gap: var(--fw-s2);
   width: 100%;
   min-width: 0;
+  /* No border, not even a clear one: it would push the marker and the words off the gutter. */
+  border: 0;
   padding: var(--disclosure-pad-y) var(--fw-s2);
   text-align: left;
   background: transparent;
@@ -374,11 +380,12 @@
 .block.injected .tool-title { color: var(--fw-fg-muted); }
 .thinking-body {
   margin-left: var(--fw-marker-x);
-  padding: var(--fw-s1) 0 var(--fw-s1) var(--fw-s3);
+  padding: var(--fw-s1) 0 var(--entry-text-pad) var(--fw-s3);
   border-left: 1px solid var(--fw-hairline);
   color: var(--fw-fg-muted);
   font-size: var(--fw-text-sm);
 }
+.thinking-body > :last-child { margin-bottom: 0; }
 
 .tool-body { padding: var(--fw-s1) 0 var(--fw-s1) var(--fw-gutter); }
 /* A command uses the reading column, including the space under the group rail. */
@@ -436,6 +443,18 @@
 .diff-marker { color: var(--fw-fg-muted); text-align: center; user-select: none; }
 .diff-partial::after { content: "▏"; color: var(--fw-fg-muted); }
 .tool-error, .tool-advisory, .tool-notice { font-size: var(--fw-text-sm); padding: 2px 0 2px var(--fw-gutter); }
+/* What an opened row shows last ends its entry, so it reaches past its edge as the closed row does. */
+:is(.timed-block, .group-body) > .tool:last-child > :is(.tool-body, .tool-error, .tool-notice, .tool-advisory, .watch-outcome):last-child,
+.group-body > .timed-block:last-child > .block.system:not(:has(> .disclosure:last-child)) { padding-bottom: var(--entry-text-pad); }
+.block.assistant > pre.code:last-child,
+:is(.timed-block, .group-body) > .tool:last-child > .tool-body > pre.code:last-child,
+:is(.timed-block, .group-body) > .tool:last-child > .tool-body > .file-diff:last-child > .diff-file:last-child .diff { margin-bottom: var(--entry-lead); }
+:is(.timed-block, .group-body) > .tool:last-child > .tool-body > .image-boxes:last-child { padding-bottom: var(--entry-lead); }
+:is(.timed-block, .group-body) > .tool:last-child > .tool-body > .omitted:last-child { padding-bottom: 0; }
+.group-body > .tool:last-child > .question-record-images { padding-bottom: calc(var(--entry-reach) + var(--entry-lead)); }
+.agent-group-block > .workflow-card:last-child { margin-bottom: var(--entry-reach); }
+.agent-group-block > .group-loading:last-child { padding-bottom: var(--entry-text-pad); }
+.row > .find-source { margin-top: var(--entry-reach); }
 .tool-error, .tool .tool-detail-error, .exit-code, .tool-group-outcome, .line-failures { color: var(--fw-fg-muted); }
 .tool-body > .tool-error, .tool-body > .tool-notice { padding-left: 0; }
 .tool-advisory { color: var(--fw-warning); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -591,23 +610,16 @@
 .turn-fold { align-items: flex-start; }
 .turn-fold .chevron { height: 1lh; }
 
-/* Room around what someone reads, rather than between every row. A sequence
-   of tool calls stays a sequence; an answer, a question, and a turn boundary
-   each get space to be a thing of their own. */
-.block.assistant, .block.agent-group-block, .block.question-record, .block.tool-group, .divider { margin: var(--fw-s2) 0; }
-.block.assistant + .block.tool, .block.tool + .block.assistant { margin-top: var(--fw-s2); }
-
 @media (pointer: coarse) {
   @container pane (width < 40rem) {
-    /* The transcript holds the one blank line between entries, so an entry
-       adds no margin and no room for its metadata of its own. */
-    .timed-block:has(> .row-meta), .tool-group, .agent-group-block,
-    .timed-block:has(> .message > .block.assistant) { padding-top: 0; }
-    .block.user, .block.assistant, .block.agent-group-block, .block.question-record, .block.tool-group, .divider { margin-block: 0; }
-    .row > .tool-group, .row > .timed-block:has(> .tool) { --disclosure-pad-y: 2px; }
+    .transcript-content { --disclosure-pad-y: 4px; }
+    .group-body:not(.single) { --disclosure-pad-y: 3px; }
+    /* A row that stands alone takes a tap in the gap beside it too. */
+    :is(.turn-fold, .row > .timed-block > :is(.thinking, .injected) > .disclosure) { position: relative; }
+    :is(.turn-fold, .row > .timed-block > :is(.thinking, .injected) > .disclosure)::after { content: ""; position: absolute; inset: calc(-1 * var(--fw-s1)) 0; }
     .tool-group > .group-body { --group-indent: var(--fw-s3); }
-    .tool-head > .disclosure {
-      min-height: var(--fw-s5);
+    .tool-head > .disclosure { min-height: var(--fw-s5); }
+    .group-body:not(.single) > .tool > .tool-head > .disclosure {
       gap: var(--fw-s1);
       padding-inline-end: var(--fw-s1);
     }
@@ -617,10 +629,8 @@
     .file-heading .tool-file-path { padding: 0; color: var(--fw-fg); }
     .file-heading .tool-body pre.code { margin-block: 0; padding: var(--fw-s2); }
 
-    /* An entry reveals its time and Copy in the blank line above it. A call
-       inside a group has no such line, so its time covers the tail of its
-       own row, without wrapping or moving the row. */
-    .row-meta:not(.inline-time) { top: auto; bottom: 100%; }
+    /* A call inside a group has no gap above it, so its time covers the tail
+       of its own row, without wrapping or moving the row. */
     .tool-head > .inline-time {
       position: absolute;
       top: var(--fw-s1);

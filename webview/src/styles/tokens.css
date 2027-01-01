@@ -28,6 +28,8 @@
   --fw-text-field: var(--fw-text);
   --fw-leading: 1.55;
   --fw-leading-tight: 1.4;
+  /* How tall the letters of a system font are, in the same unit. The rest of a line is its leading. */
+  --fw-letters: 1.19;
 
   /* Space. One rhythm; components read steps, never pixel literals. */
   --fw-s1: 4px;
@@ -38,7 +40,10 @@
   --fw-s6: 32px;
   --fw-diff-line-number-width: 4ch;
   --fw-diff-marker-width: 2ch;
-  --fw-row-meta-space: calc(var(--fw-text-2xs) * var(--fw-leading) + var(--fw-s1));
+  /* The visible gap between two transcript entries: what a pane without side margins shows, where a revealed time
+     stands in it, and what a wide pane shows. */
+  --fw-entry-gap: var(--fw-s5);
+  --fw-entry-gap-wide: 18px;
   /* The reading column: the transcript and the prompt share this width,
      centred, so a wide window never stretches a line past easy reading. */
   --fw-measure: 46rem;

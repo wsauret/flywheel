@@ -662,6 +662,7 @@ button.add-offer {
   user-select: text;
 }
 .peek-step + .peek-step { margin-top: var(--fw-s2); }
+.peek-step > .block.assistant { margin-block: var(--fw-s2); }
 .peek-step.peek-tool { display: flex; align-items: baseline; gap: var(--fw-s2); min-width: 0; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); }
 .peek-glyph { flex: none; align-self: center; width: 6px; height: 6px; border-radius: var(--fw-radius-pill); background: var(--fw-fg-muted); opacity: 0.6; }
 .peek-live .peek-glyph { background: var(--fw-success); opacity: 1; }

@@ -282,6 +282,9 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 }
 @media (pointer: coarse) {
   .agent-group-block, .workflow-card-screen-head { --card-action-size: 44px; }
+  /* The controls make the header taller than its words. The extra height hangs in the gap. */
+  .agent-group-block > .card-action-header:has(.card-actions-overlay) { --header-hang: calc(var(--entry-reach) - (var(--card-action-size) - var(--fw-text-sm) * var(--fw-letters)) / 2); margin-top: var(--header-hang); }
+  .agent-group-block > .card-action-header:last-child:has(.card-actions-overlay) { margin-bottom: var(--header-hang); }
   :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-fold) { min-height: 44px; }
   .workflow-card-screen-run > .workflow-action, .card-inline-actions > .workflow-action, .card-action-menu .panel-row { min-width: 44px; min-height: 44px; }
   @container pane (max-width: 40rem) {

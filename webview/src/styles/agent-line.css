@@ -1,8 +1,10 @@
 /* The owning run wraps. Its nested rows keep their compact goal and state. */
 .subagent-block, .agent-line { --agent-step: var(--fw-gutter); --agent-rail-x: var(--fw-marker-x); --agent-turn: 50%; }
-.subagent-block { --agent-line-height: calc(var(--fw-s6) + 2px); --card-action-size: var(--fw-s6); position: relative; margin: var(--fw-s2) 0; }
+.subagent-block { --agent-text: var(--fw-text); --agent-line-height: calc(var(--fw-s6) + 2px); --card-action-size: var(--fw-s6); margin-block: calc(var(--entry-reach) - var(--fw-s1) - var(--agent-text) * (var(--fw-leading-tight) - var(--fw-letters)) / 2); }
+/* The last nested line stands in the middle of its height, which is more than its words need. */
+.subagent-block[data-opens] { margin-bottom: calc(var(--entry-reach) - (var(--agent-line-height) - var(--agent-text) * var(--fw-letters)) / 2); }
 .agent-line-root { position: relative; min-width: 0; }
-.agent-line { display: flex; align-items: center; min-width: 0; min-height: var(--agent-line-height); border-radius: var(--fw-radius); font-size: var(--fw-text); line-height: var(--fw-leading-tight); -webkit-touch-callout: none; user-select: none; }
+.agent-line { display: flex; align-items: center; min-width: 0; min-height: var(--agent-line-height); border-radius: var(--fw-radius); font-size: var(--agent-text); line-height: var(--fw-leading-tight); -webkit-touch-callout: none; user-select: none; }
 .agent-line-open { flex: 1 1 auto; align-self: stretch; display: flex; align-items: center; gap: calc(var(--fw-gutter) - var(--fw-marker-x) - var(--fw-s2)); min-width: 0; padding: 0 var(--fw-s2) 0 calc(var(--fw-marker-x) - var(--fw-s2)); border: 0; border-radius: inherit; background: transparent; color: var(--fw-fg); font: inherit; text-align: start; }
 .agent-line-open[aria-disabled="true"] { cursor: default; }
 /* The ring stays inside the line, clear of the quiet line under it. */
@@ -14,6 +16,8 @@
 .agent-line-goal { color: var(--fw-fg); }
 .agent-line-status { position: relative; display: flex; gap: var(--fw-s2); padding-inline-start: var(--fw-marker-x); }
 .agent-line-status > .work-mark { margin-top: calc(0.5lh - var(--fw-s2)); line-height: inherit; }
+/* A mark on a text baseline would hang below the line and make it taller. */
+.agent-line-status > .work-mark > .icon { display: block; }
 .agent-line-status::before { content: ""; position: absolute; left: 0; top: 0; height: 0.5lh; width: var(--fw-s2); border: 0 solid var(--fw-hairline); border-width: 0 0 1px 1px; border-end-start-radius: var(--fw-radius); }
 .nested .agent-line-goal { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nested .agent-line-fact { flex: none; margin-inline-start: auto; padding-inline-start: var(--fw-s3); white-space: nowrap; }
@@ -67,18 +71,8 @@
   .agent-line-menu { display: flex; }
 }
 
-/* The time takes the top edge of the row, above its paint, so it covers no fact and asks for no height.
-   A press on it reaches the line. */
-@container pane (width < 60rem) {
-  .subagent-block > .row-meta:not(.inline-time) { top: 0; bottom: auto; right: var(--fw-s2); line-height: 1; transform: translateY(-50%); z-index: var(--fw-z-notice); pointer-events: none; }
-}
-@container pane (min-width: 60rem) {
-  .subagent-block > .row-meta { top: var(--fw-s2); }
-}
 @media (pointer: coarse) {
-  .subagent-block { --agent-line-height: 44px; --card-action-size: 44px; }
+  .subagent-block { --agent-text: var(--fw-text-sm); --agent-line-height: 44px; --card-action-size: 44px; }
   .agent-line-open:focus-visible { outline-offset: calc(-1 * var(--fw-s2)); }
-  .subagent-block .agent-line { font-size: var(--fw-text-sm); }
   .agent-line-controls > .workflow-action { min-width: 44px; min-height: 44px; }
-  @container pane (width < 40rem) { .subagent-block { margin-block: 0; } }
 }

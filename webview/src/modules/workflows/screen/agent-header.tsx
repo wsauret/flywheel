@@ -44,7 +44,7 @@ function agentLineDrops(element: HTMLElement, line: WorkflowAgentLine): Readonly
 /** Why the agent failed: the whole reason in the error color, and under it
  *  the provider's own text in muted text. Both wrap. */
 export function AgentFailure(props: { readonly failure: WorkflowAgentFailure }) {
-  return <div class="workflow-agent-failure">
+  return <div class="block system error workflow-agent-failure">
     <p class="workflow-agent-failure-reason">{props.failure.reason}</p>
     <Show when={props.failure.providerDetail}>{detail => <p class="workflow-agent-failure-detail">{detail()}</p>}</Show>
   </div>

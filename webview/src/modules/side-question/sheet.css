@@ -2,6 +2,7 @@
 .side-question-note { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); margin: 0; }
 .side-question-source { font-size: var(--fw-text-lg); overflow-wrap: anywhere; margin: 0; }
 .side-question-answer { min-width: 0; overflow-wrap: anywhere; }
+.side-question-answer > .block.assistant { margin-block: var(--fw-s2); }
 .side-question-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--fw-s2); }
 /* As high as Stop, also without it. */
 .side-question-status { display: flex; align-items: center; justify-content: space-between; gap: var(--fw-s2); min-height: 2.25rem; }
