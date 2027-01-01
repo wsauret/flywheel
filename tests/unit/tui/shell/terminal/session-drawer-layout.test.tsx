@@ -1,9 +1,10 @@
 /** @jsxImportSource @opentui/solid */
 import { createTextAttributes } from "@opentui/core"
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it, spyOn } from "bun:test"
 import type { ProjectOffers } from "../../../../../src/protocol/client/projects/add-project.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../src/tui/context/theme/resolve.js"
+import * as drawer from "../../../../../src/tui/shell/terminal/drawer-slide.js"
 import { fakeAccountProjects } from "../../../../helpers/account-projects.js"
 import { accountFeed, handed, ALPHA, BETA, chatLine, click, feedLine, focusedPrompts, GAMMA, opens, terminals, waitUntil, whole } from "./_terminal-shell-fixtures.js"
 import { drawerTerminals, LIST_COLUMNS, LIST_LEFT, listAt } from "./_session-drawer-fixtures.js"
@@ -260,7 +261,12 @@ describe("session drawer layout and motion", () => {
   })
 
   it("wraps the chat once for an opening and once for a closing, and asks for no frame while it rests", async () => {
+    // A real gap over 80 ms ends the slide early. Advance only the drawer clock on each painted frame.
+    let now = 0
+    const { createDrawerSlide } = drawer
+    using _clock = spyOn(drawer, "createDrawerSlide").mockImplementation((renderer) => createDrawerSlide(renderer, () => now))
     const t = await drawerTerminal()
+    t.renderer.on("frame", () => { now += 16 })
     await t.open()
     await t.settled()
     t.press("s")
