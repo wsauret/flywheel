@@ -1,0 +1,106 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 202
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 557
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 351,1184-1187
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 19,107
+src/orchestration/modules/review/git/checkouts.ts
+  h_4b47e9e4a8b456 1-114
+src/orchestration/modules/review/git/comparisons.ts
+  h_4b47e9e4a8b456 1-94
+src/orchestration/modules/review/git/frames.ts
+  h_4b47e9e4a8b456 10-11,13,17,53,55,59-76,82
+src/orchestration/modules/review/git/git-reads.ts
+  h_4b47e9e4a8b456 3,5,39-40,56,93-99
+src/orchestration/modules/review/git/git-run.ts
+  h_4b47e9e4a8b456 29,143-149
+src/orchestration/modules/review/git/replay.ts
+  h_4b47e9e4a8b456 1-168
+src/orchestration/modules/review/git/totals.ts
+  h_4b47e9e4a8b456 1-47
+src/orchestration/modules/review/git/trees.ts
+  h_4b47e9e4a8b456 1-2,4,15-18,38-47,50-67,70-72,75,79,82-83,88,92,102,109-111,119-129,132-142,147,149-152,155-177,184-185,194,196-202,204,206-210,212-216,219-220,224-232,234,236-237,303-317,319-320,334,336,354-357,359
+src/orchestration/modules/review/protocol.ts
+  h_4b47e9e4a8b456 2,14-15,21-23,27-31,33,36,38,65-70
+src/orchestration/modules/review/service.ts
+  h_4b47e9e4a8b456 5,10-11,13-14,24-39,46-49,53-54,56,90
+src/orchestration/modules/review/state.ts
+  h_4b47e9e4a8b456 10
+src/orchestration/modules/review/totals.ts
+  h_4b47e9e4a8b456 1-125
+src/protocol/modules.ts
+  h_4b47e9e4a8b456 219-221
+src/protocol/modules/review/index.ts
+  h_4b47e9e4a8b456 4,49-90,163-173
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 151-152,155,268
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 143,145
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 91
+src/tui/hooks/state/domains/create-module-domain-intakes.ts
+  h_4b47e9e4a8b456 92
+tests/integration/orchestration/modules/review/_review-repository.ts
+  h_4b47e9e4a8b456 1-116
+tests/integration/orchestration/modules/review/git-reads.test.ts
+  h_4b47e9e4a8b456 2,16,22
+tests/integration/orchestration/modules/review/totals.test.ts
+  h_4b47e9e4a8b456 1-234
+tests/unit/orchestration/modules/review/protocol.test.ts
+  h_4b47e9e4a8b456 12,72-166
+tests/unit/orchestration/modules/review/totals.test.ts
+  h_4b47e9e4a8b456 1-133
+tests/unit/protocol/modules/remote-rows.test.ts
+  h_4b47e9e4a8b456 4,10,15,33
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 107
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 4-6,21,23,25,36,40-66,70,76,115-116,122,124,131,133,135,138,142,145,147,153,157-158,275-279
+tests/unit/tui/hooks/state/domains/create-module-domain-intakes.test.ts
+  h_4b47e9e4a8b456 5,7,99-129
+tests/unit/tui/shell/terminal/session-drawer-questions.test.tsx
+  h_4b47e9e4a8b456 26
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 29,656
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 31,45-46,591-592,692,731
+webview/src/app/screens/module-strips-fixture.tsx
+  h_4b47e9e4a8b456 19
+webview/src/app/screens/module-strips.tsx
+  h_4b47e9e4a8b456 4,6,8-9,12,20,31-39
+webview/src/app/sheets/session-switch/session-switch-fixture.tsx
+  h_4b47e9e4a8b456 116
+webview/src/app/toolbar/runtime-notices-fixture.ts
+  h_4b47e9e4a8b456 6-7,12,19,23
+webview/src/app/toolbar/runtime-notices.test.ts
+  h_4b47e9e4a8b456 9,23,54,56,59,62,68,73,82,85
+webview/src/modules/bug-reports/surfaces-fixture.ts
+  h_4b47e9e4a8b456 7
+webview/src/modules/review/index.ts
+  h_4b47e9e4a8b456 4,8
+webview/src/modules/review/review-fixture.tsx
+  h_4b47e9e4a8b456 4,7,11-13,167-185
+webview/src/modules/review/review.test.ts
+  h_4b47e9e4a8b456 7,510-542
+webview/src/modules/review/totals-row.css
+  h_4b47e9e4a8b456 1-24
+webview/src/modules/review/totals-row.tsx
+  h_4b47e9e4a8b456 1-33
+webview/src/test-support/rows/module-rows.test.tsx
+  h_4b47e9e4a8b456 31
+webview/src/web-module.ts
+  h_4b47e9e4a8b456 97-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7a9da87c1d4d151930ce557b853e5fa565bbfdf7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
