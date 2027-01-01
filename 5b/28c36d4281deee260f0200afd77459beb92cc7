@@ -1,0 +1,28 @@
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 23,167
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 539
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 61-65,74
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 69-72,81,87-88,90-101,122,132,139
+src/tui/components/activity/spinner-status-animation.ts
+  h_4b47e9e4a8b456 41,45-46,50-51,53-55,249
+tests/unit/tui/shell/terminal/terminal-agents.test.tsx
+  h_4b47e9e4a8b456 16,18,24-25,31,50,67,72,85,93-94,153,204,222
+src/tui/components/activity/spinner-status-model.ts
+  h_4b47e9e4a8b456 7,10
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 11-12,37,68,71,118-119,121,131,172-178,182-183,187
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5b28c36d4281deee260f0200afd77459beb92cc7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
