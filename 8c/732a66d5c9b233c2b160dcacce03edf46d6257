@@ -1,0 +1,24 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 135,199
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 26,29,94,96,110-117,122,124,145-146,148,155-156
+src/tui/transcript/output-blocks/agents/agent-line.ts
+  h_4b47e9e4a8b456 28-29,37,41
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 80,110,116,123-134,216
+tests/unit/tui/transcript/output-window/output-window-subagents.test.tsx
+  h_4b47e9e4a8b456 78,81
+webview/src/styles/agent-line.css
+  h_4b47e9e4a8b456 48-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8c732a66d5c9b233c2b160dcacce03edf46d6257",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
