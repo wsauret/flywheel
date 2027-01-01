@@ -1,0 +1,20 @@
+src/orchestration/modules/development/definitions/skills/compute-offload/SKILL.md
+  h_4b47e9e4a8b456 2,7,9,11,13-17,19,21,23-25
+src/orchestration/modules/development/definitions/skills/compute-offload/references/commands.md
+  h_4b47e9e4a8b456 1-36
+src/orchestration/modules/development/definitions/skills/compute-offload/references/flywheel.md
+  h_4b47e9e4a8b456 1-31
+src/orchestration/modules/development/definitions/skills/compute-offload/references/setup.md
+  h_4b47e9e4a8b456 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5411b809a19f3242da06ed529fa3d6b3361fd199",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
