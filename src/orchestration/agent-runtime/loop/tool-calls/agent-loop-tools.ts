@@ -504,13 +504,13 @@ function nestedBatch({ own, ...options }: NestedBatchOptions, outer: ToolDispatc
 export function createSavedWorkDispatch({ surface, toolContext }: { readonly surface: RequestToolSurfaceOwner; readonly toolContext: ToolContext }): SavedWorkDispatch {
   return {
     async tool(module) {
-      const { tools, executionAdmission, capabilities, moduleSnapshot, usableToolNames } = await surface.planSavedWork();
+      const { tools, executionAdmission, capabilities, moduleSnapshot, usableToolNames, unavailableToolNames } = await surface.planSavedWork();
       const [tool] = [...tools.values()].flatMap((candidate) => candidate.savedWork?.module === module ? [{ ...candidate, savedWork: candidate.savedWork }] : []);
       return tool && { tool, context: ({ toolUseId, modelRequestId }) => {
         const gate = createToolConcurrencyGate(MAX_CONCURRENT_TOOLS);
         const toolExecutionGate = toolExecutionGateOf(moduleSnapshot);
         const context: ToolDispatchContext = {
-          ...toolContext, capabilities, availableTools: usableToolNames,
+          ...toolContext, capabilities, availableTools: usableToolNames, unavailableTools: unavailableToolNames,
           // The script ends by its own stop, never with a turn of this loop.
           signal: undefined,
           toolUseId, modelRequestId,

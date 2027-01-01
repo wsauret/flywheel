@@ -42,7 +42,7 @@ describe("per-request tool surface", () => {
   }
 
   function requestPlan(tools: RequestToolMap, omitted: ReadonlyArray<{ name: string; reason: string }> = []) {
-    return { eligibleTools: tools, tools, omitted, usable: new Set(tools.keys()), turnedOff: [], registrationIds: new Map([...tools.keys()].map((name) => [name, name])), registrationIdentities: new Map([...tools.keys()].map((name) => [name, name])), kernel: testKernelToolDeps() }
+    return { eligibleTools: tools, tools, omitted, usable: new Set(tools.keys()), unavailable: new Set<string>(), turnedOff: [], registrationIds: new Map([...tools.keys()].map((name) => [name, name])), registrationIdentities: new Map([...tools.keys()].map((name) => [name, name])), kernel: testKernelToolDeps() }
   }
   async function dynamicRequestSurface(plan: Parameters<typeof createRequestToolSurface>[0]) {
     const surface = await createRequestToolSurface(plan, testCapabilityModules, testRuntimeConfigCapture)
@@ -174,7 +174,7 @@ describe("per-request tool surface", () => {
     expect(requests[0]?.map((tool) => tool.name)).toEqual(["probe"])
     expect(requests[2]?.map((tool) => tool.name)).toEqual([])
     expect(results[0]).toBe("ran")
-    expect(results[1]).toContain("Unknown tool")
+    expect(results[1]).toContain("The probe tool is unavailable to this agent now: Skills is turned off.")
   })
 
 

@@ -53,6 +53,7 @@ export interface SubagentContext {
   parentToolUseId?: string
   conversationId?: string
   availableTools?: ReadonlySet<string>
+  unavailableTools?: ReadonlySet<string>
   artifactScopeId: string
   snapshotConversation?: () => Promise<ConversationMessage[]>
   /** The conversation in which the dispatcher selected user messages. */

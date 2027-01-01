@@ -104,11 +104,13 @@ export async function prepareSubagentTools(input: {
   // tree is advertised the same tools, so a general clone and a persona
   // differ only in which of them their calls may reach.
   let toolNames: string[]
+  const registry = toolRegistryFromComposition(deps.moduleSelection())
+  const unavailable = agent.kind === "general" ? cloneInheritedToolNames(context.unavailableTools ?? new Set(), registry) : []
   if (agent.kind === "general") {
     if (!context.availableTools) {
       return { ok: false, error: { content: "The 'general' subagent derives its tools from your registry-approved tool surface, but this context does not expose that surface. Dispatch a persona subagent instead.", outcome: "error" } }
     }
-    toolNames = [...cloneInheritedToolNames(context.availableTools, toolRegistryFromComposition(deps.moduleSelection())), "handoff", ...CHECKPOINT_TOOL_NAMES]
+    toolNames = [...cloneInheritedToolNames(context.availableTools, registry), ...unavailable, "handoff", ...CHECKPOINT_TOOL_NAMES]
     if (grantedTypes.size > 0) toolNames.push("subagent", "process")
   } else {
     toolNames = personaGrant
@@ -118,9 +120,8 @@ export async function prepareSubagentTools(input: {
   // text names what that plan lets it call, whatever the dispatcher's own
   // grant: a tool whose module is enabled but that cannot run, such as web
   // with no search backend, or a module turned off after its tree captured
-  // the composition, is left out. A declared tool that the plan cannot run is
-  // dropped from the grant; the handoff, checkpoint, and nested-dispatch tools
-  // that every child gets by construction are not declared and are kept.
+  // the composition, is left out of the text. Such a tool stays in the grant,
+  // so its refusal states the cause and not a missing grant.
   const has = await deps.planChildCapabilities({
     purpose: { kind: "subagent", renderAs: promptKind, parentToolUseId: context.toolUseId ?? "dispatch" },
     toolGrant: toolNames,
@@ -128,7 +129,8 @@ export async function prepareSubagentTools(input: {
     allowedSubagentTypes: grantedTypes,
     ...(isReadOnlyPersona(agent) ? { readOnly: true } : {}),
   })
-  if (agent.kind === "persona") toolNames = toolNames.filter((name) => !agent.tools.includes(name) || has(name))
+  // A clone calls no tool that its parent cannot, also when only the parent is refused it.
+  toolNames = toolNames.filter((name) => !unavailable.includes(name) || !has(name))
   // A general clone works from its assignment alone: the parent's prompt
   // states what it needs. A persona's instructions render for the child's
   // own check.

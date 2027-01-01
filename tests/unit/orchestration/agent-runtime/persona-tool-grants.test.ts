@@ -207,8 +207,9 @@ describe("persona tool grants", () => {
   // The child's own plan shows what the captured composition cannot: web
   // that has no search backend, or Bash turned off after a workflow captured
   // its composition with Bash on. A declared tool that the child's plan
-  // cannot run leaves its grant and its text.
-  it.each(["web", "bash"])("drops a declared %s that the child's own plan cannot run from the explorer's grant and its text", async (unusable) => {
+  // cannot run leaves its text. It stays in the grant, so its refusal states
+  // the cause.
+  it.each(["web", "bash"])("keeps a declared %s that the child's own plan cannot run in the explorer's grant and out of its text", async (unusable) => {
     const explorer = revision.personas.get("explorer");
     if (explorer?.kind !== "persona") throw new Error("Missing bundled persona: explorer");
     const prepare = async (runs: (tool: string) => boolean) => {
@@ -226,7 +227,7 @@ describe("persona tool grants", () => {
     expect(all.toolNames).toContain("search");
     expect(all.task).toContain(line);
     const narrowed = await prepare((tool) => tool !== unusable);
-    expect(narrowed.toolNames).toEqual(all.toolNames.filter((tool) => tool !== unusable));
+    expect(narrowed.toolNames).toEqual(all.toolNames);
     expect(narrowed.task).not.toContain(line);
     expect(narrowed.task.includes("Search the public web first")).toBe(unusable !== "web");
     expect(narrowed.task.includes("Report Discover as incomplete")).toBe(unusable === "web");

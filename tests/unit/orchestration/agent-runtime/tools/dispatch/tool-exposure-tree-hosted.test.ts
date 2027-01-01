@@ -4,7 +4,7 @@ import type { ConversationCheckpointOwner } from "../../../../../../src/orchestr
 import type { RuntimeTool } from "../../../../../../src/orchestration/agent-runtime/tools/types.js";
 import { testSkill } from "../../../../../helpers/skill-fixtures.js";
 import { composeModuleRuntimes } from "../../../../../../src/infra/definitions/modules/module-runtime.js";
-import { planToolExposure } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
+import { callerToolGrant, planToolExposure } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import { testKernelToolDeps } from "../../../../../helpers/request-tool-surface.js";
 import { makeContext } from "../_fixtures.js";
 import { ALL_CAPABILITIES, askUserController, plan, skillRevision, subagentsRuntime, userDataRoot } from "./_planner-fixtures.js";
@@ -89,6 +89,18 @@ describe("tool exposure of a tree-hosted agent", () => {
       expect(chat.tools.has(name), name).toBe(false);
       expect(chat.omitted, name).toContainEqual({ name, reason });
     }
+  });
+
+  it("reports the tools that an agent holds without their surface, and none that it was not granted", async () => {
+    const granted = (tools: readonly string[], treeHosted: boolean) => plan({ capabilities: ALL_CAPABILITIES, treeHosted }, [], { granted: callerToolGrant(tools) });
+    const refusal = async (tools: readonly string[]) => (await (await granted(tools, true)).tools.get("web")?.execute({}, makeContext()))?.content;
+
+    // The root omits the tool and a hosted agent advertises it. A clone of either inherits the same cause.
+    expect((await plan({ capabilities: ALL_CAPABILITIES })).unavailable.has("web")).toBe(true);
+    expect((await granted(["read", "web"], true)).unavailable.has("web")).toBe(true);
+    expect((await granted(["read"], true)).unavailable.has("web")).toBe(false);
+    expect(await refusal(["read", "web"])).toContain("no web search provider available");
+    expect(await refusal(["read"])).toContain("The web tool is not granted to this agent.");
   });
 
   // ARCH-CONTEXT-049: no agent below the root can ask the person or recall recorded history (PI-AGENT-145), so no

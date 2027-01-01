@@ -14,6 +14,7 @@ import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modu
 import { buildRegistry, grantOf, makeContext, makeDeps, settleDispatchedWork, makeMockRunnerFactory, runnerEffort, TEST_RATIONALE, childTask } from "./_fixtures.js";
 import { prepareSubagentTools } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.js";
 import type { ContinuationTarget } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/control-actions.js";
+import { agentCapabilityCheck } from "../../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
 import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { noSkills } from "../../../../helpers/project-definitions.js";
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js";
@@ -108,6 +109,20 @@ describe("subagent tool — general agent dispatch", () => {
     expect(prepared.toolNames).toEqual(["read", "handoff", "checkpoint_read"]);
     expect(prepared.task).toBe("recorded task");
     expect(prepared.maxTurns).toBe(7);
+  });
+
+  it("grants a clone the tools that its parent holds but cannot use, so the refusal states the cause, and none that only the clone could use", async () => {
+    const deps = generalDeps();
+    const prepare = async (runs: (tool: string) => boolean) => {
+      const prepared = await prepareSubagentTools({
+        agent: deps.agentRegistry.get("general")!, context: makeContext({ availableTools: new Set(["read"]), unavailableTools: new Set(["web"]) }), childDepth: 1,
+        deps: { ...deps, planChildCapabilities: async (child) => agentCapabilityCheck(new Set(child.toolGrant?.filter(runs)), deps.definitionAvailability, child.allowedSubagentTypes) },
+      });
+      if (!prepared.ok) throw new Error("the clone was refused");
+      return prepared.toolNames;
+    };
+    expect(await prepare((tool) => tool !== "web")).toContain("web");
+    expect(await prepare(() => true)).not.toContain("web");
   });
 
   it("a general fork inherits the snapshot and framed assignment but no absent services", async () => {

@@ -74,6 +74,7 @@ export interface SubagentContext extends ProjectFolders {
   signal?: AbortSignal;
   toolUseId?: string;
   availableTools?: ReadonlySet<string>;
+  unavailableTools?: ReadonlySet<string>;
   snapshotConversation?: () => Promise<ConversationMessage[]>;
   committedTree?: () => Promise<CommittedTree>;
   capabilityAccess?: CapabilityAccess;

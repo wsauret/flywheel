@@ -140,7 +140,7 @@ export async function budgetCaptureSurface(
   const owner = await createRequestToolSurface(() => {
     const selected = tools();
     return {
-      eligibleTools: selected, tools: selected, omitted: [], usable: new Set(selected.keys()), turnedOff: [],
+      eligibleTools: selected, tools: selected, omitted: [], usable: new Set(selected.keys()), unavailable: new Set(), turnedOff: [],
       registrationIds: new Map([...selected.keys()].map((name) => [name, name])),
       registrationIdentities: new Map([...selected.keys()].map((name) => [name, name])),
       kernel: testKernelToolDeps(),

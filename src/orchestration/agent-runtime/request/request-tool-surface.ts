@@ -19,7 +19,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
 import { agentCapabilityCheck } from "./prompt/capability-checks.js";
 import { isRecord } from "../../../infra/guards/record.js";
-import type { ToolExposurePlan } from "../tools/dispatch/tool-exposure-planner.js";
+import { unavailableToolText, type ToolExposurePlan } from "../tools/dispatch/tool-exposure-planner.js";
 import type { KernelToolDeps } from "../tools/kernel-tool-deps.js";
 import type { RuntimeTool } from "../tools/types.js";
 import type { RequestRoleSelection } from "../types.js";
@@ -183,6 +183,8 @@ interface RequestToolSurface extends RequestCapture {
    * the vocabulary of grants and nested authorization. Provider adapters can
    * expose a different name and schema without changing this vocabulary. */
   readonly usableToolNames: ReadonlySet<string>;
+  /** Logical names of the tools this agent holds but cannot use now (`ToolExposurePlan.unavailable`). */
+  readonly unavailableToolNames: ReadonlySet<string>;
   /** Direct and nested tool names to their logical identities. */
   readonly registrationIdentities: ReadonlyMap<string, string>;
   /** The kernel that this request was planned under. The request's prompt and turn reminders read the same kernel. */
@@ -336,6 +338,7 @@ function pin(
     tools,
     registrationIds,
     usableToolNames,
+    unavailableToolNames: plan.unavailable,
     registrationIdentities: plan.registrationIdentities,
     kernel: plan.kernel,
     capabilities: requestCapabilities(plan),
@@ -354,6 +357,8 @@ function pin(
     ...(plan.skillRegistry ? { skillRegistry: plan.skillRegistry } : {}),
     executionAdmission(toolName, registrationId = plan.registrationIds.get(toolName)) {
       const registration = registrationId ? requestRegistry.get(registrationId) : undefined
+      const omission = registration ? undefined : plan.omitted.find(({ name }) => name === toolName)
+      if (omission) return { ok: false, omitted: true, refusal: { content: unavailableToolText(toolName, omission.reason), outcome: "error" } }
       if (!registration) return { ok: false, refusal: { content: `Tool '${toolName}' is not registered in this request capability snapshot`, outcome: "error" } }
       const missing = registration.capabilities.filter((capability) => !enabledModuleIds.has(capability))
       return missing.length === 0

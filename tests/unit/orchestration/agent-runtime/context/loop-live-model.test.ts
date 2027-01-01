@@ -44,7 +44,7 @@ describe("agent loop live model reassignment", () => {
 
     const tools = await createRequestToolSurface(
       () => ({
-        eligibleTools: enabled, tools: enabled, omitted: [], usable: new Set(enabled.keys()), turnedOff: [],
+        eligibleTools: enabled, tools: enabled, omitted: [], usable: new Set(enabled.keys()), unavailable: new Set(), turnedOff: [],
         registrationIds: registrations, registrationIdentities: registrations, kernel: testKernelToolDeps(),
       }),
       testCapabilityModules,

@@ -40,7 +40,7 @@ function plan(
   registrationIdentities = new Map(tools.map((tool) => [tool.name, tool.name])),
 ): PlannedRequest {
   const eligibleTools = new Map(tools.map((tool) => [tool.name, tool]));
-  return { eligibleTools, tools: eligibleTools, omitted, usable: new Set(eligibleTools.keys()), turnedOff: [], registrationIds: new Map(tools.map((tool) => [tool.name, tool.name])), registrationIdentities, kernel: testKernelToolDeps() };
+  return { eligibleTools, tools: eligibleTools, omitted, usable: new Set(eligibleTools.keys()), unavailable: new Set(), turnedOff: [], registrationIds: new Map(tools.map((tool) => [tool.name, tool.name])), registrationIdentities, kernel: testKernelToolDeps() };
 }
 
 describe("request tool surface", () => {
@@ -384,6 +384,10 @@ describe("request tool surface", () => {
     const disabled = await owner.resolve();
     expect(disabled.moduleSnapshot.enabledModuleIds).not.toContain("learning");
     expect(disabled.tools.has("memory")).toBe(false);
+    // A call of the omitted tool states why the request left it out; an unknown name stays unknown.
+    const refusal = (name: string) => prepareToolCall({ id: `${name}-call`, name, input: {} }, disabled.tools, disabled.executionAdmission).validationResult?.content;
+    expect(refusal("memory")).toStartWith("The memory tool is unavailable to this agent now: Learning is disabled. Do not call memory again.");
+    expect(refusal("bogus")).toStartWith("Unknown tool 'bogus'");
     await disabled.prepareStablePrompt(() => stableSystemPrompt("prompt"), DEFAULT_MODEL_INTERACTION_PROFILE);
     const attempt = disabled.prepareAttempt({ model: "model", toolPresentation: FUNCTION_TOOL_PRESENTATION });
     expect(attempt.tools.some((tool) => tool.name === "memory")).toBe(false);

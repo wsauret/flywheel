@@ -90,6 +90,9 @@ export interface ToolExposurePlan {
    *  planned tool that is neither ungranted nor unusable. The one source of
    *  the agent's tool notice and of its refusals. */
   usable: ReadonlySet<string>;
+  /** Logical names of the tools that this agent holds but whose surface is missing now, such as web with no search
+   *  backend. A general clone inherits them, so its refusal states that cause and not a missing grant. */
+  unavailable: ReadonlySet<string>;
   /** The modules whose advertised tools, or advertised parts of a tool, this agent's calls are refused because its
    *  own selection turned them off, in canonical order: exactly what execution refuses for a turned-off module. A
    *  tree-hosted agent's narrowing statement names them (ARCH-CONTEXT-034). */
@@ -128,6 +131,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
       registrationIds: new Map(),
       registrationIdentities: new Map(),
       usable: new Set(),
+      unavailable: new Set(),
       turnedOff: [],
       omitted: [...new Set([...registry].flatMap(([id, registration]) => registration.scriptFunction === undefined ? [exposedToolName(id, registration)] : []))]
         .map((name) => ({ name, reason: "excluded by the no-tool profile" })),
@@ -152,6 +156,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
   let deferred: Deferred | undefined;
   const ungranted = new Set<string>();
   const unusable = new Set<string>();
+  const unavailable = new Set<string>();
   const turnedOff = new Set<string>();
   const liveRegistry = input.live && toolRegistryFromComposition(input.live);
   /** Whether the request plans a registration, which every form of one tool answers alike. */
@@ -183,6 +188,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
     const advertisedUnusable = kernel.treeHosted
       ? turnedOffReason !== undefined ? advertisedOf(built, turnedOffReason) : built.unusable
       : undefined;
+    if (built.unusable && grants(input.granted, registration)) unavailable.add(identity);
     if (built.unusable && !advertisedUnusable) omitted.push({ name: exposedName, reason: built.unusable.reason });
     const tool = advertisedUnusable ? unusableTool(advertisedUnusable.tool, advertisedUnusable.reason) : built.tool;
     if (tool) {
@@ -235,7 +241,7 @@ export async function planToolExposure(input: ToolExposureInput): Promise<ToolEx
   if (deferred) addScriptSurface(deferred);
   const usable = new Set([...providerTools.keys()].filter((name) => !ungranted.has(name) && !unusable.has(name)));
   return {
-    eligibleTools, tools: providerTools, omitted, usable, turnedOff: canonicalModuleIds([...turnedOff]),
+    eligibleTools, tools: providerTools, omitted, usable, unavailable, turnedOff: canonicalModuleIds([...turnedOff]),
     registrationIds, registrationIdentities, ...(skillRegistry ? { skillRegistry } : {}),
   };
 
@@ -439,5 +445,10 @@ function ungrantedTool(tool: AdvertisedTool, name = tool.name): RuntimeTool {
 }
 
 function unusableTool(tool: AdvertisedTool, reason: string, name = tool.name): RuntimeTool {
-  return refusedTool(tool, `The ${name} tool is unavailable to this agent now: ${reason}. Do not call ${name} again.`);
+  return refusedTool(tool, unavailableToolText(name, reason));
+}
+
+/** What a call of a tool that the agent cannot use now returns, advertised or not. */
+export function unavailableToolText(name: string, reason: string): string {
+  return `The ${name} tool is unavailable to this agent now: ${reason}. Do not call ${name} again.`;
 }

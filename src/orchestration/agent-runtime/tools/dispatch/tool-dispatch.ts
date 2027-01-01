@@ -52,7 +52,8 @@ export function selectedToolNames(options: AgentOptions): ReadonlySet<string> | 
 
 type PreparedCallCapabilityAdmission =
   | { readonly ok: true }
-  | { readonly ok: false; readonly refusal: ToolResult };
+  /** `omitted` marks a tool that the request's plan left out, whose refusal states the plan's reason. */
+  | { readonly ok: false; readonly refusal: ToolResult; readonly omitted?: true };
 
 /** The capability admission of one request, fixed with its advertised tool surface (`RequestToolSurface.executionAdmission`) and asked with the resolved name of a call. A function that only scripts call names its own registration, because its name can be a direct tool's. */
 export type ExecutionAdmission = (toolName: string, registrationId?: string) => PreparedCallCapabilityAdmission;
@@ -257,6 +258,7 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
   const readToolPath = createToolPathReader();
   if (!tool) {
     const available = [...tools.keys()].join(", ");
+    const omission = !capabilityAdmission.ok && capabilityAdmission.omitted ? capabilityAdmission.refusal.content : undefined;
     return {
       call,
       tool,
@@ -264,7 +266,7 @@ export function prepareToolCall(rawCall: ToolCall, tools: ReadonlyMap<string, Ru
       capabilityAdmission,
       readToolPath,
       validationResult: {
-        content: `Unknown tool '${call.name}'; this tool is not registered in the current session. Available tools: ${available}. Either you misspelled the tool name or the tool is not loaded for this run; pick one from the available set.`,
+        content: omission !== undefined ? `${omission} Available tools: ${available}.` : `Unknown tool '${call.name}'; this tool is not registered in the current session. Available tools: ${available}. Either you misspelled the tool name or the tool is not loaded for this run; pick one from the available set.`,
         outcome: "error",
       },
     };

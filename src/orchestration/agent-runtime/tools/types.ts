@@ -582,6 +582,8 @@ export interface ToolContext {
   contextAdmission?: ContextAdmission;
   /** Logical names of the tools this agent may call, for dispatch inheritance and validation. */
   availableTools?: ReadonlySet<string>;
+  /** Logical names of the tools this agent holds but cannot use now, which a general clone inherits with their cause. */
+  unavailableTools?: ReadonlySet<string>;
   /** The agent check of the request in flight (ARCH-CONTEXT-033), for text that only this agent reads, such as a
    *  tool result or a skill load. Absent where no request surface exists. */
   capabilities?: CapabilityCheck;

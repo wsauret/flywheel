@@ -85,7 +85,7 @@ describe("logical tool authorization", () => {
       }),
     })
     const surface = await createRequestToolSurface(
-      () => ({ eligibleTools: new RequestToolMap(), tools: new RequestToolMap(), omitted: [], usable: new Set(), turnedOff: [], registrationIds: new Map(), registrationIdentities: new Map(), kernel: testKernelToolDeps() }), testCapabilityModules, testRuntimeConfigCapture,
+      () => ({ eligibleTools: new RequestToolMap(), tools: new RequestToolMap(), omitted: [], usable: new Set(), unavailable: new Set(), turnedOff: [], registrationIds: new Map(), registrationIdentities: new Map(), kernel: testKernelToolDeps() }), testCapabilityModules, testRuntimeConfigCapture,
     )
     await runAgentLoop({
       client, initialPlannedAttempt: attempt, tools: surface,
@@ -156,7 +156,7 @@ async function runSingleCandidate(input: { stalls: (request: number) => boolean;
     }),
   })
   const surface = await createRequestToolSurface(
-    () => ({ eligibleTools: new RequestToolMap(), tools: new RequestToolMap(), omitted: [], usable: new Set(), turnedOff: [], registrationIds: new Map(), registrationIdentities: new Map(), kernel: testKernelToolDeps() }), testCapabilityModules, testRuntimeConfigCapture,
+    () => ({ eligibleTools: new RequestToolMap(), tools: new RequestToolMap(), omitted: [], usable: new Set(), unavailable: new Set(), turnedOff: [], registrationIds: new Map(), registrationIdentities: new Map(), kernel: testKernelToolDeps() }), testCapabilityModules, testRuntimeConfigCapture,
   )
   const run = runAgentLoop({
     client, initialPlannedAttempt: attempt, tools: surface,
@@ -327,7 +327,7 @@ describe("per-request persistent-process policy", () => {
     const tools = new RequestToolMap([[bash.name, bash]])
     const registrations = new Map([[bash.name, bash.name]])
     const surface = await createRequestToolSurface(() => ({
-      eligibleTools: tools, tools, omitted: [], usable: new Set(tools.keys()), turnedOff: [],
+      eligibleTools: tools, tools, omitted: [], usable: new Set(tools.keys()), unavailable: new Set(), turnedOff: [],
       registrationIds: registrations, registrationIdentities: registrations, kernel: testKernelToolDeps(),
     }), testCapabilityModules, testRuntimeConfigCapture)
     let request = 0
@@ -420,7 +420,7 @@ describe("per-request persistent-process policy", () => {
         eligibleTools: new RequestToolMap([["skill_manage", skillManage]]),
         tools: new RequestToolMap([["skill_manage", skillManage]]),
         omitted: [],
-        usable: new Set(["skill_manage"]), turnedOff: [],
+        usable: new Set(["skill_manage"]), unavailable: new Set(), turnedOff: [],
         registrationIds: new Map([["skill_manage", "skill_manage"]]),
         registrationIdentities: new Map([["skill_manage", "skill_manage"]]),
         kernel: testKernelToolDeps(),
@@ -527,7 +527,7 @@ describe("per-request provider admission", () => {
       execute: async () => ({ content: "ok", outcome: "ok" }),
     }
     const surface = await createRequestToolSurface(
-      () => ({ eligibleTools: new RequestToolMap([["noop", noop]]), tools: new RequestToolMap([["noop", noop]]), omitted: [], usable: new Set(["noop"]), turnedOff: [], registrationIds: new Map([["noop", "noop"]]), registrationIdentities: new Map([["noop", "noop"]]), kernel: testKernelToolDeps() }),
+      () => ({ eligibleTools: new RequestToolMap([["noop", noop]]), tools: new RequestToolMap([["noop", noop]]), omitted: [], usable: new Set(["noop"]), unavailable: new Set(), turnedOff: [], registrationIds: new Map([["noop", "noop"]]), registrationIdentities: new Map([["noop", "noop"]]), kernel: testKernelToolDeps() }),
       testCapabilityModules,
       testRuntimeConfigCapture,
     )
