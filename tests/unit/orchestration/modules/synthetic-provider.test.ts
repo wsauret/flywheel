@@ -54,7 +54,7 @@ const probeKeyModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: keyDefinition.id, value: { definition: keyDefinition, createClient: neverBuilt } },
-    { domain: "settings", id: "provider-probe-key", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: keyDefinition.displayName, description: "Allow models through Probe" } },
+    { domain: "settings", id: "provider-probe-key", value: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label: keyDefinition.displayName, description: "Allow models through Probe" } },
     { domain: "settings", id: `provider-probe-key:${REQUEST_CAP.key}`, value: REQUEST_CAP },
   ],
 } as const satisfies FirstPartyModule

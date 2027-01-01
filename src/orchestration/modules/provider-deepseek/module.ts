@@ -79,6 +79,6 @@ export const deepseekModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "deepseek", value: { definition, createClient, usageReader: createDeepSeekUsageReader() } },
-    { domain: "settings", id: "provider-deepseek", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Use DeepSeek models with an API key." } },
+    { domain: "settings", id: "provider-deepseek", value: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label: definition.displayName, description: "Use DeepSeek models with an API key." } },
   ],
 } as const satisfies FirstPartyModule;

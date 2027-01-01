@@ -108,7 +108,7 @@ describe("SettingsModal controlled input", () => {
     if (!setting) throw new Error("Missing Computer use setting")
     const frame = await fullListFrame({ ...cycle("computer-use", setting.label, "On"), description: setting.description })
     expect(frame).toContain("Computer use")
-    for (const line of setting.description.split("\n")) expect(frame).toContain(line)
+    expect(frame.replaceAll(/[│\s]+/g, " ")).toContain(setting.description)
     expect(frame).toContain("esc close")
   })
   it("shows a locked row's value without step arrows and its whole reason in the footer", async () => {
@@ -268,6 +268,40 @@ describe("SettingsModal list rendering", () => {
       const empty = result.captureCharFrame()
       expect(empty).toContain("No matches")
       expect(empty).not.toContain("enter select")
+    } finally {
+      result.renderer.destroy()
+      dispose()
+    }
+  })
+
+  it("shows headings that the cursor skips and that stay above the first visible row", async () => {
+    const rows: SettingsRow[] = [{
+      kind: "group", id: "tools", label: "Tools & permissions",
+      rows: () => (["Files", "Commands", "Web search"] as const).flatMap((heading) => Array.from({ length: 8 }, (_, index) => ({ ...cycle(`${heading}:${index}`, `${heading} row ${index}`, "On"), heading }))),
+    }]
+    const modals = createModalStack()
+    const { controller, dispose } = createRoot((disposeRoot) => ({ controller: createSettingsModalController({ rows: () => rows, modal: modals, renderModal: () => "modal", blocked: () => false }), dispose: disposeRoot }))
+    controller.open()
+    controller.activateRow(0)
+    const result = await renderSettings(rows, { view: controller.view, cursor: controller.cursor, width: 84, height: 30 })
+    const list = async () => {
+      await result.renderOnce()
+      return result.captureCharFrame().split("\n").map((line) => line.replaceAll("│", "").trim().replace(/ +‹ On ›$/, "")).filter((line) => /^(> )?(Files|Commands|Web search)( row \d)?$/.test(line))
+    }
+    try {
+      const top = await list()
+      expect(top.slice(0, 3)).toEqual(["Files", "> Files row 0", "Files row 1"])
+      expect(top.slice(8, 11)).toEqual(["Files row 7", "Commands", "Commands row 0"])
+      for (let step = 0; step < 8; step++) modals.input({ name: "down" })
+      expect((await list()).slice(9, 11)).toEqual(["Commands", "> Commands row 0"])
+      for (let step = 0; step < 15; step++) modals.input({ name: "down" })
+      expect((await list()).at(-1)).toBe("> Web search row 7")
+      for (let step = 0; step < 15; step++) modals.input({ name: "up" })
+      expect((await list()).slice(0, 2)).toEqual(["Commands", "> Commands row 0"])
+      for (let step = 0; step < 8; step++) modals.input({ name: "up" })
+      expect((await list()).slice(0, 2)).toEqual(["Files", "> Files row 0"])
+      modals.paste("row 0")
+      expect(await list()).toEqual(["> Files row 0", "Commands row 0", "Web search row 0"])
     } finally {
       result.renderer.destroy()
       dispose()

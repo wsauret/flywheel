@@ -219,7 +219,7 @@ export const learningModule = {
       render: ({ tools, memorySnapshot }) => memorySnapshot === null ? undefined : renderMemoryPromptFragment(memorySnapshot, tools.has("memory")),
     } },
     { domain: "memory", id: "learning-memory", value: { snapshot: ({ stateDir, accountHome }, scope) => renderMemorySnapshot(createMemoryStoreConfig(stateDir, accountHome), scope) } },
-    { domain: "settings", id: "learning", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Learning", description: "Let agents save memories and skills for later sessions." } },
+    { domain: "settings", id: "learning", value: { control: "binary", topic: "Agents & workflows", heading: "Memory and skills", shortcutRank: 160, label: "Learning", description: "Let agents save memories and skills for later sessions." } },
     { domain: "commands", id: "memory", value: {
       id: "memory",
       title: "Memory",

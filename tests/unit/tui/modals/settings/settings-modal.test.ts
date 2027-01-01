@@ -1,6 +1,6 @@
 import { describe, expect, it, onTestFinished } from "bun:test"
 import { createRoot } from "solid-js"
-import { settingSections } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { inHeadingOrder, settingSections } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { inPlaceSettingCatalogRows } from "../../../../helpers/setting-catalog-rows.js"
 import { configValues, createModal, flush, moduleRuntime, rowIds, rowOf } from "./_settings-modal-fixtures.js"
 
@@ -34,7 +34,7 @@ describe("useSettingsModal", () => {
         const view = modal.settingsView()
         if (view.kind !== "list") throw new Error("Expected settings list")
         expect(view.label).toBe(section.title)
-        expect(view.rows.map(({ label }) => label)).toEqual(section.entries.map(({ label }) => label))
+        expect(view.rows.map(({ label }) => label)).toEqual(inHeadingOrder(section.entries).map(({ label }) => label))
         for (const row of view.rows) {
           controls.set(row.id, row.kind)
           expect(row.kind).not.toBe("group")

@@ -467,7 +467,7 @@ describe("runtime protocol contract", () => {
   })
 
   test("module patches and snapshots carry the complete module projection and persistent-process policy", () => {
-    const invalidView = { capabilities: [], moduleIds: [], descriptorIdentity: "invalid:test", modules: [{ id: "provider-claude-agent-sdk", installed: true, effective: false, dependencies: [], setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: "Anthropic Subscription", description: "Serve Claude models through the Claude login" } }], warnings: [], requireWorkflowConfirmation: true, workflowsMode: "off", persistentProcesses: { persisted: false, effective: true, forcedByCli: true }, error: "modules is invalid" } as const
+    const invalidView = { capabilities: [], moduleIds: [], descriptorIdentity: "invalid:test", modules: [{ id: "provider-claude-agent-sdk", installed: true, effective: false, dependencies: [], setting: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label: "Anthropic Subscription", description: "Serve Claude models through the Claude login" } }], warnings: [], requireWorkflowConfirmation: true, workflowsMode: "off", persistentProcesses: { persisted: false, effective: true, forcedByCli: true }, error: "modules is invalid" } as const
     const patch = {
       cursor: { scope: "workspace", domain: "modules" },
       position: 4,
@@ -477,9 +477,12 @@ describe("runtime protocol contract", () => {
 
     expect(decodeRuntimeUiPatch(patch)).toEqual(patch)
     const { error: _error, ...validView } = invalidView
-    const { topic: _topic, ...unplaced } = validView.modules[0].setting
-    const missingTopic = { ...validView, modules: [{ ...validView.modules[0], setting: unplaced }] }
-    expect(() => decodeRuntimeUiPatch({ ...patch, payload: { kind: "modules.changed", capabilities: missingTopic } })).toThrow()
+    const { topic: _topic, ...withoutTopic } = validView.modules[0].setting
+    const { heading: _heading, ...withoutHeading } = validView.modules[0].setting
+    for (const setting of [withoutTopic, withoutHeading, { ...withoutHeading, heading: "Commands" }]) {
+      const unplaced = { ...validView, modules: [{ ...validView.modules[0], setting }] }
+      expect(() => decodeRuntimeUiPatch({ ...patch, payload: { kind: "modules.changed", capabilities: unplaced } })).toThrow()
+    }
     const cleared = { ...patch, payload: { kind: "modules.changed", capabilities: { ...validView, moduleIds: ["skills"], requireWorkflowConfirmation: false } } } satisfies RuntimeUiPatch
     expect(decodeRuntimeUiPatch(cleared)).toEqual(cleared)
     const incomplete = { ...patch, payload: { kind: "modules.changed", capabilities: { moduleIds: ["skills"] } } }

@@ -593,6 +593,8 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
         const annotated = refusals.annotate(annotateConfigDiagnostic(row, settings.diagnostics(), settings.status()))
         return {
           ...annotated, scopeMark: annotated.scopeMark ?? scopeMark(entry.scope),
+          ...("heading" in entry ? { heading: entry.heading } : {}),
+          ...("headingRank" in entry ? { headingRank: entry.headingRank } : {}),
           ...("keywords" in entry ? { keywords: entry.keywords } : {}),
           ...("tokens" in entry ? { tokens: entry.tokens } : {}),
         }

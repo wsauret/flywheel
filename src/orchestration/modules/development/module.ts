@@ -136,7 +136,7 @@ export const developmentModule = {
     { domain: "tools", id: "benchmark", value: { kind: "tool", name: "benchmark", declaration: benchmark } },
     { domain: "tools", id: "ios_simulator", value: { kind: "tool", name: "ios_simulator", declaration: iosSimulator } },
     { domain: "definitions", id: "development", value: { kind: "bundle", root: fileURLToPath(new URL("definitions", import.meta.url)) } },
-    { domain: "settings", id: "development", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Development tools", description: "Run benchmarks, use the simulator, and review bug reports." } },
+    { domain: "settings", id: "development", value: { control: "binary", topic: "Tools & permissions", heading: "Commands", headingRank: 5, shortcutRank: 190, label: "Development tools", description: "Run benchmarks, use the simulator, and review bug reports." } },
     { domain: "commands", id: "bug-report-triage", value: {
       id: "bug-report-triage",
       title: "Bug report triage",

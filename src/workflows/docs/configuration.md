@@ -1829,7 +1829,7 @@ desktop = true
 - Default: `500000`
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-Compact a session at this many tokens. 0 turns it off.
+At this many tokens, save the session's work and continue in a fresh context. 0 turns it off.
 
 ```toml
 proactive_compaction_threshold = 500000
@@ -2744,7 +2744,7 @@ speed = "fast"
 - Default: unset
 - Application: `next-use`. Applies the next time Flywheel reads this setting.
 
-Where each project's sessions and memory are. A move cannot be undone.
+Choose where each project's sessions and memory are kept. A move cannot be undone.
 
 ```toml
 project_data = "project-folder"
@@ -2902,7 +2902,7 @@ session_list_side = "right"
 - Application: `next-request`. Applies when the next provider request captures configuration.
 - Application: `use-time-revalidate`. Revalidates from disk when the protected operation starts.
 
-Block known writes outside the project, worktrees, and .flywheel folders.
+Refuse recognized Bash writes outside the project, its worktrees and Flywheel's own folders.
 
 ```toml
 shell_write_guard = true
@@ -3076,7 +3076,7 @@ desktop_only = false
 - Default: unset
 - Application: `live`. Applies to the running interface immediately.
 
-Choose the interface color theme.
+Choose Flywheel's colors in the terminal and on the web.
 
 ```toml
 theme = "example"
@@ -3107,7 +3107,7 @@ auto_install = true
 - Default: `"chatgpt"`
 - Application: `next-request`. Applies when the next provider request captures configuration.
 
-The web search that Flywheel tries first.
+Choose the web search that Flywheel tries first.
 
 ```toml
 [web_search]
@@ -3139,7 +3139,7 @@ max_attempts = 50
 - Default: `"nord"`
 - Application: `live`. Applies to the running interface immediately.
 
-Code colors in the Write preview.
+Choose the code colors in files that agents write.
 
 ```toml
 write_syntax_theme = "nord"

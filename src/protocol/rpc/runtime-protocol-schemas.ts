@@ -24,7 +24,7 @@ import type { FrontendMutation, RuntimeChatDefault, RuntimeEventFrame, RuntimeEx
 import type { BudgetPatchPayload, RuntimeBudgetSnapshotResult } from "../session/budget-protocol-types.js"
 import { CommandCatalogPatchPayloadSchema, DoctorReportSchema, RuntimeCommandCatalogResultSchema, RuntimeCommandInvocationSchema } from "../commands/command-catalog-protocol-schemas.js"
 import { BinaryModuleIdSchema, ModulePresetSchema, type ModuleConfigSettingControl, type ModulePatchPayload, type RuntimeModuleSnapshotResult, type RuntimeModulesView } from "../runtime/module-protocol-types.js"
-import { SETTING_TOPICS } from "../settings/setting-catalog.js"
+import { SETTING_HEADINGS, SHORT_SETTING_TOPICS, type LongSettingTopic } from "../settings/setting-catalog.js"
 import type { RoleAssignmentView, RolePatchPayload, RuntimeRoleSnapshotResult } from "../auth/role-protocol-types.js"
 import type { OutputWindowRequest, OutputWindowSnapshot } from "../transcript/transcript-protocol-types.js"
 import type { QuestionPatchPayload, RuntimeQuestionSnapshotResult, RuntimeWaitingSessionsSnapshotResult, WaitingSessionsPatchPayload } from "../session/question-protocol-types.js"
@@ -228,18 +228,31 @@ const UpdateStatusViewSchema: Schema.Codec<UpdateStatusView> = Schema.Struct({ r
 const RuntimeUpdateSnapshotResultSchema: Schema.Codec<RuntimeUpdateSnapshotResult> = Schema.Struct({ snapshotPosition: RuntimePositionSchema, update: UpdateStatusViewSchema })
 const UpdatePatchPayloadSchema: Schema.Codec<UpdatePatchPayload> = Schema.Struct({ kind: Schema.Literal("update.changed"), update: UpdateStatusViewSchema })
 export const WorkflowsModeSchema = Schema.Literals(["off", "ask", "on"])
-const settingFields = { label: Schema.String, description: Schema.String, topic: Schema.Literals(SETTING_TOPICS) }
+const underHeading = <Topic extends LongSettingTopic>(topic: Topic) => ({ topic: Schema.Literal(topic), heading: Schema.Literals(SETTING_HEADINGS[topic]), headingRank: Schema.optionalKey(Schema.Int) })
+/** A module's control in its one home. A long topic without one of its own headings does not decode. */
+const placedSetting = <Fields extends Schema.Struct.Fields>(control: Fields) => {
+  const fields = { label: Schema.String, description: Schema.String, ...control }
+  return Schema.Union([
+    Schema.Struct({ ...fields, ...underHeading("Appearance & notifications") }),
+    Schema.Struct({ ...fields, ...underHeading("Sessions & storage") }),
+    Schema.Struct({ ...fields, ...underHeading("Accounts & models") }),
+    Schema.Struct({ ...fields, ...underHeading("Agents & workflows") }),
+    Schema.Struct({ ...fields, ...underHeading("Tools & permissions") }),
+    Schema.Struct({ ...fields, topic: Schema.Literals(SHORT_SETTING_TOPICS) }),
+  ])
+}
+const SettingKeywordsSchema = Schema.optionalKey(Schema.String)
 const ModuleSettingSchema = Schema.Union([
-  Schema.Struct({ ...settingFields, control: Schema.Literal("binary"), shortcutRank: Schema.Int, turnOnWarning: Schema.optionalKey(Schema.String), providerId: Schema.optionalKey(Schema.String), providerKind: Schema.optionalKey(Schema.Literals(["model", "web-search"])) }),
-  Schema.Struct({ ...settingFields, control: Schema.Literal("workflow-mode") }),
+  placedSetting({ control: Schema.Literal("binary"), keywords: SettingKeywordsSchema, shortcutRank: Schema.Int, turnOnWarning: Schema.optionalKey(Schema.String), providerId: Schema.optionalKey(Schema.String), providerKind: Schema.optionalKey(Schema.Literals(["model", "web-search"])) }),
+  placedSetting({ control: Schema.Literal("workflow-mode") }),
 ])
 const SettingHostSchema = Schema.optionalKey(Schema.Literals(["terminal", "browser"]))
 const ModuleConfigSettingSchema: Schema.Codec<ModuleConfigSettingControl> = Schema.Union([
-  Schema.Struct({ ...settingFields, control: Schema.Literal("config-boolean"), section: Schema.String, key: Schema.String, defaultValue: Schema.Boolean, host: SettingHostSchema }),
-  Schema.Struct({ ...settingFields, control: Schema.Literal("config-boolean"), setting: Schema.Literal("notificationsDesktop"), host: SettingHostSchema }),
-  Schema.Struct({ ...settingFields, control: Schema.Literal("config-number-list"), scope: Schema.optionalKey(Schema.Literal("profile")), section: Schema.String, key: Schema.String, defaultValue: Schema.Array(Schema.Int), suffix: Schema.optionalKey(Schema.String), min: Schema.Number, max: Schema.Number, host: SettingHostSchema }),
+  placedSetting({ control: Schema.Literal("config-boolean"), section: Schema.String, key: Schema.String, defaultValue: Schema.Boolean, host: SettingHostSchema }),
+  placedSetting({ control: Schema.Literal("config-boolean"), setting: Schema.Literal("notificationsDesktop"), host: SettingHostSchema }),
+  placedSetting({ control: Schema.Literal("config-number-list"), scope: Schema.optionalKey(Schema.Literal("profile")), section: Schema.String, key: Schema.String, defaultValue: Schema.Array(Schema.Int), suffix: Schema.optionalKey(Schema.String), min: Schema.Number, max: Schema.Number, host: SettingHostSchema }),
 ])
-const ModuleProviderSettingSchema = Schema.Struct({ ...settingFields, control: Schema.Literal("number"), key: Schema.NonEmptyString, min: Schema.Number, max: Schema.Number, off: Schema.Number, defaultValue: Schema.Number, providerId: Schema.NonEmptyString })
+const ModuleProviderSettingSchema = placedSetting({ control: Schema.Literal("number"), keywords: SettingKeywordsSchema, key: Schema.NonEmptyString, min: Schema.Number, max: Schema.Number, off: Schema.Number, defaultValue: Schema.Number, providerId: Schema.NonEmptyString })
 const ModuleProtocolRowSchema = Schema.Struct({
   id: ModuleIdSchema,
   installed: Schema.Boolean,

@@ -27,9 +27,9 @@ function connection(modules: readonly ModuleProtocolRow[], idleCompaction = true
 
 test("the capability count reads only the installed modules that have a switch", async () => {
   const settings = await readWorkspaceSettings(connection([
-    { id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Bash", description: "Run shell commands" } },
-    { id: "skills", installed: true, effective: false, dependencies: [], setting: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Skills", description: "Use skills" } },
-    { id: "workflows", installed: true, effective: true, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Workflows" } },
+    { id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", topic: "Tools & permissions", heading: "Commands", shortcutRank: 190, label: "Bash", description: "Run shell commands" } },
+    { id: "skills", installed: true, effective: false, dependencies: [], setting: { control: "binary", topic: "Agents & workflows", heading: "Memory and skills", shortcutRank: 160, label: "Skills", description: "Use skills" } },
+    { id: "workflows", installed: true, effective: true, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", heading: "Delegation", label: "Workflows", description: "Workflows" } },
     { id: "development", installed: false, effective: false, dependencies: [] },
   ]))
   assert.equal(settings.capabilitiesOn, 2)

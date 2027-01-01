@@ -35,6 +35,6 @@ export const reclaimStorageModule = {
       aliases: ["vacuum"],
       opens: RECLAIM_STORAGE_SURFACE,
     } },
-    { domain: "settings", id: "reclaim-storage", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 240, label: "Storage", description: "Show how much disk space this project uses and offer to free some." } },
+    { domain: "settings", id: "reclaim-storage", value: { control: "binary", topic: "Sessions & storage", heading: "Storage and cleanup", shortcutRank: 240, label: "Storage", description: "Show how much disk space this project uses and offer to free some." } },
   ],
 } as const satisfies FirstPartyModule

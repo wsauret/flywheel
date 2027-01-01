@@ -65,10 +65,10 @@ test("Settings keeps the catalog order and drops disabled module options, not th
 })
 
 test("a profile list keeps its field on rename and saves its own draft on a switch", async () => {
-  const steps = { control: "config-number-list", scope: "profile", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], label: "Steps", description: "A list", topic: "Tools & permissions" } as const
+  const steps = { control: "config-number-list", scope: "profile", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], label: "Steps", description: "A list", topic: "Tools & permissions", heading: "Commands" } as const
   const capabilities: RuntimeModulesView = { ...modulesView(), modules: [{
     id: "bash", installed: true, effective: true, dependencies: [], configSettings: [steps],
-    setting: { control: "binary", topic: steps.topic, shortcutRank: 190, label: "Bash", description: "Shell" },
+    setting: { control: "binary", topic: steps.topic, heading: steps.heading, shortcutRank: 190, label: "Bash", description: "Shell" },
   }] }
   const config = configView({ profiles: {
     personal: { roles: {}, providers: {}, gitAiAttribution: false, allowTrainingRoutes: false, moduleSections: { synthetic: { steps: [] } } },
@@ -283,7 +283,7 @@ test("capabilities turns a provider module on with one mutation and no confirmat
       persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
       modules: [{
         id, installed: true, effective: false, dependencies: [],
-        setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label, description: "Serve Claude models through the Claude login" },
+        setting: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label, description: "Serve Claude models through the Claude login" },
       }],
     })
     mounted.toggle(label)
@@ -302,7 +302,7 @@ test("settings turns a module with a turn-on warning on only after the shared co
     capabilities: [], moduleIds: on ? [id] : [], descriptorIdentity, warnings: [],
     requireWorkflowConfirmation: true, workflowsMode: "off",
     persistentProcesses: { persisted: false, effective: false, forcedByCli: false },
-    modules: [{ id, installed: true, effective: on, dependencies: [], setting: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label, description: "Gemini", turnOnWarning } }],
+    modules: [{ id, installed: true, effective: on, dependencies: [], setting: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label, description: "Gemini", turnOnWarning } }],
   })
   try {
     mounted.publish(view(false, "off"))
@@ -489,9 +489,9 @@ test("capabilities repaints a change another client made without a read of its o
     const view = (skills: boolean, error?: string): RuntimeModulesView => ({
       capabilities: skills ? ["bash", "skills"] : ["bash"], moduleIds: skills ? ["bash", "skills"] : ["bash"], descriptorIdentity: "patched",
       modules: [
-        { id: "workflows", installed: true, effective: false, dependencies: ["skills"], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Run workflows" } },
-        { id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Bash", description: "Run shell commands" } },
-        { id: "skills", installed: true, effective: skills, dependencies: [], setting: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Skills", description: "Use skills" } },
+        { id: "workflows", installed: true, effective: false, dependencies: ["skills"], setting: { control: "workflow-mode", topic: "Agents & workflows", heading: "Delegation", label: "Workflows", description: "Run workflows" } },
+        { id: "bash", installed: true, effective: true, dependencies: [], setting: { control: "binary", topic: "Tools & permissions", heading: "Commands", shortcutRank: 190, label: "Bash", description: "Run shell commands" } },
+        { id: "skills", installed: true, effective: skills, dependencies: [], setting: { control: "binary", topic: "Agents & workflows", heading: "Memory and skills", shortcutRank: 160, label: "Skills", description: "Use skills" } },
       ],
       warnings: error === undefined ? [] : [error], requireWorkflowConfirmation: false, workflowsMode: "ask",
       persistentProcesses: { persisted: false, effective: false, forcedByCli: false },

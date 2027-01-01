@@ -58,13 +58,10 @@ const standardControls: AuthoredCopy[] = [
   ...AUTH_LIST_ACTION_COPY.map((text) => ["auth", text] as const),
 ]
 
-const settingDescriptions: AuthoredCopy[] = [
-  ...settingCatalogRows().map((row) => ["settings", row.description] as const),
-  ...SETTING_SECTIONS.map((section) => ["settings", section.description] as const),
-]
+const settingDescriptions = [...settingCatalogRows(), ...SETTING_SECTIONS].map(({ description }) => description)
 
-const moduleDescriptions: AuthoredCopy[] = [...SHIPPED_MODULES, ...DEVELOPMENT_MODULES].flatMap((module) => module.contributions.flatMap((contribution) =>
-  contribution.domain === "settings" ? contribution.value.description.split("\n").map((line) => ["settings", line] as const) : [],
+const moduleDescriptions = [...SHIPPED_MODULES, ...DEVELOPMENT_MODULES].flatMap((module) => module.contributions.flatMap((contribution) =>
+  contribution.domain === "settings" ? [contribution.value.description] : [],
 ))
 
 const modelDescriptions: AuthoredCopy[] = [
@@ -100,12 +97,17 @@ const subscriptionSpendConsentCopy = [
 
 describe("modal authored copy budgets", () => {
   it("keeps every production-authored description and control row within its modal content width", () => {
-    const offenders = [...standardControls, ...settingDescriptions, ...moduleDescriptions, ...modelDescriptions, ...modelHelpRows, ...usageRows, ...headerEditorRows, ...subscriptionSpendConsentCopy].flatMap(([modal, text, frameWidth]) => {
+    const offenders = [...standardControls, ...modelDescriptions, ...modelHelpRows, ...usageRows, ...headerEditorRows, ...subscriptionSpendConsentCopy].flatMap(([modal, text, frameWidth]) => {
       const limit = modalCopyLimit(frameWidth ?? MODAL_FRAME_WIDTHS[modal])
       const width = displayWidth(text)
       return width > limit ? [`${modal}: ${width}/${limit} cells: ${JSON.stringify(text)}`] : []
     })
     expect(offenders).toEqual([])
+  })
+
+  it("wraps every setting description into at most three footer lines", () => {
+    const limit = modalCopyLimit(MODAL_FRAME_WIDTHS.settings)
+    expect([...settingDescriptions, ...moduleDescriptions].filter((text) => text.includes("\n") || Bun.wrapAnsi(text, limit).split("\n").length > 3)).toEqual([])
   })
 
   it("names the back arrow with one glyph in every control row", () => {

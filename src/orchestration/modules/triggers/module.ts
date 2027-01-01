@@ -22,7 +22,7 @@ export const triggersModule = {
   facts: { prefixes: ["trigger."] },
   sessionRetention: triggerRetention,
   contributions: [
-    { domain: "settings", id: "triggers", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 146, label: "Watches", description: "Let chats schedule work and watch pull requests." } },
+    { domain: "settings", id: "triggers", value: { control: "binary", topic: "Agents & workflows", heading: "Watches", shortcutRank: 146, label: "Watches", keywords: "chats", description: "Let sessions schedule work and watch pull requests." } },
     { domain: "tools", id: "trigger", value: { kind: "tool", name: "trigger", declaration: {
       category: "opt-in", action: "ui_meta", cloneInheritance: "reconstruct", learningReviewExecutable: false,
       semanticBundle: null, personaBaseline: false, registryOrder: 96,

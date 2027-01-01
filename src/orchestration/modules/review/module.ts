@@ -26,7 +26,7 @@ export const reviewModule = {
       opens: REVIEW_SURFACE,
     } },
     { domain: "settings", id: "review", value: {
-      control: "binary", topic: "Sessions & storage", shortcutRank: 195, label: "Review",
+      control: "binary", topic: "Sessions & storage", heading: "Work in a session", shortcutRank: 195, label: "Review",
       description: "Track this session's Git changes and send comments with /review.",
     } },
   ],

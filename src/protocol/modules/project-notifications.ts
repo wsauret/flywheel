@@ -110,7 +110,7 @@ export const NOTIFICATIONS_COMMAND = "notifications"
 /** The terminal-only alternative for hosts that accept status but hide alerts. */
 export const DESKTOP_ONLY_CONTROL = {
   control: "config-boolean", section: "terminal_notifications", key: "desktop_only", defaultValue: false, host: "terminal",
-  topic: "Appearance & notifications", label: "Desktop only",
+  topic: "Appearance & notifications", heading: "Notifications", label: "Desktop only",
   description: "Use desktop notifications if your terminal hides status alerts.",
 } as const satisfies ModuleConfigSectionBooleanControl
 

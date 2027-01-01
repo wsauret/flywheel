@@ -182,7 +182,7 @@ export function createClaudeAgentSdkModule(seams: ClaudeAgentSdkSeams = {}) {
         check: (host) => claudeLoginHealth(host.directories.accountHome, host.authDirectory(), definition.auth.accounts, host.runOwnedCommand, seams),
       } },
       { domain: "settings", id: CLAUDE_AGENT_SDK_MODULE_ID, value: {
-        control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName,
+        control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label: definition.displayName,
         description: "Use Claude models with a Claude subscription.",
       } },
     ],

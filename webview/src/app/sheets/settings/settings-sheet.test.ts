@@ -34,8 +34,25 @@ test("Settings opens by task, returns to the chosen topic and searches all topic
     assert.deepEqual(mounted.outline()[0], ["Quick access", "Authentication", "Available models"])
     const topics = mounted.rowLabels()
     assert.ok(topics.includes("Accounts & models"))
+    assert.equal(mounted.title(), "Settings")
     mounted.open("Accounts & models")
-    assert.ok(mounted.rowLabels().includes("Available models"))
+    assert.equal(mounted.title(), "Accounts & models")
+    assert.deepEqual(mounted.outline(), [
+      ["Sign-in and models", "Authentication", "Models", "Available models"],
+      ["Profiles", "Manage profiles", "Active profile", "Profile for this project"],
+      ["Providers", "GitHub Copilot"],
+    ])
+    mounted.search("model")
+    assert.equal(mounted.title(), "Settings")
+    assert.equal(mounted.heading("Sign-in and models"), undefined)
+    mounted.search("")
+    assert.equal(mounted.title(), "Accounts & models")
+    mounted.open("Back")
+    mounted.open("Usage & costs")
+    assert.deepEqual(mounted.rowLabels(), ["Copilot limit"])
+    assert.equal(mounted.heading(""), undefined, "a short topic has no heading")
+    mounted.open("Back")
+    mounted.open("Accounts & models")
     mounted.open("Back")
     assert.deepEqual(mounted.rowLabels(), topics)
     assert.equal(mounted.row("Accounts & models")?.properties.focused, true)

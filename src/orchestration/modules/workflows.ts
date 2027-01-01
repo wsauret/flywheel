@@ -234,7 +234,7 @@ export const workflowsModule = {
     { domain: "definitions", id: "workflows", value: { kind: "workflow" } },
     // The workflow-authoring method writes files that only the workflow tool runs (ARCH-STRUCTURE-031).
     { domain: "definitions", id: "workflows-bundle", value: { kind: "bundle", root: fileURLToPath(new URL("workflows/definitions", import.meta.url)) } },
-    { domain: "settings", id: "workflows", value: { control: "workflow-mode", topic: settingCatalogRow("workflow-mode").topic, label: "Workflows", description: "Allow agents to launch workflows" } },
+    { domain: "settings", id: "workflows", value: { control: "workflow-mode", topic: settingCatalogRow("workflow-mode").topic, heading: settingCatalogRow("workflow-mode").heading, label: "Workflows", description: "Allow agents to launch workflows" } },
     { domain: "cli", id: "workflow", value: workflowNoun },
   ],
   observers: [workflowBudgetObserver, workflowContextPressureObserver],

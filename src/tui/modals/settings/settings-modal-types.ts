@@ -1,3 +1,4 @@
+import type { HeadedSetting } from "../../../protocol/settings/setting-catalog.js"
 import type { accountStateReading } from "../../../protocol/client/auth/auth-status-state.js"
 import type { Accessor } from "solid-js"
 import type { FilteredResult } from "../../components/modal/select/modal-select-types.js"
@@ -59,7 +60,7 @@ type SettingsSingleSelectOption =
   | (SettingsSingleSelectOptionBase & { kind: "choice" })
   | (SettingsSingleSelectOptionBase & { kind: "action"; edit: SettingsEditSpec })
 
-interface InteractiveRow {
+interface InteractiveRow extends HeadedSetting {
   id: string
   label: string
   /** One-line meaning of this setting, shown in the footer while the row is

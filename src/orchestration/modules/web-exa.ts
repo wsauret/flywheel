@@ -22,6 +22,6 @@ export const webExaModule = {
   contributions: [
     { domain: "webBackends", id: "exa", value: backend },
     { domain: "webAuthProviders", id: "exa", value: { ...EXA_WEB_PROVIDER_DEFINITION, group: "web" } },
-    { domain: "settings", id: "web-exa", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 210, label: "Exa web search", description: "Let agents search the web through Exa." } },
+    { domain: "settings", id: "web-exa", value: { control: "binary", topic: "Tools & permissions", heading: "Web search", shortcutRank: 210, label: "Exa web search", description: "Let agents search the web through Exa." } },
   ],
 } as const satisfies FirstPartyModule;

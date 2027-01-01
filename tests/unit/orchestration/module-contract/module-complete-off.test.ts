@@ -5,7 +5,7 @@ import { composeFirstPartyModules, webAuthProviderDefinitions } from "../../../.
 import { moduleProtocolRows, type FirstPartyModuleComposition } from "../../../../src/orchestration/module-contract/module-catalog.js";
 import { DEVELOPMENT_MODULES } from "../../../../src/orchestration/development-modules.js";
 import { MODULE_IDS, MODULE_PRESETS } from "../../../../src/protocol/runtime/module-ids.js";
-import { searchSettings, settingSections, settingShortcuts, type SettingTopic } from "../../../../src/protocol/settings/setting-catalog.js";
+import { inHeadingOrder, searchSettings, settingSections, settingShortcuts, type SettingTopic } from "../../../../src/protocol/settings/setting-catalog.js";
 import { PROMPT_SECTION_SWITCHES } from "../../../../src/protocol/settings/prompt-sections.js";
 import { settingScopeMark } from "../../../../src/protocol/client/format.js";
 import { moduleRows } from "../../../../src/protocol/modules.js";
@@ -315,6 +315,57 @@ describe("catalog-exhaustive complete-off behavior", () => {
       expect(search("Home")).toContain("Available models");
       expect(search("Accounts & models")).toContain("Manage profiles");
       expect(search("/missing-command")).toEqual([]);
+    }
+  });
+
+  test("a topic page puts each setting of the installed catalog under its heading, in one order on both hosts", () => {
+    const modules = moduleProtocolRows(MODULE_PRESETS.full.moduleIds, SHIPPED_MODULES);
+    const page = (host: "terminal" | "browser", topic: SettingTopic) => {
+      const groups: (string | undefined)[][] = [];
+      let heading: string | undefined;
+      for (const row of inHeadingOrder(settingSections(host, modules).find((section) => section.title === topic)!.entries)) {
+        const own = "heading" in row ? row.heading : undefined;
+        if (groups.length === 0 || own !== heading) groups.push([own]);
+        heading = own;
+        groups.at(-1)!.push(row.label);
+      }
+      return groups;
+    };
+    const both: readonly (readonly [SettingTopic, (string | undefined)[][]])[] = [
+      ["Accounts & models", [
+        ["Sign-in and models", "Authentication", "Models", "Available models"],
+        ["Profiles", "Manage profiles", "Active profile", "Profile for this project"],
+        ["Providers", "Anthropic API Key", "Anthropic Subscription", "ChatGPT Subscription", "Copilot Subscription", "DeepSeek API Key", "Fireworks Nexus Subscription", "Google Antigravity", "Google API Key", "Google Vertex", "OMP Pass Subscription", "OpenAI API Key", "OpenCode Go Subscription", "OpenRouter API Key", "SuperGrok Subscription"],
+      ]],
+      ["Agents & workflows", [
+        ["Delegation", "Subagents", "Cloud agents", "Workflow mode"],
+        ["How agents work", "Built-in instructions", "Ask user", "Persistent mode", "Experiments", "Papercuts"],
+        ["Memory and skills", "Learning", "Recall", "Skills", "Definition overrides"],
+        ["Watches", "Watches", "Monitor PRs until"],
+      ]],
+      ["Tools & permissions", [
+        ["Files", "File search", "File tools"],
+        ["Commands", "Bash", "Restrict Bash writes", "Background commands", "Allow persistent processes", "Code mode", "Stencil Spotlight"],
+        ["Web search", "Web search", "Web search provider", "ChatGPT web search", "Exa web search"],
+        ["Apps, images and MCP", "Computer use", "Image generation", "MCP servers"],
+      ]],
+      ["Usage & costs", [[undefined, "Copilot monthly credit cap", "Usage", "Usage alert thresholds"]]],
+      ["Presets & reset", [[undefined, "Capabilities preset", "Reset to defaults"]]],
+    ];
+    for (const host of ["terminal", "browser"] as const) {
+      for (const [topic, groups] of both) expect(page(host, topic)).toEqual(groups);
+      const terminal = host === "terminal";
+      expect(page(host, "Appearance & notifications")).toEqual([
+        ["Colors", "Theme", "Diff colors", "Write syntax theme"],
+        ["What to show", "Header", "Session list preview", "Show build", "Show thinking"],
+        ["Notifications", "Notifications", terminal ? "Desktop only" : "Desktop notifications"],
+        ["Terminal only", "Compatible rendering", "Font", "Reduce motion", "Session list side"],
+      ]);
+      expect(page(host, "Sessions & storage")).toEqual([
+        ["Work in a session", "Sessions", "Context view", "Review", "Side questions"],
+        ["Long sessions", "Auto compact at", "Idle compaction"],
+        ["Storage and cleanup", ...(terminal ? ["Projects"] : []), "Auto-delete unused sessions", "Project data", "Storage"],
+      ]);
     }
   });
 

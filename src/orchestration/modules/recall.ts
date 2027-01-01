@@ -26,6 +26,6 @@ export const recallModule = {
   dependencies: [],
   contributions: [
     { domain: "tools", id: "recall", value: { kind: "tool", name: "recall", declaration: recall } },
-    { domain: "settings", id: "recall", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 190, label: "Recall", description: "Let agents search this session and earlier ones." } },
+    { domain: "settings", id: "recall", value: { control: "binary", topic: "Agents & workflows", heading: "Memory and skills", shortcutRank: 190, label: "Recall", description: "Let agents search this session and earlier ones." } },
   ],
 } as const satisfies FirstPartyModule

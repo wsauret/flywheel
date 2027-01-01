@@ -96,6 +96,6 @@ export const opencodeGoModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "opencode_go", value: { definition, createClient, usageReader: createOpenCodeGoUsageReader() } },
-    { domain: "settings", id: "provider-opencode-go", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Use supported models with an OpenCode Go subscription." } },
+    { domain: "settings", id: "provider-opencode-go", value: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label: definition.displayName, description: "Use supported models with an OpenCode Go subscription." } },
   ],
 } as const satisfies FirstPartyModule;

@@ -31,7 +31,7 @@ export function SettingsSheet(props: { readonly suspended?: boolean } = {}) {
   }, { defer: true }))
 
   return (
-    <Sheet title={KERNEL_COMMAND_NAMES.settings} onClose={client.closeSheet} suspended={props.suspended} fill
+    <Sheet title={(query().trim() ? undefined : topic()) ?? KERNEL_COMMAND_NAMES.settings} onClose={client.closeSheet} suspended={props.suspended} fill
       place={query().trim() ? "search" : topic() ?? "index"}
       search={<input ref={element => { search = element }} class="sheet-search" type="search" placeholder="Search settings" aria-label="Search settings"
         value={query()} onInput={event => setQuery(event.currentTarget.value)}

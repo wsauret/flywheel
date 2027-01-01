@@ -1015,7 +1015,7 @@ Settings marks changes to this session, new sessions, both, one named project or
 
 ## PI-INTERACTION-204: Settings groups controls by task
 
-Settings groups controls and destinations by task in the same topic order on every client. Each setting has one home. Settings opens with Quick access above the topics under All settings. Selecting a topic shows its controls and destinations.
+Settings groups controls and destinations by task in the same topic order on every client. Each setting has one home. Settings opens with Quick access above the topics under All settings. Selecting a topic shows its controls and destinations. A long topic puts related settings together under headings, in the same order on every client. Every setting in a long topic has a heading, and settings for the terminal alone stand under their own.
 
 ## PI-INTERACTION-207: Quick access opens frequent or hard-to-find destinations
 

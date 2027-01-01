@@ -547,7 +547,6 @@
   border-radius: var(--fw-radius-card);
 }
 .screen-sessions .rail-search .icon { width: 16px; height: 16px; }
-.rail-search input::placeholder { color: var(--fw-fg-muted); opacity: 1; }
 .screen-tools {
   display: flex;
   align-items: center;

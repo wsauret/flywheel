@@ -3,6 +3,7 @@ import { createKeyedListSelection } from "../../../../components/modal/select/cr
 import { createTerminalSettingEdit } from "./terminal-setting-edit.js"
 import { createListModalKeys, type ListModalKeyEvent } from "../../../../components/modal/select/modal-list-keys.js"
 import { searchSettings } from "./settings-row-tree.js"
+import { inHeadingOrder } from "../../../../../protocol/settings/setting-catalog.js"
 import { filterOptions, flattenWithCategories } from "../../../../components/modal/select/modal-select-helpers.js"
 import type { ModalSelectOption, FilteredResult, FlatRow } from "../../../../components/modal/select/modal-select-types.js"
 import type { ModalContext, ModalHandle } from "../../../../components/modal-stack.js"
@@ -104,7 +105,8 @@ export function createSettingsModalController(deps: SettingsModalControllerDeps)
   const visibleRows = createMemo<readonly SettingsVisibleRow[]>(() => {
     const search = listQuery().trim().toLowerCase()
     if (search) return searchSettings(deps.rows(), search)
-    return group()?.rows() ?? deps.rows()
+    const topic = group()
+    return topic ? inHeadingOrder(topic.rows()) : deps.rows()
   })
   const listSelection = createKeyedListSelection(() => visibleRows().map((row) => row.id))
 

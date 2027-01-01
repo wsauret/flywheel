@@ -26,6 +26,8 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *     control's id, not its label. For example, the project binding uses auth-profile. Web search backends
  *     follow the provider choice. Different outcomes split, even under one owner. Links come first, families sort by name, and reset comes last.
  *     The shortcutRank is independent: keep existing slash positions, use gaps or append. Equal ranks keep protocol id order.
+ *     A long topic has headings, and its type refuses a setting that names none. Name order decides under a heading. Set
+ *     headingRank only where the task reads better in another order, and give a family one rank.
  *  4. Name the effect or action. Active profile switches, Manage profiles edits, Profile for this project binds.
  *     Declare command tokens and aliases on the matching destination. Reuse the command name for the same action.
  *     Put common task words in the description or keywords when the name misses them. Test the actual destination in search.
@@ -36,7 +38,7 @@ import type { ModuleConfigSettingControl, ModuleProtocolRow, ModuleProviderSetti
  *     Link only frequent or hard-to-find tasks without an equally convenient, obvious route. The prompt bar already
  *     covers model and effort. Use the existing screen row or register the report in its protocol module, never its switch.
  *     Check the order with modules on and off. Do not change search results or slash ranks. */
-export const SETTING_TOPICS = [
+const SETTING_TOPICS = [
   "Appearance & notifications",
   "Sessions & storage",
   "Accounts & models",
@@ -51,8 +53,46 @@ export const SETTING_TOPICS = [
 
 export type SettingTopic = (typeof SETTING_TOPICS)[number]
 
+/** The headings inside each topic that is too long to scan, in display order (PI-INTERACTION-204). No two are equal. */
+export const SETTING_HEADINGS = {
+  "Appearance & notifications": ["Colors", "What to show", "Notifications", "Terminal only"],
+  "Sessions & storage": ["Work in a session", "Long sessions", "Storage and cleanup"],
+  "Accounts & models": ["Sign-in and models", "Profiles", "Providers"],
+  "Agents & workflows": ["Delegation", "How agents work", "Memory and skills", "Watches"],
+  "Tools & permissions": ["Files", "Commands", "Web search", "Apps, images and MCP"],
+} as const satisfies { readonly [Topic in SettingTopic]?: readonly string[] }
+
+type SettingHeadings = typeof SETTING_HEADINGS
+export type LongSettingTopic = keyof SettingHeadings
+type ShortSettingTopic = Exclude<SettingTopic, LongSettingTopic>
+export const SHORT_SETTING_TOPICS = SETTING_TOPICS.filter((topic): topic is ShortSettingTopic => !(topic in SETTING_HEADINGS))
+type SettingHeading = SettingHeadings[LongSettingTopic][number]
+
+/** The one home that a declaration names. A long topic requires one of its own headings, and a short topic has none. */
+export type SettingPlacement = { readonly [Topic in LongSettingTopic]: {
+  readonly topic: Topic
+  readonly heading: SettingHeadings[Topic][number]
+  /** The place under the heading, where name order reads worse. Absent means 0, and equal ranks keep name order. */
+  readonly headingRank?: number
+} }[LongSettingTopic] | { readonly topic: ShortSettingTopic; readonly heading?: never; readonly headingRank?: never }
+
+/** Where a laid-out row stands inside its topic. */
+export interface HeadedSetting {
+  readonly id: string
+  readonly heading?: SettingHeading | undefined
+  readonly headingRank?: number | undefined
+}
+
+const HEADING_ORDER: readonly (SettingHeading | undefined)[] = [undefined, ...Object.values(SETTING_HEADINGS).flat()]
+
+/** One topic's rows as its page shows them: each heading's rows together. Search keeps the order of `settingSections`. */
+export function inHeadingOrder<Row extends HeadedSetting>(rows: readonly Row[]): readonly Row[] {
+  return rows.toSorted((left, right) => HEADING_ORDER.indexOf(left.heading) - HEADING_ORDER.indexOf(right.heading)
+    || (left.headingRank ?? 0) - (right.headingRank ?? 0))
+}
+
 const EXAMPLES = {
-  "Appearance & notifications": "Theme, header, colours, thinking, notifications, show build",
+  "Appearance & notifications": "Theme, header, colors, thinking, notifications, show build",
   "Sessions & storage": "Sessions, side questions, compaction, cleanup, disk space",
   "Accounts & models": "Sign in, switch profiles, choose providers, models and effort",
   "Usage & costs": "Subscription usage, credit limits and alert thresholds",
@@ -71,18 +111,18 @@ export type SettingScope = "account" | "project" | "profile" | "chat"
 /** The client host whose own behavior a row describes, or that alone has the screen that a row opens. */
 export type SettingHost = "terminal" | "browser"
 
-/** The common placement of a protocol or host destination. Its owner supplies the live value and action. */
-export interface SettingLink {
+interface SettingDestination {
   readonly id: string
-  readonly topic: SettingTopic
   readonly label: string
   readonly tokens?: readonly string[]
   readonly description?: string
   readonly hint?: string
 }
 
-type CatalogRowDeclaration = {
-  readonly topic: SettingTopic
+/** The common placement of a protocol or host destination. Its owner supplies the live value and action. */
+export type SettingLink = SettingDestination & SettingPlacement
+
+type CatalogRowDeclaration = SettingPlacement & {
   readonly label: string
   readonly description: string
   readonly keywords?: string
@@ -106,41 +146,41 @@ export const PR_WATCH_DEFAULTS = ["green", "merged"] as const
 export const PR_WATCH_LABELS = { green: "Green", merged: "Merged" } as const
 
 const ROWS = {
-  "auth-profile": { topic: "Accounts & models", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles chats", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the profile for this session, new sessions or both.", control: "choice", scope: "chat" },
-  "project-profile": { topic: "Accounts & models", shortcutRank: 20, keywords: "project profile pin", optionFor: "auth-profile", label: "Profile for this project", description: "Use one profile for this project, or follow the active one.", control: "choice", scope: "project" },
-  "show-build": { setting: "showBuild", topic: "Appearance & notifications", shortcutRank: 30, keywords: "version", label: "Show build", description: "Show the build ID on the welcome card.", control: "switch", scope: "account" },
+  "auth-profile": { topic: "Accounts & models", heading: "Profiles", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles chats", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the profile for this session, new sessions or both.", control: "choice", scope: "chat" },
+  "project-profile": { topic: "Accounts & models", heading: "Profiles", shortcutRank: 20, keywords: "project profile pin", optionFor: "auth-profile", label: "Profile for this project", description: "Use one profile for this project, or follow the active one.", control: "choice", scope: "project" },
+  "show-build": { setting: "showBuild", topic: "Appearance & notifications", heading: "What to show", shortcutRank: 30, keywords: "version", label: "Show build", description: "Show the build ID on the welcome card.", control: "switch", scope: "account" },
   "git-ai-attribution": { setting: "gitAiAttribution", topic: "Privacy & reporting", shortcutRank: 40, keywords: "co-author credit", label: "Git AI attribution", description: "Mark commits made under the active profile as AI-assisted.", control: "switch", scope: "profile" },
-  models: { topic: "Accounts & models", tokens: ["model", "effort"], keywords: "reasoning chats", label: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort, for a session or the defaults.", control: "screen", scope: "profile" },
-  "available-models": { topic: "Accounts & models", optionFor: "models", tokens: ["available"], keywords: "provider models offered models select deselect enable disable", label: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account.", control: "screen", scope: "profile" },
-  authentication: { topic: "Accounts & models", tokens: ["auth", ...SETTINGS_COMMAND_ALIASES.auth], keywords: "log in credentials billing providers", label: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use.", control: "screen", scope: "profile" },
-  "auth-profiles": { topic: "Accounts & models", keywords: "add profile auth profiles", label: "Manage profiles", description: "Create, rename or delete a profile.", control: "screen", scope: "account" },
+  models: { topic: "Accounts & models", heading: "Sign-in and models", tokens: ["model", "effort"], keywords: "reasoning chats", label: KERNEL_COMMAND_NAMES.model, description: "Choose each role's model and effort, for a session or the defaults.", control: "screen", scope: "profile" },
+  "available-models": { topic: "Accounts & models", heading: "Sign-in and models", optionFor: "models", tokens: ["available"], keywords: "provider models offered models select deselect enable disable", label: KERNEL_COMMAND_NAMES.available, description: "Choose which models Flywheel can use from a provider account.", control: "screen", scope: "profile" },
+  authentication: { topic: "Accounts & models", heading: "Sign-in and models", tokens: ["auth", ...SETTINGS_COMMAND_ALIASES.auth], keywords: "log in credentials billing providers", label: KERNEL_COMMAND_NAMES.auth, description: "Sign in to a model provider, add an API key, or review paid use.", control: "screen", scope: "profile" },
+  "auth-profiles": { topic: "Accounts & models", heading: "Profiles", keywords: "add profile auth profiles", label: "Manage profiles", description: "Create, rename or delete a profile.", control: "screen", scope: "account" },
   "allow-training-routes": { setting: "allowTrainingRoutes", topic: "Privacy & reporting", shortcutRank: 50, keywords: "data sharing", label: "Allow training routes", description: "Use model routes whose providers may train on what you send.", control: "switch", scope: "profile" },
   status: { topic: "Status & updates", label: KERNEL_COMMAND_NAMES.status, description: "See the version, model, spend, and project details.", control: "screen", scope: "account" },
-  theme: { topic: "Appearance & notifications", keywords: "dark light colours", tokens: ["theme"], label: KERNEL_COMMAND_NAMES.theme, description: "Choose the interface color theme.", control: "screen", scope: "account", setting: "theme" },
-  header: { topic: "Appearance & notifications", keywords: "status line widgets readings tabs branch pull request ci", tokens: ["header", ...SETTINGS_COMMAND_ALIASES.header], label: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows, and in what order.", control: "screen", scope: "project", setting: "header" },
-  "show-thinking": { topic: "Appearance & notifications", shortcutRank: 70, keywords: "reasoning", label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", scope: "account", setting: "showThinking" },
-  "write-syntax-theme": { topic: "Appearance & notifications", shortcutRank: 80, keywords: "highlighting files that agents write", label: "Write syntax theme", description: "Code colors in the Write preview.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
-  "diff-colors": { topic: "Appearance & notifications", shortcutRank: 90, keywords: "diff colours", label: "Diff colors", description: "Use the colors of the theme, or standard green and red.", control: "choice", scope: "account", setting: "diffColors" },
-  "compatible-rendering": { topic: "Appearance & notifications", shortcutRank: 95, label: "Compatible rendering", description: "Connect broken borders in Terminal.app. For the terminal only.", control: "choice", scope: "account", setting: "compatibleRendering" },
-  "session-list-preview": { topic: "Appearance & notifications", shortcutRank: 98, keywords: "drawer sidebar size recent", label: "Session list preview", description: "Show 5 or 10 sessions per project, always including all active ones.", control: "choice", scope: "account", setting: "sessionListPreview" },
-  "session-list-side": { topic: "Appearance & notifications", shortcutRank: 96, keywords: "drawer sidebar position", label: "Session list side", description: "Open the terminal's session list at the right or the left.", control: "choice", scope: "account", setting: "sessionListSide" },
-  "reduce-motion": { topic: "Appearance & notifications", shortcutRank: 97, keywords: "animation slide", label: "Reduce motion", description: "Show the terminal's session list at once, without its slide.", control: "switch", scope: "account", setting: "reduceMotion" },
-  font: { topic: "Appearance & notifications", tokens: ["font"], label: KERNEL_COMMAND_NAMES.font, description: "Install the Monaspace Argon font for the terminal.", control: "action", scope: "account" },
+  theme: { topic: "Appearance & notifications", heading: "Colors", keywords: "dark light colours interface", tokens: ["theme"], label: KERNEL_COMMAND_NAMES.theme, description: "Choose Flywheel's colors in the terminal and on the web.", control: "screen", scope: "account", setting: "theme" },
+  header: { topic: "Appearance & notifications", heading: "What to show", keywords: "status line widgets readings tabs branch pull request ci", tokens: ["header", ...SETTINGS_COMMAND_ALIASES.header], label: KERNEL_COMMAND_NAMES.header, description: "Choose what the header shows, and in what order.", control: "screen", scope: "project", setting: "header" },
+  "show-thinking": { topic: "Appearance & notifications", heading: "What to show", shortcutRank: 70, keywords: "reasoning", label: "Show thinking", description: "Show the model's thinking as text in the transcript.", control: "switch", scope: "account", setting: "showThinking" },
+  "write-syntax-theme": { topic: "Appearance & notifications", heading: "Colors", shortcutRank: 80, keywords: "highlighting preview", label: "Write syntax theme", description: "Choose the code colors in files that agents write.", control: "choice", scope: "account", setting: "writeSyntaxTheme" },
+  "diff-colors": { topic: "Appearance & notifications", heading: "Colors", shortcutRank: 90, keywords: "diff colours", label: "Diff colors", description: "Use the colors of the theme, or standard green and red.", control: "choice", scope: "account", setting: "diffColors" },
+  "compatible-rendering": { topic: "Appearance & notifications", heading: "Terminal only", shortcutRank: 95, label: "Compatible rendering", description: "Connect broken borders in Terminal.app. For the terminal only.", control: "choice", scope: "account", setting: "compatibleRendering" },
+  "session-list-preview": { topic: "Appearance & notifications", heading: "What to show", shortcutRank: 98, keywords: "drawer sidebar size recent", label: "Session list preview", description: "Show 5 or 10 sessions per project, always including all active ones.", control: "choice", scope: "account", setting: "sessionListPreview" },
+  "session-list-side": { topic: "Appearance & notifications", heading: "Terminal only", shortcutRank: 96, keywords: "drawer sidebar position", label: "Session list side", description: "Open the terminal's session list at the right or the left.", control: "choice", scope: "account", setting: "sessionListSide" },
+  "reduce-motion": { topic: "Appearance & notifications", heading: "Terminal only", shortcutRank: 97, keywords: "animation slide", label: "Reduce motion", description: "Show the terminal's session list at once, without its slide.", control: "switch", scope: "account", setting: "reduceMotion" },
+  font: { topic: "Appearance & notifications", heading: "Terminal only", tokens: ["font"], label: KERNEL_COMMAND_NAMES.font, description: "Install the Monaspace Argon font for the terminal.", control: "action", scope: "account" },
   "auto-install": { topic: "Status & updates", shortcutRank: 100, keywords: "upgrade", label: "Automatic updates", description: "Install new Flywheel releases automatically.", control: "switch", scope: "account", setting: "autoInstall" },
-  "proactive-compaction-threshold": { topic: "Sessions & storage", shortcutRank: 110, keywords: "compaction threshold", label: "Auto compact at", description: "Compact a session at this many tokens. 0 turns it off.", control: "number", scope: "account", setting: "proactiveCompactionThreshold" },
-  "idle-compaction": { topic: "Sessions & storage", shortcutRank: 120, keywords: "cleanup chats", label: "Idle compaction", description: "Compact a large idle session before its cache expires.", control: "switch", scope: "account", setting: "idleCompaction" },
-  "auto-delete-session-days": { setting: "autoDeleteSessionDays", topic: "Sessions & storage", shortcutRank: 130, keywords: "retention cleanup old chats", label: "Auto-delete unused sessions", description: "Permanently delete a session after this many unused days. 0 turns it off.", control: "number", scope: "project" },
-  "project-data": { setting: "projectData", topic: "Sessions & storage", shortcutRank: 135, keywords: "folder location directory move central chats", label: "Project data", description: "Where each project's sessions and memory are. A move cannot be undone.", control: "choice", scope: "account" },
+  "proactive-compaction-threshold": { topic: "Sessions & storage", heading: "Long sessions", shortcutRank: 110, keywords: "compaction threshold", label: "Auto compact at", description: "At this many tokens, save the session's work and continue in a fresh context. 0 turns it off.", control: "number", scope: "account", setting: "proactiveCompactionThreshold" },
+  "idle-compaction": { topic: "Sessions & storage", heading: "Long sessions", shortcutRank: 120, keywords: "cleanup chats", label: "Idle compaction", description: "Compact a large idle session before its cache expires.", control: "switch", scope: "account", setting: "idleCompaction" },
+  "auto-delete-session-days": { setting: "autoDeleteSessionDays", topic: "Sessions & storage", heading: "Storage and cleanup", shortcutRank: 130, keywords: "retention cleanup old chats", label: "Auto-delete unused sessions", description: "Permanently delete a session after this many unused days. 0 turns it off.", control: "number", scope: "project" },
+  "project-data": { setting: "projectData", topic: "Sessions & storage", heading: "Storage and cleanup", shortcutRank: 135, keywords: "folder location directory move central chats", label: "Project data", description: "Choose where each project's sessions and memory are kept. A move cannot be undone.", control: "choice", scope: "account" },
   "capability-preset": { topic: "Presets & reset", shortcutRank: 140, label: "Capabilities preset", description: "Full turns on the default features. Minimal turns all of them off.", control: "choice", scope: "account" },
-  "monitor-prs-until": { setting: "monitorPrsUntil", topic: "Agents & workflows", shortcutRank: 145, keywords: "GitHub pull requests watches", label: "Monitor PRs until", description: "Stop new watches at passing checks or merge. Never merge a PR.", control: "choice", scope: "project" },
-  "workflow-mode": { topic: "Agents & workflows", shortcutRank: 150, label: "Workflow mode", description: "Let agents start workflows, ask first, or work without workflows.", control: "choice", scope: "account" },
-  "disabled-prompt-sections": { topic: "Agents & workflows", keywords: `prompt sections ${PROMPT_SECTION_SWITCHES.map(({ name }) => name).join(" ")}`, label: "Built-in instructions", description: "Turn off parts of the instructions that Flywheel gives its agents.", control: "screen", scope: "account", setting: "disabledPromptSections" },
-  "allow-persistent-processes": { topic: "Tools & permissions", shortcutRank: 180, keywords: "background server", label: "Allow persistent processes", description: "Let chosen processes keep running after Flywheel ends. You must stop them.", control: "switch", scope: "account", setting: "allowPersistentProcesses" },
-  "shell-write-guard": { topic: "Tools & permissions", shortcutRank: 170, keywords: "shell permissions", optionFor: "module-switch:bash", label: "Restrict Bash writes", description: "Block known writes outside the project, worktrees, and .flywheel folders.", control: "switch", scope: "account", setting: "shellWriteGuard" },
-  "web-search-provider": { topic: "Tools & permissions", shortcutRank: 200, keywords: "backend", optionFor: "module-switch:web", label: "Web search provider", description: "The web search that Flywheel tries first.", control: "choice", scope: "account", setting: "webSearchProvider" },
-  sessions: { topic: "Sessions & storage", keywords: "history reopen chats", label: KERNEL_COMMAND_NAMES.sessions, description: "Browse, resume, and delete sessions.", control: "screen", scope: "account" },
-  projects: { host: "terminal", topic: "Sessions & storage", tokens: ["projects"], keywords: "folder directory size", label: KERNEL_COMMAND_NAMES.projects, description: "See each project's folder and data, and move or delete it.", control: "screen", scope: "account" },
-  "reset-defaults": { topic: "Presets & reset", keywords: "restore", label: "Reset to defaults", description: "Set shared settings back to their defaults.", control: "action", scope: "account" },
+  "monitor-prs-until": { setting: "monitorPrsUntil", topic: "Agents & workflows", heading: "Watches", headingRank: 1, shortcutRank: 145, keywords: "GitHub pull requests watches", label: "Monitor PRs until", description: "Choose when a new pull request watch ends: at passing checks, or at the merge. It never merges a PR.", control: "choice", scope: "project" },
+  "workflow-mode": { topic: "Agents & workflows", heading: "Delegation", headingRank: 2, shortcutRank: 150, label: "Workflow mode", description: "Let agents start workflows, ask first, or work without workflows.", control: "choice", scope: "account" },
+  "disabled-prompt-sections": { topic: "Agents & workflows", heading: "How agents work", keywords: `prompt sections ${PROMPT_SECTION_SWITCHES.map(({ name }) => name).join(" ")}`, label: "Built-in instructions", description: "Turn off parts of the instructions that Flywheel gives its agents.", control: "screen", scope: "account", setting: "disabledPromptSections" },
+  "allow-persistent-processes": { topic: "Tools & permissions", heading: "Commands", headingRank: 2, shortcutRank: 180, keywords: "background server", label: "Allow persistent processes", description: "Let chosen processes keep running after Flywheel ends. You must stop them.", control: "switch", scope: "account", setting: "allowPersistentProcesses" },
+  "shell-write-guard": { topic: "Tools & permissions", heading: "Commands", shortcutRank: 170, keywords: "shell permissions block known writes", optionFor: "module-switch:bash", label: "Restrict Bash writes", description: "Refuse recognized Bash writes outside the project, its worktrees and Flywheel's own folders.", control: "switch", scope: "account", setting: "shellWriteGuard" },
+  "web-search-provider": { topic: "Tools & permissions", heading: "Web search", shortcutRank: 200, keywords: "backend", optionFor: "module-switch:web", label: "Web search provider", description: "Choose the web search that Flywheel tries first.", control: "choice", scope: "account", setting: "webSearchProvider" },
+  sessions: { topic: "Sessions & storage", heading: "Work in a session", keywords: "history reopen chats", label: KERNEL_COMMAND_NAMES.sessions, description: "Browse, resume, and delete sessions.", control: "screen", scope: "account" },
+  projects: { host: "terminal", topic: "Sessions & storage", heading: "Storage and cleanup", tokens: ["projects"], keywords: "folder directory size", label: KERNEL_COMMAND_NAMES.projects, description: "See each project's folder and data, and move or delete it.", control: "screen", scope: "account" },
+  "reset-defaults": { topic: "Presets & reset", keywords: "restore shared", label: "Reset to defaults", description: "Go back to the default settings. Accounts, model choices and project preferences stay.", control: "action", scope: "account" },
 } as const satisfies { readonly [id: string]: CatalogRowDeclaration }
 
 type Rows = typeof ROWS
@@ -209,14 +249,18 @@ export function settingCatalogRowFor(setting: SettingCatalogSettingId): SettingC
   return found
 }
 
-type ModuleEntry = SettingLink & { readonly module: ModuleProtocolRow; readonly shortcutRank: number } & (
+type LiveEntry = SettingDestination & HeadedSetting & { readonly topic: SettingTopic }
+
+type ModuleEntry = LiveEntry & { readonly module: ModuleProtocolRow; readonly shortcutRank: number } & (
   | { readonly kind: "switch"; readonly scope: "account"; readonly keywords: string }
   | { readonly kind: "config"; readonly scope: "account" | "profile"; readonly setting: ModuleConfigSettingControl }
-  | { readonly kind: "provider"; readonly scope: "profile"; readonly setting: ModuleProviderSetting }
+  | { readonly kind: "provider"; readonly scope: "profile"; readonly keywords?: string; readonly setting: ModuleProviderSetting }
 )
 
-type LinkEntry<Link extends SettingLink> = SettingLink & { readonly kind: "link"; readonly scope: "account"; readonly link: Link }
+type LinkEntry<Link extends SettingLink> = LiveEntry & { readonly kind: "link"; readonly scope: "account"; readonly link: Link }
 export type SettingCatalogEntry<Host extends SettingHost = SettingHost, Link extends SettingLink = SettingLink> = SettingCatalogRow<SettingRowIdOn<Host>> | ModuleEntry | LinkEntry<Link>
+
+const placeOf = ({ topic, heading, headingRank }: SettingPlacement) => ({ topic, heading, headingRank })
 
 /** Each switch remains reachable when off. Its options exist only while effective, each at its own topic and scope. */
 function moduleEntries(host: SettingHost, modules: readonly ModuleProtocolRow[]): ModuleEntry[] {
@@ -225,16 +269,16 @@ function moduleEntries(host: SettingHost, modules: readonly ModuleProtocolRow[])
     const control = module.setting
     if (control?.control !== "binary") continue
     const { shortcutRank } = control
-    entries.push({ kind: "switch", id: `module-switch:${module.id}`, module, scope: "account", keywords: module.id, label: control.label, description: control.description, topic: control.topic, shortcutRank })
+    entries.push({ kind: "switch", id: `module-switch:${module.id}`, module, scope: "account", keywords: [module.id, control.keywords].filter(Boolean).join(" "), label: control.label, description: control.description, ...placeOf(control), shortcutRank })
     if (!module.effective) continue
     for (const setting of module.configSettings ?? []) {
       if (setting.host !== undefined && setting.host !== host) continue
       const key = "section" in setting ? `${setting.section}.${setting.key}` : setting.setting
       const scope = setting.control === "config-number-list" ? setting.scope ?? "account" : "account"
-      entries.push({ kind: "config", id: `module-setting:${key}`, module, setting, scope, label: setting.label, description: setting.description, topic: setting.topic, shortcutRank })
+      entries.push({ kind: "config", id: `module-setting:${key}`, module, setting, scope, label: setting.label, description: setting.description, ...placeOf(setting), shortcutRank })
     }
     for (const setting of module.providerSettings ?? []) {
-      entries.push({ kind: "provider", id: `provider-setting:${setting.providerId}:${setting.key}`, module, setting, scope: "profile", label: setting.label, description: setting.description, topic: setting.topic, shortcutRank: 60 })
+      entries.push({ kind: "provider", id: `provider-setting:${setting.providerId}:${setting.key}`, module, setting, scope: "profile", ...(setting.keywords === undefined ? {} : { keywords: setting.keywords }), label: setting.label, description: setting.description, ...placeOf(setting), shortcutRank: 60 })
     }
   }
   return entries
@@ -277,14 +321,14 @@ export const SETTING_SECTIONS = SETTING_TOPICS.map((title) => ({
   entries: displayOrder(SETTING_ROWS.filter((entry) => entry.topic === title)),
 }))
 
-/** Lay out all available rows in task order. Supply protocol and host destinations together in `links`.
+/** Lay out all available rows by topic, in the order that search keeps. A topic's own page shows them `inHeadingOrder`. Supply protocol and host destinations together in `links`.
  *  Key sections by title and entries by id. A profile editor also keys its draft by the active profile. */
 export function settingSections<Host extends SettingHost, Link extends SettingLink = SettingLink>(host: Host, modules: readonly ModuleProtocolRow[], links: readonly Link[] = []) {
   const dynamic: (ModuleEntry | LinkEntry<Link>)[] = moduleEntries(host, modules)
   for (const link of links) {
     const description = link.description ?? link.hint
     dynamic.push({
-      kind: "link", id: `module:${link.id}`, label: link.label, topic: link.topic, link, scope: "account",
+      kind: "link", id: `module:${link.id}`, label: link.label, ...placeOf(link), link, scope: "account",
       ...(description === undefined ? {} : { description }),
       ...(link.tokens === undefined ? {} : { tokens: link.tokens }),
     })
