@@ -7,7 +7,6 @@ import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"
 import { MAX_RECONNECT_ATTEMPT, reconnectBackoffMs } from "../../../protocol/runtime-liveness.js"
 import { HEARTBEAT_CLOSE_CODE, HEARTBEAT_CLOSE_REASON, heartbeat, RELAY_HEARTBEAT, type HeartbeatTiming, type RelaySocket } from "../../../protocol/modules/remote/relay-channel.js"
 import {
-  ASSET_CHUNK_BYTES,
   decodeJsonFrame,
   encodeAssetChunk,
   decodeRelayControlFrame,
@@ -51,6 +50,13 @@ import type { RemoteIdentity } from "./pairing/remote-identity.js"
 const log = Log.create({ service: "relay-control-channel" })
 
 const OPEN_TIMEOUT_MS = 15_000
+
+/** How much of a client file one chunk frame carries. The relay hears nothing
+ *  of a frame until all of it has crossed this machine's uplink, and refuses
+ *  the phone when it hears nothing for 15 seconds, so a frame must cross in a
+ *  few seconds on a slow uplink. The protocol admits larger ones
+ *  (`ASSET_CHUNK_BYTES`), which earlier releases send. */
+const ASSET_FRAME_BYTES = 64 * 1024
 
 /** Refusals that no retry can change until the owner changes what it sends:
  *  the identity itself is refused, or the relay could not read the attach.
@@ -361,8 +367,8 @@ export function createRelayControlChannel(options: RelayControlChannelOptions): 
       return
     }
     sendHere({ type: "asset.head", requestId: frame.requestId, contentType: controlUiContentType(frame.file) })
-    for (let start = 0; start < content.byteLength; start += ASSET_CHUNK_BYTES) {
-      sendChunk(encodeAssetChunk(frame.requestId, content.subarray(start, start + ASSET_CHUNK_BYTES)))
+    for (let start = 0; start < content.byteLength; start += ASSET_FRAME_BYTES) {
+      sendChunk(encodeAssetChunk(frame.requestId, content.subarray(start, start + ASSET_FRAME_BYTES)))
     }
     sendHere({ type: "asset.end", requestId: frame.requestId })
   }

@@ -54,8 +54,10 @@ describe("the client this process serves, through the relay", () => {
       { type: "asset.end", requestId },
     ])
     const chunks = f.ws.binary.map((frame) => decodeAssetChunk(frame))
-    expect(chunks.map((chunk) => chunk.requestId)).toEqual([requestId, requestId, requestId])
-    expect(chunks.every((chunk) => chunk.bytes.byteLength <= ASSET_CHUNK_BYTES)).toBe(true)
+    expect(new Set(chunks.map((chunk) => chunk.requestId))).toEqual(new Set([requestId]))
+    // The relay hears nothing of a frame until all of it arrived and gives up after 15 s of that, so a
+    // frame crosses within that time on the 5 KB/s link that the phone's page allows for.
+    expect(chunks.every((chunk) => chunk.bytes.byteLength <= 15 * 5_000)).toBe(true)
     expect(Buffer.concat(chunks.map((chunk) => chunk.bytes)).equals(Buffer.from(script))).toBe(true)
     const closing = f.channel.dispose("done")
     f.ws.peerClose()

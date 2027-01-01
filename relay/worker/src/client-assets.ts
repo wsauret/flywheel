@@ -15,8 +15,12 @@ import { CLIENT_FILE_MAX_BYTES, clientFileType, newestClientIdentity, readClient
  *  cut file for good. A transfer lives in memory, and the phone's open
  *  request keeps the object from being evicted until it ends. */
 
-/** How long a machine may take to answer an asset request, and to send the
- *  next chunk once it has started. */
+/** How long a machine that owes a file may send no part of any file. The
+ *  relay hears of a frame only once all of it has crossed the machine's
+ *  uplink, and a machine sends its files one behind the other on its control
+ *  socket. So a part of one file shows that the files behind it are coming
+ *  too, and a slow uplink is not silence (`ASSET_FRAME_BYTES` in the
+ *  runtime's `relay-control-channel.ts`). */
 const ASSET_SILENCE_MS = 15_000
 
 /** What a phone may cache and read across origins. The client is public,
@@ -121,13 +125,15 @@ export class ClientAssetServer {
     const transfer = this.transferOn(requestId, socketId)
     if (!transfer || transfer.started) return
     transfer.started = true
-    this.touchTransfer(requestId, transfer)
+    this.machineSent(socketId)
   }
 
   /** `asset.missing`: the machine has no such file. */
   missing(requestId: string, socketId: string): void {
     const transfer = this.transferOn(requestId, socketId)
-    if (transfer) this.settleTransfer(requestId, transfer, 404)
+    if (!transfer) return
+    this.settleTransfer(requestId, transfer, 404)
+    this.machineSent(socketId)
   }
 
   /** One binary chunk frame on a control socket, the only binary frame a
@@ -146,7 +152,7 @@ export class ClientAssetServer {
     if (transfer.bytes > CLIENT_FILE_MAX_BYTES) return this.settleTransfer(chunk.requestId, transfer, 503)
     // The frame's buffer is this message's; the stored row must own its bytes.
     transfer.frames.push(chunk.bytes.slice())
-    this.touchTransfer(chunk.requestId, transfer)
+    this.machineSent(socketId)
   }
 
   /** `asset.end`: the phone is answered, and the whole file is kept. */
@@ -154,6 +160,7 @@ export class ClientAssetServer {
     const transfer = this.transferOn(requestId, socketId)
     if (!transfer) return
     this.settleTransfer(requestId, transfer, transfer.started ? transfer.frames : 503)
+    this.machineSent(socketId)
     if (!transfer.started) return
     try {
       // A newly kept identity replaces every identity no live placement still
@@ -197,6 +204,12 @@ export class ClientAssetServer {
     this.touchTransfer(requestId, transfer)
     this.send(machine.ws, { type: "asset.request", requestId, identity, file })
     return transfer
+  }
+
+  /** A part of a file arrived on the control socket `socketId`, which is
+   *  progress for every file that the socket still owes. */
+  private machineSent(socketId: string): void {
+    for (const [requestId, transfer] of this.transfers) if (transfer.socketId === socketId) this.touchTransfer(requestId, transfer)
   }
 
   /** Restarts the silence timer: a machine that stops answering ends the
