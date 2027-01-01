@@ -1,0 +1,128 @@
+README.md
+  h_4b47e9e4a8b456 47
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 120
+bench/harbor/configs/ds-neon-medium-shipped.toml
+  h_4b47e9e4a8b456 40
+bench/harbor/configs/ds-opus-medium-shipped.toml
+  h_4b47e9e4a8b456 39
+bench/harbor/configs/ds-sol-medium-shipped.toml
+  h_4b47e9e4a8b456 37
+bench/harbor/configs/fh-deepseek-1017-max.toml
+  h_4b47e9e4a8b456 53
+bench/harbor/configs/haiku-high-agent-types.toml
+  h_4b47e9e4a8b456 31
+bench/harbor/configs/luna-high-agent-types.toml
+  h_4b47e9e4a8b456 29
+bench/harbor/configs/tb-board-deepseek-high.toml
+  h_4b47e9e4a8b456 36
+bench/harbor/configs/tb-board-deepseek-low.toml
+  h_4b47e9e4a8b456 36
+bench/harbor/configs/tb-luna-high-agent-types.toml
+  h_4b47e9e4a8b456 29
+bench/harbor/configs/tb-luna-high-shipped.toml
+  h_4b47e9e4a8b456 34
+bench/harbor/configs/tb-mini-claude.toml
+  h_4b47e9e4a8b456 31
+bench/harbor/configs/tb-mini-openai.toml
+  h_4b47e9e4a8b456 28
+docs/guide.md
+  h_4b47e9e4a8b456 9
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 71,137,139-147
+src/infra/providers/llm/access/access-provider.ts
+  h_4b47e9e4a8b456 263-266
+src/infra/providers/llm/access/unbilled-access-check.ts
+  h_4b47e9e4a8b456 1-57
+src/infra/providers/llm/catalog/provider-model-info.ts
+  h_4b47e9e4a8b456 100-106,109,123
+src/infra/providers/llm/models/llm-helpers.ts
+  h_4b47e9e4a8b456 23,62
+src/infra/providers/llm/models/models.ts
+  h_4b47e9e4a8b456 91-92
+src/infra/providers/model-catalog-rows.ts
+  h_4b47e9e4a8b456 132
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.ts
+  h_4b47e9e4a8b456 26,131,219,243
+src/orchestration/agent-runtime/llm/errors.ts
+  h_4b47e9e4a8b456 107-112
+src/orchestration/agent-runtime/llm/routing/failover-client.ts
+  h_4b47e9e4a8b456 784-788
+src/orchestration/agent-runtime/llm/routing/provider-availability-types.ts
+  h_4b47e9e4a8b456 63-67,71
+src/orchestration/auth/auth-actions.ts
+  h_4b47e9e4a8b456 223-225,228-231,245
+src/orchestration/config/models/role-resolution.ts
+  h_4b47e9e4a8b456 211-215
+src/orchestration/credential-provider-modules.ts
+  h_4b47e9e4a8b456 7,25
+src/orchestration/modules/provider-fireworks-nexus/allowance-admission.ts
+  h_4b47e9e4a8b456 1-44
+src/orchestration/modules/provider-fireworks-nexus/model-support.ts
+  h_4b47e9e4a8b456 1-90
+src/orchestration/modules/provider-fireworks-nexus/module.ts
+  h_4b47e9e4a8b456 1-89
+src/orchestration/modules/provider-fireworks-nexus/plan.ts
+  h_4b47e9e4a8b456 1-104
+src/orchestration/modules/provider-fireworks-nexus/usage-reader.ts
+  h_4b47e9e4a8b456 1-76
+src/orchestration/modules/provider-fireworks-nexus/wire.ts
+  h_4b47e9e4a8b456 1-15
+src/orchestration/modules/provider-omp-pass/module.ts
+  h_4b47e9e4a8b456 2,8,23-24,28-29
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 50
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1994,2064,2104-2110
+tests/unit/cli/commands/cli-auth.test.ts
+  h_4b47e9e4a8b456 202,251-252,427-431,434-437
+tests/unit/infra/module-regression.test.ts
+  h_4b47e9e4a8b456 29
+tests/unit/orchestration/agent-runtime/llm/adapters/chat-completions/openrouter-request-shape.test.ts
+  h_4b47e9e4a8b456 260
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/openai-error-classification.test.ts
+  h_4b47e9e4a8b456 6,360-369
+tests/unit/orchestration/agent-runtime/llm/routing/client-factory-fireworks-nexus.test.ts
+  h_4b47e9e4a8b456 1-100
+tests/unit/orchestration/agent-runtime/llm/routing/failover-client-failover.test.ts
+  h_4b47e9e4a8b456 2,556-581
+tests/unit/orchestration/agent-runtime/llm/routing/provider-chain-preflight.test.ts
+  h_4b47e9e4a8b456 101
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 588
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-model-selection.test.ts
+  h_4b47e9e4a8b456 290-291
+tests/unit/orchestration/auth/auth-actions.test.ts
+  h_4b47e9e4a8b456 105-145
+tests/unit/orchestration/capability-worker-composition.test.ts
+  h_4b47e9e4a8b456 15
+tests/unit/orchestration/config/models/model-tiers.test.ts
+  h_4b47e9e4a8b456 123-132
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 112
+tests/unit/orchestration/modules/provider-fireworks-nexus/allowance-admission.test.ts
+  h_4b47e9e4a8b456 1-103
+tests/unit/orchestration/modules/provider-fireworks-nexus/catalog.test.ts
+  h_4b47e9e4a8b456 1-152
+tests/unit/orchestration/modules/provider-fireworks-nexus/usage-reader.test.ts
+  h_4b47e9e4a8b456 1-97
+tests/unit/orchestration/subscription-usage-provider-contributions.test.ts
+  h_4b47e9e4a8b456 11
+vscode/README.md
+  h_4b47e9e4a8b456 40
+website/src/pages/index.astro
+  h_4b47e9e4a8b456 22,65
+website/tests/site-output.test.ts
+  h_4b47e9e4a8b456 44,55-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1fd879f1fccd1294f18671d50ee55d3a9956258c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
