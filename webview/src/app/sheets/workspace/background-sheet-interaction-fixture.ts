@@ -2,7 +2,7 @@ import { createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendEvent, SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { backgroundCursor, type BackgroundPatchPayload, type BackgroundWorkRow, type BackgroundWorkTarget } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import { backgroundIndexState, createBackgroundIndexReadings, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
-import { ClientExtensionsProvider } from "../../client-extensions.js"
+import { ClientContext, ClientExtensionsProvider } from "../../client-context.js"
 import type { WebModuleClient } from "../../../web-module-client.js"
 import type { RoleAssignmentView, RuntimeRoleAssignmentEntry } from "../../../../../src/protocol/auth/role-protocol-types.js"
 
@@ -109,15 +109,16 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       closeSheet() { closed += 1 },
       confirm(request) { questions.push(`${request.title} ${request.detail}`); return new Promise((resolve) => { confirmations.push(resolve) }) },
     })
-    Reflect.set(globalThis, "__flywheelBackgroundSheetTestClient", client)
     const extension: WebModuleClient = {
       provide: render => render(), header: () => undefined, surface: () => undefined, input: () => undefined, coversConversation: () => false, openUri: () => false, move: () => false, back: () => false,
       ...(moduleActions === undefined ? {} : { rowActions: moduleActions }),
       openTarget: target => { openedTargets.push(target); return true },
     }
-    insert(root, createComponent(ClientExtensionsProvider, {
-      value: [extension],
-      get children() { return createComponent(BackgroundSheet, {}) },
+    insert(root, createComponent(ClientContext.Provider, {
+      value: client,
+      get children() {
+        return createComponent(ClientExtensionsProvider, { value: [extension], get children() { return createComponent(BackgroundSheet, {}) } })
+      },
     }))
 
     const hasClass = (node: ReturnType<typeof createElement>, name: string) => String(node.properties.class).split(" ").includes(name)
@@ -143,7 +144,6 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       dispose(): void {
         disposeRoot()
         readings.dispose()
-        Reflect.deleteProperty(globalThis, "__flywheelBackgroundSheetTestClient")
         Reflect.deleteProperty(globalThis, "localStorage")
         if (element) Object.defineProperty(globalThis, "Element", element)
         else Reflect.deleteProperty(globalThis, "Element")

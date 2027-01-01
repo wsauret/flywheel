@@ -18,7 +18,7 @@ export interface HeldViewport {
   readonly scrollStart: number
   readonly scrollHeight: number
   readonly clientHeight: number
-  getBoundingClientRect(): Pick<DOMRect, "top">
+  getBoundingClientRect(): Pick<DOMRect, "top" | "width">
   /** Keeps the reader's row in place by moving the viewport to `top`. */
   scrollTo(options: ScrollToOptions): void
   /** Puts the reader at `top`, a place that they or a restore asked for. */
@@ -132,7 +132,7 @@ export function createHeldViewport({ scroller, content, origin: wanted, followin
     get scrollStart() { return scrollStart() },
     get scrollHeight() { return scrollEnd() + clientHeight() },
     get clientHeight() { return clientHeight() },
-    getBoundingClientRect: () => ({ top: scroller()?.getBoundingClientRect().top ?? 0 }),
+    getBoundingClientRect: () => scroller()?.getBoundingClientRect() ?? { top: 0, width: 0 },
     scrollTo({ top = 0 }) {
       if (!scrolling) { land(top); return }
       // The browser bounds an offset, but not a margin.

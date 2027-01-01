@@ -51,3 +51,19 @@
     .subagent-line.workflow-card-agent { min-height: var(--fw-s5); }
   }
 }
+/* The line of the subagent that stands in the panel. Its mark covers the
+   rows and a little room around them. The block's own padding holds the time
+   above the rows, so the mark inherits that padding and leaves it out. */
+.agent-group-block.open-beside::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--fw-s1)) 0;
+  padding-top: inherit;
+  background: var(--fw-list-active-bg);
+  clip-path: inset(0 round var(--fw-radius)) content-box;
+  pointer-events: none;
+}
+/* The state row centers its text, but a failure row ends with its text. */
+.agent-group-block.open-beside:has(> .subagent-failure)::before { bottom: calc(-1 * var(--fw-s2)); }
+/* Positioned like the header, so both paint over the mark. */
+.agent-group-block.open-beside > .subagent-line { position: relative; }

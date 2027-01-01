@@ -4,7 +4,6 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/pro
 import type { HydratedOutputBlockBody } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { createBlockDisclosure, type BlockDisclosure } from "./blocks/block-disclosure.js"
 import { Block } from "./blocks/blocks.js"
-import { ClientExtensionsProvider } from "../client-extensions.js"
 import type { WebModuleClient } from "../../web-module-client.js"
 import type { FileLink } from "../files/linked-file.js"
 import { Markdown } from "./blocks/text/markdown-view.js"
@@ -23,7 +22,7 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import { createUnreadWatches, type UnreadWatch } from "../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { MutationEvidenceReader } from "../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { actionKey } from "../../client/action-key.js"
-import { ClientContext } from "../client-context.js"
+import { ClientContext, ClientExtensionsProvider } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { TranscriptChange, TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { useSessionActions } from "../sessions/session-actions.js"
@@ -173,6 +172,8 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
       },
     }))
     const withClass = (name: string) => nodes(root).filter(node => typeof node.properties.class === "string" && node.properties.class.split(" ").includes(name))
+    // The pane sets the width of a scroller, and the text in it does not.
+    for (const scroller of withClass("transcript")) scroller.properties.rectWidth = 100
     return {
       dispose() {
         dispose()

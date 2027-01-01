@@ -76,8 +76,10 @@ export interface AttachedView extends Pick<SessionNavigation, "forget" | "leave"
   leaveGone(unlisted?: SessionRow): void
   /** Follows a change of the catalog, whose rows were `before`. */
   followCatalog(before: readonly SessionRow[]): void
-  /** Answers once the shown transcript is current on the open lane. */
+  /** Answers once the shown transcript is current on the open lane, or the view ended. */
   ready(): Promise<void>
+  /** Lets go of the shown session. The workspace no longer lists the view. */
+  end(): void
 }
 
 export function createSessionView(deps: SessionViewDeps, options: SessionViewOptions): AttachedView {
@@ -188,6 +190,7 @@ export function createSessionView(deps: SessionViewDeps, options: SessionViewOpt
     refreshCatalog: catalog.resnapshot,
     transcript: () => visible()?.transcript,
     fallback: defaultSession,
+    close: options.close,
     emit: signal,
     disposed,
   })
@@ -212,6 +215,7 @@ export function createSessionView(deps: SessionViewDeps, options: SessionViewOpt
 
   const view: SessionView = {
     workspace,
+    name: options.name,
     get seat() { return readingsShown.seat },
     get seatEfforts() { return readingsShown.seatEfforts },
     get panelSettings() { return readingsShown.panelSettings },
@@ -345,7 +349,10 @@ export function createSessionView(deps: SessionViewDeps, options: SessionViewOpt
      *  row, is opened. */
     followCatalog(before) {
       leaveGone(before.find((row) => row.id === sessionId))
-      if (sessionId !== undefined && !catalog.records(sessionId) && !children.has(sessionId)) show(undefined)
+      if (sessionId !== undefined && !catalog.records(sessionId) && !children.has(sessionId)) {
+        if (options.close) { options.close(); return }
+        show(undefined)
+      }
       // A pending destination, a new chat or one that failed, stays until the
       // person leaves it; the catalog moving opens nothing in its place.
       if (sessionId === undefined && navigation.opening === undefined && !restoredNewChat) {
@@ -370,6 +377,10 @@ export function createSessionView(deps: SessionViewDeps, options: SessionViewOpt
         }
         listeners.add(check)
       })
+    },
+    end() {
+      show(undefined)
+      listeners.clear()
     },
   }
 }

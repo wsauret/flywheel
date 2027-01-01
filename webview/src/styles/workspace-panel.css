@@ -35,3 +35,29 @@
   pointer-events: none;
 }
 
+
+/* A subagent stands over the agents list, which keeps its scroll place under it. */
+.workspace-panel[data-suspended] { visibility: hidden; }
+.child-panel-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fw-text); font-weight: 600; }
+.sheet > .child-pane { min-height: 0; padding-bottom: 0; }
+.child-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--fw-s2);
+  min-width: 0;
+  padding: var(--fw-s3) var(--fw-pane-inset) 0;
+  color: var(--fw-fg-muted);
+  font-size: var(--fw-text-sm);
+}
+/* The line spans the panel, so its focus ring stays inside the edges. */
+.child-pane .child-head:focus-visible { outline: 2px solid var(--fw-focus); outline-offset: -2px; }
+.child-head-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* The transcript passes under the notice of an agent that keeps its prompt, so the notice has its own ground, which
+   fills the footer's padding below the words. */
+.child-pane .composer-finished-notice { margin: 0 0 calc(-1 * var(--fw-s3)); padding-block: var(--fw-s2) var(--fw-s3); background: var(--fw-bg); }
+/* A finished agent has no prompt, so its notice ends the panel. */
+.child-pane .composer-final { padding-inline: var(--fw-pane-inset); border-top: 1px solid var(--fw-hairline); background: var(--fw-bg); }
+.child-pane .composer-final > .composer-finished-notice { padding-inline: 0; }
+/* As a sheet, what fades under the prompt fades to the sheet's own ground. */
+.scrim .child-pane { --fw-bg: var(--fw-menu-bg); }

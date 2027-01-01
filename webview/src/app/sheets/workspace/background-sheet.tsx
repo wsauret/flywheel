@@ -15,14 +15,13 @@ import {
 } from "../../../../../src/protocol/client/work/background-index.js"
 import { actionKey } from "../../../client/action-key.js"
 import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
-import { useClient } from "../../client-context.js"
+import { useClient, useClientExtensions } from "../../client-context.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
 import { ReadingView, SheetEmpty } from "../sheet.js"
 import type { WorkspacePlace } from "../../screens/workspace-navigation.js"
 import { AgentRow, type BackgroundRowActions } from "./agent-row.js"
 import { CommandRow } from "./command-row.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
-import { useClientExtensions } from "../../client-extensions.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
 type BackgroundRows = readonly BackgroundWorkRow[]
@@ -118,9 +117,7 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
         return
       }
       // The chat that lists the row is the place Back returns to.
-      const link = { label: row.title, parentSessionId: index.scope }
-      if (client.stack) client.stack.openChat(destination.sessionId, link)
-      else client.actions.selectSession(destination.sessionId, link)
+      client.openLinked(destination.sessionId, { label: row.title, parentSessionId: index.scope })
     }),
     stop: (row, interruptible) => act(() => {
       const confirmed = row.kind === "command"

@@ -160,6 +160,8 @@ export function residentConnection(count: number, bodyBytes = BODY_BYTES, histor
       rows.splice(rows.findIndex((row) => row.id === sessionId), 1)
       emit({ type: "patch", patch: { cursor: { scope: "session", domain: "session", sessionId }, position: 1, prevPosition: 0, payload: { kind: "session.removed" } } })
     },
+    /** Another executor serves the project, so every runner is claimed again on the same lane. */
+    executorChanged() { emit({ type: "patch", patch: { cursor: { scope: "workspace", domain: "runtime" }, position: 1, prevPosition: 0, payload: { kind: "runtime.invalidate", reason: "overflow" } } }) },
     breakLane() { lanes.end(); emit(LANE_BREAK) },
     openLane() { lanes.open() },
   }

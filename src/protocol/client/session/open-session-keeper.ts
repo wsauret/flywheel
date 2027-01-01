@@ -40,8 +40,10 @@ export interface OpenSessionKeeper {
   close(sessionId: string): void
   /** Names the session a person sees. A paced lane activates it first. A
    *  focus on a session the lane has not activated yet activates it now, and
-   *  so does a focus that moves to a session whose granted runner ended. */
-  focus(sessionId: string | undefined): void
+   *  so does a focus that moves to a session whose granted runner ended.
+   *  `beside` is a second session that the person sees with it, such as the
+   *  root of a child in a panel. It follows the same rules and comes second. */
+  focus(sessionId: string | undefined, beside?: string): void
   dispose(): void
 }
 
@@ -91,6 +93,7 @@ export function createOpenSessionKeeper(options: OpenSessionKeeperOptions): Open
   /** The last session a focus named. A focus on no session keeps it, so a
    *  moment when the shown session's root is still unknown is not a move. */
   let lastFocused: string | undefined
+  let lastBeside: string | undefined
   /** Counts the reattachments, so a paced walk that a newer one replaced stops. */
   let round = 0
   let walking: number | undefined
@@ -183,17 +186,21 @@ export function createOpenSessionKeeper(options: OpenSessionKeeperOptions): Open
       if (options.focusReady === undefined || sessionId === focused) void attach(sessionId)
       walk()
     },
-    focus(sessionId) {
+    focus(sessionId, beside) {
       focused = sessionId
-      if (sessionId === undefined) return
-      const moved = sessionId !== lastFocused
-      lastFocused = sessionId
-      const entry = kept.get(sessionId)
-      if (entry === undefined) return
-      kept.delete(sessionId)
-      kept.set(sessionId, entry)
-      const ended = moved && entry.granted && options.ended?.(sessionId) === true
-      if (entry.round !== round || ended) void attach(sessionId)
+      const seen = new Set([lastFocused, lastBeside])
+      lastFocused = sessionId ?? lastFocused
+      lastBeside = beside
+      const show = (shown: string): void => {
+        const entry = kept.get(shown)
+        if (entry === undefined) return
+        kept.delete(shown)
+        kept.set(shown, entry)
+        const ended = !seen.has(shown) && entry.granted && options.ended?.(shown) === true
+        if (entry.round !== round || ended) void attach(shown)
+      }
+      if (sessionId !== undefined) show(sessionId)
+      if (beside !== undefined && beside !== sessionId) show(beside)
     },
     close(sessionId) {
       const entry = kept.get(sessionId)

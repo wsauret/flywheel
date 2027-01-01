@@ -1,5 +1,5 @@
 import { currentOf } from "../../../src/protocol/runtime/reading.js"
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 
 import { Dynamic } from "solid-js/web"
 import { webModuleEnabled, type WebModule } from "../web-module.js"
@@ -21,7 +21,7 @@ import { createWebSurfaces } from "./sheets/commands/surfaces.js"
 import type { ClientHost } from "../host.js"
 import type { ModuleId } from "../../../src/protocol/runtime/module-ids.js"
 import { describeFailure } from "../client/format/failure-message.js"
-import { ClientContext, type ClientContextValue, type PromptRequest } from "./client-context.js"
+import { ClientContext, ClientExtensionsProvider, type ClientContextValue, type PromptRequest } from "./client-context.js"
 import { createConfirmationQueue } from "./dialogs/confirmation-queue.js"
 import { observeLoginQuestions } from "./dialogs/login-question.js"
 import type { ComposerHandle } from "./composer/composer.js"
@@ -35,14 +35,17 @@ import { createShownTheme } from "../client/reading/shown-theme.js"
 import { createThemeStyle } from "./sheets/settings/theme-style.js"
 import { ConfirmDialog, PromptDialog, Toasts, type Toast } from "./dialogs/dialogs.js"
 import { PersistentPane } from "./screens/persistent-pane.js"
-import { clampRailWidth, readRailLayout, writeRailLayout } from "./screens/rail-layout.js"
+import { createRailArrangement } from "./screens/rail-layout.js"
 import { agentMoveFor, chordFor } from "./sheets/shortcuts/shortcuts.js"
 import { createModuleHostPresence } from "./screens/module-host-presence.js"
 import { SessionRail } from "./sessions/session-rail.js"
 import { AccountArrival } from "./sessions/placement/account-arrival.js"
 import { createAccountSessions } from "../client/session/account/account-sessions.js"
 import { createWorkspaceNavigation } from "./screens/workspace-navigation.js"
+import type { ChildPanel } from "./child-panel/child-panel.js"
+import { ChildPanelSurface, type ViewSurfaces } from "./child-panel/child-panel-surface.js"
 import { keepRowFocus } from "./controls/row-focus.js"
+import { dismissKeyboardOutside } from "./controls/keyboard-dismissal.js"
 import { createPaintedFrame } from "../client/reading/painted-frame.js"
 import { SessionNotices } from "./sessions/session-notices.js"
 import { SessionsScreen } from "./sessions/sessions-screen.js"
@@ -62,12 +65,11 @@ import { StatusSheet } from "./sheets/workspace/status-sheet.js"
 import { NeedsProviderStage, StartingStage } from "./screens/stages.js"
 import { createHeaderRows } from "./toolbar/readings/header-rows.js"
 import { Toolbar } from "./toolbar/toolbar.js"
-import { ClientExtensionsProvider } from "./client-extensions.js"
 import { ModuleStrips } from "./screens/module-strips.js"
 import "../styles/tokens.css"
 import "../styles/base.css"
 import "../styles/app.css"
-import type { ComposerCheckpoint } from "../client/input/input-reload-checkpoint.js"
+import type { PromptOwner } from "./composer/prompt-owner.js"
 import { createComposerReturns } from "../../../src/protocol/client/chat/composer-returns.js"
 
 /** The width at which the session list stops being a screen and becomes a
@@ -80,42 +82,6 @@ const WIDE_PX = 640
  *  enough that a burst of them does not wall off the transcript. */
 const TOAST_MS = 6_000
 
-/** A tap outside every field and control puts the keyboard away, the way a
- *  native app does. Safari leaves a focused field focused when a tap lands on
- *  plain content, so the keyboard would otherwise stay up until its own
- *  accessory bar is used. Controls keep focus where it is: tapping Answer or a
- *  choice must not first drop the keyboard the field still needs. Only a tap
- *  counts: a touch that becomes a scroll ends in `pointercancel`, never
- *  `pointerup`, so a person can scroll to a field the keyboard covers. */
-interface KeyboardDismissal {
-  readonly onPointerDown: (event: PointerEvent) => void
-  readonly onPointerUp: (event: PointerEvent) => void
-  readonly onPointerCancel: () => void
-}
-
-function dismissKeyboardOutside(): KeyboardDismissal {
-  let pending: number | undefined
-  return {
-    onPointerDown(event) {
-      pending = event.pointerType === "touch" ? event.pointerId : undefined
-    },
-    onPointerUp(event) {
-      if (event.pointerId !== pending) return
-      pending = undefined
-      const active = document.activeElement
-      if (!(active instanceof HTMLElement)) return
-      const editable = active.matches("input, textarea, [contenteditable]")
-      if (!editable) return
-      const target = event.target
-      if (target instanceof Element && target.closest("input, textarea, [contenteditable], button, [role='button'], [role='option'], a")) return
-      active.blur()
-    },
-    onPointerCancel() {
-      pending = undefined
-    },
-  }
-}
-
 /** Whether keys pressed at `target` type into a text field. */
 function typingTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("input, textarea, select, [contenteditable]") !== null
@@ -124,8 +90,11 @@ function typingTarget(target: EventTarget | null): boolean {
 export interface AppProps {
   readonly exit: () => void
   readonly leaveProject?: (commit: () => void, cancelled?: AbortSignal) => Promise<void>
-  readonly inputCheckpoint?: ComposerCheckpoint
-  readonly onComposer?: (handle: ComposerHandle) => void
+  readonly prompts: PromptOwner
+  /** The subagent that stands beside its parent session. */
+  readonly panel: ChildPanel
+  /** The center's composer is on the page, so the page can show the input it took over. */
+  readonly onComposer?: () => void
   readonly host: ClientHost
   readonly session: SessionView
   readonly connection: RuntimeConnection
@@ -150,10 +119,11 @@ export interface AppProps {
  *  its own: ordering, recovery, and session state arrive settled. */
 export function App(props: AppProps) {
   const lifetime = new AbortController()
+  const { prompts, panel } = props
   const composerReturns = createComposerReturns({
     client: props.connection,
     submissions: () => props.session.workspace.submissions,
-    append: (sessionId, item) => { composer?.appendInput(sessionId, item.input); report("info", `${item.sourceName} finished. Its unread message is in the transcript and composer of the session that started it.`) },
+    append: (sessionId, item) => { props.session.workspace.drafts.append(sessionId, item.input, "\n\n"); report("info", `${item.sourceName} finished. Its unread message is in the transcript and composer of the session that started it.`) },
     report: (message) => report("warning", message),
   })
   onCleanup(composerReturns.dispose)
@@ -202,6 +172,7 @@ export function App(props: AppProps) {
   const [fileLink, setFileLink] = createSignal<FileLink | undefined>()
   // A second tap on the same hit must land again after scrolling or folding.
   const [markedBlock, setMarkedBlock] = createSignal<string | undefined>(undefined, { equals: false })
+  let composer: ComposerHandle | undefined
   const closeFind = (): void => { setFinding(undefined); composer?.focus() }
 
   const [wide, setWide] = createSignal(false)
@@ -223,16 +194,7 @@ export function App(props: AppProps) {
     onCleanup(() => observer.disconnect())
   })
 
-  // The rail is furniture the person arranges: dragged to a width, folded
-  // away with the toolbar's button or Mod+B, and found the same way next
-  // time in this browser. Both choices are one signal and one storage write.
-  const [rail, setRail] = createSignal(readRailLayout(localStorage))
-  const arrangeRail = (next: Partial<ReturnType<typeof rail>>): void => {
-    const layout = { ...rail(), ...next }
-    setRail(layout)
-    writeRailLayout(localStorage, layout)
-  }
-  const toggleRail = (): void => { arrangeRail({ collapsed: !rail().collapsed }) }
+  const { layout: rail, arrange: arrangeRail, toggle: toggleRail, resize: resizeRail } = createRailArrangement(() => root)
   // The chords the shell answers from anywhere, read off the one table the
   // shortcuts sheet lists. A chord lands wherever the keyboard is, sheet or
   // composer included, because none of them types a character.
@@ -246,30 +208,11 @@ export function App(props: AppProps) {
       if (shortcut.chord === "b") toggleRail()
       else if (shortcut.chord === "k") openSheet("sessions")
       else if (shortcut.chord === "/") openSheet("shortcuts")
-      else if (shortcut.chord === "f") openFind()
+      else if (shortcut.chord === "f") prompts.view()?.openFind()
     }
     document.addEventListener("keydown", onKeyDown)
     onCleanup(() => document.removeEventListener("keydown", onKeyDown))
   })
-  /** Drags the rail's edge. Pointer capture keeps the drag alive when the
-   *  pointer outruns the handle, and the width is clamped so the transcript
-   *  is never squeezed out. A double click returns to the stylesheet's rung. */
-  const resizeRail = (event: PointerEvent & { readonly currentTarget: HTMLElement }): void => {
-    if (!root || event.button !== 0) return
-    const handle = event.currentTarget
-    const left = root.getBoundingClientRect().left
-    handle.setPointerCapture(event.pointerId)
-    const move = (moving: PointerEvent): void => { arrangeRail({ width: clampRailWidth(moving.clientX - left) }) }
-    const stop = (): void => {
-      handle.removeEventListener("pointermove", move)
-      handle.removeEventListener("pointerup", stop)
-      handle.removeEventListener("pointercancel", stop)
-    }
-    handle.addEventListener("pointermove", move)
-    handle.addEventListener("pointerup", stop)
-    handle.addEventListener("pointercancel", stop)
-    event.preventDefault()
-  }
 
   const { stage: hostStage, placement, reach, stack } = createModuleHostPresence(
     props.modules, props.host, () => state().settings?.moduleIds,
@@ -291,16 +234,13 @@ export function App(props: AppProps) {
     if (current && root) onCleanup(current.bindSwipe(root))
   })
 
-  const navigation = createWorkspaceNavigation(() => wide() && workspaceFits() && stack() === undefined)
+  const canDock = () => wide() && workspaceFits() && stack() === undefined
+  const navigation = createWorkspaceNavigation(canDock)
+  onCleanup(panel.onGone(navigation.closePanel))
   const sheet = navigation.sheet
   let surfaceIntent = 0
-  const openSheet: ClientContextValue["openSheet"] = (next, focus) => {
-    surfaceIntent++
-    // On the phone the list is a screen, not a sheet.
-    if (next === "sessions" && stack() && !(wide() && rail().collapsed)) { closeSheet(); stack()?.showSessions(); return }
-    setModuleSheet(undefined)
-    navigation.open(next, focus)
-  }
+  /** The client of the view that opened the page's sheets, whose session they act on. */
+  let sheetClient = (): ClientContextValue => context
   const closeSheet = () => {
     // The top trap restores its origin's inert state before the origin
     // returns focus to the composer.
@@ -324,47 +264,62 @@ export function App(props: AppProps) {
   }
   onCleanup(props.onReport(report))
 
-  let composer: ComposerHandle | undefined
   // The surfaces a runtime command outcome can open, by the id the runtime
   // names: the client's own sheets plus every registered module surface. A
   // module sheet mounts where the kernel sheets do; a module focus is the
   // module's own to open.
-  const [moduleSheet, setModuleSheet] = createSignal<{ readonly moduleId?: ModuleId; readonly sheet: Component<{ readonly argument?: string }>; readonly argument?: string }>()
-  function openLocalSheet(component: Component<{ readonly argument?: string }>, moduleId?: ModuleId, argument?: string) {
-    surfaceIntent++
-    if (sheet() !== "settings") navigation.clearModal()
-    setModuleSheet({ moduleId, sheet: component, argument })
+  const [moduleSheet, setModuleSheet] = createSignal<{ readonly client: () => ClientContextValue; readonly moduleId?: ModuleId; readonly sheet: Component<{ readonly argument?: string }>; readonly argument?: string }>()
+  /** The sheets and surfaces as the view of `session` opens them, which `client` belongs to.
+   *  Every surface a command names opens through the one table, whether a
+   *  menu entry, a typed token, a host palette command, or a runtime outcome
+   *  asked for it. */
+  const surfacesOf = (client: () => ClientContextValue, session: SessionView): ViewSurfaces => {
+    const openSheet: ClientContextValue["openSheet"] = (next, focus) => {
+      surfaceIntent++
+      // On the phone the list is a screen, not a sheet.
+      if (next === "sessions" && stack() && !(wide() && rail().collapsed)) { closeSheet(); stack()?.showSessions(); return }
+      setModuleSheet(undefined)
+      sheetClient = client
+      navigation.open(next, focus)
+      if (next === "background" || next === "status") panel.close()
+    }
+    const openLocalSheet = (component: Component<{ readonly argument?: string }>, moduleId?: ModuleId, argument?: string) => {
+      surfaceIntent++
+      if (sheet() !== "settings") navigation.clearModal()
+      setModuleSheet({ client, moduleId, sheet: component, argument })
+    }
+    const surface = createWebSurfaces(client, new Map(props.modules.flatMap((module: WebModule) => (module.surfaces ?? []).map((entry) =>
+      [entry.id, {
+        refusal: "refusal" in entry ? entry.refusal : undefined,
+        open: (opening?: SurfaceOpening) => {
+          if (!webModuleEnabled(module.id, state().settings?.moduleIds)) return
+          if ("sheet" in entry) openLocalSheet(entry.sheet, module.id, opening?.argument)
+          else { surfaceIntent++; entry.open() }
+        },
+      }] as const))))
+    const openSurface = (id: string, opening?: SurfaceOpening) => surface(id)?.open(opening)
+    return {
+      openSheet, openLocalSheet, surface, openSurface,
+      captureSurfaceOpener: createSurfaceOpener({
+        sessionId: () => session.sessionId,
+        placement: () => session.navigationVersion,
+        surfaces: () => [sheet(), moduleSheet(), navigation.workspace(), surfaceIntent],
+        openSurface: (id, _isCurrent, opening) => openSurface(id, opening),
+      }),
+    }
   }
-  const moduleSurfaces = new Map(props.modules.flatMap((module: WebModule) => (module.surfaces ?? []).map((surface) =>
-    [surface.id, {
-      refusal: "refusal" in surface ? surface.refusal : undefined,
-      open: (opening?: SurfaceOpening) => {
-        if (!webModuleEnabled(module.id, state().settings?.moduleIds)) return
-        if ("sheet" in surface) openLocalSheet(surface.sheet, module.id, opening?.argument)
-        else { surfaceIntent++; surface.open() }
-      },
-    }] as const)))
   createEffect(on(() => state().settings?.moduleIds, (moduleIds) => {
     const current = moduleSheet()
     if (current?.moduleId !== undefined && !webModuleEnabled(current.moduleId, moduleIds)) setModuleSheet(undefined)
   }))
-  // Every surface a command names opens through the one table, whether a
-  // menu entry, a typed token, a host palette command, or a runtime outcome
-  // asked for it.
-  const surfaceFor = createWebSurfaces(() => context, moduleSurfaces)
-  const openSurface = (id: string, opening?: SurfaceOpening) => surfaceFor(id)?.open(opening)
-  const captureSurfaceOpener = createSurfaceOpener({
-    sessionId: () => props.session.sessionId,
-    placement: () => props.session.navigationVersion,
-    surfaces: () => [sheet(), moduleSheet(), navigation.workspace(), surfaceIntent],
-    openSurface: (id, _isCurrent, opening) => openSurface(id, opening),
-  })
+  const { captureSurfaceOpener, ...surfaces } = surfacesOf(() => context, props.session)
+  const { openSheet, openSurface } = surfaces
   onCleanup(props.onCaptureSurfaceOpener(captureSurfaceOpener))
 
   const clients = props.modules.flatMap((module: WebModule) => module.createClient ? [module.createClient({
     state, connection: props.connection, actions: props.actions, session: props.session, report, confirm: confirmations.confirm,
     selectSession: props.actions.selectSession,
-    openSheet: (component) => { navigation.clearModal(); setModuleSheet({ moduleId: module.id, sheet: component }) },
+    openSheet: (component) => { navigation.clearModal(); setModuleSheet({ client: () => context, moduleId: module.id, sheet: component }) },
     closeSheet,
   })] : [])
   const coversConversation = () => clients.some(client => client.coversConversation())
@@ -383,6 +338,15 @@ export function App(props: AppProps) {
     onCleanup(() => document.removeEventListener("keydown", onKeyDown))
   })
 
+  const openLinked: ClientContextValue["openLinked"] = (sessionId, link) => {
+    const current = stack()
+    const kind = summaryOf(state(), sessionId)?.kind
+    if (current) current.openChat(sessionId, link)
+    // Only a child is in no list, so an unknown session is one. A link of the panel's own transcript stays in the panel.
+    else if ((kind === undefined || kind === "subagent") && (canDock() || (link.parentSessionId !== undefined && link.parentSessionId === panel.child()))) panel.open(sessionId, link)
+    else props.actions.selectSession(sessionId, link)
+  }
+
   const context: ClientContextValue = {
     signal: lifetime.signal,
     exit: props.exit,
@@ -397,8 +361,7 @@ export function App(props: AppProps) {
     // the relay stops listing the machine (PI-INTERACTION-024).
     submissionHeld: () => state().stage !== "ready",
     report,
-    openSheet,
-    openLocalSheet,
+    ...surfaces,
     closeSheet,
     agentsTab: createAgentsTab(),
     header: createHeaderRows({ state, actions: props.actions }),
@@ -416,16 +379,16 @@ export function App(props: AppProps) {
       signal?.addEventListener("abort", cancel, { once: true })
       setPromptRequest({ request, settle: finish })
     }),
-    focusComposer: () => composer?.focus(),
-    insertText: (text) => composer?.insertText(text),
-    recallLocal: (entryId) => composer?.recallLocal(entryId),
-    openFind,
+    focusComposer: () => prompts.prompt()?.focus(),
+    insertText: (text) => prompts.prompt()?.insertText(text),
+    recallLocal: (sessionId, entryId) => prompts.of(sessionId)?.recallLocal(entryId),
+    openFind: (query) => prompts.view()?.openFind(query),
     openFileLink: setFileLink,
-    openMentions: () => composer?.openMentions(),
-    pickFiles: () => composer?.pickFiles(),
-    openSurface,
-    surface: surfaceFor,
+    openMentions: () => prompts.prompt()?.openMentions(),
+    pickFiles: () => prompts.prompt()?.pickFiles(),
     modules: props.modules,
+    openLinked,
+    openChild: panel.child,
     markedBlock,
     markBlock: setMarkedBlock,
     readingPlaces: props.readingPlaces,
@@ -462,6 +425,8 @@ export function App(props: AppProps) {
    *  any module place that covers its conversation. */
   const attendQuestion = (sessionId: string) => {
     closeSheet()
+    // As a sheet, the panel lies over the question.
+    if (!canDock()) panel.close()
     setFinding(undefined)
     for (const client of clients) client.reveal?.(sessionId)
     openAtNewest(sessionId)
@@ -470,9 +435,9 @@ export function App(props: AppProps) {
   onCleanup(props.onCommand((command) => {
     if (clients.some(client => client.command?.(command))) return
     switch (command.type) {
-      case "focusComposer": composer?.focus(); return
-      case "insertText": composer?.insertText(command.text); return
-      case "openCommands": composer?.openCommands(); return
+      case "focusComposer": prompts.prompt()?.focus(); return
+      case "insertText": prompts.prompt()?.insertText(command.text); return
+      case "openCommands": prompts.prompt()?.openCommands(); return
       case "send": props.actions.send(command.text); return
       case "newSession": props.actions.newSession(); return
       // A host names a session by id, from an address or a palette; one the
@@ -560,13 +525,27 @@ export function App(props: AppProps) {
     return current.screen() === "chat" ? "0px" : "100%"
   }
 
-  const surfaces = {
+  const sheets = {
     sessions: SessionsSheet, capabilities: CapabilitiesSheet,
     model: ModelSheet, providers: ProvidersSheet, profiles: ProfilesSheet,
     models: ModelsSheet, "provider-models": ProviderModelsSheet, settings: () => <SettingsSheet suspended={navigation.dockedFromSettings()} />,
     commands: CommandsSheet, shortcuts: ShortcutsSheet,
   } satisfies { readonly [Id in Exclude<ClientSheetId, "status" | "background">]: Component }
-  const workspacePlace = navigation.place(() => moduleSheet() !== undefined, closeSheet)
+  const workspacePlace = navigation.place(() => moduleSheet() !== undefined, { covers: () => panel.view() !== undefined, takesFocus: panel.takesFocus }, closeSheet)
+  const childPlace = navigation.childPlace(() => moduleSheet() !== undefined, panel)
+  /** Returns to what the panel showed before the child, and to the agents list when it was closed. */
+  const leaveChild = () => batch(() => {
+    if (panel.back()) return
+    if (navigation.workspace() === undefined) navigation.open("background")
+    panel.close()
+  })
+  /** The sheets that a view opened leave with it. */
+  const endView = (client: ClientContextValue) => {
+    if ((moduleSheet()?.client ?? sheetClient)() !== client) return
+    setModuleSheet(undefined)
+    navigation.clearModal()
+    sheetClient = () => context
+  }
   const origins = new Map<ClientSheetId, string>([
     ["settings", KERNEL_COMMAND_NAMES.settings], ["models", KERNEL_COMMAND_NAMES.model],
     ["model", KERNEL_COMMAND_NAMES.effort], ["providers", KERNEL_COMMAND_NAMES.auth],
@@ -575,11 +554,12 @@ export function App(props: AppProps) {
   // Nested owners release the top focus trap first, even on Close (all pages).
   const sheetAt = (depth: number, parent?: ClientSheetId): JSX.Element => (
     <Show when={navigation.sheets()[depth]} keyed>{id => {
-      const Surface = surfaces[id]
+      const Surface = sheets[id]
+      const client = sheetClient()
       const label = parent && origins.get(parent)
       const sheetFocus = createMemo(() => navigation.focus(id))
       return <>
-        <ClientContext.Provider value={{ ...context, get stack() { return stack() }, sheetFocus }}>
+        <ClientContext.Provider value={{ ...client, get stack() { return stack() }, sheetFocus }}>
           <SheetOrigin.Provider value={label ? { label, back: navigation.back } : undefined}>
             <Surface />
           </SheetOrigin.Provider>
@@ -639,7 +619,7 @@ export function App(props: AppProps) {
           >
             <FindProvider>
               <ConversationBody
-                register={(handle) => { composer = handle; if (props.inputCheckpoint) handle.adopt(props.inputCheckpoint); props.onComposer?.(handle) }}
+                register={(handle) => { composer = handle; prompts.register({ composer: handle, openFind, root: () => pane }); props.onComposer?.() }}
                 input={conversationInput}
                 transcriptHidden={coversConversation()}
                 composerHidden={coversConversation() || conversationInput()?.hidden}
@@ -681,10 +661,13 @@ export function App(props: AppProps) {
         <Show when={hasProject() || !navigation.docked() ? navigation.workspace() : undefined} keyed>
           {id => id === "background" ? <BackgroundSheet place={workspacePlace} /> : <StatusSheet place={workspacePlace} />}
         </Show>
+        <Show when={hasProject() ? panel.view() : undefined} keyed>
+          {view => <ChildPanelSurface session={view} place={childPlace} prompts={prompts} takesInput={panel.takesInput} surfacesOf={surfacesOf} onEnd={endView} onBack={leaveChild} />}
+        </Show>
         <Show when={moduleSheet()} keyed>{surface =>
-          <SheetOrigin.Provider value={sheet() === "settings" ? { label: KERNEL_COMMAND_NAMES.settings, back: () => setModuleSheet(undefined) } : undefined}>
+          <ClientContext.Provider value={surface.client()}><SheetOrigin.Provider value={sheet() === "settings" ? { label: KERNEL_COMMAND_NAMES.settings, back: () => setModuleSheet(undefined) } : undefined}>
             <surface.sheet argument={surface.argument} />
-          </SheetOrigin.Provider>
+          </SheetOrigin.Provider></ClientContext.Provider>
         }</Show>
         <Show when={fileLink()} keyed>{(link) => <FileViewer link={link} onClose={() => setFileLink(undefined)} />}</Show>
         <Show when={confirmRequest()} keyed>{(request) => <ConfirmDialog request={request.request} onSettle={request.settle} />}</Show>

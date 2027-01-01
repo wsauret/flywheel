@@ -2,13 +2,33 @@ import { createComputed, createEffect, createMemo, on, type Accessor } from "sol
 
 import type { ClientViewState } from "../../../client/session/view-state.js"
 import type { FrontendQuestionBlock } from "../../../client/questions/question-answer.js"
-import { createQuestionInteractions } from "./question-panel.js"
+import { answerOf, type QuestionInteractions } from "../../../client/session/workspace/question-interactions.js"
+import { questionSkip } from "../../../../../src/protocol/client/chat/questions/question-settlement.js"
+import { actionKey } from "../../../client/action-key.js"
+import type { ClientActions } from "../../../client/actions.js"
+
+/** Whether an answer to the question, or a skip of it, waits on the runtime. */
+export const settling = (actions: Pick<ClientActions, "working">, toolUseId: string) =>
+  actions.working(actionKey("answer", toolUseId)) || actions.working(actionKey("skip", toolUseId))
+
+/** Skips the question with the picks held for it. Skip keeps every complete
+ *  answer while it leaves another question unanswered, so the record marks
+ *  only the skipped questions cancelled (PI-INTERACTION-009). With nothing to
+ *  keep, it cancels the question. An answer or a skip on its way holds it. */
+export function skipQuestion(actions: Pick<ClientActions, "answer" | "cancelQuestion" | "working">, interactions: QuestionInteractions, sessionId: string, block: FrontendQuestionBlock): void {
+  if (settling(actions, block.toolUseId)) return
+  const interaction = interactions.state(sessionId, block)[0]()
+  const settlement = questionSkip(block.questions.map((entry) => [entry.question, answerOf(interaction, entry)]))
+  if (settlement.kind === "answer") actions.answer(block.toolUseId, settlement.answers)
+  else actions.cancelQuestion(block.toolUseId)
+}
 
 /** The question the agent is waiting on, if any, and whether its card is in
  *  the place of the message box, as in the TUI. A child asks its parent, never
  *  the person, so a child's pane docks none. */
 export function createComposerQuestion(options: {
   readonly state: Accessor<ClientViewState>
+  readonly interactions: QuestionInteractions
   readonly child: Accessor<boolean>
   /** The command menu and a shell line keep the box, and the question waits behind them. */
   readonly hidden: Accessor<boolean>
@@ -19,9 +39,9 @@ export function createComposerQuestion(options: {
   /** The message box has the keyboard and holds words. */
   readonly writing: () => boolean
 }) {
-  const { state, hidden } = options
-  const interactions = createQuestionInteractions()
+  const { state, hidden, interactions } = options
   let card: HTMLElement | undefined
+  let takeCardKey: ((event: KeyboardEvent) => void) | undefined
   // The question projection is the one authority on what waits (ARCH-PROTOCOL-068):
   // every settlement path advances it, including one no live transcript patch
   // reports. Once a current reading no longer names the question a session
@@ -121,7 +141,12 @@ export function createComposerQuestion(options: {
     },
     /** Brings the box back for something that the person put into it. */
     showBox: () => { if (covered()) fold() },
-    attachCard: (element: HTMLElement) => { card = element },
+    attachCard: (element: HTMLElement, takeKey: (event: KeyboardEvent) => void) => {
+      card = element
+      takeCardKey = takeKey
+    },
+    /** Gives the card a page key while it covers the box. */
+    takeKey: (event: KeyboardEvent) => { takeCardKey?.(event) },
     focusCard,
   }
 }

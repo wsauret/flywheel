@@ -81,15 +81,17 @@ describe("frontend projection", () => {
       [undefined, undefined], ["created", undefined], ["paused", undefined], ["interrupted", undefined],
       ["completed", "completed"], ["partial", "partial"], ["failed", "failed"], ["stopped", "stopped"], ["cancelled", "cancelled"],
     ] as const) {
-      const evidence = status === undefined ? {} : { childRun: { run: { status }, continuationAuthorized: false } }
+      const evidence = status === undefined ? {} : { childRun: { run: { status }, persona: "Explorer" } }
       for (const projected of [
         projectSessionCatalogRow(child, evidence),
         projectSessionView(toSessionView("child-1", subagentEntry(), "inactive"), "/workspace", evidence).row,
       ]) {
         if (projected.kind !== "subagent") throw new Error("Expected a subagent row")
+        expect(projected.persona).toBe(status === undefined ? undefined : "Explorer")
         expect(projected.runOutcome).toBe(outcome)
         expect(Object.hasOwn(projected, "runOutcome")).toBe(outcome !== undefined)
-        expect(Schema.decodeUnknownSync(SubagentSessionRowSchema)(projected).runOutcome).toBe(outcome)
+        const decoded = Schema.decodeUnknownSync(SubagentSessionRowSchema)(projected)
+        expect([decoded.persona, decoded.runOutcome]).toEqual([projected.persona, outcome])
       }
     }
 

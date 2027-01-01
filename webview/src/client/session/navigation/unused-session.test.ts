@@ -6,9 +6,9 @@ import { createScreenStack } from "../../../app/screens/screen-stack.js"
 import { memoryNavigation } from "../../../test-support/browser-history-fixture.js"
 import { settle } from "../../../test-support/session-connection-fixture.js"
 import { UNTITLED_SESSION_TITLE as UNTITLED } from "../../../../../src/protocol/runtime/untitled-session.js"
-import { createComposerDrafts } from "../../../app/composer/drafts/composer-drafts.js"
+import { createComposerSessionDrafts } from "../../../app/composer/drafts/composer-session-drafts.js"
 import type { ComposerCheckpoint } from "../../input/input-reload-checkpoint.js"
-import type { SessionViewOptions } from "../session-state.js"
+import type { SessionView, SessionViewOptions } from "../session-state.js"
 import { createWorkspace } from "../client-workspace.js"
 import { createHistoryPlaces } from "./history-place.js"
 import { navigationConnection, type TailRead } from "./session-navigation-fixture.js"
@@ -22,15 +22,23 @@ const reuses = () => { const given: string[] = []; return { given, reuseHistoryE
 const said: TailRead = { blocks: [{ kind: "text", id: "answer", content: "Done", timestamp: 0 }], hasBefore: false }
 const tail = (sessionId: string): TailRead => sessionId === "chat" || sessionId === "other" ? said : { blocks: [], hasBefore: false }
 
-/** A page on `chat`, whose composer holds input while `typing` is true. */
-async function page(options: Omit<Parameters<typeof navigationConnection>[0], "tail"> = {}, history: Pick<SessionViewOptions, "reuseHistoryEntry"> = {}) {
+/** The text box of a composer over `session`, which shows the draft of the open session. */
+const composerOf = (session: SessionView) => createRoot((dispose) => {
+  const { drafts } = session.workspace
+  const [sessionId, setSessionId] = createSignal(session.sessionId)
+  session.onChange(() => { setSessionId(session.sessionId) })
+  const { shown } = createComposerSessionDrafts({ drafts, sessionId, chatSessionId: () => undefined, created: () => session.destination.created === true, finished: () => false, report() {} })
+  return { dispose, text: () => drafts.read(shown()).text }
+})
+
+/** A page on `chat`. `type` writes the draft of the open session. */
+async function page(options: Omit<Parameters<typeof navigationConnection>[0], "tail"> = {}, history: Pick<SessionViewOptions, "reuseHistoryEntry"> = {}, drafts?: ComposerCheckpoint) {
   const runtime = navigationConnection({ rows: ["chat", "other"], tail, createdTitle: UNTITLED, ...options })
-  const session = createWorkspace({ connection: runtime.connection }).openView(history)
-  const input = { typing: false }
-  session.workspace.drafts.composing = () => input.typing
+  const session = createWorkspace({ connection: runtime.connection, drafts }).openView(history)
+  const type = (text: string) => { session.workspace.drafts.edit(session.sessionId, { text }) }
   await settle()
   assert.equal(session.sessionId, "chat")
-  return { runtime, session, input, listed: () => session.workspace.sessions.map(({ id }) => id) }
+  return { runtime, session, type, listed: () => session.workspace.sessions.map(({ id }) => id) }
 }
 
 const endings = ({ dispatched }: ReturnType<typeof navigationConnection>) => dispatched
@@ -53,8 +61,8 @@ test("an unused new session goes when the person opens another one, and a sessio
 
 test("a new session that holds a draft or a message on its way stays when the person opens another one", async () => {
   for (const hold of [
-    ({ input }: Awaited<ReturnType<typeof page>>) => { input.typing = true },
-    ({ session }: Awaited<ReturnType<typeof page>>) => { session.workspace.drafts.inactive.set("new-1", { text: "later", attachments: [] }) },
+    ({ type }: Awaited<ReturnType<typeof page>>) => { type("typing") },
+    ({ session }: Awaited<ReturnType<typeof page>>) => { session.workspace.drafts.edit("new-1", { text: "later" }) },
     ({ session }: Awaited<ReturnType<typeof page>>) => session.send("hello"),
   ]) {
     const opened = await page()
@@ -107,64 +115,48 @@ test("a session left before its transcript is read goes when the runtime finds i
 test("a draft in an unused session that another client removes waits for the next new session, and one that the person deletes here goes with it", async () => {
   for (const elsewhere of [true, false]) {
     const { runtime, session } = await page()
-    const drafts = createComposerDrafts(session.workspace.drafts.inactive, "chat", session.workspace.drafts.orphaned)
     const draft: ComposerCheckpoint["active"] = { text: "typed on the phone", attachments: [] }
-    let shown = session.sessionId
-    let box: ComposerCheckpoint["active"] = { text: "", attachments: [] }
-    // What the composer does when the pane moves.
-    session.onChange(() => {
-      if (session.sessionId === shown) return
-      shown = session.sessionId
-      box = drafts.move(shown, box, session.destination.created === true) ?? { text: "", attachments: [] }
-    })
+    const box = composerOf(session)
     try {
       await session.openNew()
       await settle()
-      box = draft
+      session.workspace.drafts.edit("new-1", draft)
+      assert.equal(box.text(), draft.text)
       if (elsewhere) runtime.deletedElsewhere("new-1")
       else await session.workspace.remove("new-1")
       await settle()
       assert.notEqual(session.sessionId, "new-1")
-      assert.equal(box.text, "")
+      assert.equal(box.text(), "")
       await session.openNew()
       await settle()
-      assert.deepEqual([session.sessionId, box.text], ["new-2", elsewhere ? draft.text : ""])
-    } finally { session.workspace.dispose() }
+      assert.deepEqual([session.sessionId, box.text()], ["new-2", elsewhere ? draft.text : ""])
+    } finally { box.dispose(); session.workspace.dispose() }
   }
 })
 
 test("a restored draft whose session went while the page was away waits for the next new session, however the person returns", async () => {
   for (const back of ["row", "New session"]) {
-    const { session } = await page()
-    const drafts = createComposerDrafts(session.workspace.drafts.inactive, "chat", session.workspace.drafts.orphaned)
-    const none: ComposerCheckpoint["active"] = { text: "", attachments: [] }
     // No catalog lists a subagent, so an unlisted session can still be there.
-    drafts.adopt({ sessionId: "removed", active: { text: "typed before it slept", attachments: [] }, drafts: { child: { text: "to the agent", attachments: [] } }, questions: {} })
-    let shown = session.sessionId
-    let box = none
-    session.onChange(() => {
-      if (session.sessionId === shown) return
-      shown = session.sessionId
-      box = drafts.move(shown, box, session.destination.created === true) ?? none
-    })
+    const { session } = await page({}, {}, { sessionId: "removed", active: { text: "typed before it slept", attachments: [] }, drafts: { child: { text: "to the agent", attachments: [] } }, questions: {} })
+    const box = composerOf(session)
     try {
       if (back === "row") {
         await session.select("other")
         await settle()
-        assert.equal(box.text, "")
+        assert.equal(box.text(), "")
       }
       await session.openNew()
       await settle()
-      assert.deepEqual([session.sessionId, box.text], ["new-1", "typed before it slept"])
-      assert.deepEqual([...session.workspace.drafts.inactive.keys()], ["child"])
-    } finally { session.workspace.dispose() }
+      assert.deepEqual([session.sessionId, box.text()], ["new-1", "typed before it slept"])
+      assert.deepEqual(session.workspace.drafts.sessions().filter((id) => id !== session.sessionId), ["child"])
+    } finally { box.dispose(); session.workspace.dispose() }
   }
 })
 
 test("each unseen draft is asked about once, and only a failed read asks again", async () => {
   const unreadable = ["child"]
   const { runtime, session } = await page({ unreadable })
-  session.workspace.drafts.inactive.set("child", { text: "to the agent", attachments: [] })
+  session.workspace.drafts.edit("child", { text: "to the agent" })
   const openAnother = async () => {
     await session.openNew()
     await session.select("other")
@@ -176,7 +168,7 @@ test("each unseen draft is asked about once, and only a failed read asks again",
     for (let turn = 0; turn < 3; turn++) await openAnother()
     assert.deepEqual(runtime.opened, ["new-1", "new-2", "new-3", "new-4"])
     assert.deepEqual(runtime.detailQueries, ["child", "child"])
-    assert.deepEqual([...session.workspace.drafts.inactive.keys()], ["child"])
+    assert.deepEqual(session.workspace.drafts.sessions(), ["child"])
   } finally { session.workspace.dispose() }
 })
 
@@ -212,11 +204,11 @@ test("a new session that the person left before the runtime created it goes too,
 
 test("New session stays on an unused one in front, and opens another from one that holds a draft or that the person named", async () => {
   for (const [createdTitle, typing, opened] of [[UNTITLED, false, ["new-1"]], [UNTITLED, true, ["new-1", "new-2"]], ["Plan", false, ["new-1", "new-2"]]] as const) {
-    const { runtime, session, input } = await page({ createdTitle })
+    const { runtime, session, type } = await page({ createdTitle })
     try {
       await session.openNew()
       await settle()
-      input.typing = typing
+      type(typing ? "typing" : "")
       const again = session.openNew()
       assert.equal(session.sessionId, opened.length === 1 ? "new-1" : undefined)
       await again
@@ -249,7 +241,6 @@ test("on the phone, Back from the session opened after an unused one goes to the
   const runtime = navigationConnection({ rows: ["chat", "other"], tail, createdTitle: UNTITLED })
   const places = createHistoryPlaces(memory.navigation, undefined)
   const session = createWorkspace({ connection: runtime.connection }).openView({ recordedWayBack: places.recorded, reuseHistoryEntry: places.reuse })
-  session.workspace.drafts.composing = () => false
   const { stack, dispose } = createRoot((disposeRoot) => {
     const [selected, setSelected] = createSignal(session.sessionId)
     session.onChange(() => { setSelected(session.sessionId) })

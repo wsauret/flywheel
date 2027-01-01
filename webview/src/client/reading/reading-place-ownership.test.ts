@@ -95,7 +95,7 @@ describe("a restored reading place", () => {
       /** Puts a part `top` below the screen's top edge while the reader is at 480. */
       const put = (node: typeof group, top: number, rectHeight: number) => {
         Object.defineProperty(node.properties, "rectTop", { configurable: true, enumerable: true, get: () => top + 480 - viewport.scrollTop })
-        node.properties.rectHeight = rectHeight
+        Object.assign(node.properties, { rectHeight, rectWidth: 100 })
       }
       const place = (tops: { readonly [id: string]: number }, rise = 0) => {
         for (const [id, top] of Object.entries(tops)) {

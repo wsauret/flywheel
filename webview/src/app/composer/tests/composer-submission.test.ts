@@ -167,10 +167,9 @@ test("an empty chat can finish opening on reconnect without launching the comman
 })
 
 test("a restored command requires Enter and a blank pane opens a chat before dispatch", async () => {
-  const mounted = mountComposerSubmission()
+  const mounted = mountComposerSubmission({ checkpoint: { active: { text: "! pwd", attachments: [] }, drafts: {}, questions: {} } })
   try {
     mounted.leaveSession()
-    mounted.adopt({ ...mounted.capture(), active: { text: "! pwd", attachments: [] } })
     await mounted.settle()
     assert.deepEqual(mounted.shells, [])
     mounted.enter()
@@ -311,7 +310,7 @@ test("a second message while the first is on its way is its own send", async () 
   } finally { mounted.dispose() }
 })
 
-test("the page hears whether the box holds words or files, until the composer goes away", async () => {
+test("the page hears whether the box holds words or files, also after the composer goes away", async () => {
   const mounted = mountComposerSubmission()
   try {
     assert.equal(mounted.composing(), false)
@@ -324,7 +323,7 @@ test("the page hears whether the box holds words or files, until the composer go
     await adding
     assert.equal(mounted.composing(), true)
   } finally { mounted.dispose() }
-  assert.equal(mounted.composing(), undefined)
+  assert.equal(mounted.composing(), true, "the page keeps the words, so the session does not look unused")
 })
 
 test("a new chat clears each send and keeps the unsent draft when the chat opens", async () => {

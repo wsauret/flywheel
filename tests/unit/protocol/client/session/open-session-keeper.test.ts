@@ -269,4 +269,33 @@ describe("open session keeper", () => {
     expect(fake.dispatched).toEqual([{ type: "session.activate", sessionId: "chat-2" }])
     keeper.dispose()
   })
+
+  test("a session beside the focused one attaches second, ahead of the paced walk, and is asked for again only when it comes into view after its runner ended", async () => {
+    const fake = fakeClient()
+    const ready = Promise.withResolvers<void>()
+    const ended = new Set<string>()
+    const keeper = createOpenSessionKeeper({ client: fake.client, setTimer: fake.setTimer, focusReady: () => ready.promise, ended: (id) => ended.has(id) })
+    const activated = () => fake.dispatched.splice(0).map((mutation) => "sessionId" in mutation ? mutation.sessionId : "")
+    try {
+      for (const id of ["hidden", "beside", "center"]) keeper.open(id)
+      keeper.focus("center", "beside")
+      await settle()
+      expect(activated()).toEqual(["center", "beside"])
+      ready.resolve()
+      await settle()
+      expect(activated()).toEqual(["hidden"])
+
+      ended.add("beside")
+      keeper.focus("center", "beside")
+      await settle()
+      expect(activated()).toEqual([])
+      keeper.focus("center")
+      keeper.focus("center", "beside")
+      await settle()
+      expect(activated()).toEqual(["beside"])
+    } finally {
+      ready.resolve()
+      keeper.dispose()
+    }
+  })
 })

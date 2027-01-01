@@ -6,6 +6,7 @@ import type { ClientActions } from "../client/actions.js"
 import type { FileLink } from "./files/linked-file.js"
 import type { ReadingPlaces } from "../client/reading/reading-place.js"
 import type { SessionView } from "../client/session/session-state.js"
+import type { SessionLink } from "../client/session/navigation/session-navigation.js"
 import type { ClientViewState } from "../client/session/view-state.js"
 import type { ClientSheetId, SheetFocus } from "../../../src/protocol/client/host/host-contract.js"
 import type { RuntimeAuthStatusScope } from "../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -17,6 +18,7 @@ import type { WebSurface } from "./sheets/commands/surfaces.js"
 import type { HeaderRows } from "./toolbar/readings/header-rows.js"
 import type { SurfaceOpening } from "../../../src/protocol/client/commands/surface-presentation.js"
 import type { WebModule } from "../web-module.js"
+import type { WebModuleClient } from "../web-module-client.js"
 
 /** A yes-or-no question the client asks before something irreversible. */
 export interface ConfirmRequest {
@@ -102,9 +104,9 @@ export interface ClientContextValue {
   readonly prompt: (request: PromptRequest, signal?: AbortSignal) => Promise<string | undefined>
   readonly focusComposer: () => void
   readonly insertText: (text: string) => void
-  /** Moves the message `entryId` names, or the newest one that did not go
-   *  through, from the transcript into the composer for editing. */
-  readonly recallLocal: (entryId?: string) => void
+  /** Moves the message `entryId` names from the transcript of `sessionId` into
+   *  the composer that shows this session, for editing. */
+  readonly recallLocal: (sessionId: string | undefined, entryId: string) => void
   /** Opens a file that a row of a session links over the chat. */
   readonly openFileLink: (link: FileLink) => void
   /** Opens Find in transcripts, searching for `query` when one is given. */
@@ -133,6 +135,12 @@ export interface ClientContextValue {
   /** The session whose newest output a tapped question or notification asked
    *  for, over the reader's saved place. Each tap raises the sequence. */
   readonly attention?: Accessor<{ readonly sessionId: string; readonly sequence: number } | undefined>
+  /** Opens a session that a view links: a subagent beside its parent where the
+   *  pane has room for the panel, and any other in the pane. `link` is what the
+   *  tap knew, and its session is the one that the way back leads to. */
+  readonly openLinked: (sessionId: string, link: SessionLink) => void
+  /** The subagent that stands in the panel, which its line marks. */
+  readonly openChild: Accessor<string | undefined>
   /** The phone's screen stack. Present only under a host that reaches
    *  runtimes through a relay: there the client is the whole screen and owns
    *  the way between the list and a chat. Absent in the editor. */
@@ -145,4 +153,12 @@ export function useClient(): ClientContextValue {
   const value = useContext(ClientContext)
   if (value === undefined) throw new Error("useClient must be called under the client root")
   return value
+}
+
+/** What the modules add to the client that a component is under. */
+const Extensions = createContext<readonly WebModuleClient[]>([])
+export const ClientExtensionsProvider = Extensions.Provider
+
+export function useClientExtensions(): readonly WebModuleClient[] {
+  return useContext(Extensions)
 }

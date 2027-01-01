@@ -142,13 +142,13 @@ While a subagent initializes, its row shows its persona and Initializing... in p
 
 Message, interrupt, resume, and stop calls name their action and the name or short goal of their target, never its session identifier. Each shows its own outcome apart from earlier child work, and a rejected call does not mark that work as failed.
 
-## PI-INTERACTION-154: A subagent card opens its child's transcript
+## PI-INTERACTION-154: A subagent's line opens its transcript
 
-In the terminal, a subagent's card opens its child's ordinary transcript in a nested viewer, and Close or Escape returns to the preceding view without interrupting work. On the web client it selects the child and keeps the parent's navigation, and Escape in its composer interrupts that subagent (PI-INTERACTION-116).
+In the terminal, a subagent's line opens its ordinary transcript in a nested viewer, and Close or Escape returns to the preceding view without interrupting work. On a web pane wide enough to keep the transcript beside it, the subagent opens live in the docked panel, with its own prompt, controls and find, and its parent's transcript stays as it is. On a narrower pane and the phone, it takes the place of the transcript and keeps the parent's navigation. Escape in its composer interrupts that subagent (PI-INTERACTION-116).
 
 ## PI-INTERACTION-262: A view returns to where the person opened it
 
-On every client, a subagent or workflow that a person opens from a card, a transcript row, or a link opens over the view in front, whichever session started it. Escape or Back returns to that view, and the next message goes to the session the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. A run opened from a session's preview opens over that session. One opened from a notification, a search hit, or the agents list opens over the session that started it.
+On every client, a subagent or workflow opened from a card, a transcript row, or a link opens over the view in front, or beside it in the docked panel, whichever session started it. Closing it returns to that view, and the next message goes to the session the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. One opened from a notification, a search hit, or the agents list opens over the session that started it. A run opened from a session's preview opens over that session.
 
 ## PI-INTERACTION-155: A card header stays on one line on a phone
 
@@ -272,7 +272,7 @@ Ask User context appears immediately before its question entry as a normal assis
 
 ## PI-INTERACTION-010: Typing anywhere goes to the prompt
 
-A printable key pressed while no editable control or dialog has the keyboard goes to the prompt. So a slash opens the command menu and a letter starts a message from anywhere in the client, with no click first, as in the TUI. While a question covers the web message box, a number key picks its choice, and any other printable key starts the person's own answer. Shortcuts with a modifier, space, and keys inside an editable control or an open sheet stay where they landed.
+A printable key pressed while no editable control or dialog has the keyboard goes to the prompt. So a slash opens the command menu and a letter starts a message from anywhere in the client. While a question covers the web message box, a number key picks its choice, and any other printable key starts the person's own answer. After a subagent in the docked panel had the keyboard, the question takes no key until the person returns to its session. Shortcuts with a modifier, space, and keys inside an editable control or an open sheet stay where they landed.
 
 ## PI-INTERACTION-011: The transcript follows new output until the user leaves the bottom
 
@@ -798,7 +798,11 @@ No client adds a file list or a count of changed files to a finished turn. A per
 
 ## PI-INTERACTION-056: A wide web pane docks the workspace beside the transcript
 
-On a web pane wide enough to keep the transcript column beside it, the agents list and Status open as a panel docked at the right of the transcript rather than a sheet over it. The panel shows the selected session, stays open while the person moves between sessions, and closes with its own control or Escape. A narrower pane and the phone show them as sheets.
+On a web pane wide enough to keep the transcript column beside it, a panel docked at the right holds the agents list, a subagent, or Status. The list and Status show the selected session and stay open while the person moves between sessions. The panel closes with its own control or with Escape, and Escape in the prompt of a running subagent interrupts it instead. A narrower pane and the phone show the list and Status as sheets.
+
+## PI-INTERACTION-315: A subagent in the docked panel belongs to its parent session
+
+A subagent in the docked panel leaves with its parent session and returns with it, also after a reload. Its Back control returns to what the panel showed before, and to the agents list when the panel was closed. The parent's transcript marks the subagent that is open. The browser's Back closes it. When the pane becomes too narrow, the panel becomes a sheet and keeps the reading place, the draft and the focus. When another client deletes the subagent, its panel closes.
 
 ## PI-INTERACTION-057: The web session list leads with what needs the person
 
@@ -959,7 +963,7 @@ In every list, the highlight stays on the item that the person chose when rows a
 
 ## PI-INTERACTION-098: The reader's place holds while content changes
 
-When content above the reader changes size or older history loads, the row the reader looks at stays at the same place on the screen. A list at its top stays at its top while its selected row stays in view, so a row that moves in above the selection, such as a session that moves into Needs you, shows.
+When content above the reader changes size or older history loads, the row the reader looks at stays at the same place on the screen. When the web conversation changes its width, the line of text at its top edge stays there. A list at its top stays at its top while its selected row stays in view, so a row that moves in above the selection, such as a session that moves into Needs you, shows.
 
 ## PI-INTERACTION-261: A session opens where the reader left it
 

@@ -5,7 +5,6 @@ import type { RuntimeConnection } from "../../src/protocol/client/runtime/connec
 import type { ClientHandle, ClientHost } from "./host.js"
 import { importBuiltModule } from "./test-support/import-built-module.js"
 import type { SessionView } from "./client/session/session-state.js"
-import type { ComposerCheckpoint, ComposerCheckpointSource } from "./client/input/input-reload-checkpoint.js"
 
 // Only transport and rendering are replaced. The mount, reading place, and
 // session owner run unchanged, so tests exercise the host-to-owner boundary.
@@ -27,7 +26,6 @@ const build = await Bun.build({
           export let exit;
           export let leaveProject;
           export let onComposer;
-          export let inputCheckpoint;
           export const history = { state: null, replaceState(state) { this.state = state } };
           let onMismatch;
           export function registerMismatch(callback) { onMismatch = callback }
@@ -38,7 +36,6 @@ const build = await Bun.build({
             exit = props.exit
             leaveProject = props.leaveProject
             onComposer = props.onComposer
-            inputCheckpoint = props.inputCheckpoint
             let opened
             const keep = () => {
               if (props.session.sessionId === opened) return
@@ -51,7 +48,7 @@ const build = await Bun.build({
         `, loader: "js",
       }))
       builder.onLoad({ filter: /[\\/]index\.ts$/ }, async ({ path }) => ({
-        contents: `import { history } from "test-host";\n${await Bun.file(path).text()}\nexport { history, setConnection, session, mismatch, exit, leaveProject, onComposer, inputCheckpoint } from "test-host";\nexport function mountForTest(host, root = { ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {}, replaceChildren() {}, append() {} }) { return mountClient(root, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
+        contents: `import { history } from "test-host";\n${await Bun.file(path).text()}\nexport { history, setConnection, session, mismatch, exit, leaveProject, onComposer } from "test-host";\nexport function mountForTest(host, root = { ownerDocument: document, isConnected: false, addEventListener() {}, removeEventListener() {}, replaceChildren() {}, append() {} }) { return mountClient(root, { inputScope: "headless", inputStorage: { load: async () => undefined, save: async () => {}, consume: async () => {} }, ...host }) }`,
         loader: "ts",
       }))
       builder.onResolve({ filter: /\/connection\.js$/ }, ({ importer }) =>
@@ -81,8 +78,8 @@ export const headlessClient: {
   mismatch(): void
   exit(): void
   leaveProject(commit: () => void): Promise<void>
-  onComposer(handle: ComposerCheckpointSource): void
-  readonly inputCheckpoint: ComposerCheckpoint | undefined
+  /** The app tells the page that the center's composer mounted. */
+  onComposer(): void
   /** The history of the page's tab, whose one entry the page reads and replaces. */
   readonly history: { state: unknown }
   /** `root` is for a mount that only writes text on it, such as a refusal. */

@@ -94,11 +94,6 @@ export function browseHistory(current: ComposerText, entries: readonly string[],
   return index === -1 ? { kind: "live", text: held } : { kind: "browsing", index, held, text: entries[index] ?? "" }
 }
 
-/** The person's draft: while a sent message is recalled, the words it holds aside. */
-export function draftOf(current: ComposerText): string {
-  return current.kind === "browsing" ? current.held : current.text
-}
-
 /** Messages the person has sent, newest first. Read from the transcript
  *  rather than kept as a private list, so it is the same history after a
  *  reload, after switching chats, and after a message sent from elsewhere. */

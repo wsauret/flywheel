@@ -3,7 +3,7 @@ import { currentHeld } from "../../../../tests/helpers/current-held.js"
 import { batch, createComponent, createRoot, createSignal } from "solid-js"
 import type { FrontendActivity, FrontendMutation, ProtocolChatAttachment } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeConnection } from "../../../../src/protocol/client/runtime/connection.js"
-import { frameHost } from "../../test-support/undo-history-fixture.js"
+import { installComposerPage, pressPageKey } from "./composer-page-fixture.js"
 import { createClientActions } from "../../client/actions.js"
 import type { QueuedRecall } from "../../../../src/protocol/client/chat/chat-submissions.js"
 import { DraftKeptRefusal } from "../../client/session/session-input.js"
@@ -20,18 +20,22 @@ import { ClientContext } from "../client-context.js"
 import { fakeClient, fakeClientHost, fakePanelSettings, fakeSessionView, fakeSessionSummary, fakeViewState } from "../client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import type { ComposerHandle } from "./composer.js"
+import { createPromptOwner } from "./prompt-owner.js"
+import { createSessionDrafts } from "../../client/session/workspace/session-drafts.js"
 import type { ComposerCheckpoint } from "../../client/input/input-reload-checkpoint.js"
 import { ConversationBody } from "./conversation-body.js"
 import { PersistentPane } from "../screens/persistent-pane.js"
 import type { WorkflowAgentAddress } from "../../../../src/protocol/client/work/workflow/workflow-addresses.js"
 import type { WorkflowAgentModel } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
-import { createElement, insert, MemoryElement, nodes, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
+import { createElement, insert, nodes, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
 
 const heldSeat = (model: ActiveModel | undefined) => currentHeld(model && panelSeat(undefined, CHAT_SLOT, model))
 
 const settle = async () => {
   for (let turn = 0; turn < 12; turn += 1) await Promise.resolve()
 }
+
+export { mountComposerPair } from "./composer-pair-fixture.js"
 
 /** Mounts the real composer and action boundary with a deferred runtime
  *  acknowledgement. With `catalogLater`, the command catalog has not arrived
@@ -40,8 +44,9 @@ const settle = async () => {
  *  browser puts it after a programmatic value write; by default it sits at the start.
  *  With `activeModel`, the open session reports that model as the one it resolved.
  *  With `touch`, the page's primary pointer is coarse, as on a phone. With
- *  `storage`, the page's local storage reads and writes that map. */
-export function mountComposerSubmission(options: { readonly inputScope?: string; readonly stale?: boolean; readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: ActiveModel; readonly touch?: boolean; readonly storage?: Map<string, string> } = {}) {
+ *  `storage`, the page's local storage reads and writes that map. With
+ *  `checkpoint`, the page starts on the unsent input that an earlier one saved. */
+export function mountComposerSubmission(options: { readonly inputScope?: string; readonly stale?: boolean; readonly catalogLater?: boolean; readonly catalog?: RuntimeCommandCatalog; readonly question?: FrontendQuestionBlock; readonly attentionAtMount?: boolean; readonly caret?: "end"; readonly activeModel?: ActiveModel; readonly touch?: boolean; readonly storage?: Map<string, string>; readonly checkpoint?: ComposerCheckpoint } = {}) {
   const sent: { text: string; attachments: readonly ProtocolChatAttachment[] | undefined }[] = []
   const reports: string[] = []
   const commands: { name: string; args: string | undefined }[] = []
@@ -165,6 +170,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const questionAnswers: { readonly toolUseId: string; readonly answers: unknown }[] = []
   const questionSkips: string[] = []
   const resumes: (string | undefined)[] = []
+  const drafts = createSessionDrafts({ orphaned: () => false, saved: options.checkpoint })
   const session = fakeSessionView({
     async resume() { resumes.push(state().sessionId); return undefined },
     get sessionId() { return state().sessionId },
@@ -199,6 +205,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     cancelQuestion: async (toolUseId) => { questionSkips.push(toolUseId); await answered() },
     interrupt: async (targets) => { interrupts.push(state().sessionId); interruptTargets.push(targets) },
     workspace: {
+      drafts,
       recordCommandUse: async () => {},
       projectFiles: async () => ({ entries: [{ path: "src/app.ts", directory: false }], total: 1 }),
       commands: roster,
@@ -243,43 +250,17 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
     confirm: async (request) => { confirmations.push(request.title); return false },
     prompt: async (request) => { prompts.push(request.title); return undefined },
   })
-  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
-  const previousResizeObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver")
-  const previousMutationObserver = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver")
-  const previousComputedStyle = Object.getOwnPropertyDescriptor(globalThis, "getComputedStyle")
-  const previousMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia")
-  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage")
-  type CapturedKey = { key: string; shiftKey: boolean; preventDefault(): void; stopPropagation(): void }
-  const captures = new Set<(event: CapturedKey) => void>()
-  const frames = frameHost()
-  Object.defineProperty(globalThis, "document", { configurable: true, value: {
-    ...frames.page,
-    addEventListener(type: string, listener: (event: CapturedKey) => void, capture?: boolean) { if (type === "keydown" && capture) captures.add(listener) },
-    removeEventListener(type: string, listener: (event: CapturedKey) => void) { if (type === "keydown") captures.delete(listener) },
-  } })
-  // Submission tests have no layout engine; the height publisher's own tests drive resize delivery.
-  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, writable: true, value: class {
-    observe() {}
-    disconnect() {}
-  } })
-  Object.defineProperty(globalThis, "MutationObserver", { configurable: true, writable: true, value: class {
-    observe() {}
-    disconnect() {}
-  } })
-  // The transcript measures the sent messages that history reads.
-  Object.defineProperty(globalThis, "getComputedStyle", { configurable: true, writable: true, value: () => ({ lineHeight: "20" }) })
-  Object.defineProperty(globalThis, "matchMedia", { configurable: true, writable: true, value: (query: string) => ({ matches: query === (options.touch ? "(pointer: coarse)" : "(pointer: fine)") }) })
-  const storage = options.storage
-  if (storage) Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) }, removeItem: (key: string) => { storage.delete(key) } } })
+  const { captures, frames, restore } = installComposerPage(options)
   return createRoot((dispose) => {
     const root = createElement("root")
     const modelButton = () => nodes(root).find((node) => node.properties.class === "composer-model")
     let handle: ComposerHandle | undefined
+    const promptOwner = createPromptOwner()
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
       get children() {
         return <PersistentPane active={true} takeover={undefined}>
-          <ConversationBody register={(registered: ComposerHandle) => { handle = registered }}
+          <ConversationBody register={(registered: ComposerHandle) => { handle = registered; promptOwner.register({ composer: registered, openFind: () => {}, root: () => undefined }) }}
             input={() => address() === undefined && agent() === undefined ? undefined : { placeholder: address()?.placeholder ?? "This agent is read-only", wordsOnly: true, hidden: false, finished: (sessionId) => completedMembers().includes(sessionId) }} />
         </PersistentPane>
       },
@@ -340,16 +321,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
      *  document listener acted on the key first and prevented its default. */
     const pressOutside = (pressed: string, taken: boolean) => {
       textarea()
-      const previousElement = Object.getOwnPropertyDescriptor(globalThis, "Element")
-      Object.defineProperty(globalThis, "Element", { configurable: true, value: MemoryElement })
-      try {
-        const event = Object.assign(new Event("keydown", { cancelable: true }), { key: pressed, ctrlKey: false, metaKey: false, altKey: false, isComposing: false })
-        if (taken) event.preventDefault()
-        globalThis.dispatchEvent(event)
-      } finally {
-        if (previousElement) Object.defineProperty(globalThis, "Element", previousElement)
-        else Reflect.deleteProperty(globalThis, "Element")
-      }
+      pressPageKey(pressed, taken)
     }
     let filePicks = 0
     const file = nodes(root).find((node) => node.tag === "input" && node.properties.type === "file")
@@ -371,20 +343,13 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       field,
       sendButton,
       stage: (stage: ClientViewState["stage"]) => setState((current) => ({ ...current, stage })),
-      appendInput: (sessionId: string, text: string) => handle?.appendInput(sessionId, { text }),
+      appendInput: (sessionId: string, text: string) => drafts.append(sessionId, { text }, "\n\n"),
       /** The editor's "Add selection to chat". */
       insertText: (text: string) => handle?.insertText(text),
       /** The open transcript shows these messages as sent, oldest first. */
       publishSent: (texts: readonly string[]) => setState((current) => ({ ...current, blocks: texts.map((content, index) => ({ kind: "userMessage" as const, id: `sent-${index}`, content, timestamp: index, pending: false, injected: false })) })),
       completeSubagent: () => setState((current) => ({ ...current, children: [fakeSessionSummary({ id: "child", kind: "subagent", parentSessionId: "chat", title: "Finished child", admittedActions: [], runOutcome: "completed" })] })),
-      capture: () => {
-        if (!handle || !("capture" in handle) || typeof handle.capture !== "function") throw new Error("Composer cannot capture owned input")
-        return handle.capture()
-      },
-      adopt: (checkpoint: ComposerCheckpoint) => {
-        if (!handle || !("adopt" in handle) || typeof handle.adopt !== "function") throw new Error("Composer cannot adopt owned input")
-        handle.adopt(checkpoint)
-      },
+      capture: () => drafts.capture(state().sessionId),
       openSubagent: (sessionId = "child") => setState((current) => ({ ...current, sessionId, children: [fakeSessionSummary({ id: sessionId, kind: "subagent", title: "Working child", parentSessionId: sessionId === "child" ? "chat" : "child", admittedActions: ["session.send"] })] })),
       filePicks: () => filePicks,
       openAttachments() {
@@ -419,7 +384,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       queue(answer: QueuedRecall = { kind: "input", input: { text: "queued words\n[File #1 a.txt]", attachments: [{ marker: "[File #1 a.txt]", mediaType: "text/plain", name: "a.txt", data: "YQ==" }] } }) { queuedRecall = answer },
       publishActivity: setActivity,
       /** What the page hears of the input in the box. */
-      composing: () => session.workspace.drafts.composing?.(),
+      composing: () => drafts.holds(state().sessionId),
       activityText: () => nodes(root).filter(node => node.properties.class === "activity-status").map(textContent).join(""),
       placeholder: () => field().properties.placeholder,
       sendWorking: () => sendButton().properties["aria-busy"] === true,
@@ -559,18 +524,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       },
       dispose() {
         dispose()
-        if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument)
-        else Reflect.deleteProperty(globalThis, "document")
-        if (previousResizeObserver) Object.defineProperty(globalThis, "ResizeObserver", previousResizeObserver)
-        else Reflect.deleteProperty(globalThis, "ResizeObserver")
-        if (previousMutationObserver) Object.defineProperty(globalThis, "MutationObserver", previousMutationObserver)
-        else Reflect.deleteProperty(globalThis, "MutationObserver")
-        if (previousComputedStyle) Object.defineProperty(globalThis, "getComputedStyle", previousComputedStyle)
-        else Reflect.deleteProperty(globalThis, "getComputedStyle")
-        if (previousMatchMedia) Object.defineProperty(globalThis, "matchMedia", previousMatchMedia)
-        else Reflect.deleteProperty(globalThis, "matchMedia")
-        if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage)
-        else Reflect.deleteProperty(globalThis, "localStorage")
+        restore()
       },
     }
   })

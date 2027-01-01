@@ -48,6 +48,12 @@ export function Sheet(props: {
   readonly suspended?: boolean | undefined
   /** The frame stands as a panel beside the page, which stays in reach. A change keeps the frame and all in it. */
   readonly docked?: boolean | undefined
+  /** Whether a docked frame takes the keyboard as it comes to the front. Absent means yes. */
+  readonly takesFocus?: (() => boolean) | undefined
+  /** Names what a docked frame shows, when a control of the page can give it another. The frame then takes the keyboard as it does when it opens. */
+  readonly subject?: string | undefined
+  /** The content fills the frame and scrolls itself, as a conversation does. */
+  readonly pane?: boolean | undefined
   /** A row of controls beside the title: a refresh button, a filter. */
   readonly tools?: JSX.Element
   /** Keep search visible when focus or selection scrolls the results. */
@@ -77,11 +83,13 @@ export function Sheet(props: {
   let body: HTMLDivElement | undefined
   const titleId = createUniqueId()
   const origin = useContext(SheetOrigin)
+  // Read twice below, and each read of the property would make its controls again.
+  const heading = createMemo(() => props.heading)
   const closeLabel = () => props.docked ? "Close panel" : "Close"
   // A memo, because each run of the trap puts this sheet on top. A run for an unchanged reading, as after a change of
   // the window's width, would take the input from a sheet that this one opened.
   const suspended = createMemo(() => props.suspended)
-  trapFocus(() => suspended() ? undefined : root, () => !props.docked)
+  trapFocus(() => suspended() ? undefined : root, () => !props.docked, () => props.takesFocus?.() !== false, createMemo(() => props.subject))
   const offsets = new Map<string, number>()
   // The new page has rendered when this runs, so its saved offset applies to its own content.
   // A memo, so a page that re-renders under the same name keeps its offset.
@@ -115,7 +123,8 @@ export function Sheet(props: {
         aria-labelledby={titleId}
         ref={(el) => (root = el)}
         onKeyDown={(event) => {
-          if (event.key !== "Escape") return
+          // A control inside, such as a prompt that interrupts its agent, can have used the key.
+          if (event.key !== "Escape" || event.defaultPrevented) return
           event.preventDefault()
           // Beside the page, Escape must not also reach the transcript's interrupt.
           if (props.docked) event.stopPropagation()
@@ -123,8 +132,8 @@ export function Sheet(props: {
         }}
       >
         <header class="sheet-header">
-          <h2 class="sheet-title" classList={{ "visually-hidden": props.heading !== undefined }} id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
-          {props.heading}
+          <h2 class="sheet-title" classList={{ "visually-hidden": heading() !== undefined }} id={titleId}>{props.title}<ScopeMark mark={props.mark} /></h2>
+          {heading()}
           <SheetUpdating marks={marks()} />
           <Show when={origin || props.onBack || props.tools}>
             <div class="sheet-tools">
@@ -139,7 +148,9 @@ export function Sheet(props: {
           </button>
         </header>
         <Show when={props.search}>{search => <div class="sheet-filter">{search()}</div>}</Show>
-        <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
+        <Show when={props.pane} fallback={
+          <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
+        }>{props.children}</Show>
         <SheetNotUpdated marks={marks()} />
         <Show when={props.footer}>{(footer) => <footer class="sheet-footer">{footer()}</footer>}</Show>
       </section>

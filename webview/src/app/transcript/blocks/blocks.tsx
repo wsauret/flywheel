@@ -1,8 +1,7 @@
 import { batch, createComputed, createMemo, For, Match, on, Show, Switch, useContext, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
-import { useClientExtensions } from "../../client-extensions.js"
-import { ClientContext } from "../../client-context.js"
+import { ClientContext, useClientExtensions } from "../../client-context.js"
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { toolActivity, toolProcess, type ProcessStatus } from "../../../../../src/protocol/client/chat/transcript/transcript-model.js"
 import { reviewNoticeEntry, watchDeliveryWindow, watchRowView } from "../../../../../src/protocol/transcript/notice-rows.js"

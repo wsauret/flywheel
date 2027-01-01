@@ -1,18 +1,26 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { mountComposerSubmission } from "../composer-submission-loader-fixture.js"
+import { mountComposerPair, mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
-import { createComposerDrafts } from "./composer-drafts.js"
+import type { FrontendQuestionBlock } from "../../../client/questions/question-answer.js"
+import { createSessionDrafts } from "../../../client/session/workspace/session-drafts.js"
 
-test("an inactive nonresident draft settles and transfers once through its owner", () => {
-  const drafts = createComposerDrafts(new Map(), "child")
+test("an inactive nonresident draft settles and transfers once through its owner", async () => {
+  const drafts = createSessionDrafts({ orphaned: () => false })
   const parent = { text: "parent draft", attachments: [] }
-  drafts.move("parent", { text: "sent edits", attachments: [] }, false)
-  assert.deepEqual(drafts.settle("child", "sent", parent), parent)
-  const result = drafts.finish("child", "parent", parent)
-  assert.equal(result.moved, true)
-  assert.equal(result.active.text, "parent draft\n\n edits")
-  assert.equal(drafts.move("child", result.active, false), undefined)
+  drafts.edit("parent", parent)
+  drafts.edit("child", { text: "sent" })
+  const sending = drafts.send("child", "sent", () => Promise.resolve(true))
+  drafts.edit("child", { text: "sent edits" })
+  await sending
+  assert.deepEqual(drafts.read("parent"), parent)
+  let moved = 0
+  const hand = () => { drafts.hand("child", "parent", () => { moved++ }) }
+  hand()
+  hand()
+  assert.equal(moved, 1)
+  assert.equal(drafts.read("parent").text, "parent draft\n\n edits")
+  assert.equal(drafts.holds("child"), false)
 })
 
 for (const runOutcome of ["failed", "partial"] as const) {
@@ -219,6 +227,65 @@ for (const inactive of [false, true]) {
   })
 }
 
+test("an accepted child send takes its files with it, and a refused one keeps them", async () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.openSubagent()
+    mounted.type("first")
+    await mounted.attach("a.txt")
+    mounted.send()
+    await mounted.refuse("handoff")
+    assert.deepEqual([mounted.text(), mounted.attachmentCount()], ["first", 1])
+    mounted.send()
+    await mounted.attach("b.txt")
+    await mounted.accept()
+    assert.deepEqual([mounted.text(), mounted.attachmentCount()], ["", 1], "a file added during the send stays")
+    mounted.type("second")
+    mounted.send()
+    mounted.completeSubagent()
+    await mounted.accept()
+    assert.deepEqual(mounted.sent.map(({ text, attachments }) => [text, attachments?.map((file) => file.name)]), [
+      ["first\n[File #1 a.txt]", ["a.txt"]], ["first\n[File #1 a.txt]", ["a.txt"]], ["second\n[File #2 b.txt]", ["b.txt"]],
+    ])
+    mounted.openChat("chat")
+    assert.deepEqual([mounted.text(), mounted.attachmentCount()], ["", 0], "nothing unsent was left for the parent")
+  } finally { mounted.dispose() }
+})
+
+test("a file goes to a child without words, by Send and by Enter", async () => {
+  const mounted = mountComposerSubmission({ inputScope: "machine:files-alone" })
+  try {
+    mounted.openSubagent()
+    assert.equal(mounted.disabled(), true)
+    for (const [name, send] of [["a.txt", mounted.send], ["b.txt", mounted.enter]] as const) {
+      await mounted.attach(name)
+      assert.equal(mounted.disabled(), false)
+      send()
+      await mounted.accept()
+      assert.deepEqual([mounted.sent.at(-1)?.text, mounted.sent.at(-1)?.attachments?.map((file) => file.name)], [`[File #1 ${name}]`, [name]])
+      assert.equal(mounted.attachmentCount(), 0)
+    }
+    assert.equal(mounted.sent.length, 2)
+    mounted.openChat("chat")
+    mounted.openAttachments()
+    mounted.pickMenu("History")
+    assert.doesNotMatch(mounted.menuItems().join(" "), /txt/)
+  } finally { mounted.dispose() }
+})
+
+test("a recalled message sent to a child without an edit leaves the box empty", async () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.openSubagent()
+    mounted.publishSent(["old sent message"])
+    mounted.key("ArrowUp")
+    mounted.send()
+    assert.equal(mounted.text(), "old sent message")
+    await mounted.accept()
+    assert.equal(mounted.text(), "")
+  } finally { mounted.dispose() }
+})
+
 test("a recalled message sent to a child sends as shown, and a Send while that send is pending keeps the held draft", async () => {
   const mounted = mountComposerSubmission()
   try {
@@ -260,3 +327,120 @@ for (const accepted of [false, true]) {
     } finally { mounted.dispose() }
   })
 }
+
+test("the words of a finished child join the draft of its chat at once in the composer beside it, and stay through the next switch", async () => {
+  const pair = await mountComposerPair()
+  try {
+    pair.center.type("parent draft")
+    pair.beside.type("child words")
+    await pair.beside.attach("notes.txt")
+    await pair.completeChild()
+    assert.equal(pair.center.text(), "parent draft\n\nchild words")
+    assert.deepEqual(pair.center.files(), ["notes.txt"])
+    assert.equal(pair.beside.text(), "")
+    assert.deepEqual(pair.reports, ["The agent finished. Your unsent draft is in the session's composer."])
+    await pair.center.view.select("other")
+    assert.equal(pair.center.text(), "")
+    await pair.center.view.select("chat")
+    assert.equal(pair.center.text(), "parent draft\n\nchild words")
+  } finally { pair.dispose() }
+})
+
+test("a message returned to a session shows in the composer that shows it, whichever composer that is", async () => {
+  const pair = await mountComposerPair()
+  try {
+    pair.beside.type("child draft")
+    pair.workspace.drafts.append("child", { text: "from the nested agent" }, "\n\n")
+    pair.workspace.drafts.append("chat", { text: "from the child" }, "\n\n")
+    assert.deepEqual([pair.center.text(), pair.beside.text()], ["from the child", "child draft\n\nfrom the nested agent"])
+  } finally { pair.dispose() }
+})
+
+test("a session switch in one view leaves the words of the other view, and each view's words return with its session", async () => {
+  const pair = await mountComposerPair()
+  const texts = () => [pair.center.text(), pair.beside.text()]
+  try {
+    pair.center.type("for the chat")
+    pair.beside.type("for the child")
+    await pair.center.view.select("other")
+    assert.deepEqual(texts(), ["", "for the child"])
+    pair.center.type("for the other")
+    // The view that opens a session shows the words that the other one holds for it.
+    await pair.center.view.select("child")
+    assert.deepEqual(texts(), ["for the child", "for the child"])
+    await pair.beside.view.select("nested")
+    assert.deepEqual(texts(), ["for the child", ""])
+    await pair.beside.view.select("chat")
+    await pair.center.view.select("other")
+    assert.deepEqual(texts(), ["for the other", "for the chat"])
+  } finally { pair.dispose() }
+})
+
+for (const [words, closed] of [["not sent yet", false], ["not sent yet", true], ["", true]] as const) {
+  test(`a new session ${words ? "with words stays" : "without words goes"} when another one opens, with the composer beside it ${closed ? "closed" : "open and empty"} (PI-INTERACTION-012)`, async () => {
+    const pair = await mountComposerPair()
+    try {
+      await pair.center.view.openNew()
+      await pair.settle()
+      if (words) pair.center.type(words)
+      if (closed) pair.closeBeside()
+      await pair.center.view.select("other")
+      await pair.settle()
+      assert.deepEqual(pair.workspace.sessions.map(({ id }) => id), ["chat", "other", ...(words ? ["new-1"] : [])])
+    } finally { pair.dispose() }
+  })
+}
+
+test("a file that still loads joins the draft that it was added to, also when the runtime creates the chat or another session opens meanwhile", async () => {
+  const mounted = mountComposerSubmission()
+  try {
+    mounted.leaveSession()
+    const first = mounted.attach("first.txt")
+    mounted.openCreated("fresh")
+    await first
+    assert.equal(mounted.attachmentCount(), 1)
+    const second = mounted.attach("second.txt")
+    mounted.openChat("other")
+    await second
+    assert.equal(mounted.attachmentCount(), 0)
+    mounted.openChat("fresh")
+    assert.equal(mounted.attachmentCount(), 2)
+  } finally { mounted.dispose() }
+})
+
+test("replacement keeps the words, files, picks and focus of two composers", async () => {
+  const question: FrontendQuestionBlock = {
+    kind: "question", toolUseId: "ask", timestamp: 1,
+    questions: [{ question: "Which file?", multiSelect: true, choices: [{ kind: "option", choiceId: "a", label: "a.ts" }, { kind: "option", choiceId: "b", label: "b.ts" }] }],
+  }
+  const original = await mountComposerPair({ question })
+  let saved: ReturnType<typeof original.save>
+  try {
+    original.center.type("for the chat")
+    original.center.pick("b.ts")
+    original.beside.type("for the child")
+    await original.beside.attach("notes.txt")
+    original.beside.field().focus()
+    saved = original.save()
+  } finally { original.dispose() }
+  const successor = await mountComposerPair({ question, saved })
+  try {
+    assert.deepEqual([successor.center.text(), successor.center.files(), successor.center.picked()], ["for the chat", [], ["b.ts"]])
+    assert.deepEqual([successor.beside.text(), successor.beside.files()], ["for the child", ["notes.txt"]])
+    assert.deepEqual([successor.center.hasFocus(), successor.beside.hasFocus()], [false, true])
+    successor.blur()
+    successor.press("h")
+    assert.equal(successor.beside.hasFocus(), true, "the restored focus also decides where the next key goes")
+  } finally { successor.dispose() }
+})
+
+test("two composers on one session share its words but no focus key, so a reload finds the control that had the keyboard", async () => {
+  const pair = await mountComposerPair({ beside: "chat" })
+  try {
+    const keys = new Set(pair.center.focusKeys())
+    assert.ok(keys.has(JSON.stringify(["composer", "chat", "text", null])), "the center keeps the keys that the checkpoint of an earlier page names")
+    assert.deepEqual(pair.beside.focusKeys().filter((key) => keys.has(key)), [])
+    pair.beside.type("one draft")
+    assert.equal(pair.center.text(), "one draft")
+  } finally { pair.dispose() }
+})

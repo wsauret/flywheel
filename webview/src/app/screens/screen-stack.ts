@@ -69,7 +69,7 @@ function holdsLevel(state: unknown): boolean {
  *  the stack can return to the list in one step from any level. */
 const DEPTH_KEY = "flywheelDepth"
 
-function depthOf(state: unknown): number {
+export function depthOf(state: unknown): number {
   if (state instanceof Object && DEPTH_KEY in state && typeof state[DEPTH_KEY] === "number") return state[DEPTH_KEY]
   return screenOf(state) === "chat" ? 1 : 0
 }

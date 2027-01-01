@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import assert from "node:assert/strict"
 import { createInputReload } from "./input-reload.js"
 import { browserInputReloadStorage, editorInputReloadStorage } from "./input-reload-storage.js"
@@ -9,7 +9,6 @@ import { selectionConnection } from "../session/navigation/session-selection-fix
 import { navigationConnection } from "../session/navigation/session-navigation-fixture.js"
 import { residentConnection } from "../session/residents/resident-connection-fixture.js"
 import { runtimeDispatch } from "../../../../tests/helpers/runtime-dispatch.js"
-import { createComposerDrafts } from "../../app/composer/drafts/composer-drafts.js"
 import { Layer } from "effect"
 import { Socket } from "effect/socket"
 import { createInputFocus } from "./input-reload-dom.js"
@@ -186,33 +185,27 @@ test("the draft of a session that the page no longer keeps survives reconnect, r
     await Promise.resolve()
     const first = headlessClient.session
     await waitUntil(() => first.sessionId === "chat-0")
-    const drafts = createComposerDrafts(first.workspace.drafts.inactive, first.sessionId)
+    const { drafts } = first.workspace
     const draft = { text: "keep", attachments: [{ marker: "[File #1 a.txt]", name: "a.txt", mediaType: "text/plain", data: "YQ==" }] }
     const empty = { text: "", attachments: [] }
-    headlessClient.onComposer({ capture: () => ({ ...drafts.capture(), active: empty, questions: {} }), settled: async () => {} })
-    for (const id of rows.slice(1)) {
-      await first.select(id)
-      drafts.move(id, id === "chat-1" ? draft : empty, false)
-    }
-    assert.deepEqual(drafts.capture().drafts["chat-0"], draft)
+    headlessClient.onComposer()
+    drafts.edit("chat-0", draft)
+    for (const id of rows.slice(1)) await first.select(id)
+    assert.deepEqual(drafts.read("chat-0"), draft)
     runtime.reattach()
     await first.select("chat-8")
-    assert.deepEqual(drafts.capture().drafts["chat-0"], draft)
+    assert.deepEqual(drafts.read("chat-0"), draft)
     await first.select("chat-0")
-    assert.deepEqual(drafts.move("chat-0", empty, false), draft)
+    assert.deepEqual(drafts.read("chat-0"), draft)
     await first.select("chat-8")
-    drafts.move("chat-8", draft, false)
     headlessClient.exit()
     await waitUntil(() => elements.some(node => node.textContent === "Reopen Flywheel"))
     elements.find(node => node.textContent === "Reopen Flywheel")?.dispatchEvent(new Event("click"))
     const reopened = headlessClient.session
     await waitUntil(() => reopened.sessionId === "chat-8")
-    const restored = createComposerDrafts(reopened.workspace.drafts.inactive, reopened.sessionId)
-    const saved = headlessClient.inputCheckpoint
-    assert.ok(saved)
-    assert.deepEqual(restored.adopt(saved), empty)
+    assert.deepEqual(reopened.workspace.drafts.read("chat-8"), empty)
     await reopened.select("chat-0")
-    assert.deepEqual(restored.move("chat-0", empty, false), draft)
+    assert.deepEqual(reopened.workspace.drafts.read("chat-0"), draft)
   } finally { handle.dispose(); restore() }
 })
 
@@ -244,11 +237,10 @@ test("a project switch keeps drafts and resends queued input without overriding 
         assert.equal(session.sessionId, undefined)
         assert.deepEqual(connection.detailReads, [])
         assert.deepEqual(connection.dispatched.filter(command => command.type === "session.send"), [{ type: "session.send", sessionId: "cold-chat", input: waiting.input }])
-        const drafts = createComposerDrafts(session.workspace.drafts.inactive, session.sessionId)
-        const checkpoint = headlessClient.inputCheckpoint
-        assert.ok(checkpoint)
-        assert.equal(drafts.adopt(checkpoint), undefined)
-        headlessClient.onComposer({ capture: () => ({ ...drafts.capture(), active: { text: "next", attachments: [] }, questions: {} }), settled: async () => {} })
+        const { drafts } = session.workspace
+        assert.equal(drafts.holds(undefined), false)
+        headlessClient.onComposer()
+        drafts.edit(undefined, { text: "next" })
         let atLeave: InputReloadCheckpoint | undefined
         await headlessClient.leaveProject(() => { atLeave = saved })
         assert.equal(atLeave?.composer?.drafts["cold-chat"]?.text, "only here")
@@ -319,13 +311,15 @@ test("browser departure hands the draft to this project only without replacing i
     const page = headlessClient.mountForTest({ surface: "web", inputScope: "project", inputStorage: storage, socket, capabilities: { releaseOnPageHide: true } })
     try {
       await waitUntil(() => headlessClient.session !== previous && headlessClient.session.sessionId === "cold-chat")
-      let captures = 0
-      headlessClient.onComposer({ capture: () => { captures++; return draft }, settled: async () => {} })
-      assert.equal(captures, 0)
+      const { drafts } = headlessClient.session.workspace
+      using capture = spyOn(drafts, "capture")
+      headlessClient.onComposer()
+      drafts.edit("cold-chat", draft.active)
+      assert.equal(capture.mock.calls.length, 0)
       dispatchEvent(new Event("beforeunload"))
-      assert.equal(captures, 1)
+      assert.equal(capture.mock.calls.length, 1)
       dispatchEvent(new Event("pagehide"))
-      assert.equal(captures, 1)
+      assert.equal(capture.mock.calls.length, 1)
       assert.equal((await browserInputReloadStorage("other").load())?.composer, undefined)
       const next = await browserInputReloadStorage("project").load()
       assert.deepEqual(next?.composer, draft)

@@ -104,7 +104,7 @@ describe("child session viewer", () => {
     expect(bottom).toBeGreaterThan(first)
     expect(rows.findLast(row => row.includes("╰"))).toBe(`╰${"─".repeat(width - 2)}╯`)
     expect(rows.slice(first, bottom).map(row => row.replace(/[│]/g, "").trim()).join(" ")).toContain(
-      "This subagent finished. Unread messages stay in the session that started it and return to the sending window's composer while it is open.")
+      "This subagent finished. To continue its work, message the session that started it. Messages that it did not read are kept there.")
   })
   it("says why the child waits for model capacity and when it tries again", async () => {
     const original = viewerSurface("subagent").summary()!

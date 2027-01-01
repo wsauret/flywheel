@@ -11,9 +11,11 @@ interface Destination {
 export interface WorkspacePlace {
   /** It stands beside the transcript. */
   readonly docked: boolean
-  /** Another sheet covers it until it docks again. */
+  /** Another sheet covers it until it docks again, or a subagent stands in its place. */
   readonly covered: boolean
   readonly onClose: () => void
+  /** Whether it takes the keyboard as it comes to the front beside the page. A sheet always does. Absent means yes. */
+  readonly takesFocus?: () => boolean
   /** Returns to Settings, when it was opened from there. */
   readonly onBack: (() => void) | undefined
 }
@@ -52,13 +54,22 @@ export function createWorkspaceNavigation(canDock: Accessor<boolean>) {
     sheets: () => path().flatMap(({ id }) => id === "status" || id === "background" ? [] : [id]),
     focus: (id: ClientSheetId) => path().find(destination => destination.id === id)?.focus,
     back,
-    /** The one place of the workspace destination. `modulesCover` says that a module's sheet is open, and `closeSheets`
-     *  closes the sheets of the page. */
-    place: (modulesCover: Accessor<boolean>, closeSheets: () => void): WorkspacePlace => ({
+    /** The one place of the workspace destination. `modulesCover` says that a module's sheet is open, `child` is the
+     *  subagent that stands over it, and `closeSheets` closes the sheets of the page. */
+    place: (modulesCover: Accessor<boolean>, child: { readonly covers: Accessor<boolean>; readonly takesFocus: () => boolean }, closeSheets: () => void): WorkspacePlace => ({
       get docked() { return docked() },
-      get covered() { return !docked() && (modulesCover() || (path().length > 0 && !nestedWorkspace())) },
+      get covered() { return child.covers() || (!docked() && (modulesCover() || (path().length > 0 && !nestedWorkspace()))) },
+      takesFocus: child.takesFocus,
       onClose: () => { if (docked()) closePanel(); else closeSheets() },
       get onBack() { return nestedWorkspace() ? back : undefined },
+    }),
+    /** The place of the subagent that stands over the workspace destination. Its Close closes the whole panel. */
+    childPlace: (modulesCover: Accessor<boolean>, child: { readonly takesFocus: () => boolean; readonly close: () => void }): WorkspacePlace => ({
+      get docked() { return canDock() },
+      get covered() { return !canDock() && (modulesCover() || path().some(({ id }) => id !== "background" && id !== "status")) },
+      takesFocus: child.takesFocus,
+      onClose: () => batch(() => { closePanel(); child.close() }),
+      onBack: undefined,
     }),
     open: (id: ClientSheetId, focus?: WebSheetFocus) => batch(() => {
       const origin = path().at(-1)?.id

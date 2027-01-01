@@ -1,114 +1,21 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { scrollEdges } from "../../controls/scroll-edges.js"
 
-import { applyNamedText, resolveQuestionAnswer, type FrontendQuestionBlock, type FrontendQuestionEntry, type NamedSelectionState, type QuestionAnswer } from "../../../client/questions/question-answer.js"
+import { applyNamedText, type FrontendQuestionBlock, type FrontendQuestionEntry, type QuestionAnswer } from "../../../client/questions/question-answer.js"
+import { answerOf, type QuestionInteraction, type QuestionInteractions } from "../../../client/session/workspace/question-interactions.js"
+import { settling, skipQuestion } from "./composer-question.js"
+import { inputFocusKey } from "../../../client/input/input-reload-dom.js"
 import { actionKey } from "../../../client/action-key.js"
 import { forgetUndoHistory } from "../../../client/input/undo-history.js"
 import { ownAnswerWords, pickAnswersQuestion } from "../../../../../src/protocol/client/chat/questions/question-choices.js"
-import { questionSkip } from "../../../../../src/protocol/client/chat/questions/question-settlement.js"
 import { useClient, type ClientContextValue } from "../../client-context.js"
-import type { ClientActions } from "../../../client/actions.js"
 import { Icon, ICONS } from "../../controls/icons.js"
 import { appleKeyboard } from "../../controls/mod-key.js"
-import { CLAIMED_ELSEWHERE, isBareTypingKey } from "../composer-claim.js"
+import { isBareTypingKey } from "../composer-claim.js"
 import { QuestionImage } from "../../transcript/blocks/message/question-image.js"
 
 type FrontendQuestionOption = Extract<FrontendQuestionEntry["choices"][number], { kind: "option" }>
-
-interface QuestionInteraction {
-  readonly chosen: { readonly [question: string]: NamedSelectionState }
-  readonly freeform: { readonly [question: string]: string }
-  readonly otherOpen: { readonly [question: string]: boolean }
-  readonly collapsed: boolean
-}
-
-/** The control of a card that had the keyboard last, by its focus key, with
- *  the selection of a text field. */
-interface CardFocus {
-  readonly key: string
-  readonly selection?: readonly [start: number, end: number]
-}
-
-/** A multi-select question opens with its recommended choices picked, so
- *  submitting it unchanged accepts them. */
-const initialInteraction = (block: FrontendQuestionBlock): QuestionInteraction => ({
-  chosen: Object.fromEntries(block.questions.flatMap((entry) => {
-    const ids = entry.multiSelect ? entry.choices.flatMap((choice) => choice.kind === "option" && choice.recommended === true && choice.choiceId ? [choice.choiceId] : []) : []
-    return ids.length > 0 ? [[entry.question, { ids, text: {} }]] : []
-  })),
-  freeform: {},
-  otherOpen: {},
-  collapsed: false,
-})
-
-/** The answer the form shows for one question. The person's own words answer
- *  only while `otherOpen` names them, so a pick replaces them and still keeps them. */
-const answerOf = ({ chosen, freeform, otherOpen }: QuestionInteraction, entry: FrontendQuestionEntry) =>
-  resolveQuestionAnswer(entry, chosen[entry.question], otherOpen[entry.question] ? freeform[entry.question] : undefined)
-
-/** Whether an answer to the question, or a skip of it, waits on the runtime. */
-const settling = (actions: Pick<ClientActions, "working">, toolUseId: string) =>
-  actions.working(actionKey("answer", toolUseId)) || actions.working(actionKey("skip", toolUseId))
-
-/** Keeps each session's unanswered question choices until current data settles them. */
-export function createQuestionInteractions() {
-  const states = new Map<string, ReturnType<typeof createSignal<QuestionInteraction>>>()
-  // Questions whose card mounts with earlier choices, so the text field of a pick does not take the keyboard.
-  const restored = new Set<string>()
-  // Not in the reload checkpoint, which restores the page's own focus.
-  const focused = new Map<string, CardFocus>()
-  const keyOf = (sessionId: string, toolUseId: string) => `${sessionId}\u0000${toolUseId}`
-  const stateOf = (sessionId: string, block: FrontendQuestionBlock) => {
-    const key = keyOf(sessionId, block.toolUseId)
-    let state = states.get(key)
-    if (state === undefined) {
-      state = createSignal(initialInteraction(block))
-      states.set(key, state)
-    }
-    return state
-  }
-  return {
-    state: stateOf,
-    forget(sessionId: string, toolUseId: string): void {
-      const key = keyOf(sessionId, toolUseId)
-      restored.delete(key)
-      focused.delete(key)
-      states.delete(key)
-    },
-    /** The control that a card mounted again gives the keyboard back to. */
-    lastFocus: (sessionId: string, toolUseId: string) => focused.get(keyOf(sessionId, toolUseId)),
-    keepFocus: (sessionId: string, toolUseId: string, focus: CardFocus) => { focused.set(keyOf(sessionId, toolUseId), focus) },
-    /** The card unmounts while its question can still wait, as on a session switch. */
-    leave: (sessionId: string, toolUseId: string) => { restored.add(keyOf(sessionId, toolUseId)) },
-    restored: (sessionId: string, toolUseId: string) => restored.has(keyOf(sessionId, toolUseId)),
-    edit: (sessionId: string, toolUseId: string) => { restored.delete(keyOf(sessionId, toolUseId)) },
-    /** Skips the question with the picks held for it. Skip keeps every
-     *  complete answer while it leaves another question unanswered, so the
-     *  record marks only the skipped questions cancelled (PI-INTERACTION-009).
-     *  With nothing to keep, it cancels the question. An answer or a skip on
-     *  its way holds it. */
-    skip(actions: Pick<ClientActions, "answer" | "cancelQuestion" | "working">, sessionId: string, block: FrontendQuestionBlock): void {
-      if (settling(actions, block.toolUseId)) return
-      const interaction = stateOf(sessionId, block)[0]()
-      const settlement = questionSkip(block.questions.map((entry) => [entry.question, answerOf(interaction, entry)]))
-      if (settlement.kind === "answer") actions.answer(block.toolUseId, settlement.answers)
-      else actions.cancelQuestion(block.toolUseId)
-    },
-    folded: (sessionId: string, block: FrontendQuestionBlock) => stateOf(sessionId, block)[0]().collapsed,
-    fold: (sessionId: string, block: FrontendQuestionBlock) => { stateOf(sessionId, block)[1]((current) => ({ ...current, collapsed: true })) },
-    unfold: (sessionId: string, block: FrontendQuestionBlock) => { stateOf(sessionId, block)[1]((current) => ({ ...current, collapsed: false })) },
-    capture: (): { readonly [key: string]: QuestionInteraction } => Object.fromEntries([...states].map(([key, [read]]) => [key, read()])),
-    adopt(saved: { readonly [key: string]: QuestionInteraction }): void {
-      for (const [key, value] of Object.entries(saved)) {
-        restored.add(key)
-        const current = states.get(key)
-        if (current === undefined) states.set(key, createSignal(value))
-        else current[1](value)
-      }
-    },
-  }
-}
 
 /** An attention tap reveals the question without discarding a slash draft.
  *  Editing the draft makes the command panel available again. */
@@ -205,13 +112,14 @@ function AnswerField(props: {
  *  choice's text, in a box of its own, so looking at it never picks the choice. */
 export function QuestionPanel(props: {
   readonly block: Accessor<FrontendQuestionBlock>
-  readonly interactions: ReturnType<typeof createQuestionInteractions>
+  readonly interactions: QuestionInteractions
   readonly sessionId: Accessor<string>
   readonly current?: Accessor<boolean>
   readonly hidden?: Accessor<boolean>
   /** Whether the page's primary pointer is a finger, so Return adds a line. */
   readonly touch?: boolean
-  readonly ref?: (card: HTMLElement) => void
+  /** Hears the card and what it does with a page key while it covers the message box. */
+  readonly attach?: (card: HTMLElement, takeKey: (event: KeyboardEvent) => void) => void
   /** The card goes away while it has the keyboard. */
   readonly onLeave?: () => void
 }) {
@@ -244,7 +152,7 @@ export function QuestionPanel(props: {
   let strip: HTMLButtonElement | undefined
   const sections = new Map<string, HTMLElement>()
   const fields = new Map<string, HTMLTextAreaElement>()
-  const keyOf = (...control: readonly (string | undefined)[]) => JSON.stringify([props.sessionId(), props.block().toolUseId, ...control])
+  const keyOf = (...control: readonly (string | undefined)[]) => inputFocusKey(client.session, [props.sessionId(), props.block().toolUseId, ...control])
   const ownKey = (entry: FrontendQuestionEntry) => keyOf(entry.question, "freeform")
   const holdsFocus = (element: HTMLElement | undefined) => element?.contains(element.ownerDocument.activeElement) === true
 
@@ -260,7 +168,7 @@ export function QuestionPanel(props: {
   }
   const skip = () => {
     if (stale()) return
-    props.interactions.skip(client.actions, props.sessionId(), props.block())
+    skipQuestion(client.actions, props.interactions, props.sessionId(), props.block())
     forgetUndoHistory()
   }
   /** Skip is the only way to dismiss a question. The folded line keeps every
@@ -332,13 +240,12 @@ export function QuestionPanel(props: {
     const end = ownText(entry).length
     field.setSelectionRange(end, end)
   }
-  /** While the card covers the message box, keys that no field or dialog has
-   *  act on it (PI-INTERACTION-010). */
+  /** While the card covers the message box, the keys that the page's prompt
+   *  owner gives the composer act on it (PI-INTERACTION-010). */
   const apple = appleKeyboard(navigator.platform)
-  const onPageKey = (event: KeyboardEvent) => {
+  const takeKey = (event: KeyboardEvent) => {
     // A surface over the conversation takes the card out of the layout, and keys must not answer an unseen question.
-    if (event.defaultPrevented || !shown() || card.offsetParent === null || card.closest("[inert]")) return
-    if (event.target instanceof Element && event.target.closest(CLAIMED_ELSEWHERE)) return
+    if (!shown() || card.offsetParent === null) return
     if (event.key === "Escape") {
       event.preventDefault()
       skip()
@@ -366,9 +273,7 @@ export function QuestionPanel(props: {
       ...(field === undefined ? {} : { selection: [field.selectionStart, field.selectionEnd] as const }),
     })
   }
-  onMount(() => { globalThis.addEventListener("keydown", onPageKey) })
   onCleanup(() => {
-    globalThis.removeEventListener("keydown", onPageKey)
     if (holdsFocus(card)) keepFocus(card.ownerDocument.activeElement)
     props.interactions.leave(props.sessionId(), props.block().toolUseId)
     // A tap leaves the focus on a button of a phone, where no keyboard is up to keep.
@@ -439,7 +344,7 @@ export function QuestionPanel(props: {
 
   return (
     <div class="command-panel question-panel" style={{ display: props.hidden?.() ? "none" : undefined }} role="group" aria-label="A question from the agent" data-collapsed={collapsed() ? "true" : "false"}
-      tabindex="-1" data-input-focus={keyOf("card")} ref={(element) => { card = element; element.addEventListener("focusout", (event) => keepFocus(event.target)); props.ref?.(element) }} onKeyDown={onEscape}>
+      tabindex="-1" data-input-focus={keyOf("card")} ref={(element) => { card = element; element.addEventListener("focusout", (event) => keepFocus(event.target)); props.attach?.(element, takeKey) }} onKeyDown={onEscape}>
       <Show when={collapsed()}>
         <button ref={(element) => { strip = element }} data-input-focus={keyOf("expand")} class="question-collapsed" aria-expanded="false" title="Show the question" onClick={unfold}>
           <Show when={!only()}><span class="question-collapsed-count">{progress()}</span></Show>

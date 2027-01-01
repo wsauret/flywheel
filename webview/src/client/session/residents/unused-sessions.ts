@@ -1,9 +1,11 @@
+import { untrack } from "solid-js"
+
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { lostWithLane } from "../../../../../src/protocol/client/runtime/connection-failures.js"
 import type { TranscriptStore } from "../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import type { SessionRow } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { isUntitledSession } from "../../../../../src/protocol/runtime/untitled-session.js"
-import type { SessionDrafts } from "./session-holds.js"
+import type { SessionDrafts } from "../workspace/session-drafts.js"
 
 /** The new sessions that the person has not used, and their end when the
  *  person opens another session (PI-INTERACTION-012). */
@@ -33,17 +35,16 @@ export function createUnusedSessions(deps: {
   readonly transcript: (sessionId: string) => Pick<TranscriptStore, "status" | "view"> | undefined
   /** How many messages of this page still wait in the session. */
   readonly waiting: (sessionId: string) => number
-  readonly drafts: () => SessionDrafts
+  readonly drafts: Pick<SessionDrafts, "holds">
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- diagnostic sink: callers pass any caught value or context record for logging
   readonly onDiagnostic?: (message: string, detail?: unknown) => void
 }): UnusedSessions {
   const discarded = new Set<string>()
   function use(sessionId: string): ReturnType<UnusedSessions["use"]> {
     const row = deps.rowOf(sessionId)
-    const { inactive, composing } = deps.drafts()
     // A person can name the short title alone.
     const untitled = row === undefined ? deps.created(sessionId) : row.kind === "chat" && isUntitledSession(row.title) && isUntitledSession(row.shortTitle ?? row.title)
-    if (!untitled || deps.waiting(sessionId) > 0 || inactive.has(sessionId) || composing?.() !== false) return "used"
+    if (!untitled || deps.waiting(sessionId) > 0 || untrack(() => deps.drafts.holds(sessionId))) return "used"
     const transcript = deps.transcript(sessionId)
     if (transcript?.status !== "ready") return "unread"
     return transcript.view.totalBlocks === 0 ? "unused" : "used"

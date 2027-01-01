@@ -1,4 +1,13 @@
+import type { SessionView } from "../session/session-state.js"
 import type { InputReloadCheckpoint } from "./input-reload-checkpoint.js"
+
+/** The `data-input-focus` key of a control in `view`, by which a reload finds
+ *  the control again. Two views can draw the same control, so every view but
+ *  the center puts its name first. The center adds none, because the checkpoint
+ *  of an earlier page names its controls that way. */
+export function inputFocusKey(view: Pick<SessionView, "name">, control: readonly (string | null | undefined)[]): string {
+  return JSON.stringify(view.name === undefined ? control : [view.name, ...control])
+}
 
 /** Semantic keys name the owner, not its position or current label. */
 function captureInputFocus(root: HTMLElement, active: EventTarget | null = root.ownerDocument.activeElement): InputReloadCheckpoint["focus"] {

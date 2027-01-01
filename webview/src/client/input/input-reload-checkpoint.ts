@@ -13,7 +13,7 @@ const Question = Schema.Struct({
   otherOpen: Schema.Record(Schema.String, Schema.Boolean),
   collapsed: Schema.Boolean,
 })
-export const ComposerCheckpointSchema = Schema.Struct({
+const ComposerCheckpointSchema = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   active: Draft,
   newChat: Schema.optional(Draft),
@@ -21,12 +21,6 @@ export const ComposerCheckpointSchema = Schema.Struct({
   questions: Schema.Record(Schema.String, Question),
 })
 export type ComposerCheckpoint = typeof ComposerCheckpointSchema.Type
-
-/** A host waits for pending input work before capturing a replacement page's draft. */
-export interface ComposerCheckpointSource {
-  settled(): Promise<void>
-  capture(): ComposerCheckpoint
-}
 
 const Focus = Schema.Struct({
   key: Schema.String,
@@ -56,6 +50,9 @@ const InputReloadCheckpointSchema = Schema.Struct({
   /** The views that the composer's session was opened from, nearest first, for
    *  a page that starts with no history. A page omits it when it knows none. */
   openedFrom: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+  /** The subagents that the docked panel shows for each session, the one in
+   *  front first. A page omits it when it has none open. */
+  panels: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.NonEmptyString))),
   reading: Schema.optional(ReadingStateSchema),
   focus: Schema.optional(Focus),
   /** The messages on their way or waiting for the connection, which the

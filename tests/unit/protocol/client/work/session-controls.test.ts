@@ -135,8 +135,8 @@ describe("session controls", () => {
   })
 
   test("a canceled subagent's own view says who canceled it and that it cannot resume", () => {
-    expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "stopped" })).toBe("Canceled: this subagent is final and cannot resume.")
-    expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "cancelled" })).toBe("Canceled by the parent: this subagent is final and cannot resume.")
+    expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "stopped" })).toBe("Canceled: this subagent is final and cannot resume. To continue its work, message the session that started it.")
+    expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "cancelled" })).toBe("Canceled by the parent: this subagent is final and cannot resume. To continue its work, message the session that started it.")
     expect(subagentOutcomeNotice({ kind: "subagent", runOutcome: "failed" })).toBeUndefined()
   })
 

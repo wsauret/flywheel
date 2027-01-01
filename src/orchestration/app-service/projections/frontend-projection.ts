@@ -4,7 +4,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import type { SessionManager } from "../../session/manager.js"
 import type { DurableSessionCatalogRow } from "../../session/metadata/catalog/session-catalog-types.js"
 import { mergeListMetadata, projectSessionCatalogRow, replaceCatalogTotals, type SessionActionEvidence } from "../../session/control/session-catalog-row.js"
-import { subagentRunOutcome, subagentSessionActions, subagentStoppedBy, workflowMemberActions } from "../../session/control/messaging/child-session-run-evidence.js"
+import { subagentRunFields, subagentSessionActions, subagentStoppedBy, workflowMemberActions } from "../../session/control/messaging/child-session-run-evidence.js"
 import { chatSessionActions } from "../../session/control/chat-session-run-evidence.js"
 import type { SessionEntry, SessionStoreReader } from "../../session-store/types.js"
 import type { SessionView } from "./session-view.js"
@@ -486,7 +486,7 @@ export function projectSessionView(view: SessionView, executionCwd: string, evid
   const row: SessionRow = view.kind === "workflow-agent"
     ? { ...common, kind: view.kind, inputMode: { kind: "message" }, workflowMembership: view.workflowMembership, admittedActions: workflowMemberActions(view.lifecycleState, evidence) }
     : view.kind === "subagent"
-      ? { ...common, kind: "subagent", inputMode: { kind: "message" }, admittedActions: subagentSessionActions(view.lifecycleState, evidence.childRun, evidence.continuationOwed), ...subagentRunOutcome(evidence.childRun), ...stopped }
+      ? { ...common, kind: "subagent", inputMode: { kind: "message" }, admittedActions: subagentSessionActions(view.lifecycleState, evidence.childRun, evidence.continuationOwed), ...subagentRunFields(evidence.childRun), ...stopped }
       : { ...common, kind: "chat", inputMode: { kind: "chat" }, admittedActions: chatSessionActions("chat", view.lifecycleState, evidence.chatTurnEnd, evidence.continuationOwed) }
 
   return { row }

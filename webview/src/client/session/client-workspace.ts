@@ -27,10 +27,12 @@ import { createSeatReading } from "./residents/session-seat.js"
 import { createUnusedSessions } from "./residents/unused-sessions.js"
 import { createSessionReadings } from "./session-readings.js"
 import type { Workspace } from "./session-state.js"
+import type { ComposerCheckpoint } from "../input/input-reload-checkpoint.js"
 import { createSessionView, type AttachedView } from "./session.js"
 import { createAuthMonitor } from "./workspace/auth-monitor.js"
 import { createOutbox, NEW_CHAT_ENTRIES } from "./workspace/outbox.js"
 import { createSessionCatalog } from "./workspace/session-catalog.js"
+import { createSessionDrafts } from "./workspace/session-drafts.js"
 import { createWorkspaceReader } from "./workspace/session-workspace.js"
 import { createWorkspaceStatusViews, WORKSPACE_STATUS_DOMAINS } from "./workspace/workspace-status-views.js"
 
@@ -46,6 +48,8 @@ export interface WorkspaceOptions {
   readonly notifier?: DesktopNotifier
   /** The messages the page this one replaced handed over unanswered. */
   readonly unsent?: readonly UnsentChatSubmission[]
+  /** The unsent input that the page this one replaced left. */
+  readonly drafts?: ComposerCheckpoint | undefined
 }
 
 export function createWorkspace(options: WorkspaceOptions): Workspace {
@@ -150,12 +154,13 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
   })
   submissions.subscribe(signal)
   const deleting = new Set<string>()
+  const drafts = createSessionDrafts({ orphaned: (id) => holds.orphaned(id), saved: options.drafts })
   const unused = createUnusedSessions({
     connection, rowOf,
     created: justCreated,
     transcript: (id) => residents.get(id)?.transcript,
     waiting: (id) => submissions.pending(id).length,
-    drafts: () => holds.drafts,
+    drafts,
     ...diagnostic,
   })
   /** Dispatches a catalog control and reads the catalog again. A refusal
@@ -167,10 +172,10 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
   }
   const notifier = options.notifier ?? browserDesktopNotifier()
   const holds = createResidentHolds({
-    connection, residents, children, rowOf, shows,
+    connection, residents, children, rowOf, shows, drafts,
     listed: (id) => catalog.records(id),
     known: (id) => catalog.records(id) || children.has(id),
-    focused: () => views[0]?.view.rootSessionId,
+    focused: () => views.map(({ view }) => view.rootSessionId),
     created: justCreated,
     focusReady: async () => { await Promise.all(views.map((attached) => attached.ready())) },
     passiveDetails: () => [...detailListeners.keys()],
@@ -322,6 +327,11 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
       if (catalog.answered) attached.followCatalog([])
       return attached.view
     },
+    closeView(view) {
+      const index = views.findIndex((attached) => attached.view === view)
+      const [attached] = index < 0 ? [] : views.splice(index, 1)
+      attached?.end()
+    },
     ledger,
     get desktopNotifier() { return notifier },
     get commands() { return commands },
@@ -372,7 +382,7 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
     subscribeRoleAssignments: roles.subscribe,
     keepRoleAssignments: roles.keep,
     memory: (id) => residents.get(id)?.memory,
-    drafts: holds.drafts,
+    drafts,
     submissions,
     get recalledSubmissions() { return submissions.recalled() },
     get newChatInput() { return submissions.pending(NEW_CHAT_ENTRIES).map((entry) => entry.input) },
@@ -394,8 +404,8 @@ export function createWorkspace(options: WorkspaceOptions): Workspace {
         // still shows the deleted session moves, by the same rule as a delete
         // that another client made, but with no notice: the person did this.
         for (const attached of views) if (attached.view.sessionId === target) attached.leave(target, parentSessionId, false)
-        // The composer kept the draft as the pane moved. The person deleted it with its session.
-        holds.drafts.inactive.delete(target)
+        // The person deleted the draft with its session.
+        drafts.delete(target)
       } finally { deleting.delete(target) }
       await catalog.resnapshot()
     },

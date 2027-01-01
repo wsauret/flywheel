@@ -18,9 +18,13 @@ export function WorkspaceSurface(props: {
   readonly heading?: JSX.Element
   /** The page of the surface that shows. Each page keeps its scroll place. */
   readonly page?: string
+  /** `Sheet`'s `pane`. */
+  readonly pane?: boolean
+  /** `Sheet`'s `subject`. */
+  readonly subject?: string | undefined
 }) {
   return (
-    <Sheet title={props.title} fill docked={props.place?.docked} suspended={props.place?.covered} onClose={props.place?.onClose ?? props.onClose} heading={props.heading} place={props.page} tools={<>
+    <Sheet title={props.title} fill docked={props.place?.docked} suspended={props.place?.covered} takesFocus={props.place?.takesFocus} pane={props.pane} subject={props.subject} onClose={props.place?.onClose ?? props.onClose} heading={props.heading} place={props.page} tools={<>
       <Show when={props.place?.onBack}>{(back) => <button class="ghost-text" onClick={() => back()()}>Back to {KERNEL_COMMAND_NAMES.settings}</button>}</Show>
       {props.tools}
     </>}>{props.children}</Sheet>

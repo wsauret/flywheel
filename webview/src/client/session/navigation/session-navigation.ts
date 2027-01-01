@@ -84,6 +84,8 @@ export interface SessionNavigationDeps {
   /** The session the pane opens when the session it would show is gone,
    *  other than `gone`, or undefined when there is none. */
   readonly fallback: (gone: string) => string | undefined
+  /** Present for a view that closes when its session is gone, so it never shows another one in its place. */
+  readonly close?: (() => void) | undefined
   readonly emit: () => void
   readonly disposed: () => boolean
 }
@@ -120,7 +122,7 @@ export interface SessionNavigation {
    *  opened from, else to `parentSessionId`, its owner, while this page still
    *  has one of them, else to the fallback session, else to the new chat when
    *  the project has no other chat. A delete the person did not make here is
-   *  `noticed`: the pane then says why it moved. */
+   *  `noticed`: the pane then says why it moved. A view with a `close` closes instead. */
   leave(gone: string, parentSessionId: string | undefined, noticed: boolean): void
   /** Takes `gone`, a session that the runtime says it no longer has, off every
    *  way back. A view that is only unlisted or unread stays: after a reload its
@@ -245,6 +247,7 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
    *  the pane shows the address opening until then. */
   async function leaveMissingAddress(gone: string, requested: number): Promise<void> {
     deps.missing(gone)
+    if (deps.close) { deps.close(); return }
     await deps.refreshCatalog()
     if (requested !== version || deps.selected() !== gone) return
     const fallback = deps.fallback(gone)
@@ -302,6 +305,7 @@ export function createSessionNavigation(deps: SessionNavigationDeps): SessionNav
       if (requested === version) deps.emit()
     },
     leave(gone, parentSessionId, noticed) {
+      if (deps.close) { deps.close(); return }
       const views = [...under(gone) ?? [], ...(parentSessionId === undefined ? [] : [parentSessionId])]
       const kept = views.find((id) => deps.isListed(id) || deps.isHeld(id))
       const next = kept ?? deps.fallback(gone)

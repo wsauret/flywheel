@@ -1,10 +1,11 @@
-import { createSignal } from "solid-js"
+import { createMemo, mapArray, type Accessor } from "solid-js"
 
 import type { ProtocolChatAttachment } from "../../../../../src/protocol/runtime/app-service-types.js"
 import {
-  ACCEPTED_IMAGE_TYPES, ATTACHMENT_LIMITS, attachmentKind, attachmentMarker, attachmentRefusalMessage, base64ByteLength, decodeUtf8Text,
-  nextAttachmentOrdinal, type AttachmentKind, type AttachmentRefusal,
+  ACCEPTED_IMAGE_TYPES, ATTACHMENT_LIMITS, attachmentKind, attachmentRefusalMessage, base64ByteLength, decodeUtf8Text,
+  type AttachmentKind, type AttachmentRefusal,
 } from "../../../../../src/protocol/client/chat/attachments.js"
+import type { SessionDrafts } from "../../../client/session/workspace/session-drafts.js"
 
 /** Base64 without a Buffer, which a browser does not have. */
 export function bytesToBase64(bytes: Uint8Array): string {
@@ -15,7 +16,7 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /** An attachment waiting in the composer, with what its chip shows. */
-export interface ComposerAttachment extends ProtocolChatAttachment {
+interface ComposerAttachment extends ProtocolChatAttachment {
   readonly kind: AttachmentKind
   /** Encoded size, the cost the message carries. */
   readonly bytes: number
@@ -23,7 +24,7 @@ export interface ComposerAttachment extends ProtocolChatAttachment {
   readonly preview?: string
 }
 
-type Prepared = { readonly attachment: ComposerAttachment } | { readonly refusal: AttachmentRefusal }
+type Prepared = { readonly attachment: ProtocolChatAttachment } | { readonly refusal: AttachmentRefusal }
 
 /** A message as it leaves the composer: its words with one marker per
  *  attachment, and the attachments without their chip-only fields. */
@@ -32,134 +33,88 @@ export interface AttachedMessage {
   readonly attachments: readonly ProtocolChatAttachment[]
 }
 
-/** Recall removes the generated marker line and gives each file a fresh
- *  ordinal after the files already in the destination draft. */
-export function restoreAttachments(previous: readonly ProtocolChatAttachment[], message: AttachedMessage): AttachedMessage {
-  const attachments = [...previous]
-  let ordinal = nextAttachmentOrdinal(previous.map(item => item.marker))
-  for (const attachment of message.attachments) {
-    const kind = attachmentKind(attachment.mediaType, attachment.name ?? "")
-    if (kind === undefined) continue
-    attachments.push({ ...attachment, marker: attachmentMarker(kind, ordinal++, attachment.name) })
-  }
-  const markers = message.attachments.map(item => item.marker).join(" ")
-  const text = message.text === markers ? "" : markers && message.text.endsWith(`\n${markers}`)
-    ? message.text.slice(0, -markers.length - 1) : message.text
-  return { text, attachments }
-}
-
 /** Re-encode steps when an image is over its limits, from the read tool's own
  *  cascade: fit the longest edge first, then trade quality, then size. */
 const QUALITY_STEPS = [0.85, 0.7, 0.55, 0.4] as const
 const SCALE_STEPS = [1, 0.75, 0.5, 0.35, 0.25] as const
 
+const chipOf = (attachment: ProtocolChatAttachment): ComposerAttachment => {
+  const kind = attachmentKind(attachment.mediaType, attachment.name ?? "")
+  if (kind === undefined) throw new Error("Cannot show an unsupported prepared attachment")
+  return { ...attachment, kind, bytes: base64ByteLength(attachment.data), ...(kind === "image" ? { preview: `data:${attachment.mediaType};base64,${attachment.data}` } : {}) }
+}
+
 /** The files a person attaches to the next message, from the chooser, a
  *  paste, or a drop. Each is read and bounded here, in the browser, so the
  *  message that leaves is already within what the runtime and the relay
- *  carry; a file that cannot be attached is reported in words and skipped. */
-export function createComposerAttachments() {
-  const [items, setItems] = createSignal<readonly ComposerAttachment[]>([])
-  const [pending, setPending] = createSignal<readonly Promise<void>[]>([])
-
-  async function prepare(files: Iterable<File>, report: (message: string) => void): Promise<void> {
-    for (const file of files) {
-      const current = items()
-      const ordinal = nextAttachmentOrdinal(current.map((item) => item.marker))
-      const budget = ATTACHMENT_LIMITS.messageMaxBytes - current.reduce((sum, item) => sum + item.bytes, 0)
-      const prepared = await prepareAttachment(file, ordinal, budget)
-      if ("refusal" in prepared) {
-        report(attachmentRefusalMessage(file.name || "The file", prepared.refusal))
-        continue
-      }
-      setItems([...items(), prepared.attachment])
-    }
-  }
-
+ *  carry; a file that cannot be attached is reported in words and skipped.
+ *  The draft of the shown session holds them. */
+export function createComposerAttachments(drafts: SessionDrafts, sessionId: Accessor<string | undefined>) {
+  // One chip per file, so a file that joins the draft keeps the chips before
+  // it mounted, including a focused Remove button.
+  const files = createMemo(() => drafts.read(sessionId()).attachments)
+  const items = createMemo(mapArray(files, chipOf))
   return {
     items,
-    preparing: () => pending().length > 0,
-    /** `report` receives each refusal, which belongs to the draft that added the files. */
-    add(files: Iterable<File>, report: (message: string) => void): Promise<void> {
-      const work = prepare(files, report)
-      setPending(current => [...current, work])
-      const finished = () => { setPending(current => current.filter(item => item !== work)) }
-      void work.then(finished, finished)
-      return work
-    },
-    async settled(): Promise<void> {
-      while (pending().length) await Promise.all(pending())
-    },
-    /** Hydration preserves prepared bytes and marker identity, unlike recall. */
-    adopt(attachments: readonly ProtocolChatAttachment[]): void {
-      setItems(current => attachments.map((attachment, index) => {
-        // Restoring a queued file appends to this same draft. Keep its
-        // existing chips mounted, including a focused Remove button.
-        const chip = current[index]
-        if (chip?.marker === attachment.marker && chip.name === attachment.name && chip.mediaType === attachment.mediaType && chip.data === attachment.data) return chip
-        const kind = attachmentKind(attachment.mediaType, attachment.name ?? "")
-        if (kind === undefined) throw new Error("Cannot restore an unsupported prepared attachment")
-        return { ...attachment, kind, bytes: base64ByteLength(attachment.data), ...(kind === "image" ? { preview: `data:${attachment.mediaType};base64,${attachment.data}` } : {}) }
-      }))
+    preparing: () => drafts.preparing(sessionId()),
+    /** `report` hears each refusal, which marks the draft that the files were for. */
+    add(chosen: Iterable<File>, report: (message: string) => void): Promise<void> {
+      return drafts.prepare(sessionId(), async (place) => {
+        const refuse = (message: string): void => {
+          drafts.refuseFile(place.sessionId)
+          report(message)
+        }
+        try {
+          for (const file of chosen) {
+            const prepared = await prepareAttachment(file)
+            if ("refusal" in prepared) {
+              refuse(attachmentRefusalMessage(file.name || "The file", prepared.refusal))
+              continue
+            }
+            const held = drafts.read(place.sessionId).attachments.reduce((sum, item) => sum + base64ByteLength(item.data), 0)
+            if (held + base64ByteLength(prepared.attachment.data) > ATTACHMENT_LIMITS.messageMaxBytes) {
+              refuse(attachmentRefusalMessage(file.name || "The file", { reason: "message-size", limitBytes: ATTACHMENT_LIMITS.messageMaxBytes }))
+              continue
+            }
+            drafts.append(place.sessionId, { text: "", attachments: [prepared.attachment] }, "\n")
+          }
+        } catch { refuse("Flywheel could not read the file.") }
+      })
     },
     remove(marker: string): void {
-      setItems(items().filter((item) => item.marker !== marker))
+      drafts.edit(sessionId(), { attachments: files().filter((item) => item.marker !== marker) })
     },
     /** The text, then one marker per attachment on its own line. */
     toInput(text: string): AttachedMessage {
-      const current = items()
-      const markers = current.map((item) => item.marker).join(" ")
-      return {
-        text: current.length === 0 ? text : text.length === 0 ? markers : `${text}\n${markers}`,
-        attachments: current.map(({ marker, mediaType, data, name }) => ({ marker, mediaType, data, ...(name === undefined ? {} : { name }) })),
-      }
+      const attachments = files()
+      const markers = attachments.map((item) => item.marker).join(" ")
+      return { text: attachments.length === 0 ? text : text.length === 0 ? markers : `${text}\n${markers}`, attachments }
     },
   }
 }
 
 /** Reads one file into an attachment within the limits, or says why not. */
-async function prepareAttachment(file: File, ordinal: number, budgetBytes: number): Promise<Prepared> {
+async function prepareAttachment(file: File): Promise<Prepared> {
   const kind = attachmentKind(file.type, file.name)
   if (kind === undefined) return { refusal: { reason: "kind", mediaType: file.type } }
-  const prepared = kind === "image" ? await prepareImage(file, ordinal) : await prepareText(file, ordinal)
-  if ("refusal" in prepared) return prepared
-  if (prepared.attachment.bytes > budgetBytes) return { refusal: { reason: "message-size", limitBytes: ATTACHMENT_LIMITS.messageMaxBytes } }
-  return prepared
+  return kind === "image" ? await prepareImage(file) : await prepareText(file)
 }
 
-async function prepareText(file: File, ordinal: number): Promise<Prepared> {
+/** The draft that the file joins numbers its marker. */
+const prepared = (file: File, mediaType: string, bytes: Uint8Array): Prepared =>
+  ({ attachment: { marker: "", mediaType, data: bytesToBase64(bytes), ...(file.name ? { name: file.name } : {}) } })
+
+async function prepareText(file: File): Promise<Prepared> {
   if (file.size > ATTACHMENT_LIMITS.textMaxBytes) return { refusal: { reason: "size", limitBytes: ATTACHMENT_LIMITS.textMaxBytes } }
   const bytes = new Uint8Array(await file.arrayBuffer())
   if (decodeUtf8Text(bytes) === undefined) return { refusal: { reason: "unreadable" } }
-  const data = bytesToBase64(bytes)
-  const name = file.name || undefined
-  return {
-    attachment: {
-      kind: "text",
-      marker: attachmentMarker("text", ordinal, name),
-      mediaType: file.type.split(";", 1)[0] || "text/plain",
-      data,
-      bytes: base64ByteLength(data),
-      ...(name === undefined ? {} : { name }),
-    },
-  }
+  return prepared(file, file.type.split(";", 1)[0] || "text/plain", bytes)
 }
 
-async function prepareImage(file: File, ordinal: number): Promise<Prepared> {
+async function prepareImage(file: File): Promise<Prepared> {
   const encoded = await boundedImage(file)
   if (encoded === undefined) return { refusal: { reason: "unreadable" } }
-  const data = bytesToBase64(new Uint8Array(await encoded.arrayBuffer()))
-  const name = file.name || undefined
-  return {
-    attachment: {
-      kind: "image",
-      marker: attachmentMarker("image", ordinal),
-      mediaType: encoded.type,
-      data,
-      bytes: base64ByteLength(data),
-      preview: `data:${encoded.type};base64,${data}`,
-      ...(name === undefined ? {} : { name }),
-    },
-  }
+  return prepared(file, encoded.type, new Uint8Array(await encoded.arrayBuffer()))
 }
 
 /** The image as the providers take it: an accepted type, within the edge and

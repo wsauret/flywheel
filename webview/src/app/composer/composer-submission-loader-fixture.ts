@@ -16,4 +16,4 @@ const build = await Bun.build({
 if (!build.success) throw new Error(build.logs.map(String).join("\n"))
 const javascript = build.outputs.find((output) => output.kind === "entry-point")
 if (!javascript) throw new Error("Composer fixture build produced no JavaScript")
-export const { mountComposerSubmission }: typeof import("./composer-submission-fixture.js") = await importBuiltModule(javascript)
+export const { mountComposerSubmission, mountComposerPair }: typeof import("./composer-submission-fixture.js") = await importBuiltModule(javascript)

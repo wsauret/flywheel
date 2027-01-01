@@ -25,7 +25,7 @@ import type { DesktopNotifier } from "../notifications/desktop-notifier.js"
 import type { ModuleDomainViews } from "../domains/module-domain-views.js"
 import type { Reading } from "../../../../src/protocol/runtime/reading.js"
 import type { SessionInput } from "./session-input.js"
-import type { SessionDrafts } from "./residents/session-holds.js"
+import type { SessionDrafts } from "./workspace/session-drafts.js"
 import type { SessionMemory } from "./residents/session-residents.js"
 import type { ShownReadings } from "./residents/shown-readings.js"
 import type { SessionDestination, SessionLink } from "./navigation/session-navigation.js"
@@ -48,6 +48,8 @@ export interface Workspace {
    *  first view is the center: it takes the first message of a new chat, and
    *  its chat's runner attaches first. */
   openView(options?: SessionViewOptions): SessionView
+  /** Ends a view beside the center. Its session stays resident for a return. */
+  closeView(view: SessionView): void
   /** The running actions, so that two views of one session agree about what is busy. */
   readonly ledger: ActionLedger
   /** The directory that owns this workspace's durable state (ARCH-DIRECTORIES-001). Project
@@ -131,6 +133,7 @@ export interface Workspace {
   /** What the page's surfaces left in a resident session, or undefined for a
    *  session the page does not keep. */
   memory(sessionId: string): SessionMemory | undefined
+  /** What the person has not sent, in every session, whichever composers are on the page. */
   readonly drafts: SessionDrafts
   /** Which returned inputs this window sent, for its composer returns, and
    *  each change of the messages it sent to any session, shown or not. */
@@ -166,6 +169,11 @@ export interface Workspace {
 }
 
 export interface SessionViewOptions {
+  /** Tells the view apart from the center, which has no name, and stays the same over a reload. */
+  readonly name?: string
+  /** Present for a view that shows one session and no other in its place. The
+   *  view asks to be closed when the runtime says that its session is gone. */
+  readonly close?: () => void
   /** A replacement restores the unsent new-chat surface, not a default session. */
   readonly initialNewChat?: boolean
   /** The session a reloaded page or a direct address names. The first
@@ -199,6 +207,8 @@ export interface SessionNoticeSummary {
  *  another view. */
 export interface SessionView extends ShownReadings, SessionInput {
   readonly workspace: Workspace
+  /** `SessionViewOptions.name`. */
+  readonly name: string | undefined
   readonly sessionId: string | undefined
   /** The chat at the top of the shown session's parent chain, or undefined while
    *  a link of the chain is unknown. Work started for the selection, such as

@@ -14,12 +14,12 @@ import { installTouchActivation } from "./client/input/touch-activation.js"
 import type { ClientCommand } from "../../src/protocol/client/host/host-contract.js"
 import type { CaptureSurfaceOpener } from "../../src/protocol/client/commands/surface-presentation.js"
 import type { ClientHandle, ClientHost } from "./host.js"
-import type { ComposerHandle } from "./app/composer/composer.js"
+import { createPromptOwner } from "./app/composer/prompt-owner.js"
 import type { InputReloadCheckpoint, InputReloadStorage } from "./client/input/input-reload-checkpoint.js"
 import { browserInputReloadStorage } from "./client/input/input-reload-storage.js"
-import { returnToNewChat } from "./app/composer/drafts/composer-drafts.js"
 import { createInputReload, NewChatInputPending } from "./client/input/input-reload.js"
 import { createInputAdmission, createInputFocus } from "./client/input/input-reload-dom.js"
+import { createChildPanel } from "./app/child-panel/child-panel.js"
 import { prepareDocumentReplacement } from "./client/input/prepare-document-replacement.js"
 
 /** Mounts the client into `root` and returns the handle a host drives.
@@ -130,8 +130,11 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   const admission = createInputAdmission(root)
   const focus = createInputFocus(root, checkpoint?.focus)
   const replacementLifetime = new AbortController()
-  let composer: ComposerHandle | undefined
-  let pendingComposer = checkpoint?.composer
+  const prompts = createPromptOwner()
+  /** Whether the page has shown the input that it took over. Until then the
+   *  stored checkpoint stays, and its session is the one to open again. */
+  let composerShown = false
+  const restored = checkpoint?.composer
   const hadCheckpoint = checkpoint !== undefined
   const replacement = host.capabilities.replacement ?? {
     prepare: (signal: AbortSignal, progress: () => void) => prepareDocumentReplacement(location.href, signal, progress),
@@ -155,7 +158,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     signal: replacementLifetime.signal,
     visible: () => document.visibilityState !== "hidden",
     prepare: replacement.prepare,
-    settled: async () => { await composer?.settled(); await admission.settled() },
+    settled: async () => { await workspace.drafts.settled(); await admission.settled() },
     capture: (exiting) => {
       const waiting = workspace.newChatInput
       if (waiting.length > 0 && (!exiting || connection.state === "connected")) throw new NewChatInputPending()
@@ -164,8 +167,10 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       const openedFrom = session.sessionId === undefined ? checkpoint?.openedFrom : session.destination.openedFrom
       return {
         version: 1, scope: scope(),
-        composer: returnToNewChat(composer?.capture() ?? pendingComposer, waiting),
+        ...(composerShown || restored !== undefined || waiting.length > 0
+          ? { composer: workspace.drafts.capture(composerShown ? session.sessionId : restored?.sessionId, waiting) } : {}),
         ...(openedFrom === undefined ? {} : { openedFrom }),
+        ...openPanels(),
         reading: shown === undefined ? undefined : readingPlaces.of(shown) ?? { sessionId: shown, following: true, open: [] },
         focus: focus.capture(),
         ...(outbox.length === 0 ? {} : { outbox }),
@@ -204,6 +209,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       return place?.following === false ? place.top?.index : undefined
     },
     unsent: checkpoint?.outbox ?? [],
+    drafts: restored,
     onDiagnostic: diagnostic,
   })
   const session = workspace.openView({
@@ -213,6 +219,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     ...(initialSessionId === undefined ? {} : { initialSessionId }),
   })
   shownSession = () => session.sessionId ?? initialSessionId
+  const panel = createChildPanel({ center: session, prompts, history, saved: checkpoint?.panels })
+  const openPanels = (): Pick<InputReloadCheckpoint, "panels"> => { const panels = panel.capture(); return Object.keys(panels).length === 0 ? {} : { panels } }
   const commandListeners = new Set<(command: ClientCommand) => void>()
   const reports = new Set<(severity: "info" | "warning", message: string) => void>()
   const surfaceOpeners = new Set<CaptureSurfaceOpener>()
@@ -223,7 +231,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     report: (severity, message) => {
       for (const listener of reports) listener(severity, message)
     },
-    focusPrompt: () => composer?.focus(),
+    focusPrompt: () => prompts.prompt()?.focus(),
     captureSurfaceOpener: () => {
       const openers = [...surfaceOpeners].map((capture) => capture())
       return (surface, sessionId, opening) => { for (const open of openers) open(surface, sessionId, opening) }
@@ -256,22 +264,25 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   let focusAdopted = false
   let departing = false
   const keepOutbox = (): void => {
-    if ((hadCheckpoint && (pendingComposer !== undefined || !focusAdopted)) || reload.replacing) return
+    if ((hadCheckpoint && ((restored !== undefined && !composerShown) || !focusAdopted)) || reload.replacing) return
     const outbox = workspace.unsent()
     const revision = outbox.map((entry) => `${entry.sessionId}/${entry.id}`).join(" ")
     if (revision === stored) return
-    const restored = !departing && stored === undefined && hadCheckpoint
+    const adopted = !departing && stored === undefined && hadCheckpoint
     stored = revision
-    const draft = departing ? composer?.capture() : undefined
+    const draft = departing ? workspace.drafts.capture(session.sessionId) : undefined
+    // A person's reload brings the keyboard back, except on a phone, where a focused field waits for a tap anyway.
+    const kept = draft && host.surface !== "phone" ? focus.capture() : undefined
     const write = outbox.length === 0 && !draft ? storage.consume() : storage.save({
       version: 1, scope: scope(),
-      ...(draft ? { composer: draft } : {}),
+      ...(draft ? { composer: draft, ...openPanels() } : {}),
+      ...(kept ? { focus: kept } : {}),
       ...(outbox.length === 0 ? {} : { outbox }),
     })
     void write.catch((cause: unknown) => {
       // The next change writes again, whatever this write left.
       if (stored === revision) stored = undefined
-      if (restored) reportReplacement("Flywheel restored your input but could not remove its saved checkpoint.")
+      if (adopted) reportReplacement("Flywheel restored your input but could not remove its saved checkpoint.")
       else diagnostic("the input could not be saved for the next page", cause)
     })
   }
@@ -291,10 +302,11 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     session,
     connection,
     actions,
+    panel,
     readingPlaces,
     onShownChat: (sessionId) => writeShownChat(scope(), sessionId),
-    get inputCheckpoint() { return pendingComposer },
-    onComposer: (handle) => { composer = handle; pendingComposer = undefined; keepOutbox() },
+    prompts,
+    onComposer: () => { composerShown = true; keepOutbox() },
     onCommand: (listener) => {
       commandListeners.add(listener)
       return () => commandListeners.delete(listener)
@@ -319,7 +331,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
   // document goes away: IndexedDB can drop a transaction begun at pagehide.
   // Keep pagehide as the last chance for hosts that skip beforeunload.
   const keepDraft = (event?: Event): void => {
-    if (!composer || reload.replacing) return
+    if (!composerShown || reload.replacing) return
     if (!departing || event?.type === "beforeunload") stored = undefined
     departing = true
     keepOutbox()
@@ -330,7 +342,8 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
     addEventListener("pagehide", keepDraft, true)
   }
   // After the app and its host, which write the entry of the session they show.
-  const stopKeepingPlace = session.onChange(() => historyPlaces.keep(session))
+  panel.follow()
+  const stopKeepingPlace = session.onChange(() => { historyPlaces.keep(session); panel.follow() })
 
   const stopInputDiagnostics = observeInputDiagnostics(root, {
     sessionId: () => session.sessionId,
@@ -372,6 +385,7 @@ function mountLoadedClient(root: HTMLElement, host: ClientHost, scope: () => str
       stopRetryingOutbox()
       stopKeepingPlace()
       unmount()
+      panel.dispose()
       workspace.dispose()
       void connection.close()
     },

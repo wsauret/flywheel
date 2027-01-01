@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
+import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import { sessionNoun, summaryOf } from "../../client/session/view-state.js"
@@ -13,7 +13,7 @@ import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-
 import { parseSlashCommand } from "../../../../src/protocol/commands/slash-command.js"
 import { UNKNOWN_COMMAND_NOTICE, type SettledSlashRoute } from "../../../../src/protocol/client/commands/slash-route.js"
 import type { SlashOwner } from "../../client/actions.js"
-import { subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
+import { childCardFinal, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
 import type { ConversationInput } from "../../web-module-client.js"
 import { createRunControls } from "../../client/reading/run-controls.js"
 import { createMentionPanel } from "./menus/mention-panel.js"
@@ -22,34 +22,38 @@ import { createComposerAttachments, transferredFiles } from "./attachments/attac
 import { createShellInput } from "./drafts/person-shell.js"
 import { createAutocorrect } from "./drafts/autocorrect.js"
 import { AttachmentPicker } from "./attachments/attachment-picker.js"
-import { CLAIMED_ELSEWHERE, isBareTypingKey } from "./composer-claim.js"
+import { isBareTypingKey } from "./composer-claim.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { appleKeyboard } from "../controls/mod-key.js"
-import { createComposerQuestion } from "./questions/composer-question.js"
+import { createComposerQuestion, skipQuestion } from "./questions/composer-question.js"
 import { createQuestionAttention, QuestionPanel } from "./questions/question-panel.js"
 import { publishPaneHeight } from "../transcript/transcript-scroll.js"
-import type { SessionDrafts } from "../../client/session/residents/session-holds.js"
 import { ModelButton } from "../sheets/models/model-button.js"
 import { ReadingNotUpdated } from "../sheets/sheet.js"
 import "../../styles/composer.css"
-import { ComposerCheckpointSchema, type ComposerCheckpointSource } from "../../client/input/input-reload-checkpoint.js"
+import { inputFocusKey } from "../../client/input/input-reload-dom.js"
 import { forgetUndoHistory } from "../../client/input/undo-history.js"
-import { Schema } from "effect"
 import { createComposerSessionDrafts } from "./drafts/composer-session-drafts.js"
-import { atHistoryEdge, browseHistory, createProjectHistory, draftOf, focusRecalled, historyRows, sentMessages, type ComposerText } from "./composer-history.js"
+import { atHistoryEdge, browseHistory, createProjectHistory, focusRecalled, historyRows, sentMessages, type ComposerText } from "./composer-history.js"
 
 /** What a send answers while the shown agent's row is read. The terminal says the same. */
 const AGENT_WAITS = "This agent is not ready yet. Your text stays here."
 
 type SlashCommand = NonNullable<ReturnType<typeof parseSlashCommand>>
 
-/** What the app can ask the composer to do from outside it. */
-export interface ComposerHandle extends ComposerCheckpointSource {
-  // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: a composer checkpoint that a previous page load saved in browser or editor storage
-  adopt(checkpoint: unknown): void
+/** What the page can ask a composer to do from outside it. */
+export interface ComposerHandle {
+  /** Whether it belongs to the center view. */
+  readonly center: boolean
+  sessionId(): string | undefined
+  /** Whether the person can write or answer here. A finished or stopped agent takes nothing. */
+  takesInput(): boolean
+  /** Whether a question stands in the place of the message box, and takes the keys. */
+  covered(): boolean
+  /** Takes a key that no control or dialog has. */
+  takeKey(event: KeyboardEvent): void
   focus(): void
   insertText(text: string): void
-  appendInput(sessionId: string, input: import("../../../../src/protocol/runtime/app-service-types.js").ProtocolChatInputObject): void
   /** Opens the slash panel when empty, or Commands without editing unsent work. */
   openCommands(): void
   /** Starts an `@` at the caret, which opens the file picker. */
@@ -98,21 +102,53 @@ export function Composer(props: {
   }
   /** Whether a command the composer took waits for the command catalog. */
   const [awaitingCatalog, setAwaitingCatalog] = createSignal(false)
-  /** The one holder of the box's text, the history position, and the draft
-   *  that history holds aside. */
-  const [box, setBox] = createSignal<ComposerText>({ kind: "live", text: "" })
+  const selectedRow = () => summaryOf(state(), state().sessionId)
+  /** The agent is final, so it takes no more words, and its parent session continues the work. */
+  const subagentFinished = () => {
+    const row = selectedRow(); return row?.kind === "subagent" && childCardFinal(row.runOutcome)
+  }
+  /** The page's one draft owner, which holds the words and files of the shown session. */
+  const drafts = client.session.workspace.drafts
+  const { shown } = createComposerSessionDrafts({
+    drafts, sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.session.destination.created === true,
+    finished: (id) => (id === state().sessionId && state().windowCurrent && subagentFinished()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
+    continues: (left, next) => props.input?.()?.continues?.(left, next) === true,
+    report: (source, chat) => {
+      const ended = summaryOf(state(), source)?.runOutcome
+      const what = ended !== undefined && ended !== "completed" ? "The agent was canceled." : "The agent finished."
+      // The box that holds the words now stands behind the card of a question that waits there.
+      const asked = client.session.workspace.pendingQuestions.get(chat)
+      const covered = asked !== undefined && !drafts.questions.folded(chat, asked)
+      client.report("info", `${what} ${covered ? "Answer the question in its session first. Your unsent draft is in the composer behind it." : "Your unsent draft is in the session's composer."}`)
+    },
+  })
+  const words = createMemo(() => drafts.read(shown()).text)
+  /** The sent message that history shows in place of the draft. It ends when
+   *  the draft that it holds aside changes, also from another place. */
+  const [browsing, setBrowsing] = createSignal<ComposerText>()
+  createComputed(on(shown, () => setBrowsing(undefined), { defer: true }))
+  const box = createMemo((): ComposerText => {
+    const recalled = browsing()
+    return recalled?.kind === "browsing" && recalled.held === words() ? recalled : { kind: "live", text: words() }
+  })
   const draft = createMemo(() => box().text)
-  /** Shows a draft that moved here from another place, which is not an edit. */
-  const showDraft = (text: string): void => {
-    setBox({ kind: "live", text })
+  /** The words that the person typed here last. Any other words came from
+   *  another place, so the browser must not offer to undo into them. */
+  let typed = { sessionId: untrack(shown), text: untrack(words) }
+  createEffect(() => {
+    const now = { sessionId: shown(), text: words() }
+    if (now.sessionId === typed.sessionId && now.text === typed.text) return
+    typed = now
     forgetUndoHistory()
-  }
-  /** Every other write of the text, except history navigation, is the person's edit, so it is live. */
-  const setDraft = (next: string | ((current: string) => string)): void => {
-    drafts.edited()
-    setBox((current) => ({ kind: "live", text: typeof next === "string" ? next : next(current.text) }))
+  })
+  /** Every write of the text here, except history navigation, is the person's edit. */
+  const setDraft = (change: string | ((current: string) => string)): void => batch(() => {
+    const text = typeof change === "string" ? change : change(draft())
+    typed = { sessionId: shown(), text }
+    drafts.edit(shown(), { text })
+    setBrowsing(undefined)
     question.boxEdited()
-  }
+  })
   // Where the caret is, kept beside the draft: the `@` picker reads the token
   // the caret is in, which the text alone cannot say.
   const [caret, setCaret] = createSignal(0)
@@ -121,16 +157,10 @@ export function Composer(props: {
 
   /** Files waiting to ride with the next message, from the chooser, a paste,
    *  or a drop. A file that cannot attach is reported in words and skipped. */
-  const fileFailure = (source: string | undefined, message: string) => {
-    drafts.refuseFile(source)
-    client.report("warning", message)
-  }
-  const attachments = createComposerAttachments()
+  const attachments = createComposerAttachments(drafts, shown)
   const holdsFiles = () => attachments.preparing() || attachments.items().length > 0
-  const removeFile = (marker: string) => {
-    drafts.edited()
-    attachments.remove(marker)
-  }
+  /** Whether the draft is a message: words, or files alone. */
+  const holdsMessage = () => draft().trim().length > 0 || attachments.items().length > 0
   /** Adds files to the draft. An agent view's composer takes words only,
    *  so it says that and adds nothing. */
   const addFiles = (files: readonly File[]) => {
@@ -138,9 +168,7 @@ export function Composer(props: {
       client.report("warning", "This message takes words only, so the file was not added.")
       return
     }
-    const source = state().sessionId
-    const refuse = (message: string) => fileFailure(source, message)
-    void attachments.add(files, refuse).catch(() => refuse("Flywheel could not read the file."))
+    void attachments.add(files, (message) => client.report("warning", message))
   }
   let fileInput: HTMLInputElement | undefined
   const [dropping, setDropping] = createSignal(false)
@@ -164,7 +192,6 @@ export function Composer(props: {
     else attachMenu.show("History", rows)
   }
 
-  const selectedRow = () => summaryOf(state(), state().sessionId)
   /** Whether the runtime has yet to say what the shown agent takes. The person's text stays, and nothing acts. */
   const agentWaits = () => props.input?.()?.waiting === true
   // A module's input addresses an agent, also before the agent's row arrives.
@@ -268,32 +295,10 @@ export function Composer(props: {
     close: () => setDraft(""),
   })
 
-  /** Each session keeps its own unsent words and files, so a person who checks another session and
-   *  comes back finds the message as they left it, and words typed for one
-   *  session never go to another. The new chat's pane keeps its own while no
-   *  session is open, and the chat its first message creates takes over
-   *  what the person typed while the runtime created it. */
-  const activeDraft = () => ({ text: draftOf(box()), attachments: attachments.toInput("").attachments })
-  const subagentFinished = () => {
-    const row = selectedRow(); return row?.kind === "subagent" && row.runOutcome === "completed"
-  }
   const outcomeNotice = () => subagentOutcomeNotice(selectedRow())
-  const pageDrafts: SessionDrafts = client.session.workspace.drafts
-  const composing = () => untrack(() => draftOf(box()).length > 0 || holdsFiles())
-  pageDrafts.composing = composing
-  onCleanup(() => { if (pageDrafts.composing === composing) pageDrafts.composing = undefined })
-  const drafts = createComposerSessionDrafts({
-    sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.session.destination.created === true,
-    finished: (id) => (id === state().sessionId && state().windowCurrent && subagentFinished()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
-    continues: (left, next) => props.input?.()?.continues?.(left, next) === true,
-    inactive: pageDrafts.inactive, orphaned: pageDrafts.orphaned, read: activeDraft,
-    write: (input) => { showDraft(input.text); attachments.adopt(input.attachments ?? []) }, commit: showDraft,
-    send: (input) => { history.add(input.text); return client.actions.send(input.text, input.attachments) },
-    report: () => client.report("info", "The agent finished. Your unsent draft is in the session's composer."),
-  })
-  const focusKey = (action: string, item?: string) => JSON.stringify(["composer", state().sessionId ?? null, action, item])
+  const focusKey = (action: string, item?: string) => inputFocusKey(client.session, ["composer", state().sessionId ?? null, action, item])
   const shell = createShellInput({
-    draft, edit: setDraft, field: () => composer, focusKey, accepted: drafts.acceptCommand, fileRefused: drafts.fileRefused,
+    draft, edit: setDraft, field: () => composer, focusKey, accepted: (id, text) => drafts.settle(id, text), fileRefused: () => drafts.read(shown()).fileRefused === true,
     files: holdsFiles,
     otherInput: () => props.input?.() !== undefined,
   })
@@ -322,7 +327,7 @@ export function Composer(props: {
   function moveHistory(delta: 1 | -1): boolean {
     const next = browseHistory(box(), sentMessages(state().blocks), delta)
     if (next === undefined) return false
-    setBox(next)
+    setBrowsing(next)
     focusRecalled(composer)
     return true
   }
@@ -356,7 +361,16 @@ export function Composer(props: {
       else submitCommand(command, draft())
       return
     }
-    if (selectedRow()?.kind === "subagent") { drafts.submitChild(draft()); return }
+    if (selectedRow()?.kind === "subagent") {
+      if (holdsMessage()) void drafts.send(shown(), draft(), () => {
+        // The draft holds a recalled message now, so history no longer stands in front of it.
+        setBrowsing(undefined)
+        history.add(text)
+        const input = attachments.toInput(text)
+        return client.actions.send(input.text, input.attachments)
+      })
+      return
+    }
     history.add(text)
     // An agent view's message is words for one item or agent: no file,
     // because an agent reads text only.
@@ -369,7 +383,7 @@ export function Composer(props: {
       void client.actions.send(text).then((sent) => { if (!sent) drafts.restore(source, text) })
       return
     }
-    if (text.length === 0 && !attached) return
+    if (!holdsMessage()) return
     sendDraft(text)
   }
 
@@ -418,7 +432,7 @@ export function Composer(props: {
     // composer clears in the same tap: in the open session, or with none
     // open in the new chat the send moves to. A failed send stays there,
     // marked as not delivered, until the person takes it back to edit.
-    for (const item of attachments.items()) attachments.remove(item.marker)
+    drafts.edit(shown(), { attachments: [] })
     clear()
     void client.actions.send(input.text, input.attachments)
   }
@@ -431,7 +445,7 @@ export function Composer(props: {
   function recallLocal(entryId?: string): boolean {
     const recalled = client.actions.recallLocal(entryId)
     if (recalled?.kind !== "input") return recalled !== undefined
-    drafts.recall(state().sessionId, recalled.input)
+    drafts.append(shown(), recalled.input, "\n")
     question.showBox()
     focusRecalled(composer)
     return true
@@ -452,7 +466,7 @@ export function Composer(props: {
     setStarted({ runs: (sessionId) => client.actions.working(actionKey("recall-queued", sessionId)), label: "Recalling the queued message…" })
     void answer.then((recalled) => {
       if (recalled.kind === "input") {
-        drafts.recall(source, recalled.input)
+        drafts.append(source, recalled.input, "\n")
         if (source === state().sessionId) composer?.focus()
       } else if (recalled.kind === "history" && source === state().sessionId && draft().length === 0) nothingQueued()
     })
@@ -477,7 +491,7 @@ export function Composer(props: {
       // Escape skips the question at the prompt; it interrupts only while no
       // question waits (PI-INTERACTION-009, PI-INTERACTION-043).
       event.preventDefault()
-      if (state().windowCurrent) question.interactions.skip(client.actions, waiting.sessionId, waiting.block)
+      if (state().windowCurrent) skipQuestion(client.actions, question.interactions, waiting.sessionId, waiting.block)
       return
     }
     if (event.key === "Escape" && controls().interrupt && !controls().held) {
@@ -497,15 +511,20 @@ export function Composer(props: {
   }
 
   const handle: ComposerHandle = {
-    appendInput: drafts.appendInput,
-    settled: attachments.settled,
-    capture: () => ({ ...drafts.capture(), active: activeDraft(), questions: question.interactions.capture() }),
-    adopt: (bytes) => {
-      const saved = Schema.decodeUnknownSync(ComposerCheckpointSchema)(bytes)
-      const active = drafts.adopt(saved)
-      question.interactions.adopt(saved.questions)
-      attachments.adopt(active?.attachments ?? [])
-      showDraft(active?.text ?? "")
+    center: client.session.name === undefined,
+    sessionId: shown,
+    takesInput: () => editable() && !subagentFinished(),
+    covered: () => question.covered(),
+    takeKey: (event) => {
+      if (!composer || composer.closest("[inert]")) return
+      // The question card answers the keys while it covers the box.
+      if (question.covered()) { question.takeKey(event); return }
+      // Focus moves in keydown, before the browser inserts the character, so
+      // the key itself becomes the first thing in the draft (PI-INTERACTION-010).
+      if (composer.ownerDocument.activeElement === composer || !isBareTypingKey(event, apple)) return
+      composer.focus()
+      const end = composer.value.length
+      composer.setSelectionRange(end, end)
     },
     focus: () => { if (question.covered()) question.focusCard(); else composer?.focus() },
     insertText: (text) => {
@@ -536,25 +555,9 @@ export function Composer(props: {
     },
   }
 
-  // Typing from anywhere lands here, as it does in the TUI. Focus moves in
-  // keydown, before the browser inserts the character, so the key itself
-  // becomes the first thing in the draft rather than being dropped. The window
-  // hears a key after every document listener, so a bracket that moved the
-  // agent view is already taken here and focus stays out of the composer.
   const apple = appleKeyboard(navigator.platform)
-  const claim = (event: KeyboardEvent) => {
-    // The question card answers the keys while it covers the box.
-    if (event.defaultPrevented || !composer || question.covered() || composer.closest("[inert]") || document.activeElement === composer || !isBareTypingKey(event, apple)) return
-    if (event.target instanceof Element && event.target.closest(CLAIMED_ELSEWHERE)) return
-    composer.focus()
-    const end = composer.value.length
-    composer.setSelectionRange(end, end)
-  }
-  globalThis.addEventListener("keydown", claim)
-  onCleanup(() => globalThis.removeEventListener("keydown", claim))
-
   const question = createComposerQuestion({
-    state, child, attention: questionAttention.request, footer: () => footer, onCover: attachMenu.close,
+    state, interactions: drafts.questions, child, attention: questionAttention.request, footer: () => footer, onCover: attachMenu.close,
     writing: () => untrack(draft).trim() !== "" && composer !== undefined && composer.ownerDocument.activeElement === composer,
     hidden: () => panel.open() || (shell.active() && !questionAttention.panelHidden()),
   })
@@ -570,13 +573,13 @@ export function Composer(props: {
   })
 
   return (
-    <footer class="composer" ref={(el) => (footer = el)}>
+    <footer class="composer" classList={{ "composer-final": subagentFinished() }} ref={(el) => (footer = el)}>
       {attachMenu.view()}
       <Show when={!question.covered()}>{mention.view()}</Show>
       {panel.view()}
       <Key each={question.docked()} by={(docked) => `${docked.sessionId}\u0000${docked.block.toolUseId}`}>
         {(docked) => <QuestionPanel block={() => docked().block} sessionId={() => docked().sessionId} interactions={question.interactions} current={() => state().windowCurrent} hidden={question.hidden}
-          touch={touch} ref={question.attachCard} onLeave={() => queueMicrotask(handle.focus)} />}
+          touch={touch} attach={question.attachCard} onLeave={() => queueMicrotask(handle.focus)} />}
       </Key>
 
       {/* Part of the composer, so the transcript keeps room for it as for the box, and its first rows never move. */}
@@ -601,7 +604,7 @@ export function Composer(props: {
           addFiles(files)
         }}
       >
-        <AttachmentPicker attachments={attachments} remove={removeFile} addFiles={addFiles} focusKey={focusKey} register={el => { fileInput = el }} />
+        <AttachmentPicker attachments={attachments} remove={attachments.remove} addFiles={addFiles} focusKey={focusKey} register={el => { fileInput = el }} />
         <Show when={shell.active()}>{shell.target()}</Show>
         <textarea
           data-input-focus={focusKey("text")}
@@ -686,7 +689,7 @@ export function Composer(props: {
                 </button>
               </Show>
               <Show when={controls().message}>
-                <button data-input-focus={focusKey("send")} class="composer-send" title={agentWaits() ? AGENT_WAITS : submissionHeld() ? heldReason() : `Message this ${sessionNoun(selectedRow()?.kind)}`} aria-label="Send message" aria-disabled={agentWaits() || submissionHeld() || undefined} disabled={draft().trim().length === 0} onClick={submit}>
+                <button data-input-focus={focusKey("send")} class="composer-send" title={agentWaits() ? AGENT_WAITS : submissionHeld() ? heldReason() : `Message this ${sessionNoun(selectedRow()?.kind)}`} aria-label="Send message" aria-disabled={agentWaits() || submissionHeld() || undefined} disabled={!holdsMessage()} onClick={submit}>
                   <Icon path={ICONS.arrowUp} size={16} />
                 </button>
               </Show>
@@ -694,7 +697,7 @@ export function Composer(props: {
           }>
             <Show when={controls().resume}>{resumeButton("Resume from where it stopped, with no new message")}</Show>
             <Show
-              when={controls().interrupt && draft().trim().length === 0 && attachments.items().length === 0}
+              when={controls().interrupt && !holdsMessage()}
               fallback={
                 <button
                   class="composer-send"
@@ -703,7 +706,7 @@ export function Composer(props: {
                   aria-label={state().busy ? "Queue message" : "Send"}
                   aria-disabled={submissionHeld() || undefined}
                   aria-busy={startedRunning() !== undefined || undefined}
-                  disabled={draft().trim().length === 0 && attachments.items().length === 0}
+                  disabled={!holdsMessage()}
                   onClick={submit}
                 >
                   <Icon path={ICONS.arrowUp} size={16} />

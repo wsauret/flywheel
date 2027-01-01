@@ -20,7 +20,6 @@ interface TestComposer {
   clickQuestion(label: string): void
   typeQuestion(label: string, text: string): void
   capture(): ComposerCheckpoint
-  adopt(checkpoint: ComposerCheckpoint): void
   settle(): Promise<void>
   dispose(): void
   readonly sent: readonly unknown[]
@@ -28,7 +27,7 @@ interface TestComposer {
 }
 // The browser fixture compiles under its own JSX project, not the editor host's.
 const browserFixture = new URL("../../../webview/src/app/composer/composer-submission-loader-fixture.ts", import.meta.url).href
-const { mountComposerSubmission }: { mountComposerSubmission(options?: { question: FrontendQuestionBlock }): TestComposer } = await import(browserFixture)
+const { mountComposerSubmission }: { mountComposerSubmission(options?: { question?: FrontendQuestionBlock; checkpoint?: ComposerCheckpoint }): TestComposer } = await import(browserFixture)
 
 /** The commands this editor carries, which the host tells its client at mount. */
 const HOST_COMMANDS = ["flywheel.focusChat"]
@@ -194,9 +193,8 @@ test("replacement retains the old page during preparation, swaps only on correla
     const saved = await storage.load()
     assert.ok(saved?.composer)
     original.dispose()
-    const successor = mountComposerSubmission()
+    const successor = mountComposerSubmission({ checkpoint: saved.composer })
     try {
-      successor.adopt(saved.composer)
       assert.equal(successor.text(), "typed during preparation")
       assert.equal(successor.attachmentCount(), 1)
       assert.equal(successor.capture().active.attachments[0]?.marker, "[File #2 second.txt]")

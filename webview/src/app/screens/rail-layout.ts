@@ -1,3 +1,5 @@
+import { createSignal } from "solid-js"
+
 /** The rail's two layout choices a person makes with the pointer or the
  *  keyboard, and where they are kept. They are conveniences of one browser,
  *  never runtime state: a fresh browser gets the defaults, and a browser that
@@ -48,5 +50,40 @@ export function writeRailLayout(storage: LayoutStorage, layout: RailLayout): voi
     else storage.removeItem(COLLAPSED_KEY)
   } catch {
     // Storage denied: the choice lasts for this page and no longer.
+  }
+}
+
+/** The rail as the person arranges it: dragged to a width, folded away with the toolbar's button or Mod+B, and found the
+ *  same way next time in this browser. Both choices are one signal and one storage write. `root` is the element whose
+ *  left edge the rail stands at. */
+export function createRailArrangement(root: () => HTMLElement | undefined) {
+  const [layout, setLayout] = createSignal(readRailLayout(localStorage))
+  const arrange = (next: Partial<RailLayout>): void => {
+    const arranged = { ...layout(), ...next }
+    setLayout(arranged)
+    writeRailLayout(localStorage, arranged)
+  }
+  return {
+    layout,
+    arrange,
+    toggle(): void { arrange({ collapsed: !layout().collapsed }) },
+    /** Drags the rail's edge. Pointer capture keeps the drag alive when the pointer outruns the handle, and the width is
+     *  clamped so the transcript is never squeezed out. A double click returns to the stylesheet's rung. */
+    resize(event: PointerEvent & { readonly currentTarget: HTMLElement }): void {
+      const left = root()?.getBoundingClientRect().left
+      if (left === undefined || event.button !== 0) return
+      const handle = event.currentTarget
+      handle.setPointerCapture(event.pointerId)
+      const move = (moving: PointerEvent): void => { arrange({ width: clampRailWidth(moving.clientX - left) }) }
+      const stop = (): void => {
+        handle.removeEventListener("pointermove", move)
+        handle.removeEventListener("pointerup", stop)
+        handle.removeEventListener("pointercancel", stop)
+      }
+      handle.addEventListener("pointermove", move)
+      handle.addEventListener("pointerup", stop)
+      handle.addEventListener("pointercancel", stop)
+      event.preventDefault()
+    },
   }
 }

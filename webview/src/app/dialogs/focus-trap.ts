@@ -44,17 +44,20 @@ function enterOverlay(element: HTMLElement, modal: boolean) {
   const place = stack.findIndex((other) => order.indexOf(other.layer) > order.indexOf(layer))
   stack.splice(place < 0 ? stack.length : place, 0, entry)
   isolate(parent, stack)
+  /** The control that has the focus now gets it back later. */
+  const reopened = () => {
+    entry.previous.release()
+    entry.previous = focused()
+  }
   const above = () => stack.slice(stack.indexOf(entry) + 1)
   const covered = () => above().some((other) => other.modal)
   return {
     covered,
+    reopened,
     /** States the form before any overlay acts on it, because one change of the page's width can change several. */
     setModal(next: boolean) { entry.modal = next },
     applyModal() {
-      if (entry.modal && !covered() && !element.contains(page.activeElement)) {
-        entry.previous.release()
-        entry.previous = focused()
-      }
+      if (entry.modal && !covered() && !element.contains(page.activeElement)) reopened()
       isolate(parent, stack)
     },
     leave() {
@@ -72,7 +75,8 @@ function enterOverlay(element: HTMLElement, modal: boolean) {
       else entry.previous.release()
       if (underModal || !hadFocus || !opener?.isConnected || opener.closest("[inert]")) return
       if (unconfirmed) focusUnconfirmed(opener)
-      else opener.focus()
+      // The reader can scroll the page beside a docked panel, so its close moves the focus and not the page.
+      else opener.focus({ preventScroll: !entry.modal })
     },
   }
 }
@@ -86,8 +90,13 @@ function enterOverlay(element: HTMLElement, modal: boolean) {
  *
  *  While `modal` is false the overlay is a panel beside the page: it takes the
  *  focus as it opens and traps nothing. A change of `modal` leaves the focus
- *  that is inside where it is. */
-export function trapFocus(root: () => HTMLElement | undefined, modal: () => boolean = () => true): void {
+ *  that is inside where it is. A panel that `takes` answers false for as it
+ *  opens leaves the focus with the page, and a modal overlay takes it last.
+ *
+ *  `subject` names what the overlay shows. A control of the page that gives it
+ *  another one opens it again: the overlay takes the focus as it `takes` it on
+ *  opening, and gives it back to that control. */
+export function trapFocus(root: () => HTMLElement | undefined, modal: () => boolean = () => true, takes: () => boolean = () => true, subject: () => string | undefined = () => undefined): void {
   let lastFocus: HTMLElement | undefined
   createEffect(on(root, element => {
     if (!element) return
@@ -100,7 +109,20 @@ export function trapFocus(root: () => HTMLElement | undefined, modal: () => bool
     }
     const remember = (event: FocusEvent) => { if (event.target instanceof HTMLElement) lastFocus = event.target }
     element.addEventListener("focusin", remember)
-    takeFocus()
+    // A sheet that returns with a reload gives way to the control that had the
+    // focus there, which the page finds as soon as the sheet stands in it.
+    let entered = true
+    onCleanup(() => { entered = false })
+    if (takes()) takeFocus()
+    else queueMicrotask(() => { if (entered && untrack(modal)) takeFocus() })
+    createEffect(on(subject, () => {
+      const { activeElement } = document
+      // A control that already left the page, or that a press never focused, cannot get the focus back.
+      if (!takes() || overlay?.covered() || activeElement === null || activeElement === document.body || element.contains(activeElement)) return
+      overlay?.reopened()
+      lastFocus = undefined
+      takeFocus()
+    }, { defer: true }))
     // Render effects run before every effect, so each overlay below reads the new form of the others.
     createRenderEffect(on(modal, (next) => overlay?.setModal(next), { defer: true }))
     createEffect(on(modal, (next) => {

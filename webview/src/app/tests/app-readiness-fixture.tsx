@@ -20,6 +20,8 @@ import type { BackgroundWorkRow } from "../../../../src/protocol/session/backgro
 import type { WebModule } from "../../web-module.js"
 import type { HistoryEntryState } from "../screens/screen-stack.js"
 import { App, type AppProps } from "../app.js"
+import { createChildPanel } from "../child-panel/child-panel.js"
+import { createPromptOwner } from "../composer/prompt-owner.js"
 import { WEB_MODULES } from "../../modules.js"
 import type { PanelSettings } from "../../client/session-settings.js"
 import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
@@ -120,9 +122,10 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   // The default lane never opens, so surfaces read only what the session holds.
   const connection = options.connection ?? fakeRuntimeConnection(options.chatSearch ? { queries: { chatSearch: options.chatSearch } } : {}, { ...fakeLanes({ open: false }).client, reconnect: () => { reconnects++ }, appeared: () => { appearances++ } })
   const actions = createClientActions({ session, connection, capabilities: {}, report() {}, captureSurfaceOpener: () => capture() })
+  const prompts = createPromptOwner()
   const props: AppProps = {
     exit: () => {},
-    session, connection, actions, readingPlaces: createReadingPlaces({ tab: undefined, shared: undefined }),
+    prompts, panel: createChildPanel({ center: session, prompts, history: { state: undefined, pushState() {}, replaceState() {}, go() {} } }), session, connection, actions, readingPlaces: createReadingPlaces({ tab: undefined, shared: undefined }),
     host: fakeClientHost({
       initialAccountTarget: options.initialAccountTarget,
       capabilities: {
@@ -190,37 +193,48 @@ export function createAppReadiness(options: { readonly phone?: boolean; readonly
   }
 }
 
-/** Runs the real App and its navigation surfaces without a layout engine. */
-export function mountAppReadiness(options: Parameters<typeof createAppReadiness>[0] & { readonly chat?: boolean; readonly historyState?: unknown; readonly wide?: boolean; readonly storage?: Map<string, string> } = {}) {
-  const app = createAppReadiness(options)
+/** The history of a tab, which a reload keeps. */
+export interface TabHistory { readonly entries: readonly unknown[]; readonly paths: readonly (string | undefined)[]; readonly index: number }
+
+interface AppPageOptions { readonly phone?: boolean; readonly chat?: boolean; readonly historyState?: unknown; readonly tab?: TabHistory | undefined; readonly wide?: boolean; readonly storage?: Map<string, string> }
+
+/** Installs the browser page that the real App reaches, without a layout engine, until `restore`. */
+export function installAppPage(options: AppPageOptions = {}) {
   const resizes = new Set<() => void>()
   const root = createElement("root")
   const view = root.ownerDocument.defaultView
   const previousMatchMedia = Object.getOwnPropertyDescriptor(view, "matchMedia")
   Object.defineProperty(view, "matchMedia", { configurable: true, value: () => ({ matches: false }) })
   // A browser history that Back walks and that tells its popstate listeners.
-  const entries: unknown[] = [options.historyState ?? (options.chat ? { flywheelScreen: "chat" } : undefined)]
-  let entryIndex = 0
-  const popListeners = new Set<(event: { readonly state: unknown }) => void>()
+  const entries: unknown[] = options.tab ? [...options.tab.entries] : [options.historyState ?? (options.chat ? { flywheelScreen: "chat" } : undefined)]
+  /** The page address of each entry. */
+  const paths: (string | undefined)[] = [...options.tab?.paths ?? ["/"]]
+  let entryIndex = options.tab?.index ?? 0
+  type PopListener = (event: { readonly state: unknown }) => void
+  const popListeners = new Set<PopListener>()
+  /** At the window a capture listener hears a pop first. */
+  const popCaptures = new Set<PopListener>()
+  const traverse = (delta: number) => {
+    if (entries.length <= entryIndex + delta || entryIndex + delta < 0) return
+    entryIndex += delta
+    for (const listener of [...popCaptures, ...popListeners]) listener({ state: entries[entryIndex] })
+  }
   const storage = options.storage ?? new Map<string, string>()
   const shims = {
-    HTMLElement: MemoryElement,
+    HTMLElement: MemoryElement, HTMLTextAreaElement: MemoryElement, HTMLInputElement: MemoryElement,
     document: root.ownerDocument,
     localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value), removeItem: (key: string) => storage.delete(key) },
     history: {
       get state() { return entries[entryIndex] },
-      replaceState(state: HistoryEntryState) { entries[entryIndex] = state },
-      pushState(state: HistoryEntryState) { entries.splice(++entryIndex, entries.length, state) },
-      back() {
-        if (entryIndex === 0) return
-        entryIndex -= 1
-        for (const listener of popListeners) listener({ state: entries[entryIndex] })
-      },
-      forward() {},
+      replaceState(state: HistoryEntryState, _title?: string, path = paths[entryIndex]) { entries[entryIndex] = state; paths[entryIndex] = path },
+      pushState(state: HistoryEntryState, _title?: string, path = paths[entryIndex]) { entries.splice(++entryIndex, entries.length, state); paths[entryIndex] = path },
+      back() { traverse(-1) },
+      forward() { traverse(1) },
+      go: traverse,
     },
     window: {
-      addEventListener(type: string, listener: (event: { readonly state: unknown }) => void) { if (type === "popstate") popListeners.add(listener) },
-      removeEventListener(type: string, listener: (event: { readonly state: unknown }) => void) { if (type === "popstate") popListeners.delete(listener) },
+      addEventListener(type: string, listener: PopListener, capture?: boolean) { if (type === "popstate") (capture ? popCaptures : popListeners).add(listener) },
+      removeEventListener(type: string, listener: PopListener, capture?: boolean) { if (type === "popstate") (capture ? popCaptures : popListeners).delete(listener) },
       matchMedia: () => ({ matches: false }),
     },
     ResizeObserver: class {
@@ -234,31 +248,46 @@ export function mountAppReadiness(options: Parameters<typeof createAppReadiness>
   }
   const originals = Object.keys(shims).map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name, value] of Object.entries(shims)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  return {
+    root,
+    history: shims.history,
+    pathname: () => paths[entryIndex] ?? "/",
+    tab: (): TabHistory => structuredClone({ entries, paths, index: entryIndex }),
+    elements: () => nodes(root),
+    textOf: textContent,
+    text: () => textContent(root),
+    /** A key that bubbles to the page's document. */
+    key: (event: FixtureEvent) => { root.ownerDocument.dispatch("keydown", event) },
+    /** Lays the page out with a pane of `paneWidth`; a workspace panel needs 600. */
+    layout(paneWidth = 1000, clientWidth = options.phone && !options.wide ? 390 : 1600) {
+      const client = nodes(root).find(node => node.properties.class === "client")
+      if (client) client.clientWidth = clientWidth
+      for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : node.properties.class === "workspace-panel" ? 0 : paneWidth }) })
+      for (const resize of resizes) resize()
+    },
+    restore() {
+      if (previousMatchMedia) Object.defineProperty(view, "matchMedia", previousMatchMedia)
+      else Reflect.deleteProperty(view, "matchMedia")
+      for (const [name, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else Reflect.deleteProperty(globalThis, name)
+      }
+    },
+  }
+}
+
+/** Runs the real App and its navigation surfaces over a held project. */
+export function mountAppReadiness(options: Parameters<typeof createAppReadiness>[0] & AppPageOptions = {}) {
+  const app = createAppReadiness(options)
+  const { root, history: _history, pathname: _pathname, tab: _tab, restore, ...page } = installAppPage(options)
   return createRoot(dispose => {
     insert(root, createComponent(App, app.props))
     return {
-      ...app,
-      elements: () => nodes(root),
-      textOf: textContent,
-      text: () => textContent(root),
-      /** A key that bubbles to the page's document. */
-      key: (event: FixtureEvent) => { root.ownerDocument.dispatch("keydown", event) },
-      /** Lays the page out with a pane of `paneWidth`; a workspace panel needs 600. */
-      layout(paneWidth = 1000, clientWidth = options.phone && !options.wide ? 390 : 1600) {
-        const client = nodes(root).find(node => node.properties.class === "client")
-        if (client) client.clientWidth = clientWidth
-        for (const node of nodes(root)) Object.assign(node, { getBoundingClientRect: () => ({ top: 0, bottom: 600, height: 600, width: node.properties.class === "workspace-fit" ? 600 : node.properties.class === "workspace-panel" ? 0 : paneWidth }) })
-        for (const resize of resizes) resize()
-      },
+      ...app, ...page,
       dispose() {
         dispose()
         app.dispose()
-        if (previousMatchMedia) Object.defineProperty(view, "matchMedia", previousMatchMedia)
-        else Reflect.deleteProperty(view, "matchMedia")
-        for (const [name, descriptor] of originals) {
-          if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-          else Reflect.deleteProperty(globalThis, name)
-        }
+        restore()
       },
     }
   })

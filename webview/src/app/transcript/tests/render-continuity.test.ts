@@ -115,9 +115,8 @@ test("replacement transfers active, inactive, and new-chat drafts without renumb
     original.remove("first.txt")
     checkpoint = original.capture()
   } finally { original.dispose() }
-  const successor = mountComposerSubmission()
+  const successor = mountComposerSubmission({ checkpoint })
   try {
-    successor.adopt(checkpoint)
     assert.equal(successor.text(), "active")
     assert.equal(successor.attachmentCount(), 1)
     assert.equal(successor.sent.length, 0)
@@ -233,9 +232,8 @@ test("replacement adopts question text, picks, Other, and minimization without s
     original.clickQuestion("Minimize question")
     saved = original.capture()
   } finally { original.dispose() }
-  const successor = mountComposerSubmission({ question: block })
+  const successor = mountComposerSubmission({ question: block, checkpoint: saved })
   try {
-    successor.adopt(saved)
     await successor.settle()
     assert.equal(successor.elements().find((node) => node.properties.class === "command-panel question-panel")?.properties["data-collapsed"], "true")
     assert.equal(successor.elements().find((node) => node.properties["aria-label"] === "Named: Named?")?.properties.value, "named words")

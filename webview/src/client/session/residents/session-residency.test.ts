@@ -235,7 +235,7 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
   const session = createWorkspace({ connection: fake.connection }).openView()
   try {
     await settle()
-    for (const id of ["chat-0", "chat-1"]) session.workspace.drafts.inactive.set(id, { text: `draft for ${id}`, attachments: [] })
+    for (const id of ["chat-0", "chat-1"]) session.workspace.drafts.edit(id, { text: `draft for ${id}` })
     await session.select("chat-1")
     await session.select("chat-2")
     await settle()
@@ -245,8 +245,8 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
     fake.removedElsewhere("chat-1")
     await settle()
     assert.deepEqual(fake.claims().filter((claim) => claim.startsWith("session.release")), ["session.release chat-1"])
-    assert.equal(session.workspace.drafts.inactive.get("chat-0")?.text, "draft for chat-0")
-    assert.equal(session.workspace.drafts.inactive.has("chat-1"), false)
+    assert.equal(session.workspace.drafts.read("chat-0").text, "draft for chat-0")
+    assert.equal(session.workspace.drafts.holds("chat-1"), false)
     assert.equal(session.workspace.memory("chat-1"), undefined)
     fake.breakLane()
     const claimsFrom = fake.claims().length
@@ -256,7 +256,7 @@ test("a hidden resident whose chat is closed elsewhere keeps what it held and it
     await session.select("chat-0")
     await settle()
     assert.deepEqual(fake.claims().slice(claimsFrom), ["session.activate chat-2", "session.activate chat-0"])
-    assert.equal(session.workspace.drafts.inactive.get("chat-0")?.text, "draft for chat-0")
+    assert.equal(session.workspace.drafts.read("chat-0").text, "draft for chat-0")
   } finally { session.workspace.dispose() }
 })
 

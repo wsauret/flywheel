@@ -223,26 +223,27 @@ test("a page that loads again on a child that has finished gives its draft to th
   const runtime = navigationConnection({ rows: ["chat", "fork"], catalog: () => catalog.promise })
   const session = createWorkspace({ connection: runtime.connection }).openView({ initialSessionId: "child", recordedWayBack: (id) => id === "child" ? ["fork"] : undefined })
   const project = createViewProjection()
-  let box = "unsent words"
-  const dispose = createRoot((disposeRoot) => {
+  const { drafts } = session.workspace
+  drafts.edit("child", { text: "unsent words" })
+  const { dispose, box } = createRoot((disposeRoot) => {
     const [state, setState] = createSignal(project(session))
     session.onChange(() => { setState(project(session)) })
-    createComposerSessionDrafts({
-      sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => false,
+    const { shown } = createComposerSessionDrafts({
+      drafts, sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => false,
       finished: (id) => id === "child" && state().children.some((row) => row.id === "child"),
-      inactive: session.workspace.drafts.inactive, read: () => ({ text: box }), write: (input) => { box = input.text }, commit() {}, send: async () => true, report() {},
+      report() {},
     })
-    return disposeRoot
+    return { dispose: disposeRoot, box: () => drafts.read(shown()).text }
   })
   try {
     await settle()
     assert.deepEqual([session.sessionId, session.rootSessionId, session.chatSessionId], ["child", "chat", undefined])
-    assert.equal(box, "unsent words")
+    assert.equal(box(), "unsent words")
     catalog.resolve()
     await settle()
     assert.equal(session.chatSessionId, "fork")
-    assert.equal(box, "")
-    assert.deepEqual([...session.workspace.drafts.inactive], [["fork", { text: "unsent words", attachments: [] }]])
+    assert.equal(box(), "")
+    assert.deepEqual(drafts.sessions().map((id) => [id, drafts.read(id)]), [["fork", { text: "unsent words", attachments: [] }]])
   } finally { catalog.resolve(); dispose(); session.workspace.dispose() }
 })
 

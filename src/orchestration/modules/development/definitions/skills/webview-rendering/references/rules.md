@@ -212,7 +212,7 @@ On iOS, a finger, its momentum, and the bounce past an edge own the scroll posit
 
 A frame without a scroll event does not prove that the scroll is over. A busy frame during momentum has none, and a finger that catches a momentum can send no touch event. Only `scrollend` proves it.
 
-`createHeldViewport` in `webview/src/app/transcript/reading/held-viewport.ts` owns the scroll position of the transcript. Every write that holds a row goes through it; only a landing on a search result, which the reader asked for, scrolls the element itself. While a touch scrolls, it holds the reader's row without a write:
+`createHeldViewport` in `webview/src/app/transcript/reading/place/held-viewport.ts` owns the scroll position of the transcript. Every write that holds a row goes through it; only a landing on a search result, which the reader asked for, scrolls the element itself. While a touch scrolls, it holds the reader's row without a write:
 
 - Rows that arrive on the far side from the scroll origin move nothing on screen. A phone reader with older history above is measured from the end (`.transcript.from-end`, `flex-direction: column-reverse`), so an older page lands at once, also in full momentum. The origin changes only when nothing scrolls, because the change itself writes the position.
 - A change on the near side, such as live output or a trim below that reader, goes into a margin beside the origin. `scrollend` turns the margin into scroll position in one step that the reader does not see.
@@ -245,7 +245,7 @@ An open fold, tool group, or file must stay open through paging, a replaced wind
 - A cold load or reload can render a tool group under a different key. Recovery of a resident session keeps its existing key. `ToolGroupBlock` finds the saved choice under any key the group answers to, with `disclosure.chosenKey(sessionId, toolGroupKeys(group))`.
 - A group keeps its wrapper and counting heading even when it ends with one call. The group and each call have separate disclosure keys. The first call keeps its node when a second call arrives. A running command keeps Stop or Detach available when the reader collapses its group of one. Check that a manual choice survives settlement and that an untouched group collapses in `transcript/blocks/tools/tool-stretch-ownership.test.ts`.
 - A turn that the reader was already inside when an older page brings its person message arrives as an open fold, so rows the reader has seen do not fold away (`createTurnFolds` in `webview/src/client/session/residents/turn-folds.ts`).
-- Local choices belong to the session and the stable identity of the thing shown, not to a window read or a component mount. `createQuestionInteractions` in `webview/src/app/composer/questions/question-panel.tsx` keeps question disclosure, picks, and drafts by session and `toolUseId`, so a session switch and return restores them.
+- Local choices belong to the session and the stable identity of the thing shown, not to a window read or a component mount. `createQuestionInteractions` in `webview/src/client/session/workspace/question-interactions.ts` keeps question disclosure, picks, and drafts by session and `toolUseId`, so a session switch and return restores them.
 
 Incorrect. The choice is stored under a key that changes when the window keys the stretch again, and only open choices are kept:
 

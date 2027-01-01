@@ -1,7 +1,7 @@
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { CANCELED_LABEL, PARENT_CANCELED_LABEL, PARTIAL_LABEL, STOPPED_LABEL, SUBAGENT_INTERRUPTED_LABEL } from "../../../infra/substrate/output/run-labels.js"
 import { modelSeatLabel, sessionServingSelection, type RoleAssignmentView, type RuntimeRoleAssignmentEntry } from "../../auth/role-protocol-types.js"
-import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
+import type { AttachedRuntimeClient, SessionRow } from "../../runtime/app-service-types.js"
 import {
   backgroundCursor,
   isBackgroundPayload,
@@ -209,7 +209,7 @@ export interface AgentRowWords {
 }
 
 /** What stands on the row of either kind of agent, and its state in words. */
-function agentState(row: BackgroundWorkRow) {
+function agentState(row: Pick<BackgroundWorkRow, "status" | "progress">) {
   return { mark: MARK_OF[row.status], word: STATUS_LABELS[row.status], plain: row.status === "running" && row.progress === undefined }
 }
 
@@ -243,6 +243,21 @@ export function agentRowWords(row: BackgroundWorkRow, roles?: RoleAssignmentView
     state: row.status === "completed" && ran !== undefined ? ran : [word, ...(ran === undefined ? [] : [ran])].join(" · "),
     ...(model === undefined ? {} : { model: modelSeatLabel({ model, effort, ...(runsFast ? { runsFast } : {}) }) }),
   }
+}
+
+type SubagentRun = { readonly runOutcome?: Extract<SessionRow, { readonly kind: "subagent" }>["runOutcome"]; readonly admittedActions?: readonly string[] }
+interface LiveRun { readonly interruptible: boolean; readonly waitingOnParent: boolean }
+
+/** The state that the list would give an opened subagent, from its own session. */
+function openedStatus({ runOutcome, admittedActions }: SubagentRun, live: LiveRun): BackgroundWorkStatus {
+  if (runOutcome !== undefined) return runOutcome
+  if (live.waitingOnParent) return "waiting_on_parent"
+  return !live.interruptible && admittedActions?.includes("subagent.resume") ? "interrupted" : "running"
+}
+
+/** The mark and the word of an opened subagent's run, or undefined before its row is read. */
+export function subagentStateWords(row: SubagentRun | undefined, live: LiveRun): { readonly mark: BackgroundMark; readonly word: string } | undefined {
+  return row && agentState({ status: openedStatus(row, live) })
 }
 
 type WorkflowPart = "done" | "failed" | "running" | "waiting"

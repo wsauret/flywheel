@@ -12,13 +12,14 @@ const chatRow = (id: string, title: string): SessionCatalogRow => ({
 })
 const childRow: Extract<ChildSessionRow, { readonly kind: "subagent" }> = {
   id: "child", kind: "subagent", title: "Review agent", shortTitle: "Review agent", lifecycleState: "active", activity: "idle",
-  inputMode: { kind: "message" }, admittedActions: ["session.send"], createdAt: "2026-01-01T00:00:00.000Z", lastUpdated: "2026-01-01T00:00:00.000Z",
+  inputMode: { kind: "message" }, admittedActions: ["session.send", "subagent.interrupt"], createdAt: "2026-01-01T00:00:00.000Z", lastUpdated: "2026-01-01T00:00:00.000Z",
   parentSessionId: "chat", notices: [], executionCwd: "/project", totalsLoading: true,
 }
-/** A child of `chat`, a child that it started in turn, and an agent of the workflow `run` that `chat` launched. */
+/** Two children of `chat`, a child that the first one started in turn, and an agent of the workflow `run` that `chat` launched. */
 const childRows = new Map<string, ChildSessionRow>([
-  ["child", childRow],
-  ["nested", { ...childRow, id: "nested", title: "Nested agent", shortTitle: "Nested agent", parentSessionId: "child" }],
+  ["child", { ...childRow, persona: "Explorer" }],
+  ["sibling", { ...childRow, id: "sibling", persona: "General", title: "Sibling agent", shortTitle: "Sibling agent" }],
+  ["nested", { ...childRow, id: "nested", persona: "Explorer", title: "Nested agent", shortTitle: "Nested agent", parentSessionId: "child" }],
   ["member", { ...childRow, id: "member", title: "Draft", shortTitle: "Draft", kind: "workflow-agent", admittedActions: ["session.send"], workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "draft" } }],
 ])
 
@@ -68,6 +69,7 @@ export function navigationConnection(options: {
    *  still exist, so their detail still reads. */
   const metadataUnreadable = new Set<string>()
   const detailQueries: string[] = []
+  const children = new Map(childRows)
   const lanes = fakeLanes()
   const base = fakeConnection([CONNECTED_PROVIDER])
   const tail = options.tail
@@ -88,7 +90,7 @@ export function navigationConnection(options: {
         if (sessionId.startsWith("new-")) await options.created?.()
         if (options.unreadable?.includes(sessionId)) throw new Error("the read timed out")
         const known = sessionId === "child" ? await (options.detail?.() ?? Promise.resolve("row")) : "row"
-        const row = known === "row" ? childRows.get(sessionId) ?? rows.find((candidate) => candidate.id === sessionId) : undefined
+        const row = known === "row" ? children.get(sessionId) ?? rows.find((candidate) => candidate.id === sessionId) : undefined
         return { sessionId, view: row ? detailView(row) : null }
       }))
       return { snapshotPosition: 0, views }
@@ -96,10 +98,13 @@ export function navigationConnection(options: {
     sessionDetail: async ({ sessionId }) => {
       detailQueries.push(sessionId)
       if (options.unreadable?.includes(sessionId)) throw new Error("the read timed out")
-      const row = childRows.get(sessionId) ?? rows.find((candidate) => candidate.id === sessionId)
+      const row = children.get(sessionId) ?? rows.find((candidate) => candidate.id === sessionId)
       return { view: row ? detailView(row) : null }
     },
-    commandCatalog: async () => ({ revision: 1, builtInCommands: [{ id: "review", title: "Review", description: "Review the change", aliases: [] }], offCommands: [], snapshotPosition: 0 }),
+    commandCatalog: async () => ({ revision: 1, builtInCommands: [
+      { id: "review", title: "Review", description: "Review the change", aliases: [] },
+      { id: "sessions", title: "Sessions", description: "List the sessions", aliases: [], opens: "sessions" },
+    ], offCommands: [], snapshotPosition: 0 }),
     ...(tail === undefined ? {} : { outputWindow: async (request) => {
       await options.reading?.(request.sessionId)
       const { blocks, hasBefore } = tail(request.sessionId)
@@ -166,6 +171,17 @@ export function navigationConnection(options: {
       for (const listener of listeners) listener({ type: "patch", patch: {
         cursor: { scope: "session", domain: "session", sessionId: "chat" }, position: 1, prevPosition: 0,
         payload: { kind: "session.updated", row },
+      } })
+    },
+    /** The subagent `sessionId` completes, which its detail publishes. */
+    completes(sessionId: string) {
+      const child = children.get(sessionId)
+      if (child?.kind !== "subagent") throw new Error(`${sessionId} is no subagent`)
+      const row = { ...child, admittedActions: [], runOutcome: "completed" as const }
+      children.set(sessionId, row)
+      for (const listener of listeners) listener({ type: "patch", patch: {
+        cursor: { scope: "session", domain: "session_detail", sessionId }, position: 1, prevPosition: 0,
+        payload: { kind: "session_detail.changed", row },
       } })
     },
     /** Makes the catalog's metadata read of `sessionId` fail from the next

@@ -143,6 +143,9 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     modules: [],
     markedBlock: () => undefined,
     markBlock: noop,
+    // As in a pane without room for the panel.
+    openLinked: (sessionId, link) => { if (client.stack) client.stack.openChat(sessionId, link); else client.actions.selectSession(sessionId, link) },
+    openChild: () => undefined,
     readingPlaces: createReadingPlaces({ tab: undefined, shared: undefined }),
     session,
     ...members,

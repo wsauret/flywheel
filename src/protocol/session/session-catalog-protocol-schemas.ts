@@ -62,6 +62,7 @@ export const SessionCatalogRowSchema = Schema.Union([
 ])
 const subagentFields = {
   kind: Schema.Literal("subagent"),
+  persona: Schema.optionalKey(Schema.String),
   runOutcome: Schema.optionalKey(Schema.Literals(["completed", "partial", "failed", "cancelled", "stopped"])),
   inputMode: Schema.Struct({ kind: Schema.Literal("message") }),
   admittedActions: Schema.Array(Schema.Literals(["session.send", "subagent.interrupt", "subagent.resume", "background.terminate", "session.delete"])),

@@ -24,10 +24,10 @@ import type { HistoryEntryState } from "../../../webview/src/app/screens/screen-
 
 // The fixture compiles under the web client's JSX project, not the root test project.
 const composerFixture = new URL("../../../webview/src/app/composer/composer-submission-loader-fixture.ts", import.meta.url).href
-const { mountComposerSubmission }: { mountComposerSubmission(): {
+const { mountComposerSubmission }: { mountComposerSubmission(options?: { checkpoint?: ComposerCheckpoint }): {
   openChat(id: string): void; leaveSession(): void; type(text: string): void
-  capture(): ComposerCheckpoint; adopt(checkpoint: ComposerCheckpoint): void
   text(): string; readonly sent: readonly unknown[]; dispose(): void
+  capture(): ComposerCheckpoint
 } } = await import(composerFixture)
 
 // The boundary must replace the page entry on every platform. When the
@@ -152,10 +152,9 @@ describe("local browser session address", () => {
       await settle()
       expect(headlessClient.session.sessionId).toBeUndefined()
       expect(connection.detailReads).toEqual([])
-      const composer = mountComposerSubmission()
+      const composer = mountComposerSubmission({ checkpoint: saved.composer })
       try {
         composer.leaveSession()
-        composer.adopt(saved.composer)
         expect(composer.text()).toBe("new chat words")
         expect(composer.sent).toEqual([])
       } finally { composer.dispose() }
@@ -454,7 +453,6 @@ describe("Back and Forward past an unused new session on the local browser page"
     const tab = memoryTab("/session/chat")
     const runtime = navigationConnection({ rows, createdTitle: UNTITLED_SESSION_TITLE, tail: (id) => ({ blocks: rows.includes(id) ? [{ kind: "text", id: "answer", content: "Done", timestamp: 0 }] : [], hasBefore: false }) })
     const page = loadPage(tab, runtime.connection)
-    page.session.workspace.drafts.composing = () => false
     return { tab, page, shown: () => [page.session.sessionId, tab.location.pathname, page.session.opening] }
   }
 

@@ -16,10 +16,6 @@ const build = await Bun.build({
     setup(builder) {
       builder.onLoad({ filter: /[\\/]focus-trap\.ts$/ }, () => ({ contents: "export function trapFocus() {}", loader: "js" }))
       builder.onLoad({ filter: /\.css$/ }, () => ({ contents: "", loader: "js" }))
-      builder.onLoad({ filter: /[\\/]client-context\.ts$/ }, () => ({
-        contents: "export function useClient() { return Reflect.get(globalThis, '__flywheelBackgroundSheetTestClient') }",
-        loader: "js",
-      }))
       builder.onLoad({ filter: /\.tsx$/ }, loadSolidFixture("memory-host"))
     },
   }],

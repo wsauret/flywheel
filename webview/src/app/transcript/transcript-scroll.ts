@@ -640,20 +640,24 @@ interface ReaderAnchor {
  * returns there as the content grows back.
  * `readerTop` is the offset the reader is at, which a restore can ask for
  * before the content is tall enough. A viewport measured from its end is
- * clamped the same way at `scrollStart`, when rows below the reader leave. */
-export function captureReaderAnchor(
+ * clamped the same way at `scrollStart`, when rows below the reader leave.
+ * The row hears the box of the viewport that its place is read against. */
+export function captureReaderAnchor<Box extends Pick<DOMRect, "top">>(
   viewport: {
     readonly scrollTop: number
     readonly scrollStart: number
     readonly scrollHeight: number
     readonly clientHeight: number
-    getBoundingClientRect(): Pick<DOMRect, "top">
+    getBoundingClientRect(): Box
     scrollTo(options: ScrollToOptions): void
   },
-  row: { readonly isConnected: boolean; getBoundingClientRect(): Pick<DOMRect, "top"> },
+  row: { readonly isConnected: boolean; getBoundingClientRect(viewport: Box): Pick<DOMRect, "top"> },
   readerTop = viewport.scrollTop,
 ): ReaderAnchor {
-  const contentTop = () => row.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+  const contentTop = () => {
+    const box = viewport.getBoundingClientRect()
+    return row.getBoundingClientRect(box).top - box.top + viewport.scrollTop
+  }
   let previousTop = contentTop()
   const end = () => Math.max(viewport.scrollStart, viewport.scrollHeight - viewport.clientHeight)
   // The bounce past an end of the content on iOS is no place of the reader,

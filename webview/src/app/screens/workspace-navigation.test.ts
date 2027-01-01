@@ -44,7 +44,7 @@ test("workspace destinations dock only with room and other sheets remain modal o
       expect(navigation.sheets()).toEqual(["settings"])
       setCanDock(false)
       expect([navigation.sheets(), navigation.sheet(), navigation.workspace()]).toEqual([["settings"], "status", "status"])
-      expect(navigation.place(() => false, () => {})).toMatchObject({ docked: false, covered: false, onBack: navigation.back })
+      expect(navigation.place(() => false, { covers: () => false, takesFocus: () => true }, () => {})).toMatchObject({ docked: false, covered: false, onBack: navigation.back })
       setCanDock(true)
       navigation.back()
       expect(navigation.sheet()).toBe("settings")

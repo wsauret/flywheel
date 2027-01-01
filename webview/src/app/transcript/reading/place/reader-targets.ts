@@ -1,10 +1,11 @@
 import { untrack } from "solid-js"
 
-import { blockIdentity } from "../../../../../src/protocol/transcript/block-identity.js"
-import { rowHolding, rowIndex, type TranscriptViewRow } from "../../../client/session/residents/tool-runs.js"
-import { captureReaderAnchor, readerGroupOffset, type RenderedRow } from "../transcript-scroll.js"
+import { blockIdentity } from "../../../../../../src/protocol/transcript/block-identity.js"
+import { rowHolding, rowIndex, type TranscriptViewRow } from "../../../../client/session/residents/tool-runs.js"
+import { captureReaderAnchor, readerGroupOffset, type RenderedRow } from "../../transcript-scroll.js"
 import type { HeldViewport } from "./held-viewport.js"
-import type { ClientViewState } from "../../../client/session/view-state.js"
+import { createReaderLine, type RowLayout } from "./reader-line.js"
+import type { ClientViewState } from "../../../../client/session/view-state.js"
 
 /** The window the transcript shows: its blocks, the absolute index of the
  *  first, and whether older history exists before it. */
@@ -14,6 +15,7 @@ export type PresentedWindow = Pick<ClientViewState, "blocks" | "hasBefore"> & { 
  *  line in view, but the row still supplies the saved block index. */
 export function createReaderTargets(viewport: HeldViewport, shown: () => PresentedWindow, rows: () => readonly TranscriptViewRow[]) {
   let selectedLine: HTMLElement | undefined
+  const readerLine = createReaderLine()
 
   // Resolve the selection when it changes, not on every token.
   const watchSelection = (target: HTMLElement, changed: () => void) => {
@@ -61,12 +63,38 @@ export function createReaderTargets(viewport: HeldViewport, shown: () => Present
     // A group that closes takes its rows away, and its heading then holds the
     // reader's position. The group and its rows rise as they enter the page, so
     // the part's place is its layout offset, which carries no animation.
-    const groupOffset = readerGroupOffset(control.element, scroller.getBoundingClientRect().top)
+    const { top } = scroller.getBoundingClientRect()
+    const groupOffset = readerGroupOffset(control.element, top)
+    let edge = top - control.top + (readerTop === undefined ? 0 : readerTop - viewport.scrollTop)
+    readerLine.at(control.element, edge)
+    let laid: RowLayout | undefined
+    let offset = 0
+    let rewrapped = 0
+    // Another width of the pane or the row lays out the text of the row again,
+    // and the line at the reader's edge then holds the position. A hidden row
+    // has no width.
+    const offsetIn = (row: HTMLElement | undefined, next: RowLayout) => {
+      const before = offset
+      offset = groupOffset() + rewrapped
+      if (next.width === 0) return offset
+      const moved = row === control.element && laid !== undefined && (next.pane !== laid.pane || next.width !== laid.width)
+        ? readerLine.rewrapped(row, laid, edge) : undefined
+      laid = next
+      if (moved === undefined) return offset
+      rewrapped += before + moved - offset
+      edge += moved
+      offset = before + moved
+      return offset
+    }
     return captureReaderAnchor(viewport, {
       get isConnected() { return holder()?.isConnected ?? false },
-      getBoundingClientRect: () => ({ top: (holder()?.getBoundingClientRect() ?? control).top + groupOffset() }),
+      getBoundingClientRect(pane: Pick<DOMRect, "top" | "width">) {
+        const row = holder() ?? undefined
+        const box = row?.getBoundingClientRect()
+        return { top: (box ?? control).top + offsetIn(row, { pane: pane.width, width: box?.width ?? 0, height: box?.height ?? 0 }) }
+      },
     }, readerTop)
   }
 
-  return { watchSelection, onScroll, indexOfRow, capture, reset() { selectedLine = undefined } }
+  return { watchSelection, onScroll, indexOfRow, capture, reset() { selectedLine = undefined; readerLine.reset() } }
 }

@@ -85,12 +85,14 @@ export function AgentGroup(props: {
   const expandable = () => !initializing() && (linkedSession() !== undefined || (!active() && discloses()))
   const select = () => { const id = linkedSession(); if (id !== undefined) props.onSelectSession(id, props.block.label) }
   const ends = createMemo(() => blockEndTimes(loaded()?.children ?? []))
-  return <div class="block agent-group-block chain">
+  const beside = () => { const id = linkedSession(); return id !== undefined && client?.openChild() === id }
+  return <div class="block agent-group-block chain" classList={{ "open-beside": beside() }}>
     <RowTime timestamp={props.block.timestamp} duration={line().time || undefined} always={active()} />
     <CardActionHeader class="subagent-head" actions={actions()} working={props.working}>
       <button class="disclosure" classList={{ static: !expandable() }}
         title={!initializing() && linkedSession() !== undefined ? "Open this run" : undefined}
         data-expansion-pending={loaded() === undefined || undefined}
+        aria-current={beside() || undefined}
         aria-expanded={linkedSession() !== undefined || !expandable() ? undefined : open()}
         onClick={() => {
           if (initializing()) return

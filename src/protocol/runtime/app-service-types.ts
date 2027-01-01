@@ -694,6 +694,8 @@ interface SessionCatalogRowBase extends SessionRowBase {
  *  and the per-session domains (ARCH-PROTOCOL-048). */
 interface ChildSessionRowBase extends SessionRowBase {
   readonly kind: "subagent"
+  /** The persona of the child's current run, by the name that its line in the parent transcript shows. */
+  readonly persona?: string
   /** The current run's terminal outcome; absent while it can still run. */
   readonly runOutcome?: Exclude<ChildRunStatus, "created" | "interrupted" | "paused">
   readonly inputMode: { readonly kind: "message" }

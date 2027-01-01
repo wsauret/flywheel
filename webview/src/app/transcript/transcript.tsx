@@ -12,20 +12,19 @@ import type { ClientViewState } from "../../client/session/view-state.js"
 import { Block, type BlockProps, createToolPresentation, TurnFoldBlock } from "./blocks/blocks.js"
 import { localMessage, type LocalMessage } from "./blocks/message/local-message.js"
 import { actionKey } from "../../client/action-key.js"
-import { useClientExtensions } from "../client-extensions.js"
-import { useClient } from "../client-context.js"
+import { useClient, useClientExtensions } from "../client-context.js"
 import { ToolGroupBlock } from "./blocks/tools/tool-group.js"
 import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
 import { ReturnToLatest } from "./reading/return-to-latest.js"
 import { createBlockDisclosure } from "./blocks/block-disclosure.js"
 import { callRowPlace, captureReaderAnchor, createHistoryLead, createOlderPageScroll, createReadingRestore, createWatchVisibility, firstReaderRow, followTranscriptLayout, measured, measuredRows, nextReaderMode, scrollBeneath, settleReaderExpansionMutation, transcriptReader, type PendingRestore, type ReaderDisclosureIntent, type ReaderEvent, type ReaderMode, type ReaderRow } from "./transcript-scroll.js"
-import { createReaderTargets, type PresentedWindow } from "./reading/reader-targets.js"
+import { createReaderTargets, type PresentedWindow } from "./reading/place/reader-targets.js"
 import { bindSelectionGrips } from "./reading/selection-grips.js"
 import "../../styles/transcript.css"
 import "../../styles/selection-grips.css"
 import { createTranscriptTiming, TranscriptClock } from "./reading/row-time.js"
-import { createHeldViewport } from "./reading/held-viewport.js"
+import { createHeldViewport } from "./reading/place/held-viewport.js"
 import { bindTranscriptTimeReveal } from "./reading/transcript-time-reveal.js"
 import { createFindLanding } from "./blocks/find-landing.js"
 import { createQuestionLanding } from "./question-landing.js"
@@ -605,12 +604,8 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         onDetachBash: (toolUseId) => client.actions.detachBash(toolUseId),
         working: client.actions.working,
         onHydrateGroup: (groupBlockId) => client.actions.hydrateGroup(groupBlockId),
-        onSelectSession: (target, label) => {
-          // The link sits in this transcript, so Back returns to this session.
-          const link = { label, parentSessionId: state().sessionId }
-          if (client.stack) client.stack.openChat(target, link)
-          else client.actions.selectSession(target, link)
-        },
+        // The link sits in this transcript, so Back returns to this session.
+        onSelectSession: (target, label) => client.openLinked(target, { label, parentSessionId: state().sessionId }),
         roleAssignments,
         statuses,
         get group() { return group() },
@@ -707,7 +702,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
                     get body() { return local()?.body },
                     get delivery() {
                       const message = local()
-                      return message && { notice: message.notice, onEdit: () => client.recallLocal(message.id) }
+                      return message && { notice: message.notice, onEdit: () => client.recallLocal(state().sessionId, message.id) }
                     },
                   }))}</Show>}>
                     {(settled) => <ToolGroupBlock group={settled()} tailCanGrow={tailCanGrow()} sessionId={sessionId()} disclosure={disclosure} processStatus={processStatus()} row={blockRow} presentation={toolPresentation} onOwnRow={holdCall} />}

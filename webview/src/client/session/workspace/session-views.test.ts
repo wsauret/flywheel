@@ -4,6 +4,7 @@ import { test } from "node:test"
 import type { RuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import { runtimeDispatch } from "../../../../../tests/helpers/runtime-dispatch.js"
 import { statusView } from "../../../../../tests/helpers/runtime-views.js"
+import { waitUntil } from "../../input/exit-document-fixture.js"
 import { actionKey } from "../../action-key.js"
 import { createClientActions } from "../../actions.js"
 import { blockIds, residentConnection, text } from "../residents/resident-connection-fixture.js"
@@ -151,4 +152,27 @@ test("a session that another client deletes retires only the view that shows it"
     assert.deepEqual([center.sessionId, center.navigationVersion, center.notices.length], ["chat-0", navigationVersion, 0])
     assert.equal(center.transcript, transcript)
   } finally { workspace.dispose() }
+})
+
+test("a view that closes while its transcript loads hears no more, and does not keep hidden sessions from their runners", async () => {
+  const fake = residentConnection(4)
+  const answer = fake.holdWindow("chat-3")
+  const { workspace, center, side, signalled } = await twoViews(fake.connection, "chat-1")
+  try {
+    await center.select("chat-2")
+    await center.select("chat-0")
+    void side.select("chat-3")
+    await settle()
+    const before = fake.claims().length
+    fake.executorChanged()
+    const claimed = () => fake.claims().slice(before)
+    await Bun.sleep(10)
+    assert.deepEqual(claimed(), ["session.activate chat-0", "session.activate chat-3"], "a hidden session waits for the shown transcripts")
+    workspace.closeView(side)
+    await waitUntil(() => claimed().includes("session.activate chat-2"))
+    answer()
+    await settle()
+    assert.deepEqual(await signalled(() => { fake.append("chat-3", text("chat-3-2")) }), { center: false, side: false })
+    assert.deepEqual(blockIds(center), ["chat-0-1"])
+  } finally { answer(); workspace.dispose() }
 })

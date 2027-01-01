@@ -4,21 +4,7 @@ import { createOpenSessionKeeper, type OpenSessionKeeper } from "../../../../../
 import type { Residency } from "../../../../../src/protocol/client/session/residency.js"
 import type { HeldSessionDetails } from "../../../../../src/protocol/client/session/held-session-details.js"
 import { isUntitledSession } from "../../../../../src/protocol/runtime/untitled-session.js"
-import type { ComposerCheckpoint } from "../../input/input-reload-checkpoint.js"
-
-/** The input that waits in the page's sessions and was not sent. */
-export interface SessionDrafts {
-  /** The input of the sessions that the composer does not show. It stays with
-   *  the page, even after the transcript of its session leaves. */
-  readonly inactive: Map<string, ComposerCheckpoint["active"]>
-  /** Whether the runtime no longer has `sessionId`, which had no title.
-   *  Another client can remove an unused session that holds a draft here, and
-   *  the next new session then shows that draft. */
-  readonly orphaned?: (sessionId: string) => boolean
-  /** Whether the composer holds input now. Absent while no composer is
-   *  mounted, when the page cannot tell what the person typed. */
-  composing?: (() => boolean) | undefined
-}
+import type { SessionDrafts } from "../workspace/session-drafts.js"
 
 /** What the page holds on the runtime for its awake resident sessions: the
  *  detail of each one and its parent chain, and the runner of the root chat
@@ -34,7 +20,8 @@ export interface SessionDrafts {
  *  again when the person shows it: its catalog row turns inactive, and the
  *  keeper activates a shown root whose runner ended. */
 export interface ResidentHolds {
-  readonly drafts: SessionDrafts
+  /** Whether the runtime no longer has `sessionId`, which had no title. */
+  orphaned(sessionId: string): boolean
   /** The chat at the top of `sessionId`'s parent chain, or undefined while a
    *  link of the chain is unknown. */
   rootOf(sessionId: string): string | undefined
@@ -71,14 +58,16 @@ export function createResidentHolds(deps: {
   readonly connection: Pick<RuntimeConnection, "query" | "dispatch" | "subscribe" | "onLane">
   readonly residents: Pick<Residency<unknown>, "ids" | "awake" | "onAwakeChange" | "evict">
   readonly children: Pick<HeldSessionDetails, "root" | "lost" | "retainChains">
+  /** The drafts, which stay with the page even after the transcript of their session leaves. */
+  readonly drafts: Pick<SessionDrafts, "sessions" | "delete">
   /** The listed or held row of a session. */
   readonly rowOf: (sessionId: string) => SessionRow | undefined
   readonly listed: (sessionId: string) => boolean
   readonly known: (sessionId: string) => boolean
   /** Whether a view shows the session. */
   readonly shows: (sessionId: string) => boolean
-  /** The root chat of the center view, whose runner attaches first. */
-  readonly focused: () => string | undefined
+  /** The root chats that views show. The center's is first, and its runner attaches first. */
+  readonly focused: () => readonly (string | undefined)[]
   /** True for a shown session this page just created, which is its own root
    *  before its detail can say so. */
   readonly created: (sessionId: string) => boolean
@@ -103,7 +92,6 @@ export function createResidentHolds(deps: {
   const listedOnce = new Map<string, boolean>()
   const unlisted = (id: string): boolean => listedOnce.has(id) && !deps.listed(id)
   const orphaned = (id: string): boolean => listedOnce.get(id) === true && !deps.listed(id)
-  const drafts: SessionDrafts = { inactive: new Map(), orphaned }
 
   function rootOf(id: string): string | undefined {
     return deps.children.root(id, deps.rowOf) ?? (deps.created(id) ? id : undefined)
@@ -117,19 +105,19 @@ export function createResidentHolds(deps: {
   function sync(): void {
     const ids = deps.residents.awake()
     deps.children.retainChains([...ids, ...deps.passiveDetails()])
-    const focus = deps.focused()
+    const [center, beside] = deps.focused()
     reconcileHolds(served, new Set(ids.flatMap((id) => rootOf(id) ?? [])), keeper)
-    keeper.focus(focus)
+    keeper.focus(center, beside)
   }
 
   function evictGone(): void {
     const awake = new Set(deps.residents.awake())
-    for (const id of new Set([...deps.residents.ids(), ...drafts.inactive.keys()])) {
+    for (const id of new Set([...deps.residents.ids(), ...deps.drafts.sessions()])) {
       if (deps.listed(id)) listedOnce.set(id, isUntitledSession(deps.rowOf(id)?.title ?? ""))
       const detailGone = awake.has(id) && (deps.children.lost(id) !== undefined || !deps.known(id))
       if (!deps.shows(id) && (unlisted(id) || detailGone)) {
         deps.residents.evict(id)
-        if (!orphaned(id)) drafts.inactive.delete(id)
+        if (!orphaned(id)) deps.drafts.delete(id)
       }
     }
   }
@@ -147,13 +135,13 @@ export function createResidentHolds(deps: {
   }
 
   async function settleDrafts(): Promise<void> {
-    await Promise.all([...drafts.inactive.keys()].filter((id) => !listedOnce.has(id) && !deps.known(id)).map(ask))
+    await Promise.all(deps.drafts.sessions().filter((id) => !deps.shows(id) && !listedOnce.has(id) && !deps.known(id)).map(ask))
   }
 
   const stopAwake = deps.residents.onAwakeChange(sync)
 
   return {
-    drafts,
+    orphaned,
     rootOf,
     sync,
     evictGone,

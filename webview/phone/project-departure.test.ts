@@ -7,7 +7,6 @@ import type { RuntimeConnection } from "../../src/protocol/client/runtime/connec
 import type { ComposerCheckpoint, InputReloadCheckpoint } from "../src/client/input/input-reload-checkpoint.js"
 import { browserInputReloadStorage } from "../src/client/input/input-reload-storage.js"
 import { exitDocument, waitUntil } from "../src/client/input/exit-document-fixture.js"
-import { createComposerDrafts } from "../src/app/composer/drafts/composer-drafts.js"
 import { navigationConnection } from "../src/client/session/navigation/session-navigation-fixture.js"
 import { selectionConnection } from "../src/client/session/navigation/session-selection-fixture.js"
 import { headlessClient } from "../src/session-host-loader-fixture.js"
@@ -22,7 +21,7 @@ test("another project replaces the client only once the input of the one left is
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: memoryStorage() })
   const socket = Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
   const file = { marker: "[File #1 a.txt]", name: "a.txt", mediaType: "text/plain", data: "YQ==" }
-  let draft: ComposerCheckpoint = { sessionId: "cold-chat", active: { text: "before the page was hidden", attachments: [] }, drafts: {}, questions: {} }
+  const draft: ComposerCheckpoint = { sessionId: "cold-chat", active: { text: "unsent", attachments: [file] }, drafts: {}, questions: {} }
   let choose: (changed: boolean) => void = () => {}
   let project = "left"
   let full = true
@@ -44,20 +43,26 @@ test("another project replaces the client only once the input of the one left is
     try {
       const before = headlessClient.session
       await waitUntil(() => headlessClient.session !== before && headlessClient.session.sessionId !== undefined)
-      headlessClient.onComposer({ capture: () => draft, settled: () => preparing.promise })
+      const { drafts } = headlessClient.session.workspace
+      headlessClient.onComposer()
+      drafts.edit("cold-chat", { text: "before the page was hidden" })
       dispatchEvent(new Event("pagehide"))
-      draft = { ...draft, active: { text: "unsent", attachments: [] } }
+      drafts.edit("cold-chat", { text: "unsent" })
+      void drafts.prepare("cold-chat", async (place) => {
+        await preparing.promise
+        drafts.append(place.sessionId, { text: "", attachments: [file] }, "\n")
+      })
       const left = page.handle
       const open = (placementId: string) => page.openAddress({ selection: { runtimeId: "machine", placementId }, sessionId: "cold-chat", attention: false })
       open("chosen")
       await settle()
       assert.equal(page.handle, left, "the client stays while a file is still prepared")
-      draft = { ...draft, active: { text: "unsent", attachments: [file] } }
       preparing.resolve()
       await waitUntil(() => elements.some(node => node.textContent.includes("Your unsent input is still here")))
       assert.deepEqual([page.handle === left, project], [true, "left"], "a refused save keeps the client and its input")
       full = false
       preparing = Promise.withResolvers()
+      void drafts.prepare("cold-chat", () => preparing.promise)
       open("superseded")
       open("chosen")
       preparing.resolve()
@@ -74,7 +79,7 @@ test("a project that ends without a choice of the person keeps the draft as it s
   using _browser = fakeBrowserStorage()
   Object.defineProperty(globalThis, "sessionStorage", { configurable: true, value: memoryStorage() })
   const socket = Socket.layerWebSocket("ws://localhost").pipe(Layer.provide(Socket.layerWebSocketConstructorGlobal))
-  let draft = { sessionId: "cold-chat", active: { text: "before the page was hidden", attachments: [] }, drafts: {}, questions: {} }
+  const draft = { sessionId: "cold-chat", active: { text: "unsent", attachments: [] }, drafts: {}, questions: {} }
   let end: (changed: boolean) => void = () => {}
   let project = "left"
   try {
@@ -87,9 +92,11 @@ test("a project that ends without a choice of the person keeps the draft as it s
     try {
       const before = headlessClient.session
       await waitUntil(() => headlessClient.session !== before && headlessClient.session.sessionId !== undefined)
-      headlessClient.onComposer({ capture: () => draft, settled: async () => {} })
+      const { drafts } = headlessClient.session.workspace
+      headlessClient.onComposer()
+      drafts.edit("cold-chat", { text: "before the page was hidden" })
       dispatchEvent(new Event("pagehide"))
-      draft = { ...draft, active: { text: "unsent", attachments: [] } }
+      drafts.edit("cold-chat", { text: "unsent" })
       project = "none"
       end(true)
       assert.deepEqual((await browserInputReloadStorage("left").load())?.composer, draft)
@@ -132,10 +139,9 @@ async function sleepingProject() {
     return headlessClient.session
   }
   const session = await mounted()
-  const box: ComposerCheckpoint["active"] = { text: "", attachments: [] }
-  headlessClient.onComposer({ capture: () => ({ sessionId: session.sessionId, active: { ...box }, drafts: {}, questions: {} }), settled: async () => {} })
+  headlessClient.onComposer()
   return {
-    elements, link, saving, opened, session, box, closedAtChoice, mounted,
+    elements, link, saving, opened, session, closedAtChoice, mounted,
     project: () => project,
     sends: () => runtime.dispatched.filter(command => command.type === "session.send"),
     /** Sends `text` with `file` as a first message, which waits for the chat. */
@@ -159,7 +165,7 @@ for (const typed of [false, true]) test(`first messages that wait on a sleeping 
     await left.send("first words", first)
     if (typed) {
       await left.send("then these", second)
-      Object.assign(left.box, { text: "typed after", attachments: [third] })
+      left.session.workspace.drafts.edit(undefined, { text: "typed after", attachments: [third] })
     }
     headlessClient.setConnection(selectionConnection())
     const chosen = left.mounted()
@@ -174,9 +180,7 @@ for (const typed of [false, true]) test(`first messages that wait on a sleeping 
     const session = await returning
     await waitUntil(() => session.workspace.projectRoot !== undefined)
     assert.equal(session.sessionId, undefined, "the new chat shows, not the newest one")
-    const saved = headlessClient.inputCheckpoint
-    assert.ok(saved)
-    assert.deepEqual(createComposerDrafts(session.workspace.drafts.inactive, session.sessionId).adopt(saved), typed
+    assert.deepEqual(session.workspace.drafts.read(undefined), typed
       ? { text: "first words\nthen these\ntyped after", attachments: [first, { ...second, marker: "[File #2 b.txt]" }, { ...third, marker: "[File #3 c.txt]" }] }
       : { text: "first words", attachments: [first] })
     assert.deepEqual([...left.sends(), ...awake.dispatched.filter(command => command.type === "session.send")], [])

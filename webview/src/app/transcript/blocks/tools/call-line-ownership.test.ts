@@ -228,7 +228,7 @@ async function mountReader(blocks: readonly FrontendToolEntry[], open: readonly 
   viewport.properties.rectHeight = 400
   const put = (node: typeof group, top: number, rectHeight: number) => {
     Object.defineProperty(node.properties, "rectTop", { configurable: true, enumerable: true, get: () => top + READING - viewport.scrollTop })
-    node.properties.rectHeight = rectHeight
+    Object.assign(node.properties, { rectHeight, rectWidth: 100 })
   }
   put(above, -200, rowTop + 190)
   put(group, rowTop, 600)

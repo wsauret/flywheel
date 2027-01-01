@@ -470,7 +470,7 @@ describe("controls of a session a successor owes its continuation", () => {
     return offeredSessionControls(detail.view?.row, isInterruptible(detail.view?.status)).primary
   }
 
-  test("a child the cut paused offers its Interrupt, not its Resume", async () => {
+  test("a child the cut paused names its persona and offers its Interrupt, not its Resume", async () => {
     const { store, writer } = openStore()
     try {
       const session = { ...subagentMetadata("active"), conversationId: "child-conversation" }
@@ -499,6 +499,7 @@ describe("controls of a session a successor owes its continuation", () => {
       const detail = await detailOf(store, "child", session)
 
       expect(detail.view?.status.activity).toBe("waiting")
+      expect(detail.view?.row).toMatchObject({ kind: "subagent", persona: "Explorer" })
       expect(detail.view?.row.admittedActions).toContain("subagent.interrupt")
       expect(detail.view?.row.admittedActions).not.toContain("subagent.resume")
       expect(offered(detail)).toBe("interrupt")
