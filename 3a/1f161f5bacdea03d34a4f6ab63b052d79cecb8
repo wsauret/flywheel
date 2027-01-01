@@ -1,0 +1,40 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 79
+src/protocol/client/chat/transcript/file-change-body.ts
+  h_4b47e9e4a8b456 9,267-283
+src/protocol/git/diff/line-counts.ts
+  h_4b47e9e4a8b456 1-5
+src/tui/modules/review/view/diff-pane.tsx
+  h_4b47e9e4a8b456 7,160
+src/tui/modules/review/view/index.tsx
+  h_4b47e9e4a8b456 10-11,54
+src/tui/modules/review/view/list-pane.tsx
+  h_4b47e9e4a8b456 9,63
+src/tui/transcript/output-blocks/tools/tool-entry.tsx
+  h_4b47e9e4a8b456 8,222,414-418,439,442,445-453
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-multi-file-disclosure.test.ts
+  h_4b47e9e4a8b456 43,47
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-mutation-rendering.test.ts
+  h_4b47e9e4a8b456 339,375-417,444,447,450,463,532
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-proposed-diff.test.ts
+  h_4b47e9e4a8b456 102
+tests/unit/tui/transcript/output-blocks/tools/tool-entry-shell-mutations.test.ts
+  h_4b47e9e4a8b456 352
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 15,445,529-532
+webview/src/app/transcript/blocks/tools/tool-settlement.test.ts
+  h_4b47e9e4a8b456 11,116-147
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 326-329
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3a1f161f5bacdea03d34a4f6ab63b052d79cecb8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
