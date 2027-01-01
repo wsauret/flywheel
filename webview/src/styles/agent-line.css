@@ -74,7 +74,7 @@
 @media (pointer: coarse) {
   .subagent-block { --agent-line-height: 44px; --card-action-size: 44px; }
   .agent-line-open:focus-visible { outline-offset: calc(-1 * var(--fw-s2)); }
-  .subagent-block .agent-line { font-size: var(--fw-text-lg); }
+  .subagent-block .agent-line { font-size: var(--fw-text-sm); }
   .agent-line-controls > .workflow-action { min-width: 44px; min-height: 44px; }
   @container pane (width < 40rem) { .subagent-block { margin-block: 0; } }
 }
