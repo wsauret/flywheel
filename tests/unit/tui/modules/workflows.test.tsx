@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { expect, it } from "bun:test"
+import { expect, it, spyOn } from "bun:test"
 import { createRoot, createSignal, Show } from "solid-js"
 import type { AgentGroupBlock } from "../../../../src/infra/substrate/events/output-blocks.js"
 import { createRuntimeUiPatchSequencer } from "../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
@@ -163,7 +163,15 @@ async function mountChats(fake: ReturnType<typeof runtime>, front: "card" | "oth
   })
 }
 
+// Hold the spinner between paints without freezing the event-loop turns that let late reads finish.
+function holdCardTicks() {
+  const timer = setInterval(() => {}, 1_000)
+  clearInterval(timer)
+  return spyOn(globalThis, "setInterval").mockReturnValue(timer)
+}
+
 it("a running card's first frame after another chat holds what changed meanwhile, and reads nothing", async () => {
+  using _ticks = holdCardTicks()
   const fake = runtime(plan(agent("scout", "scout-session"), agent("report")))
   const chats = await mountChats(fake, "card")
   try {
@@ -185,6 +193,7 @@ it("a running card's first frame after another chat holds what changed meanwhile
 })
 
 it("a workflow and an agent that start while their chat is hidden are complete in the card's first frame", async () => {
+  using _ticks = holdCardTicks()
   const fake = runtime(plan(agent("scout"), agent("report")))
   const chats = await mountChats(fake, "other")
   try {
