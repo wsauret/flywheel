@@ -102,7 +102,7 @@ Plans, saved results and comparison reports contain no credentials. Existing con
 
 `--set provider=` takes one provider, or several separated by commas, such as `--set provider=opencode_go,omp_pass`. With several, a trial continues on another listed provider when one is at its limit. Flywheel's own routing makes the change inside the turn, and the model and effort stay the same. Each listed provider needs exactly one account, from the source that the [provider table](chat-ab/README.md#compare-revisions-with-paired-evaluations) names.
 
-- The list is a set. Its order has no effect, because Flywheel orders the routes itself: subscriptions first, then paid API keys, each by a fixed provider rank. For the example, OpenCode Go serves until its limit, then OMP Pass.
+- The list is a set. Its order has no effect, because Flywheel orders the routes itself: subscriptions first, then paid API keys, each by a fixed provider rank. In this example, Flywheel uses OMP Pass first, then OpenCode Go when OMP Pass reaches its limit.
 - Only listed providers can serve the root chat. A paid API key is used only when you list `openai_api` or `anthropic_api`.
 - Both arms must have the same list. The list is part of the treatment, so a run with a list and a run with one provider are different conditions.
 - With `omp_pass` in the list, Flywheel also ranks the lines of long command output with Stencil Spotlight, even while another provider serves the model. Do not compare such a run with a run that does not list `omp_pass`.
