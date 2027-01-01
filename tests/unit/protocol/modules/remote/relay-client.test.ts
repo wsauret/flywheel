@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { Exit } from "effect"
 
+import { createRuntimeConnection } from "../../../../../src/protocol/client/runtime/connection.js"
 import * as channel from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { canCreateProject, machineStatus, needsRuntime, projectPlacements, projectStatus, selectedMachine, type MachinePickerSnapshot, type RemoteRuntimeSummary } from "../../../../../src/protocol/modules/remote/machine-picker.js"
 import type { PairedRuntime } from "../../../../../src/protocol/modules/remote/relay-device.js"
@@ -231,9 +232,8 @@ describe("relay client presence recovery", () => {
     expect(client.snapshot().runtimes[0]).toMatchObject({ presence: "unpaired", placements: [] })
     expect(client.pairingLifetime("machine")?.aborted).toBe(true)
     expect(closed).toHaveBeenCalledTimes(1)
-    // The client's next attempt waits for a new pairing instead of asking again.
-    const parked = runSocket(client)
-    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+    // The client's next attempt ends at once and asks the machine nothing.
+    expect(Exit.isFailure(await runSocket(client))).toBe(true)
     expect(attach).toHaveBeenCalledTimes(1)
     attach.mockResolvedValue(endedChannel())
     using _pair = spyOn(pairing, "pairDevice").mockResolvedValue(paired)
@@ -241,8 +241,36 @@ describe("relay client presence recovery", () => {
     watches.at(-1)![3]([live])
     expect(client.snapshot().runtimes[0]?.presence).toBe("online")
     expect(client.pairingLifetime("machine")?.aborted).toBe(false)
-    await parked
+    await runSocket(client)
     expect(attach).toHaveBeenCalledTimes(2)
+  })
+
+  test.each(["before", "after"] as const)("an open chat states at once that the machine unpaired this device when presence says so %s its channel closes", async (order) => {
+    const { client } = await openClient(selected)
+    watches[0]![3]([live])
+    const channelClosed = Promise.withResolvers<void>()
+    const { ws, streams } = endedChannel()
+    using attach = spyOn(channel, "attachDeviceChannel").mockResolvedValue({
+      ws,
+      streams: { ...streams, readable: new ReadableStream({ start: (controller) => { void channelClosed.promise.then(() => { controller.close() }) } }) },
+    })
+    const connection = createRuntimeConnection({ socket: client.socket, waitForBackoff: async () => {} })
+    const stated = new Promise((resolve) => { connection.onHealthChange(resolve) })
+    connection.subscribe(() => {})
+    try {
+      while (attach.mock.calls.length === 0) await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+      if (order === "before") watches[0]![4]("device_not_paired")
+      channelClosed.resolve()
+      if (order === "after") {
+        // The next attach already waits for the machine to list the project.
+        watches[0]![3]([])
+        await new Promise<void>((resolve) => { setTimeout(resolve, 5) })
+        watches[0]![4]("device_not_paired")
+      }
+      expect(await stated).toMatchObject({ kind: "faulted", cause: "This device is not paired with the machine. Pair it again." })
+    } finally {
+      await connection.close()
+    }
   })
 })
 

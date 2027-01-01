@@ -1,4 +1,4 @@
-import { type Array as Arr, Deferred, Effect, Exit, Schema, type Scope, Semaphore, Stream } from "effect"
+import { type Array as Arr, Cause, Deferred, Effect, Exit, Schema, Result, type Scope, Semaphore, Stream } from "effect"
 import { Socket } from "effect/socket"
 
 import { asKeyPair, decodeJsonFrame, decodeSealedHello, fromBase64Url, ownedBytes, sealedHelloSigningBytes, toBase64Url } from "./relay-protocol.js"
@@ -151,6 +151,7 @@ function sealedError(failure: SealedChannelFailure, message: string): SealedChan
  *  two of them. */
 interface ChannelState {
   readonly established: Deferred.Deferred<EstablishedPeer, SealedChannelError>
+  /** Fails with the transport's own error once the run ends. */
   readonly ended: Deferred.Deferred<never, Socket.SocketError>
   keys: DirectionalKeys | undefined
   sendCounter: bigint
@@ -265,8 +266,10 @@ export function sealedSocket(inner: Socket.Socket, identity: SealedIdentity, pee
     const current = freshState()
     Deferred.doneUnsafe(currentRun, Effect.succeed(current))
     // When this run ends, the next write waits for the next run.
-    yield* Effect.addFinalizer(() => Effect.sync(() => {
-      Deferred.doneUnsafe(current.ended, Effect.fail(new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) })))
+    yield* Effect.addFinalizer((exit) => Effect.sync(() => {
+      const failure = Exit.isFailure(exit) ? Cause.findError(exit.cause) : undefined
+      const transportError = failure !== undefined && Result.isSuccess(failure) && Socket.isSocketError(failure.success) ? failure.success : undefined
+      Deferred.doneUnsafe(current.ended, Effect.fail(transportError ?? new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) })))
       currentRun = Deferred.makeUnsafe<ChannelState>()
       if (!current.failed) Deferred.doneUnsafe(current.established, Effect.fail(sealedError("frame_before_hello", "the channel closed")))
     }))
@@ -324,7 +327,9 @@ export function sealedSocket(inner: Socket.Socket, identity: SealedIdentity, pee
       if (Socket.isCloseEvent(chunk)) return transport.write(chunk)
       return Effect.suspend(() => Deferred.await(currentRun)).pipe(
         Effect.flatMap((current) => Deferred.await(current.established).pipe(
-          Effect.mapError((error) => new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause: error }) })),
+          // A handshake that the end of the run cut off fails with that end,
+          // such as the relay's refusal of the attach, and not with the wait.
+          Effect.catch((error) => current.failed ? Effect.fail(new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause: error }) })) : Deferred.await(current.ended)),
           // Uninterruptible once the permit is held: a claimed counter must reach
           // the wire, or the next writer's frame arrives as a gap. Waiting for
           // the permit stays interruptible.

@@ -3,6 +3,7 @@ import { Socket } from "effect/socket"
 
 import type { ProjectOffers } from "../../client/projects/add-project.js"
 import type { ForgetProjectOutcome } from "../../runtime/account-attach.js"
+import { AccountAttachFailedError } from "../../runtime/app-service-types.js"
 import { reconnectBackoffMs } from "../../runtime-liveness.js"
 import { attachDeviceChannel, RelayRefusal, watchPresence, type DeviceChannel, type PresenceWatch } from "./relay-channel.js"
 import type { MachinePicker, MachinePickerSnapshot, RemoteCreation, RemotePairing, RemoteStart } from "./machine-picker.js"
@@ -111,6 +112,12 @@ interface RuntimeState extends ControlledMachine {
   retry: ReturnType<typeof setTimeout> | undefined
 }
 
+/** Why a wait that `signal` ended failed: the end of the pairing says so
+ *  itself, and any other end is another choice. */
+function endedWait(signal: AbortSignal): Error {
+  return signal.reason instanceof RelayRefusal ? signal.reason : new Error("the selected project changed")
+}
+
 function subscribe<T>(listeners: Set<T>, listener: T): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
@@ -128,8 +135,8 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
   let creation: RemoteCreation | undefined
   let closed = false
   // Attach attempts parked on a placement its machine is starting; presence
-  // resolves them the moment the placement reports live, and forgetting the
-  // machine rejects them.
+  // resolves them the moment the placement reports live, and the end of the
+  // pairing rejects them.
   const awaitingLive = new Set<{ readonly selection: RemoteSelection; readonly resolve: () => void; readonly reject: (cause: Error) => void }>()
   // Attach attempts made while nothing is selected park here rather than fail:
   // failing would put the client's connection into backoff, and the person
@@ -220,7 +227,6 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     stopWatching(state, refusal)
     state.placements = []
     state.presence = "unpaired"
-    for (const waiter of awaitingLive) if (waiter.selection.runtimeId === runtimeId) waiter.reject(refusal)
     if (start?.selection.runtimeId === runtimeId) start = undefined
     publish()
   }
@@ -234,7 +240,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     return new Promise((resolve, reject) => {
       const settle = (outcome: () => void) => { clearTimeout(timer); signal.removeEventListener("abort", abort); awaitingLive.delete(waiter); outcome() }
       const waiter = { selection, resolve: () => settle(resolve), reject: (cause: Error) => settle(() => reject(cause)) }
-      const abort = () => waiter.reject(new Error("the selected project changed"))
+      const abort = () => waiter.reject(endedWait(signal))
       const timer = setTimeout(() => {
         if (start?.selection === selection) {
           start = { selection, status: "failed" }
@@ -299,7 +305,7 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     return new Promise((resolve, reject) => {
       const settle = (outcome: () => void) => { signal.removeEventListener("abort", abort); awaitingListed.delete(waiter); outcome() }
       const waiter = () => { if (placementOf(selection) !== undefined) settle(resolve) }
-      const abort = () => settle(() => reject(new Error("the selected project changed")))
+      const abort = () => settle(() => reject(endedWait(signal)))
       awaitingListed.add(waiter)
       signal.addEventListener("abort", abort, { once: true })
     })
@@ -414,11 +420,14 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
    *  presence lists it. So is one that an interrupted attach was starting: its
    *  channel closed, and only a new one hears that the start failed.
    *
+   *  The end of the pairing ends every wait, and each later attach at once,
+   *  because presence never lists a project of that machine again.
+   *
    *  `attempt` aborts when the client gives this attach up. It alone closes the
    *  channel, because the person can choose the attached project again, which
    *  ends the selection's lifetime but not its lane. */
   async function attach(state: RuntimeState, current: RemoteSelection, attempt: AbortSignal) {
-    const signal = AbortSignal.any([selectionLifetime.signal, attempt])
+    const signal = AbortSignal.any([state.lifetime.signal, selectionLifetime.signal, attempt])
     if (closed || selected !== current) throw new Error("the selected project changed")
     if (start?.status === "starting" && start.selection === current && start !== waking) await whenLive(current, signal)
     else await whenListed(current, signal)
@@ -473,8 +482,9 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
     if (!state) return yield* Socket.fromTransformStream(Effect.fail(openFailure(new Error("the selected machine is no longer paired"))))
     const inner = yield* Socket.fromTransformStream(Effect.tryPromise({
       try: (attempt) => dial(state, attempt).catch((cause: unknown) => {
-        if (cause instanceof RelayRefusal && cause.reason === "device_not_paired") endPairing(state, cause)
-        throw cause
+        if (!(cause instanceof RelayRefusal) || cause.reason !== "device_not_paired") throw cause
+        endPairing(state, cause)
+        throw new AccountAttachFailedError(cause.message)
       }),
       catch: openFailure,
     }).pipe(Effect.map((channel) => channel.streams)))
@@ -557,9 +567,6 @@ export async function createRelayClient(store: DeviceStore, { moveSelectionState
       const state = runtimes.get(runtimeId)
       if (state) stopWatching(state)
       runtimes.delete(runtimeId)
-      for (const waiter of awaitingLive) {
-        if (waiter.selection.runtimeId === runtimeId) waiter.reject(new Error("the selected machine is no longer paired"))
-      }
       if (start?.selection.runtimeId === runtimeId) start = undefined
       if (creation?.runtimeId === runtimeId) creation = undefined
       const leftSelection = selected?.runtimeId === runtimeId

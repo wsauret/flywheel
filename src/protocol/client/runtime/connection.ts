@@ -718,11 +718,13 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
         // A silent lane last heard the runtime at its last frame, a whole
         // silence deadline ago, and the fault window counts from there.
         if (endCause.kind === "silent") beginRecovery(lastFrameAt)
-        // A protocol refusal repeats at every attempt until the versions
-        // agree, and the fault it raised stands until then, so only the first
-        // of a run with the same cause is reported.
+        // The runtime said why it refused this attach, or speaks another
+        // protocol. Either repeats at every attempt until its cause ends, and
+        // the fault it raised stands until then, so only the first of a run
+        // with the same cause is reported.
+        const refusal = attachRefusal(cause)
         const refused = protocolRefusal(cause)
-        const refusedAgain = refused !== undefined && health.kind === "faulted" && health.cause === refused.message
+        const refusedAgain = health.kind === "faulted" && health.cause !== undefined && health.cause === (refusal ?? refused)?.message
         if (!lostToCleanClose(cause) && endCause.kind !== "requested" && !refusedAgain) options.onDiagnostic?.("runtime event lane ended", endCause)
         nothingListening = foundNothingListening(cause)
         // A call that waited for this attach fails with its cause; a lane
@@ -738,9 +740,8 @@ export function createRuntimeConnection(options: RuntimeConnectionOptions): Runt
           options.onClientMismatch?.()
           return
         }
-        // The runtime said why it refused this attach; that is a fault now,
-        // in its words, not something the next attempt heals in silence.
-        const refusal = attachRefusal(cause)
+        // A stated refusal is a fault now, in the runtime's words, not
+        // something the next attempt heals in silence.
         if (refusal !== undefined) fault(refusal.message, refusal.refusal ?? { kind: "project-open" })
         // The runtime speaks another protocol. The loop keeps attaching: a
         // runtime that updates, or a host that follows the runtime's build
