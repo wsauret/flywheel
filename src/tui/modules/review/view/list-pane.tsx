@@ -6,7 +6,7 @@ import { useHoverHighlight } from "../../../components/controls/use-hover-highli
 import { useTheme } from "../../../context/theme.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
 import { TOOLBAR_ROWS } from "../file-list.js"
-import { countWords } from "./diff-pane.js"
+import { lineCountWords } from "../../../../protocol/git/diff/line-counts.js"
 import type { ReviewModel } from "../model.js"
 import type { FileListRow } from "../source.js"
 
@@ -60,7 +60,7 @@ function TreeRow(props: { readonly model: ReviewModel; readonly row: FileListRow
   const drafts = () => { const count = view()?.comments().filter(({ sent }) => !sent).length ?? 0; return count > 0 ? `●${count}` : "" }
   const viewed = () => row.kind === "file" && props.model.viewed(row.file) ? "✓" : ""
   const indent = () => " ".repeat(Math.min(row.depth * 2, Math.floor(props.model.geometry().listWidth / 3)))
-  const counts = row.kind === "file" ? countWords(row.file) : undefined
+  const counts = row.kind === "file" ? lineCountWords(row.file.additions, row.file.deletions) : undefined
   const color = () => row.kind === "folder" ? theme.textMuted : mark.active() ? theme.text : viewed() ? theme.textMuted : theme.textSubtle
   const name = () => {
     const badges = [counts?.added, counts?.removed, drafts(), viewed()].reduce((sum, word) => word ? sum + displayWidth(word) + 1 : sum, 0)

@@ -6,6 +6,7 @@ import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiff, type ProvisionalDiffFile
 import type { FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../transcript/transcript-protocol-types.js"
 import { MUTATION_FILE_PREVIEW_BYTES, type MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
+import { lineCountWords } from "../../../git/diff/line-counts.js"
 import { parsePatch } from "../../../git/diff/patch.js"
 import { formatBytes } from "../attachments.js"
 import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.js"
@@ -261,6 +262,23 @@ export function fileChangeDetail(body: FileChangeBody): string | undefined {
 export function fileChangeHeading(tool: FrontendToolEntry, body: FileChangeBody): string | undefined {
   const evidence = body.kind === "actual" ? body.mutationEvidence : tool.mutationEvidence
   return changeHeading(tool, evidence, body.kind === "proposed" ? body.proposedDiff : undefined)
+}
+
+/** The lines that an applied file change added and removed, for the row that names its files, with the words that a
+ *  screen reader says for them. Undefined when nothing landed or no line changed, and when the evidence holds only part
+ *  of the diff, because its totals then count too few lines. */
+export function fileChangeLines(tool: FrontendToolEntry, body: FileChangeBody): (ReturnType<typeof lineCountWords> & { readonly spoken: string }) | undefined {
+  const evidence = body.kind === "actual" ? body.mutationEvidence : tool.mutationEvidence
+  if (evidence === undefined || evidence.applied === 0 || evidence.omissions > 0
+    || tool.watchCommand || fileChangeHeading(tool, body) === undefined) return undefined
+  const { addedLines, removedLines } = evidence
+  if (addedLines === 0 && removedLines === 0) return undefined
+  const lines = (count: number) => `${count} ${count === 1 ? "line" : "lines"}`
+  return {
+    ...lineCountWords(addedLines, removedLines),
+    spoken: addedLines === 0 ? `${lines(removedLines)} removed`
+      : `${lines(addedLines)} added${removedLines === 0 ? "" : `, ${removedLines} removed`}`,
+  }
 }
 
 type RemovedDirectoryEntry = Extract<MutationFilesEntry, { kind: "removed_directory" }>

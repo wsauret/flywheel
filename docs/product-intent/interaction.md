@@ -76,7 +76,7 @@ An open file edit shows proposed changes as a diff while input arrives, includin
 
 ## PI-INTERACTION-142: File changes start closed
 
-On every client, an edit or write that is running or changed a file is a closed row outside routine tool groups. Each row names the files beside the tool name as they become known. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows, except the row of a generated picture, also start closed and show their details only when opened.
+On every client, an edit or write that is running or changed a file is a closed row outside routine tool groups. Each row names the files beside the tool name as they become known. An applied change then shows its added and removed lines, such as +9 -3. Opening it shows the proposed or actual changes. Warnings and failures stay visible when it is closed. Other web tool rows, except the row of a generated picture, also start closed and show their details only when opened.
 
 ## PI-INTERACTION-211: Tool headers control visibility and bodies control preview length
 

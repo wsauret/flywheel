@@ -5,7 +5,7 @@ import { blockIdentity } from "../../../../protocol/transcript/block-identity.js
 import { toolActivity, toolProcess } from "../../../../protocol/client/chat/transcript/transcript-model.js"
 import { showsMadePicture } from "../../../../protocol/client/chat/transcript/tool-run-category.js"
 import { COMMAND_END_LABELS } from "../../../../protocol/client/work/background-index.js"
-import { disclosedCommand, fileChangeDetail, fileDiffFiles, fileChangeHeading, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, presentsEvidence, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeDetail, fileDiffFiles, fileChangeHeading, fileChangeLines, isShellMutationEntry, isShellMutationRunning, mutationEvidenceNotices, presentsAsFileChange, presentsEvidence, rowHeadline, rowPresentation, rowWritePolicy, selectFileChangeBody, shellMutationFiles, showsShellMutationOutput } from "../../../../protocol/client/chat/transcript/file-change-body.js"
 import { getToolDisplay } from "@infra/substrate/output/tools/tool-display-registry.js"
 import { StyledText, bold as stBold, fg as stFg, type BoxRenderable, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import { highlightExecuteInputs, highlightToolDetail, linkifyChunks } from "@tui/adapters/tool-detail-highlight.js"
@@ -219,6 +219,7 @@ function AgentToolEntry(props: ToolEntryProps) {
   const activeRowPresentation = createMemo(() => rowPresentation(props.block, activeProcessControl() !== undefined))
   // A row that shows its call's summary shows the command it hides in its body (PI-INTERACTION-198).
   const headline = createMemo(() => fileChangeHeading(props.block, selectedFileBody()) ?? (rowHeadline(activeRowPresentation()) || fileChangeDetail(selectedFileBody())))
+  const changedLines = createMemo(() => fileChangeLines(props.block, selectedFileBody()))
   // Keyed by the command's text, so an update of the row's output never highlights it again.
   const command = createMemo(() => props.block.watchCommand ? undefined : disclosedCommand(props.block))
   const commandChunks = createMemo(() => {
@@ -410,6 +411,11 @@ function AgentToolEntry(props: ToolEntryProps) {
       chunks.push(...lit.map((c) => isInterrupted() ? stStrike(c) : c))
     }
 
+    const lines = changedLines()
+    const counts: TextChunk[] = []
+    if (lines?.added) counts.push(stFg(theme.success)(` ${lines.added}`))
+    if (lines?.removed) counts.push(stFg(theme.error)(` ${lines.removed}`))
+
     const suffix: TextChunk[] = []
     if (props.block.exitCode != null && props.block.exitCode !== 0) {
       suffix.push(stFg(theme.textMuted)(` (exit ${props.block.exitCode})`))
@@ -430,14 +436,21 @@ function AgentToolEntry(props: ToolEntryProps) {
         ? stBold(stFg(theme.primaryBright)(chevron))
         : stFg(theme.primary)(chevron))
     }
-    return { prefix, detail: chunks, suffix }
+    return { prefix, detail: chunks, counts, suffix }
   })
   const visibleHeaderChunks = createMemo(() => {
-    const { prefix, detail, suffix } = headerChunks()
+    const { prefix, detail, counts, suffix } = headerChunks()
     const control = activeProcessControl()
     const waiting = !isInterrupted() && rowWaitsForProcessor(props.rowControls, props.block)
-    return wrapToolRowChunks(prefix, detail, measured.width(), [], props.block.runCategoryOverride === "execute" ? 2 : undefined,
-      [...suffix, ...(waiting ? processorWaitChunks(theme) : []), ...(control === undefined ? [] : processControlChunks(theme, control.label, toggle.controlHovered(control.label)))])
+    const end = [...suffix, ...(waiting ? processorWaitChunks(theme) : []), ...(control === undefined ? [] : processControlChunks(theme, control.label, toggle.controlHovered(control.label)))]
+    const wrapped = (maxLines: number | undefined, tail: readonly TextChunk[]) => wrapToolRowChunks(prefix, detail, measured.width(), [], maxLines, tail)
+    const limit = props.block.runCategoryOverride === "execute" ? 2 : undefined
+    if (counts.length === 0) return wrapped(limit, end)
+    // A message of any length can follow the counts, and a cut must not take the names to make room for it.
+    if (props.block.status === "error" || props.block.status === "blocked") return wrapped(limit, [...counts, ...end])
+    // The counts never add a line: the names give up the room that the counts need.
+    const height = wrapped(limit, end).filter(chunk => chunk.text === "\n").length + 1
+    return wrapped(height, [...counts, ...end])
   })
   const headerContent = createMemo(() => new StyledText(visibleHeaderChunks()))
   let headerText: TextRenderable | undefined

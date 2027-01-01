@@ -12,7 +12,7 @@ import type { RoleAssignmentView } from "../../../../../src/protocol/auth/role-p
 import { parseSessionLink } from "../../../../../src/protocol/client/session/session-links.js"
 import { isReturnedInputNotice } from "../../../../../src/protocol/transcript/composer-returns.js"
 import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText } from "../../../../../src/protocol/runtime/app-service-types.js"
-import { disclosedCommand, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
+import { disclosedCommand, fileChangeLines, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { WriteSyntaxThemeId } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
 import type { ResidentBody } from "../../../../../src/protocol/client/chat/transcript/transcript-view.js"
@@ -442,6 +442,7 @@ export function createToolPresentation(props: ToolProps) {
     return o.contentLines > 0 || o.invocationBytes > 0
   }
   const fileChangeBody = createMemo(() => selectFileChangeBody(props.entry, props.streaming, props.body))
+  const changedLines = createMemo(() => fileChangeLines(props.entry, fileChangeBody()))
   const hasEvidenceReference = () => {
     const body = fileChangeBody()
     return body.kind === "actual" && body.mutationEvidence !== undefined
@@ -525,6 +526,10 @@ export function createToolPresentation(props: ToolProps) {
       return <>
         <span class="tool-title">{title()}</span>
         <Show when={shown()}><span class={summarized() ? "tool-detail tool-summary" : "tool-detail"}>{shown()}</span></Show>
+        <Show when={!line() && changedLines()}>{lines => <span class="changed-lines">
+          <span aria-hidden="true"><span class="lines-added">{lines().added}</span> <span class="lines-removed">{lines().removed}</span></span>
+          <span class="visually-hidden">{lines().spoken}</span>
+        </span>}</Show>
         <Show when={line()?.shared.count}>{count => <span class="line-count">{count()}</span>}</Show>
         <Show when={line()?.shared.ending}>{ending => <span class={summarized() ? "line-ending tool-summary" : "line-ending"}>{ending()}</span>}</Show>
         <Show when={line()?.shared.failures}>{failures => <span class="line-failures">{failures()}</span>}</Show>

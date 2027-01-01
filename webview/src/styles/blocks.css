@@ -323,6 +323,10 @@
   [data-command-body] > pre.code { padding: var(--fw-s2); }
 }
 .exit-code { font-size: var(--fw-text-xs); margin-left: auto; flex: 0 0 auto; }
+/* The names of the changed files give up their width first, so the counts are never cut. */
+.changed-lines { flex: none; font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lines-added { color: var(--fw-success); }
+.lines-removed { color: var(--fw-error); }
 /* Tight children reserve their metadata slot so reveal never shifts a detail. */
 .tool.compact .disclosure { align-items: flex-start; }
 .tool.compact .chevron { height: 1lh; }

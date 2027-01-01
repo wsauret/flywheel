@@ -99,7 +99,7 @@ describe("tool entry proposed diff", () => {
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const lines = result.captureCharFrame().split("\n")
       expect(lines.join("\n")).toContain("const short = 1")
-      expect(lines[0]).toContain("Write created.ts ▾")
+      expect(lines[0]).toContain("Write created.ts +1 ▾")
       expect(lines.join("\n")).not.toMatch(/Show all|Show less/)
     } finally {
       result.renderer.destroy()

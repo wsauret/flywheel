@@ -8,6 +8,7 @@ import { blockIdentity } from "../../../../../../src/protocol/transcript/block-i
 import { outputCursor, type OutputDelta } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { fakeConnection, SESSION, settle } from "../../../../../../tests/unit/protocol/client/chat/transcript/_transcript-store-fixtures.js"
+import { textContent } from "../../../../test-support/render-ownership-host-fixture.js"
 import { mutationEvidenceFixture } from "../../../../../../tests/fixtures/mutation-evidence-fixture.js"
 
 const originalObserver = Object.getOwnPropertyDescriptor(globalThis, "IntersectionObserver")
@@ -110,6 +111,38 @@ test("a proposed file keeps its nodes when its evidence lands, and its name keep
     assert.deepEqual(Object.values(named("src/a.ts")).map((node, index) => node === Object.values(before)[index]), [true, true, true], "the landed file is the proposed one")
     assert.equal(before.name.ownerDocument.activeElement, before.name)
   } finally { row.dispose(); stored.reader.dispose() }
+})
+
+// PI-INTERACTION-142
+test("a file change states its added and removed lines once it is applied, and keeps them in place when it opens", async () => {
+  const change = (path: string, added: number, removed: number) => ({ path, change: "modified" as const,
+    unifiedDiff: `@@ -1,${removed} +1,${added} @@\n${"-old\n".repeat(removed)}${"+new\n".repeat(added)}` })
+  const edit: FrontendToolEntry = { ...command, id: "edit-1", name: "edit", action: "file_edit", fileChangeKind: "patch", status: "pending",
+    presentation: { name: "Edit", detail: "src/a.ts" }, content: undefined, exitCode: undefined }
+  for (const [pending, files, shown, spoken] of [
+    [edit, [change("src/a.ts", 9, 3)], "+9 -3", "9 lines added, 3 removed"],
+    [shellMutation, [change("src/a.ts", 1, 1)], "+1 -1", "1 line added, 1 removed"],
+    [edit, [change("src/a.ts", 1200, 0), change("src/b.ts", 34, 0)], "+1,234", "1234 lines added"],
+    [edit, [change("src/a.ts", 0, 3)], "-3", "3 lines removed"],
+  ] as const) {
+    const stored = await retained({ version: 1, files: [...files], omissions: [] })
+    const row = fixture.mountToolRow(pending, stored.reader)
+    try {
+      const counts = () => row.withClass("changed-lines")
+      assert.equal(counts().length, 0, "a running change has no counts")
+      row.settle({ ...pending, status: "error", errorMessage: "refused" })
+      assert.equal(counts().length, 0, "a change that did not land has no counts")
+      row.settle({ ...pending, status: "completed", mutationEvidence: stored.evidence })
+      const [landed] = counts()
+      assert.ok(landed)
+      assert.deepEqual(landed.children.filter(child => child.tag === "span").map(child => textContent(child).trim()), [shown, spoken])
+      row.open()
+      assert.equal(counts()[0], landed)
+      // The totals miss the lines of a diff that was not kept.
+      row.settle({ ...pending, status: "completed", mutationEvidence: { ...stored.evidence, omissions: 1 } })
+      assert.equal(counts().length, 0)
+    } finally { row.dispose(); stored.reader.dispose() }
+  }
 })
 
 test("added shell files use Write source and its palette while mixed rows keep Edit and modified diffs", async () => {

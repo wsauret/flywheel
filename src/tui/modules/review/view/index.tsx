@@ -7,7 +7,8 @@ import { useTheme } from "../../../context/theme.js"
 import { BOLD } from "../../../terminal/text-attributes.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
 import { plural } from "../comment.js"
-import { countWords, DiffPane } from "./diff-pane.js"
+import { lineCountWords } from "../../../../protocol/git/diff/line-counts.js"
+import { DiffPane } from "./diff-pane.js"
 import { ListPane } from "./list-pane.js"
 import type { Hint, ReviewModel } from "../model.js"
 import { Sheets } from "./sheets.js"
@@ -50,7 +51,7 @@ function Header(props: { readonly model: ReviewModel }) {
   const drafts = () => props.model.drafts().length
   const viewed = () => `${props.model.viewedCount()}/${files()} viewed`
   const draftWords = () => drafts() > 0 ? plural(drafts(), "draft") : ""
-  const sums = () => { const { added, removed } = countWords(totals()); return [plural(files(), "file"), added, removed] }
+  const sums = () => { const { added, removed } = lineCountWords(totals().additions, totals().deletions); return [plural(files(), "file"), added, removed] }
   const compact = () => width(props.model) < 80
   const roomy = () => width(props.model) - 69 - viewed().length - draftWords().length - 4 > sums().join(" ").length + 3
   const locked = () => !!(props.model.target() || props.model.sheet() || props.model.busy())

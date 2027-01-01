@@ -336,7 +336,7 @@ describe("tool entry mutation rendering", () => {
     const expanded = async () => (await settledFrameLines(result, fixture)).some((line) => line.includes("Show less"))
     try {
       const label = name === "edit" ? "Edit" : "Write"
-      const header = `• ${label} example.ts`
+      const header = `• ${label} example.ts ${name === "edit" ? "+32 -32" : "+40"}`
       expect(await restingFrameLines(result)).toEqual([`${header} ▸`])
       expect(fixture.calls).toHaveLength(0)
       const verb = result.captureSpans().lines[0]?.spans.find(span => span.text.includes(label))
@@ -372,6 +372,49 @@ describe("tool entry mutation rendering", () => {
     }
   })
 
+  // PI-INTERACTION-142
+  it("states the added and removed lines of an applied change after its names, and never adds a line for them", async () => {
+    const change = (path: string, added: number, removed: number) => ({ path, change: "modified" as const,
+      unifiedDiff: `@@ -1,${removed} +1,${added} @@\n${"-old\n".repeat(removed)}${"+new\n".repeat(added)}` })
+    const evidence = async (...files: ReturnType<typeof change>[]) => {
+      const fixture = await mutationEvidenceFixture({ version: 1, files, omissions: [] })
+      fixture.reader.dispose()
+      return fixture.evidence
+    }
+    const one = await evidence(change("src/a.ts", 9, 3))
+    const fits = await evidence(change(`src/${"reconnect-".repeat(4)}delay.ts`, 9, 3))
+    const wraps = await evidence(change(`src/${"reconnect-".repeat(5)}a.ts`, 9, 3))
+    const failed = { status: "error" as const, errorMessage: "Sanitized failure" }
+    const omitted = await mutationEvidenceFixture([{ path: "src/a.ts", patch: "+new\n" }, { path: "src/big.ts", omission: "target_over_bound" }])
+    omitted.reader.dispose()
+    const rows: readonly [ToolEntryType, number, string[]][] = [
+      [{ ...editEntry(), mutationEvidence: one }, 100, ["Edit a.ts +9 -3 ▸"]],
+      [{ ...editEntry(), mutationEvidence: await evidence(change("a.ts", 1200, 0), change("b.ts", 34, 0)) }, 100, ["Edit a.ts, b.ts +1,234 ▸"]],
+      [{ ...editEntry(), mutationEvidence: await evidence(change("a.ts", 0, 3)) }, 100, ["Edit a.ts -3 ▸"]],
+      [{ ...editEntry(), name: "bash", action: "shell_exec", fileChangeKind: undefined, declaresMutation: true, mutationEvidence: one }, 100, ["Edit a.ts +9 -3 ▸"]],
+      [{ ...editEntry(), ...failed, mutationEvidence: one }, 100, ["Edit a.ts +9 -3 Sanitized failure ▸"]],
+      [{ ...editEntry(), ...failed }, 100, ["Edit sanitized-example.ts Sanitized failure"]],
+      [{ ...editEntry(), status: "pending", proposedDiff }, 100, ["Edit sanitized-example.ts ▸"]],
+      // The totals miss the lines of a diff that was not kept.
+      [{ ...editEntry(), mutationEvidence: omitted.evidence }, 100, ["Edit a.ts, big.ts ▸"]],
+      [{ ...editEntry(), mutationEvidence: fits }, 100, [`Edit ${"reconnect-".repeat(4)}delay.ts +9 -3 ▸`]],
+      [{ ...editEntry(), mutationEvidence: fits }, 60, [`Edit ${"reconnect-".repeat(4)}dela… +9 -3 ▸`]],
+      // A name that is wider than the row wraps as it does without counts.
+      [{ ...editEntry(), mutationEvidence: wraps }, 60, [`Edit ${"reconnect-".repeat(5)}a.t`, "     s +9 -3 ▸"]],
+    ]
+    for (const [block, width, expected] of rows) {
+      const result = await renderToolEntry(block, { width })
+      try {
+        await result.renderOnce()
+        // The gutter mark of a running row turns.
+        expect((await restingFrameLines(result)).map(line => line.slice(2))).toEqual(expected)
+        const color = (text: string) => result.captureSpans().lines[0]?.spans.find(span => span.text.trim() === text)?.fg
+        if (expected[0]!.includes("+9")) expect(color("+9")?.equals(theme.success)).toBe(true)
+        if (expected[0]!.includes("-3")) expect(color("-3")?.equals(theme.error)).toBe(true)
+      } finally { result.renderer.destroy() }
+    }
+  })
+
   it("shows Markdown writes as source instead of formatting the markup", async () => {
     const result = await renderToolEntry(writeEntry("# Heading\n\n**bold source**", {
       path: "README.md",
@@ -398,13 +441,13 @@ describe("tool entry mutation rendering", () => {
       "     2 +const second = 3",
     ]
     try {
-      expect(await restingFrameLines(result)).toEqual(["• Edit sanitized-example.ts ▸"])
+      expect(await restingFrameLines(result)).toEqual(["• Edit sanitized-example.ts +1 -1 ▸"])
       await openFileRow(result)
 
-      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▸"), ...fillerRows(17), "      Show all"])
+      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts +1 -1 ▾", ...body("▸"), ...fillerRows(17), "      Show all"])
       await result.mockMouse.click(8, 2)
 
-      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts ▾", ...body("▾"), ...fillerRows(23), "      Show less"])
+      expect(await settledFrameLines(result, fixture)).toEqual(["• Edit sanitized-example.ts +1 -1 ▾", ...body("▾"), ...fillerRows(23), "      Show less"])
     } finally {
       result.renderer.destroy(); fixture.reader.dispose()
     }
@@ -417,7 +460,7 @@ describe("tool entry mutation rendering", () => {
       await openFileRow(result)
 
       expect(await settledFrameLines(result, fixture)).toEqual([
-        "• Edit sanitized-example.ts ▾",
+        "• Edit sanitized-example.ts +1 -1 ▾",
         "      src/sanitized-example.ts",
         "     1  const first = 1",
         "     2 -const second = 2",
@@ -486,7 +529,7 @@ describe("tool entry mutation rendering", () => {
       await openFileRow(result)
       for (let frame = 0; frame < 3; frame++) { await result.renderOnce(); await fixture.settle() }
       const collapsed = await restingFrameLines(result)
-      expect(collapsed[0]).toBe("• Edit first.ts ▾")
+      expect(collapsed[0]).toBe("• Edit first.ts +1 -1 ▾")
       expect(collapsed.some((line) => line.includes("src/first.ts"))).toBe(true)
       expect(collapsed.join("\n")).toContain("Show all")
       expect(hydrate).not.toHaveBeenCalled()

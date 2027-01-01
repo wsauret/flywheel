@@ -4,6 +4,7 @@ import { useRenderer } from "@opentui/solid"
 import { Key } from "@solid-primitives/keyed"
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, type Accessor, type JSX } from "solid-js"
 import { ComposerBody } from "../../../components/composer/frame/composer-frame.js"
+import { lineCountWords } from "../../../../protocol/git/diff/line-counts.js"
 import { useTheme } from "../../../context/theme.js"
 import { BOLD } from "../../../terminal/text-attributes.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
@@ -20,11 +21,6 @@ import { createSyntax, type NearLine, type Piece } from "./syntax.js"
 import { wordMarks } from "./word-marks.js"
 
 type ItemOf<Kind extends Item["kind"]> = Accessor<Extract<Item, { kind: Kind }>>
-
-export const countWords = ({ additions, deletions }: Pick<ReviewFile, "additions" | "deletions">) => ({
-  added: additions > 0 ? `+${additions.toLocaleString("en-US")}` : "",
-  removed: deletions > 0 ? `-${deletions.toLocaleString("en-US")}` : "",
-})
 
 const STATUS_WORDS = { added: "new", deleted: "deleted", modified: "", renamed: "renamed", copied: "copied", typechange: "new type" } as const satisfies { readonly [Status in ReviewFile["status"]]: string }
 
@@ -161,7 +157,7 @@ function FileHeader(props: { readonly model: ReviewModel; readonly path: string;
   const end = createMemo((): readonly TextChunk[] => {
     const found = view()
     if (!found) return []
-    const { added, removed } = countWords(found.file)
+    const { added, removed } = lineCountWords(found.file.additions, found.file.deletions)
     const drafts = found.comments().filter(({ sent }) => !sent).length
     const note = closedReason(found.file)
     const { palette } = props
