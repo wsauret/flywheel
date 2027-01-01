@@ -93,6 +93,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
   const footer = createMemo(() => {
     const view = props.view(props.tab)
     const item = view.rows[view.cursor]
+    if (item?.kind === "action") return `enter ${item.hint} · ${agentsFooter()}`
     if (props.tab === "agents") return agentsFooter(item?.kind === "agent" ? { stops: item.entry.row.stop !== undefined } : item?.kind === "more" ? { more: item.label } : undefined)
     if (item?.kind === "more") return `enter ${item.label.toLowerCase()} · ${commandsFooter()}`
     return commandsFooter(item?.kind === "command" ? { stops: item.row.stop !== undefined, output: props.togglesOutput(item.row) } : undefined)
@@ -176,8 +177,13 @@ export function BackgroundModal(props: BackgroundModalProps) {
       const tail = createMemo(() => props.tail(at.item().id))
       const agent = () => { const item = at.item(); return item.kind === "agent" ? item : undefined }
       const command = () => { const item = at.item(); return item.kind === "command" ? item : undefined }
+      const action = () => { const item = at.item(); return item.kind === "action" ? item : undefined }
       const more = () => { const item = at.item(); return item.kind === "more" ? item : undefined }
-      const label = () => { const item = at.item(); return item.kind === "heading" ? `${item.label} ${item.count}` : undefined }
+      const label = () => {
+        const item = at.item()
+        if (item.kind !== "heading") return undefined
+        return item.count === undefined ? item.label : `${item.label} ${item.count}`
+      }
       return (
         <box id={at.item().id} flexDirection="column" flexShrink={0} paddingBottom={list.tab === "commands" ? 1 : 0}>
           <Show when={label()} fallback={
@@ -194,6 +200,11 @@ export function BackgroundModal(props: BackgroundModalProps) {
                   scrolls the transcript under that live selection. */}
               <text selectable={false} width={MARK_WIDTH} flexShrink={0} fg={theme.primary}>{selected() ? ">" : " "}</text>
               <Switch>
+                <Match when={action()}>{(item) => (
+                  <text selectable={false} fg={theme.text} wrapMode="word" attributes={selected() ? BOLD : undefined}>
+                    {item().label}<span style={{ fg: theme.textMuted }}>{item().detail ? `  ${item().detail}` : ""}</span>
+                  </text>
+                )}</Match>
                 <Match when={agent()}>{(item) => <Agent item={item()} selected={selected()} />}</Match>
                 <Match when={command()}>{(item) => <Command item={item()} selected={selected()} open={tail() !== undefined} onStop={() => props.onStopClick(at.index())} />}</Match>
                 <Match when={more()}>{(item) => <text selectable={false} fg={theme.textMuted} attributes={selected() ? BOLD : undefined}>{`  ${item().label}`}</text>}</Match>

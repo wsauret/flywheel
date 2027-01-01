@@ -235,7 +235,7 @@ function ProjectLayout(props: ProjectShellProps) {
     void openExternalUrl(launcher, url).then((opened) => { if (!opened) failed() }, failed)
   }
   const overlays = createShellOverlays({
-    appService, attach, inFront: place.isFront, runtimeConfig, directories, appVersion, launcher, clipboard, settingsOperations, composer, places, header, navigateToProcess, openFind: findBar.open,
+    appService, attach, inFront: place.isFront, runtimeConfig, directories, appVersion, launcher, clipboard, settingsOperations, composer, places, header, navigateToProcess, openLink, openFind: findBar.open,
     sessionList: host.sessionList, projectsView: host.projectsView, openTarget: openTarget.call, dispatchCommand: dispatchCommand.call,
   })
   const folderQuestion = useFolderQuestion({

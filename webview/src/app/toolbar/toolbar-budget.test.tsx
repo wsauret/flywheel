@@ -529,6 +529,10 @@ test("the header counts the working agents of its session on every layout, and o
       assert.notEqual(drawn(), ring, "without a number the control draws a list, not the ring of a working agent")
       mounted.setFrame(index())
       assert.equal(mounted.agents(), undefined)
+      mounted.setFrame({ backgroundIndex: { status: "ready", rows: [], pullRequests: [{ label: "acme/mobile#482", url: "https://github.com/acme/mobile/pull/482", source: "Mentioned" }] } })
+      assert.equal(mounted.agents()?.textContent, "Agents")
+      mounted.setFrame({ ...index(), pendingQuestion: { kind: "question", toolUseId: "ask", timestamp: 1, questions: [{ question: "Which layout?", multiSelect: false, choices: [{ kind: "freeform", label: "Other" }] }] } })
+      assert.equal(mounted.agents()?.textContent, "Agents", "a question alone opens the overview")
     } finally { mounted.dispose() }
   }
 })

@@ -98,6 +98,7 @@ export type BackgroundIndexPart =
 
 /** How the rows of a tree change after its build. */
 interface BackgroundIndexSink {
+  readonly links?: ReturnType<typeof import("../projections/catalog/background-links.js").createBackgroundLinks>
   updated(row: BackgroundWorkRow): void
   removed(rowId: string): void
 }
@@ -361,6 +362,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
     }
 
     async function childRow(childId: string, child: SubagentSession, place: ChildPlace, work: ChildWork): Promise<BackgroundWorkRow> {
+      sink.links?.add(childId, child.conversationId, work.status === "fulfilled" ? work.value.publicationWindows : [])
       const { status, cancels, durationMs } = await childOutcome(childId, child, place.parentId, work)
       const toolUseId = place.toolUseId
       const live = toolUseId === undefined ? undefined : deps.liveCommands(place.parentId).find((command) => command.toolUseId === toolUseId)
@@ -434,6 +436,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       if (!place) return
       for (const commandId of place.commands) remove(commandId)
       for (const childId of place.shown) removeSubtree(childId)
+      sink.links?.remove(sessionId)
       places.delete(sessionId)
       remove(sessionId)
     }
@@ -477,6 +480,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
           const toolUseId = item.run.launchedFrom.toolUseId
           const seen = callReads.get(toolUseId)
           const launch: Launch = { toolUseId, stoppedBy: seen === undefined ? childCallOf(calls?.get(toolUseId)).stoppedBy : seen.stoppedBy, agents: NO_AGENTS }
+          sink.links?.workflow(item.workflowId)
           launches.set(item.workflowId, launch)
           launchedByCall.set(toolUseId, item.workflowId)
           return { ...item, launch }
@@ -511,6 +515,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
     function removeWorkflow(workflowId: string): void {
       const launch = launches.get(workflowId)
       if (launch === undefined) return
+      sink.links?.removeWorkflow(workflowId)
       launches.delete(workflowId)
       launchedByCall.delete(launch.toolUseId)
       remove(workflowId)
@@ -561,6 +566,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         await loggedOperation({ log, operation: "background index build", slowMs: SLOW_BUILD_MS, fields: { sessionId: rootId }, summarize: () => ({ rows: rows.size }) }, async () => {
           const root = await deps.readSession(rootId)
           if (!root) return
+          sink.links?.add(rootId, root.conversationId)
           places.set(rootId, { children: new Set(), shown: new Set(), commands: new Set(), held: new Set() })
           await Promise.all([commands(rootId), addChildren(rootId, root.childSessionIds ?? []), readLaunched()])
         })

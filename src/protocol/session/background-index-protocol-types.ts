@@ -70,7 +70,21 @@ export const BackgroundWorkRowSchema = Schema.Struct({
 })
 export type BackgroundWorkRow = typeof BackgroundWorkRowSchema.Type
 
-export interface SessionBackgroundWorkResult {
+const BackgroundPullRequestSchema = Schema.Struct({
+  label: Schema.NonEmptyString,
+  url: Schema.NonEmptyString,
+  source: Schema.Literals(["Mentioned", "Reported by agent"]),
+})
+export type BackgroundPullRequest = typeof BackgroundPullRequestSchema.Type
+
+export const BackgroundLinksSchema = Schema.Struct({
+  /** Absent until the first fold finishes. An empty list clears held links. */
+  pullRequests: Schema.optionalKey(Schema.Array(BackgroundPullRequestSchema)),
+  pullRequestsFailed: Schema.optionalKey(Schema.Literal(true)),
+})
+export type BackgroundLinks = typeof BackgroundLinksSchema.Type
+
+export interface SessionBackgroundWorkResult extends BackgroundLinks {
   /** The position of the last row patch the rows include, so each later patch applies over them. */
   readonly snapshotPosition: RuntimePosition
   /** Every row of the index, in no stated order: a client orders them (`agentsList`, `commandsList`). */
@@ -79,11 +93,12 @@ export interface SessionBackgroundWorkResult {
 export const SessionBackgroundWorkResultSchema: Schema.Codec<SessionBackgroundWorkResult> = Schema.Struct({
   snapshotPosition: Schema.Number,
   rows: Schema.Array(BackgroundWorkRowSchema),
+  ...BackgroundLinksSchema.fields,
 })
 
-/** One row of a held index that changed, whole, or the removal of a row by
- *  its id (ARCH-PROTOCOL-069). */
+/** One changed row, its removal, or the independently loaded pull requests (ARCH-PROTOCOL-069). */
 export type BackgroundPatchPayload =
+  | ({ readonly kind: "background.links.updated" } & BackgroundLinks)
   | { readonly kind: "background.row.updated"; readonly row: BackgroundWorkRow }
   | { readonly kind: "background.row.removed"; readonly rowId: string }
 
@@ -92,5 +107,5 @@ export function backgroundCursor(sessionId: string): RuntimeSessionCursorIdentit
 }
 
 export function isBackgroundPayload(payload: RuntimeUiPatchPayload): payload is BackgroundPatchPayload {
-  return payload.kind === "background.row.updated" || payload.kind === "background.row.removed"
+  return payload.kind === "background.links.updated" || payload.kind === "background.row.updated" || payload.kind === "background.row.removed"
 }

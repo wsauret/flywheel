@@ -116,7 +116,13 @@ export function QuestionDock(props: QuestionDockProps) {
   // question (e.g. the auth modal) is dispatched to first - see
   // question-input.tsx.
   const questionInput = useQuestionInput()
-  onMount(() => { onCleanup(questionInput.register({ onKey: (event) => viewImage(event) || form.handleKey(event), onPaste: form.handlePaste })) })
+  onMount(() => {
+    onCleanup(questionInput.register({
+      onKey: (event) => viewImage(event) || form.handleKey(event),
+      onPaste: form.handlePaste,
+      onReveal: () => { if (form.collapsed()) form.toggleCollapsed() },
+    }))
+  })
 
   // The editable row under the dock cursor places the terminal cursor while it
   // renders, as the prompt textarea does. Nothing renders a caret elsewhere, so

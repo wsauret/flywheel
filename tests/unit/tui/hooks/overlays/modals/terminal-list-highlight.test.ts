@@ -168,11 +168,12 @@ const LISTS: readonly (readonly [name: string, list: Mount, traits?: Traits])[] 
   ["background commands", (ids, acted, modal) => {
     const hook = useBackgroundModal({
       modal, renderModal: () => null, showToast: () => {}, navigateToProcess: () => {}, openTarget: () => {},
+      openLink: () => {}, revealQuestion: () => {},
       createSessionSurface: () => { throw new Error("no subagent runs a command here") },
       signals: {
-        foregroundId: () => "chat", streamingToolText: () => ({}), roleView: () => undefined, ensureRoleViews: () => {},
+        foregroundId: () => "chat", pendingQuestion: () => undefined, streamingToolText: () => ({}), roleView: () => undefined, ensureRoleViews: () => {},
         backgroundIndex: {
-          follow: () => () => {}, start: () => {},
+          follow: () => () => {}, start: () => {}, refresh: () => {},
           state: () => ({ status: "ready", rows: ids().map((id, index) => ({ id, kind: "command", title: id, status: "running", startedAtMs: index, cardToolUseId: id, stop: { sessionId: "chat", toolUseId: id } })) }),
         },
       },

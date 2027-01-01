@@ -639,6 +639,8 @@ interface ResumeCommitPoint {
 }
 
 export interface ChildSessionWork {
+  /** Store positions delimiting assignments that accepted a publication report. */
+  readonly publicationWindows: readonly { readonly start: number; readonly end: number }[]
   /** The runs as `readRuns` reads them. */
   readonly runs: readonly ChildSessionRun[]
   /** The active time that the child's session recorded over all of its runs,
@@ -653,6 +655,8 @@ export interface ChildRunSelection {
 }
 
 export interface ModuleChildSessionHistory {
+  /** Pull request URLs claimed in a publication handoff, before checking its result. */
+  reportedPullRequests(input: { readonly [key: string]: unknown }): readonly string[]
   readonly factTypes: readonly string[]
   /** Finds conservative candidate sessions whose latest execution marker is open. */
   openRunCandidates(dbFile: string): readonly string[]

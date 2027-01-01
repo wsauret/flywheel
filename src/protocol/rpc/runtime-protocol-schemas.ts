@@ -6,7 +6,7 @@ import { ProjectHolderSchema } from "../runtime/project-holder.js"
 import { ClosedChatsAnswerSchema, ClosedChatsRequestSchema } from "./closed-chats-schemas.js"
 import { AuthProfileIdSchema } from "../../infra/platform/auth-profile-id-schema.js"
 import { ChatInputObjectSchema } from "../../infra/substrate/events/chat-input-schema.js"
-import { BackgroundWorkRowSchema, SessionBackgroundWorkQuerySchema, SessionBackgroundWorkResultSchema } from "../session/background-index-protocol-types.js"
+import { BackgroundLinksSchema, BackgroundWorkRowSchema, SessionBackgroundWorkQuerySchema, SessionBackgroundWorkResultSchema } from "../session/background-index-protocol-types.js"
 import { ChatSettlementQuerySchema, ChatSettlementResultSchema, SettlementPatchPayloadSchema } from "../session/chat-settlement-protocol-types.js"
 import { RuntimeUnreadChatsSnapshotResultSchema, UnreadChatsMutationSchemas, UnreadChatsPatchPayloadSchema } from "../session/unread-protocol-types.js"
 import { MutationFilesQuerySchema, MutationFilesResultSchema, MutationPatchWindowQuerySchema, MutationPatchWindowResultSchema } from "../session/mutation-evidence-protocol-types.js"
@@ -284,6 +284,7 @@ const RolePatchPayloadSchema: Schema.Codec<RolePatchPayload> = Schema.Union([
 ])
 const RuntimeRoleSnapshotResultSchema: Schema.Codec<RuntimeRoleSnapshotResult> = sessionViewsResultSchema(RoleAssignmentViewSchema)
 export const RuntimeUiPatchPayloadSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("background.links.updated"), ...BackgroundLinksSchema.fields }),
   Schema.Struct({ kind: Schema.Literal("background.row.updated"), row: BackgroundWorkRowSchema }),
   Schema.Struct({ kind: Schema.Literal("background.row.removed"), rowId: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("runtime.invalidate"), reason: Schema.Union([Schema.Literal("overflow"), Schema.Literal("reconnect_required"), Schema.Literal("rebase")]) }),

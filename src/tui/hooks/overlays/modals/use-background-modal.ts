@@ -1,4 +1,4 @@
-import { batch, createEffect, createMemo, createSignal, mapArray, type Accessor, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, mapArray, untrack, type Accessor, type JSX } from "solid-js"
 import { createKeyedListSelection } from "../../../components/modal/select/create-keyed-list-selection.js"
 import { firstReadFailure, firstReadWords, keepEqual } from "../../../../protocol/runtime/reading.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -14,6 +14,7 @@ import {
   type BackgroundIndexState,
   type BackgroundTab,
 } from "../../../../protocol/client/work/background-index.js"
+import { markdownPreview } from "../../../../protocol/client/work/markdown-preview.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
 import type { ModalContext } from "../../../components/modal-stack.js"
 import type { SessionSurface } from "../../state/sessions/create-session-surface.js"
@@ -27,6 +28,7 @@ const NO_LINES: readonly string[] = []
 /** How many commands the list draws before the person asks for the rest: the newest ones, and every older one that
  *  still runs or shows its output. */
 const DRAWN_COMMANDS = 200
+const PULL_REQUEST_PREVIEW = 3
 
 /** What the list reads of the subagent that runs a command. */
 interface CommandOutputSource {
@@ -37,12 +39,14 @@ interface CommandOutputSource {
 interface BackgroundModalDeps {
   modal: ModalContext
   renderModal: () => JSX.Element
-  signals: Pick<ShellSignals, "foregroundId" | "backgroundIndex" | "streamingToolText" | "roleView" | "ensureRoleViews">
+  signals: Pick<ShellSignals, "foregroundId" | "pendingQuestion" | "backgroundIndex" | "streamingToolText" | "roleView" | "ensureRoleViews">
   appService: Pick<RuntimeClient, "dispatch">
   showToast: ShellServices["showToast"]
   /** Lands the transcript on the card of a tool call, and loads older
    *  transcript when the card is not resident. */
   navigateToProcess: (toolUseId: string) => void
+  openLink: (url: string) => void
+  revealQuestion: () => void
   openTarget: (target: BackgroundWorkTarget) => void | Promise<void>
   /** Follows a session for as long as the calling owner lives. */
   createSessionSurface: (sessionId: Accessor<string | undefined>) => CommandOutputSource
@@ -87,6 +91,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   // A convenience for this terminal only, kept for the life of its process.
   const [tab, setTab] = createSignal<BackgroundTab>("agents")
   const [allFinished, setAllFinished] = createSignal(false)
+  const [linkChoice, setLinkChoice] = createSignal({ all: false })
   const [allCommands, setAllCommands] = createSignal(false)
   const index = deps.signals.backgroundIndex
   const [cancelQuestion, setCancelQuestion] = createSignal<CancelQuestion>()
@@ -102,7 +107,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   })
 
   const agents = createMemo(() => agentsList(allRows(), allFinished()))
-  const agentRows = createMemo(() => agents().groups.flatMap((group): BackgroundListRow[] => [
+  const groupedRows = createMemo(() => agents().groups.flatMap((group): BackgroundListRow[] => [
     { kind: "heading", id: `heading:${group.kind}`, label: group.label, count: group.count },
     ...group.entries.map((entry): BackgroundListRow => {
       const { roleSessionId } = entry.row
@@ -111,6 +116,58 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     }),
     ...(group.more === undefined ? [] : [{ kind: "more" as const, id: "more", label: group.more.label }]),
   ]))
+  const questionRows = createMemo((): BackgroundListRow[] => {
+    const sessionId = target()?.sessionId
+    if (sessionId === undefined || sessionId !== deps.signals.foregroundId()) return []
+    const question = deps.signals.pendingQuestion()
+    if (!question) return []
+    return [
+      { kind: "heading", id: "heading:question", label: "Needs you" },
+      {
+        kind: "action", id: `question:${question.toolUseId}`, label: markdownPreview(question.questions[0]?.question ?? "") || "Open question",
+        hint: "open question", press: () => { deps.modal.clear(); deps.revealQuestion() },
+      },
+    ]
+  })
+  const agentSelection = createKeyedListSelection()
+  const pullRequests = createMemo(() => indexState()?.pullRequests)
+  const linksFailed = createMemo(() => indexState()?.pullRequestsFailed)
+  // Read the previous highlight before publishing the new keys. Once displaced,
+  // the link stays in view until the person folds the list or opens it again.
+  const linkPreview = createMemo<{ choice: { all: boolean }; all: boolean }>((previous) => {
+    const links = pullRequests()
+    const choice = linkChoice()
+    if (previous?.choice !== choice) return { choice, all: choice.all }
+    if (previous.all || !links || links.length <= PULL_REQUEST_PREVIEW) return previous
+    const key = untrack(agentSelection.key)
+    return links.findIndex((link) => link.url === key) >= PULL_REQUEST_PREVIEW ? { choice, all: true } : previous
+  })
+  const linkRows = createMemo((): BackgroundListRow[] => {
+    const sessionId = target()?.sessionId
+    const links = pullRequests() ?? []
+    if (sessionId === undefined || (!links.length && !linksFailed())) return []
+    const rows: BackgroundListRow[] = [{ kind: "heading", id: "heading:links", label: "Pull requests" }]
+    const { all } = linkPreview()
+    for (const link of all ? links : links.slice(0, PULL_REQUEST_PREVIEW)) {
+      rows.push({
+        kind: "action", id: link.url, label: link.label, detail: `${link.source} ↗`,
+        hint: "open in browser", press: () => deps.openLink(link.url),
+      })
+    }
+    if (links.length > PULL_REQUEST_PREVIEW) {
+      const label = all ? "Show fewer" : `Show all ${links.length}`
+      rows.push({ kind: "action", id: "more:links", label, hint: label.toLowerCase(), press: () => setLinkChoice({ all: !all }) })
+    }
+    if (linksFailed()) {
+      rows.push({ kind: "action", id: "retry:links", label: "Could not read pull requests. Retry", hint: "retry", press: () => index.refresh(sessionId) })
+    }
+    return rows
+  })
+  const agentRows = createMemo(() => {
+    const rows = [...questionRows(), ...linkRows(), ...groupedRows()]
+    untrack(() => agentSelection.reconcile(keysOf(rows)))
+    return rows
+  })
   const commands = createMemo(() => commandsList(allRows()))
   const commandRows = createMemo((): readonly BackgroundListRow[] => {
     const all = commands()
@@ -125,7 +182,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   })
 
   const selections = {
-    agents: createKeyedListSelection(() => keysOf(agentRows())),
+    agents: agentSelection,
     // Commands stand in start order, so the first highlight brings the first one that runs into view.
     commands: createKeyedListSelection(() => keysOf(commandRows()), { initial: () => (commands().find(isRunningCommand) ?? commandRows().find((row) => row.kind === "command"))?.id }),
   }
@@ -226,6 +283,10 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   /** Enter and a click: an agent opens, a command shows its card, and the control of a long group shows the rest. */
   function pressBackgroundRow(rowIndex: number): void {
     const item = itemAt(rowIndex)
+    if (item?.kind === "action") {
+      if (selection().claim(rowIndex)) item.press()
+      return
+    }
     if (item?.kind === "more") {
       if (selection().claim(rowIndex)) (tab() === "agents" ? setAllFinished : setAllCommands)((shown) => !shown)
       return
@@ -301,6 +362,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     if (opened === undefined) return
     setExpanded(new Set<string>())
     setAllFinished(false)
+    setLinkChoice({ all: false })
     setAllCommands(false)
     // Replace first: it closes the previous entry, whose onClose releases
     // the target that this open sets. The foreground or the child viewer

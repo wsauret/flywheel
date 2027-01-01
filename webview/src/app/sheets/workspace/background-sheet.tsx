@@ -1,8 +1,8 @@
 import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack, type Accessor } from "solid-js"
-import { currentOf, hold, IDLE, READING, shownOf, standsIn, type Current, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
+import { currentOf, hold, IDLE, isReading, offersRetry, READING, shownOf, standsIn, type Current, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
 
-import type { BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
+import { Icon, ICONS } from "../../controls/icons.js"
 import {
   agentsList,
   BACKGROUND_TABS,
@@ -12,9 +12,11 @@ import {
   type AgentGroup,
   type AgentsList,
   type BackgroundIndexState,
+  type HeldBackgroundIndex,
 } from "../../../../../src/protocol/client/work/background-index.js"
+import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { actionKey } from "../../../client/action-key.js"
-import { sessionNoun, summaryOf } from "../../../client/session/view-state.js"
+import { QUESTION_WITHOUT_TEXT, sessionNoun, summaryOf } from "../../../client/session/view-state.js"
 import { useClient, useClientExtensions } from "../../client-context.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
 import { ReadingView, SheetEmpty } from "../sheet.js"
@@ -24,14 +26,12 @@ import { CommandRow } from "./command-row.js"
 import { WorkspaceSurface } from "./workspace-surface.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 
-type BackgroundRows = readonly BackgroundWorkRow[]
-
 /** The index that the page follows, as a reading. The page reads a chat's index again by itself. */
-function readingOfIndex(index: BackgroundIndexState | undefined): Reading<BackgroundRows> {
+function readingOfIndex(index: BackgroundIndexState | undefined): Reading<HeldBackgroundIndex> {
   if (index === undefined || index.status === "loading") return READING
-  if (index.status === "ready") return { kind: "ready", value: index.rows }
+  if (index.status === "ready") return { kind: "ready", value: index }
   const failed = { kind: "failed", cause: index.error } as const
-  return index.rows === undefined ? failed : { kind: "ready", value: index.rows, newer: failed }
+  return index.rows === undefined ? failed : { kind: "ready", value: index, newer: failed }
 }
 
 /** One line of the Agents tab. The lines of every group stand in one parent, so a row that changes its group moves and
@@ -48,11 +48,72 @@ interface GroupChoice {
 }
 
 /** The Agents tab as it is drawn. `whole` says that the long group shows all of its agents. */
-interface DrawnAgents {
+interface DrawnAgents extends DrawnGroup {
   readonly list: AgentsList
-  readonly scope: string | undefined
+}
+
+interface DrawnGroup extends GroupChoice {
   readonly choice: GroupChoice | undefined
-  readonly whole: boolean
+}
+
+const LINK_PREVIEW = 3
+
+/** Only the links depend on the index. The question can open while work is still loading. */
+function AgentsOverview(props: {
+  readonly question: string | undefined
+  readonly index: Held<HeldBackgroundIndex>
+  readonly scope: string | undefined
+}) {
+  const client = useClient()
+  const links = createMemo(() => shownOf(props.index)?.pullRequests ?? [])
+  const failed = () => shownOf(props.index)?.pullRequestsFailed
+  const [choice, setChoice] = createSignal<GroupChoice>()
+  let focused: { button: HTMLButtonElement; url: string } | undefined
+  // As with Finished, keep a focused row even if a new arrival pushes it out of the preview.
+  const drawn = createMemo<DrawnGroup>((last) => {
+    const now = { scope: props.scope, choice: choice() }
+    const same = last !== undefined && last.scope === now.scope && last.choice === now.choice
+    const all = links()
+    if (!same) return { ...now, whole: now.choice !== undefined && now.choice.scope === now.scope && now.choice.whole }
+    const active = focused
+    const displaced = active !== undefined && active.button.ownerDocument.activeElement === active.button
+      && all.some((row, i) => i >= LINK_PREVIEW && row.url === active.url)
+    return { ...now, whole: last.whole || displaced }
+  })
+  const preview = createMemo(() => drawn().whole ? links() : links().slice(0, LINK_PREVIEW))
+  const attend = () => {
+    const { sessionId } = client.state()
+    if (sessionId !== undefined && props.question !== undefined) client.attendQuestion(sessionId)
+  }
+  return (
+    <div class="agents-overview">
+      <Show when={props.question}>
+        <h3 class="agents-heading">Needs you</h3>
+        <button type="button" class="agent-row-head agents-overview-action" onClick={attend}>
+          <span class="agent-row-title">{props.question}</span><Icon path={ICONS.chevronRight} />
+        </button>
+      </Show>
+      <Show when={links().length > 0 || failed()}>
+        <h3 class="agents-heading">Pull requests</h3>
+        <div ref={parent => keyedRows(parent, preview, link => link.url, link =>
+          <button type="button" class="agent-row-head agents-overview-action" title={link().url} aria-disabled={standsIn(props.index) || undefined}
+            onFocus={event => { focused = { button: event.currentTarget, url: link().url } }}
+            onClick={() => { if (currentOf(props.index)) client.actions.openExternal(link().url) }}>
+            <span class="agent-row-title">{link().label} <small>{link().source}</small></span><Icon path={ICONS.arrowUpRight} />
+          </button>
+        )} />
+        <Show when={links().length > LINK_PREVIEW}>
+          <button type="button" class="ghost-text agents-more" aria-expanded={drawn().whole} disabled={standsIn(props.index)}
+            onClick={() => setChoice({ scope: props.scope, whole: !drawn().whole })}>
+            {drawn().whole ? "Show fewer" : `Show all ${links().length}`}
+          </button>
+        </Show>
+        <Show when={failed() && !offersRetry(props.index)}>
+          <div class="sheet-problem" role="status">Could not read pull requests. <button type="button" class="ghost-text" disabled={isReading(props.index)} onClick={client.actions.rereadBackground}>Retry</button></div>
+        </Show>
+      </Show>
+    </div>
+  )
 }
 
 /** The agents and the commands of the selected chat, each on its tab (PI-INTERACTION-037). The runtime answers the
@@ -66,8 +127,17 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
   const tab = client.agentsTab.shown
   const id = createUniqueId()
   // The rows of the chat that was shown stay until those of the next one are here. An action takes its chat from them.
-  const held = createMemo<Held<BackgroundRows>>((previous) => hold(previous, state().sessionId, readingOfIndex(state().backgroundIndex)), IDLE)
-  const rows = createMemo(() => shownOf(held()))
+  const held = createMemo<Held<HeldBackgroundIndex>>((previous) => hold(previous, state().sessionId, readingOfIndex(state().backgroundIndex)), IDLE)
+  const rows = createMemo(() => shownOf(held())?.rows)
+  const pendingQuestion = createMemo(() => state().pendingQuestion)
+  const question = createMemo(() => {
+    const pending = pendingQuestion()
+    return pending && (markdownPreview(pending.questions[0]?.question ?? "") || QUESTION_WITHOUT_TEXT)
+  })
+  const overview = () => {
+    const index = shownOf(held())
+    return question() !== undefined || (index?.pullRequests?.length ?? 0) > 0 || index?.pullRequestsFailed
+  }
   const waiting = () => standsIn(held())
   const scope = createMemo(() => { const shown = held(); return shown.kind === "idle" ? undefined : shown.scope })
   const [choice, setChoice] = createSignal<GroupChoice>()
@@ -96,7 +166,7 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
   const commandsSeen = createMemo<boolean>((seen) => seen || tab() === "commands", false)
   const counts = { agents: () => agents().count, commands: () => commands().length }
 
-  const act = (action: (index: Current<BackgroundRows>) => void) => {
+  const act = (action: (index: Current<HeldBackgroundIndex>) => void) => {
     const index = currentOf(held())
     if (index !== undefined) action(index)
   }
@@ -171,10 +241,12 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
       </div>
     }>
       <ReadingView of={held()} what="the agents and commands" idle={<SheetEmpty>Select a session to see its agents and commands.</SheetEmpty>} onRetry={client.actions.rereadBackground}>
-        {() => <Show when={counts[tab()]() === 0}><SheetEmpty>{empty()}</SheetEmpty></Show>}
+        {() => <Show when={counts[tab()]() === 0 && (tab() === "commands" || !overview())}><SheetEmpty>{empty()}</SheetEmpty></Show>}
       </ReadingView>
-      <div class="agents-panel" role="tabpanel" id={`${id}-agents`} aria-labelledby={`${id}-agents-tab`} hidden={tab() !== "agents"}
-        ref={(parent) => keyedRows(parent, lines, line => line.key, agentsLine)} />
+      <div class="agents-panel" role="tabpanel" id={`${id}-agents`} aria-labelledby={`${id}-agents-tab`} hidden={tab() !== "agents"}>
+        <Show when={overview()}><AgentsOverview question={question()} index={held()} scope={scope()} /></Show>
+        <div class="agents-groups" ref={(parent) => keyedRows(parent, lines, line => line.key, agentsLine)} />
+      </div>
       <div class="agents-panel" role="tabpanel" id={`${id}-commands`} aria-labelledby={`${id}-commands-tab`} hidden={tab() !== "commands"}
         ref={(parent) => keyedRows(parent, () => commandsSeen() ? commands() : [], row => row.id, row => <CommandRow row={row()} waiting={waiting()} on={on} />)} />
     </WorkspaceSurface>

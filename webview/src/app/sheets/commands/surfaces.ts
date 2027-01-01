@@ -55,7 +55,14 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
     return kind === "subagent" || kind === "workflow-agent" ? chatOnlyCommandNotice("close", kind) : undefined
   }
   return {
-    background: { open: () => client.openSheet("background"), listed: () => backgroundRows(client.state().backgroundIndex).length > 0, value: underway },
+    background: {
+      open: () => client.openSheet("background"),
+      listed: () => {
+        const { backgroundIndex, pendingQuestion } = client.state()
+        return backgroundRows(backgroundIndex).length > 0 || agentsHeader(backgroundIndex, undefined, pendingQuestion !== undefined) !== undefined
+      },
+      value: underway,
+    },
     models: {
       open: (opening) => client.openSheet(opening?.target?.kind === "transcript-in-view" ? "model" : "models"),
       value: (target) => (target?.kind === "transcript-in-view" ? shownOf(client.state().seat)?.seatEffort : undefined),

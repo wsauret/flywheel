@@ -74,6 +74,72 @@ test("the Agents tab groups families by state with the lines between them, and t
   assert.throws(() => mounted.click("Stop", "bun test"), /Missing button/)
 }))
 
+test("a question alone opens the chat's dock and advances as questions settle", () => withSheet([], (mounted) => {
+  assert.doesNotMatch(mounted.text(), /Needs you|Pull requests/)
+  mounted.ask("**Which layout?**\n\n- First\n- Second")
+  assert.match(mounted.text(), /Needs you.*Which layout\?/)
+  assert.doesNotMatch(mounted.text(), /No agents|\*\*|First|Second/)
+  const action = mounted.button("Which layout?")
+  assert.equal(mounted.listed(), true)
+  mounted.click("Which layout?")
+  assert.deepEqual(mounted.attended, ["chat"])
+  mounted.ask("Which theme?")
+  assert.doesNotMatch(mounted.text(), /Which layout/)
+  assert.equal(mounted.button("Which theme?"), action)
+  mounted.click("Which theme?")
+  assert.deepEqual(mounted.attended, ["chat", "chat"])
+  mounted.ask("---")
+  assert.match(mounted.text(), /Waiting for an answer/)
+  mounted.ask()
+  assert.doesNotMatch(mounted.text(), /Needs you/)
+  assert.equal(mounted.listed(), false)
+}))
+
+test("Agents opens the newest three pull requests or all, keeping focus and the chat boundary", () => withSheet([], (mounted) => {
+  const pullRequests = [4, 3, 2, 1].map(number => ({
+    label: `acme/mobile#${number}`, url: `https://github.com/acme/mobile/pull/${number}`, source: "Mentioned" as const,
+  }))
+  mounted.patch({ kind: "background.links.updated", pullRequests })
+  assert.match(mounted.text(), /Pull requests.*#4.*Mentioned.*#3.*#2/)
+  assert.doesNotMatch(mounted.text(), /#1|No agents/)
+  assert.equal(mounted.listed(), true)
+  mounted.click("Show all 4")
+  mounted.button("acme/mobile#1").click()
+  assert.deepEqual(mounted.links, ["https://github.com/acme/mobile/pull/1"])
+  const link = mounted.button("acme/mobile#2")
+  link.focus()
+  mounted.patch({ kind: "background.links.updated", pullRequests: pullRequests.map(row => ({ ...row, source: "Reported by agent" })) })
+  assert.equal(mounted.button("acme/mobile#2"), link)
+  assert.equal(link.ownerDocument.activeElement, link)
+  assert.match(link.textContent, /Reported by agent/)
+  mounted.click("Show fewer")
+  assert.doesNotMatch(mounted.text(), /#1/)
+  link.focus()
+  mounted.patch({ kind: "background.links.updated", pullRequests: [
+    { label: "acme/mobile#5", url: "https://github.com/acme/mobile/pull/5", source: "Mentioned" }, ...pullRequests,
+  ] })
+  assert.equal(link.ownerDocument.activeElement === link, true, "a new link does not displace the focused third row")
+  assert.match(mounted.text(), /#5.*Show fewer/)
+  mounted.show("next")
+  link.click()
+  assert.equal(mounted.links.length, 1)
+  mounted.answer("next", [])
+  assert.doesNotMatch(mounted.text(), /Pull requests/)
+}))
+
+test("retrying pull requests keeps existing work usable", () => withSheet([REVIEWER], async (mounted) => {
+  const row = mounted.row("Reviewer")
+  mounted.patch({ kind: "background.links.updated", pullRequestsFailed: true })
+  assert.match(mounted.text(), /Could not read pull requests/)
+  mounted.click("Retry")
+  mounted.open("Reviewer")
+  assert.equal(mounted.selected().length, 1)
+  await mounted.ready()
+  assert.equal(mounted.row("Reviewer"), row)
+  assert.doesNotMatch(mounted.text(), /Pull requests|Retry/)
+  assert.deepEqual(mounted.queriesSinceMount(), [{ type: "sessionBackgroundWork", sessionId: "chat" }])
+}))
+
 test("a long Finished group shows its newest and one control for the rest, which another chat folds again", () => withSheet(
   Array.from({ length: 7 }, (_, index) => agent(`Done ${index}`, index, "completed")), (mounted) => {
     assert.deepEqual(mounted.outline(), ["[Finished 7]", "Done 6", "Done 5", "Done 4", "Done 3", "Done 2", "[Show all 7]"])

@@ -30,6 +30,7 @@ import { createLateBinding } from "../hooks/wiring/late-binding.js"
 import { useShellState } from "../hooks/state/shell-state.js"
 import type { RuntimeConfigCache } from "../hooks/state/runtime/create-runtime-config-cache.js"
 import { createTranscriptInView } from "../hooks/transcript/transcript-in-view.js"
+import { useQuestionInput } from "./question/question-input.js"
 import { useLoginQuestion } from "../hooks/overlays/questions/use-login-question.js"
 import { usePaidUseQuestion } from "../hooks/overlays/questions/use-paid-use-question.js"
 import { currentOf } from "../../protocol/runtime/reading.js"
@@ -51,6 +52,7 @@ interface ShellOverlaysDeps {
   readonly composer: Pick<ShellComposerCore, "sessionControls" | "attachSlot" | "commandCatalog" | "agentCatalog">
   readonly places: ShellPlaces
   readonly header: HeaderDisplay
+  readonly openLink: (url: string) => void
   readonly navigateToProcess: (toolUseId: string) => void
   /** Opens the find bar over the transcript, with the command's argument as the pattern. */
   readonly openFind: (pattern?: string) => void
@@ -111,6 +113,8 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     activateModuleRow,
     navigateToProcess: deps.navigateToProcess,
     openTarget: deps.openTarget,
+    openLink: deps.openLink,
+    revealQuestion: useQuestionInput().reveal,
   })
   openSettings.bind(modals.openSettingsDestination)
   const transcriptInView = createTranscriptInView(() => { void modals.openActiveModelPicker() })

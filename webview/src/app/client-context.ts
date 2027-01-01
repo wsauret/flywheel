@@ -135,6 +135,8 @@ export interface ClientContextValue {
   /** The session whose newest output a tapped question or notification asked
    *  for, over the reader's saved place. Each tap raises the sequence. */
   readonly attention?: Accessor<{ readonly sessionId: string; readonly sequence: number } | undefined>
+  /** Reveals the session's pending question over its saved draft. */
+  readonly attendQuestion: (sessionId: string) => void
   /** Opens a session that a view links: a subagent beside its parent where the
    *  pane has room for the panel, and any other in the pane. `link` is what the
    *  tap knew, and its session is the one that the way back leads to. */

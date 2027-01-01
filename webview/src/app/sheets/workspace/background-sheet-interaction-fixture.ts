@@ -59,7 +59,11 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
   const streamingToolText: { [id: string]: { content: string } } = {}
   let liveReads = 0
   const roleListeners = new Map<string, (view: RoleAssignmentView | undefined) => void>()
+  let pending: string | undefined
   const viewState = () => fakeViewState({
+    ...(pending === undefined || shown !== "chat" ? {} : { pendingQuestion: {
+      kind: "question", toolUseId: pending, timestamp: 1, questions: [{ question: pending, multiSelect: false, choices: [{ kind: "freeform", label: "Other" }] }],
+    } }),
     roleAssignments: () => undefined,
     subscribeRoleAssignments: (id, listener) => { roleListeners.set(id, listener); return () => { roleListeners.delete(id) } },
     sessionId: shown, backgroundIndex: backgroundIndexState(shown === "chat" ? held : others.get(shown ?? "")), 
@@ -97,9 +101,19 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       getItem: (key: string) => stored[key] ?? null,
       setItem: (key: string, value: string) => { stored[key] = value },
     })
+    const attended: string[] = []
+    const links: string[] = []
     const client = fakeClient({
+      attendQuestion: (id) => { attended.push(id) },
       state,
       actions: fakeClientActions({
+        canOpenExternal: true,
+        openExternal(url) { links.push(url) },
+        rereadBackground() {
+          readings.retire("chat")
+          readings.ensure(["chat"])
+          setState(viewState())
+        },
         async openAround(sessionId, entryId) { landings.push([sessionId, entryId]); return `block-${entryId}` },
         selectSession(sessionId, link) { selected.push([sessionId, link]) },
       }),
@@ -139,7 +153,10 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
       if (!part) throw new Error(`No ${name} in ${label}`)
       return part
     }
-    const shownPanel = () => nodes(root).find((node) => node.properties.role === "tabpanel" && node.properties.hidden !== true) ?? root
+    const shownPanel = () => {
+      const panel = nodes(root).find((node) => node.properties.role === "tabpanel" && node.properties.hidden !== true) ?? root
+      return nodes(panel).find((node) => hasClass(node, "agents-groups")) ?? panel
+    }
     return {
       dispose(): void {
         disposeRoot()
@@ -149,6 +166,10 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         else Reflect.deleteProperty(globalThis, "Element")
       },
       ready: tick,
+      attended, links,
+      ask(question?: string) { pending = question; setState(viewState()) },
+      listed: () => client.surface("background")?.listed?.(),
+      button: (label: string) => buttonOf(root, words => words.startsWith(label), label),
       row: rowOf,
       stream(id: string, content: string) {
         streamingToolText[id] = { content }

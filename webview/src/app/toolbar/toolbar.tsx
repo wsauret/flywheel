@@ -92,7 +92,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   })
   // The index keeps its identity between frames, so a frame of streamed text counts nothing.
   const backgroundIndex = createMemo(() => state().backgroundIndex)
-  const counted = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(backgroundIndex(), shown))
+  const hasQuestion = createMemo(() => state().pendingQuestion !== undefined)
+  const counted = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(backgroundIndex(), shown, hasQuestion()))
   /** The agents of the shown session. An agent that has no session yet has none. */
   const agents = () => modulePlace()?.sessionless ? undefined : counted()
   const nested = () => props.nested || place() !== undefined

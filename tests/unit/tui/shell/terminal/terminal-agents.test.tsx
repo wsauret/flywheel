@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { backgroundCursor, type BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
+import { questionCursor } from "../../../../../src/protocol/session/question-protocol-types.js"
 import { question } from "../question/question-dock-fixture.js"
 import { resolvedTheme, sameColor, spanColor } from "../../components/composer/frame/prompt-border-fixtures.js"
 import { IDLE, click, terminals, waitUntil } from "./_terminal-shell-fixtures.js"
@@ -98,5 +99,54 @@ describe("the count of working agents", () => {
     expect(t.screen().match(/● 1 working/g)).toHaveLength(1)
     await click(t, "1 working")
     await waitUntil(t, "Agent a")
+    expect(t.screen()).toContain("Needs you")
+  })
+
+  it("returns to the question draft without an agent and follows the next question", async () => {
+    const t = await terminal(({ alpha }) => {
+      alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [] })
+      alpha.queries.questionSnapshot = ({ sessionIds }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view: question })), snapshotPosition: 0 })
+    })
+    await waitUntil(t, "Choose a color")
+    expect(t.screen()).toContain("○ Agents")
+    t.mockInput.pressArrow("down")
+    await t.mockInput.typeText("Amber")
+    await waitUntil(t, "Amber")
+    t.mockInput.pressKey("t", { ctrl: true })
+    await t.settle()
+    expect(t.screen()).not.toContain("Amber")
+    await click(t, "○ Agents")
+    await waitUntil(t, "Needs you")
+    expect(t.screen()).toContain("> Choose a color")
+    t.mockInput.pressEnter()
+    await t.settle()
+    expect(t.screen()).not.toContain("tab commands")
+    await t.mockInput.typeText("s")
+    await waitUntil(t, "Ambers")
+    const next = { ...question, toolUseId: "next", timestamp: 2, questions: [{ ...question.questions[0]!, question: "Continue?" }] }
+    t.alpha.publish({ cursor: questionCursor("same"), payload: { kind: "question.updated", question: next } })
+    await waitUntil(t, "Continue?")
+    await click(t, "○ Agents")
+    await waitUntil(t, "> Continue?")
+    t.alpha.publish({ cursor: questionCursor("same"), payload: { kind: "question.removed" } })
+    await waitUntil(t, "No agents in this session")
+  })
+
+  it("retries a failed pull request reading from Agents without any work rows", async () => {
+    const t = await terminal(({ alpha }) => {
+      alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [], pullRequestsFailed: true as const })
+    })
+    expect(t.screen()).toContain("○ Agents")
+    await click(t, "○ Agents")
+    await waitUntil(t, "Retry")
+    t.alpha.queries.sessionBackgroundWork = async () => ({
+      snapshotPosition: 1, rows: [], pullRequests: [{ label: "acme/mobile#482", url: "https://github.com/acme/mobile/pull/482", source: "Mentioned" as const }],
+    })
+    await click(t, "Retry")
+    await waitUntil(t, "acme/mobile#482")
+    expect(t.screen()).not.toContain("Retry")
+    t.mockInput.pressEscape()
+    await t.settle()
+    expect(border(t)).toContain("○ Agents")
   })
 })

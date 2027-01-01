@@ -6,6 +6,7 @@ import {
   backgroundCursor,
   isBackgroundPayload,
   type BackgroundPatchPayload,
+  type BackgroundLinks,
   type BackgroundWorkProgress,
   type BackgroundWorkRow,
   type BackgroundWorkStatus,
@@ -20,10 +21,10 @@ import { WAITING_ON_PARENT } from "./session-controls.js"
 /** The background index of one followed session. Loading lasts only until
  *  the first read of the session answers; after that the client holds rows,
  *  and an error keeps the rows it held when a later read failed. */
-export type BackgroundIndexState =
+export type BackgroundIndexState = BackgroundLinks & (
   | { readonly status: "loading" }
   | { readonly status: "ready"; readonly rows: readonly BackgroundWorkRow[] }
-  | { readonly status: "error"; readonly error: string; readonly rows?: readonly BackgroundWorkRow[] }
+  | { readonly status: "error"; readonly error: string; readonly rows?: readonly BackgroundWorkRow[] })
 
 /** What a client's store holds for a followed session once a read answered or failed. */
 export type HeldBackgroundIndex = Exclude<BackgroundIndexState, { readonly status: "loading" }>
@@ -218,11 +219,11 @@ export interface AgentsHeader {
 }
 
 /** The header's count of the shown session, or undefined for a session that
- *  has no agent. `shown` is what the header says now. */
-export function agentsHeader(state: BackgroundIndexState | undefined, shown?: AgentsHeader): AgentsHeader | undefined {
-  if (state?.status === "loading") return shown && { ...shown, updating: true }
+ *  has no agent, pending question or pull request. `shown` is what the header says now. */
+export function agentsHeader(state: BackgroundIndexState | undefined, shown?: AgentsHeader, hasQuestion = false): AgentsHeader | undefined {
+  if (state?.status === "loading" && !hasQuestion) return shown && { ...shown, updating: true }
   const rows = backgroundRows(state)
-  if (!rows.some(isAgent)) return undefined
+  if (!hasQuestion && !state?.pullRequests?.length && !state?.pullRequestsFailed && !rows.some(isAgent)) return undefined
   const working = rows.filter((row) => isAgent(row) && GROUP_OF[row.status] === "working").length
   return { working, label: working === 0 ? "Agents" : `${working} working` }
 }
@@ -399,7 +400,7 @@ export function backgroundIndexState(held: HeldBackgroundIndex | undefined): Bac
 }
 
 /** The rows held after one row patch: a changed row replaces the row with its id, or joins the index. */
-function foldBackgroundPayload(rows: readonly BackgroundWorkRow[], payload: BackgroundPatchPayload): readonly BackgroundWorkRow[] {
+function foldBackgroundPayload(rows: readonly BackgroundWorkRow[], payload: Exclude<BackgroundPatchPayload, { kind: "background.links.updated" }>): readonly BackgroundWorkRow[] {
   if (payload.kind === "background.row.removed") return rows.filter((row) => row.id !== payload.rowId)
   const at = rows.findIndex((row) => row.id === payload.row.id)
   return at === -1 ? [...rows, payload.row] : rows.with(at, payload.row)
@@ -436,20 +437,33 @@ export function createBackgroundIndexReadings(options: {
       const read = client.query({ type: "sessionBackgroundWork", sessionId })
       lastReads.set(sessionId, read)
       try {
-        const result = await read
-        return { snapshotPosition: result.snapshotPosition, views: [{ sessionId, view: { status: "ready", rows: result.rows } }] }
+        const { snapshotPosition, ...index } = await read
+        const held = index.pullRequests === undefined ? views.get(sessionId) : undefined
+        const view: HeldBackgroundIndex = {
+          status: "ready", ...index,
+          ...(held?.pullRequests ? { pullRequests: held.pullRequests } : {}),
+          ...(held?.pullRequestsFailed ? { pullRequestsFailed: true } : {}),
+        }
+        return { snapshotPosition, views: [{ sessionId, view }] }
       } catch (cause) {
         // A read lost with its lane is read again on the next lane.
         if (!lostWithLane(cause) && lastReads.get(sessionId) === read) {
           const held = views.get(sessionId)
-          views.set(sessionId, { status: "error", error: errorMessage(cause), ...(held?.rows === undefined ? {} : { rows: held.rows }) })
+          views.set(sessionId, { ...held, status: "error", error: errorMessage(cause) })
           options.changed?.()
         }
         throw cause
       }
     },
     isPayload: isBackgroundPayload,
-    payloadView: (payload, current) => ({ status: "ready", rows: foldBackgroundPayload(current?.rows ?? [], payload) }),
+    payloadView: (payload, current) => {
+      const rows = current?.rows ?? []
+      if (payload.kind === "background.links.updated") {
+        const { kind: _, ...links } = payload
+        return { status: "ready", rows, ...links }
+      }
+      return { ...current, status: "ready", rows: foldBackgroundPayload(rows, payload) }
+    },
     admits: options.admits,
     views,
     ...(options.changed === undefined ? {} : { changed: options.changed }),

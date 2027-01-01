@@ -394,6 +394,7 @@ export function App(props: AppProps) {
     readingPlaces: props.readingPlaces,
     session: props.session,
     attention,
+    attendQuestion,
     get stack() { return stack() },
   }
 
@@ -423,7 +424,7 @@ export function App(props: AppProps) {
   }
   /** Opens the session that asks and brings its question into view, over
    *  any module place that covers its conversation. */
-  const attendQuestion = (sessionId: string) => {
+  function attendQuestion(sessionId: string) {
     closeSheet()
     // As a sheet, the panel lies over the question.
     if (!canDock()) panel.close()

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test"
 import { createSignal } from "solid-js"
-import type { BackgroundWorkRow } from "../../../../src/protocol/session/background-index-protocol-types.js"
+import type { BackgroundLinks, BackgroundWorkRow } from "../../../../src/protocol/session/background-index-protocol-types.js"
 import type { BackgroundTab } from "../../../../src/protocol/client/work/background-index.js"
 import { useBackgroundModal, type BackgroundModalHook } from "../../../../src/tui/hooks/overlays/modals/use-background-modal.js"
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
@@ -38,6 +38,8 @@ const WORK: readonly BackgroundWorkRow[] = [
 /** Mounts the list over its real controller. */
 async function mount(initial: readonly BackgroundWorkRow[], options: { width?: number; height?: number; tab?: BackgroundTab; mode?: "dark" | "light"; output?: { [id: string]: { content: string } } } = {}) {
   const [rows, setRows] = createSignal(initial)
+  const [links, setLinks] = createSignal<BackgroundLinks>({})
+  const urls: string[] = []
   const [output, setOutput] = createSignal(options.output ?? {})
   const modals = createModalStack()
   const opened: unknown[] = []
@@ -49,10 +51,12 @@ async function mount(initial: readonly BackgroundWorkRow[], options: { width?: n
     theme = useTheme().theme
     hook = useBackgroundModal({
       modal: modals, renderModal: () => null, showToast: () => {}, navigateToProcess: (id) => { landed.push(id) }, openTarget: (target) => { opened.push(target) },
+      openLink: (url) => { urls.push(url) }, revealQuestion: () => {},
       createSessionSurface: () => { throw new Error("no subagent runs a command here") },
       signals: {
         foregroundId: () => "chat", streamingToolText: output, roleView: () => undefined, ensureRoleViews: () => {},
-        backgroundIndex: { follow: () => () => {}, start: () => {}, state: () => ({ status: "ready", rows: rows() }) },
+        pendingQuestion: () => undefined,
+        backgroundIndex: { follow: () => () => {}, start: () => {}, refresh: () => {}, state: () => ({ status: "ready", rows: rows(), ...links() }) },
       },
       appService: { dispatch: runtimeDispatch({ "background.terminate": async ({ toolUseId }) => { stopped.push(toolUseId); return { ok: true } } }) },
     })
@@ -68,7 +72,7 @@ async function mount(initial: readonly BackgroundWorkRow[], options: { width?: n
   const lines = () => rendered.captureCharFrame().split("\n")
   const at = (text: string) => { const y = lines().findIndex((line) => line.includes(text)); return { y, x: lines()[y]?.indexOf(text) ?? -1 } }
   return {
-    rendered, setRows, setOutput, opened, landed, stopped, lines, at, theme: () => theme,
+    rendered, setRows, setLinks, urls, setOutput, opened, landed, stopped, lines, at, theme: () => theme,
     screen: () => rendered.captureCharFrame(),
     /** What the frame holds, without its border and margins. */
     body: () => lines().filter((line) => line.includes("│")).map((line) => line.slice(line.indexOf("│") + 1, line.lastIndexOf("│")).trimEnd()).filter((line) => line.trim() !== "").map((line) => line.slice(2)),
@@ -80,6 +84,40 @@ async function mount(initial: readonly BackgroundWorkRow[], options: { width?: n
 }
 
 describe("BackgroundModal", () => {
+  it("keeps the selected agent when links arrive, previews three, and opens an older link", async () => {
+    using list = await mount([WORK[0]!], { width: 48, height: 40 })
+    const pullRequests = [4, 3, 2, 1].map(n => ({
+      label: `acme/mobile#${n}`, url: `https://github.com/acme/mobile/pull/${n}`, source: n === 4 ? "Reported by agent" as const : "Mentioned" as const,
+    }))
+    list.setLinks({ pullRequests })
+    await list.rendered.flush()
+    expect(list.screen()).toContain("Pull requests")
+    expect(list.screen()).toContain("> ● Build the new list")
+    expect(list.screen()).toContain("Reported by agent")
+    expect(list.screen()).toContain("Mentioned")
+    expect(list.screen()).toContain("acme/mobile#2")
+    expect(list.screen()).not.toContain("acme/mobile#1")
+    await list.click("Show all 4")
+    await list.press("up")
+    expect(list.screen()).toContain("> acme/mobile#1")
+    await list.press("return")
+    await list.click("acme/mobile#4")
+    expect(list.urls).toEqual(["https://github.com/acme/mobile/pull/1", "https://github.com/acme/mobile/pull/4"])
+    await list.click("Show fewer")
+    await list.press("up")
+    expect(list.screen()).toContain("> acme/mobile#2")
+    list.setLinks({ pullRequests: [{ label: "acme/mobile#5", url: "https://github.com/acme/mobile/pull/5", source: "Mentioned" }, ...pullRequests] })
+    await list.rendered.flush()
+    expect(list.screen()).toContain("> acme/mobile#2")
+    expect(list.screen()).toContain("Show fewer")
+    await list.press("return")
+    expect(list.urls.at(-1)).toBe("https://github.com/acme/mobile/pull/2")
+    await list.click("Show fewer")
+    expect(list.screen()).not.toContain("acme/mobile#2")
+    await list.click("Build the new list")
+    expect(list.opened).toEqual([{ kind: "session", sessionId: "build" }])
+  })
+
   it("draws the tabs, the groups and the joined nested agent as chosen, wide and narrow", async () => {
     using wide = await mount(WORK)
     expect(wide.body()).toEqual([

@@ -26,6 +26,7 @@ import type { SubagentRunEntry } from "./subagents/history/subagent-run-types.js
 import { settleDeletedSubagent } from "./subagents/execution/control/direct-child-control.js"
 import { subagentChildSession } from "./subagents/execution/control/child-session.js"
 import { buildSubagentCompleted, buildSubagentPaused } from "./subagents/history/subagent-run-fact-writers.js"
+import { publicationScope, reportedPullRequests } from "./subagents/execution/publication.js"
 import { loadSubagentRunsFromEvents, readSubagentRuns, readSubagentWorkOfEach, SUBAGENT_RUN_FACT_TYPES } from "./subagents/history/subagent-run-projection.js"
 import { openChildRunCandidates } from "./subagents/history/open-run-candidates.js"
 import { prepareSessionFactAppend } from "../session/persistence/session-fact-writer.js"
@@ -302,13 +303,19 @@ export const subagentsModule = {
     },
   },
   childSessionHistory: {
+    reportedPullRequests,
     openRunCandidates: openChildRunCandidates,
     readAgentType: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).at(-1)?.agentType,
     factTypes: SUBAGENT_RUN_FACT_TYPES,
     loadRuns: (events) => loadSubagentRunsFromEvents(events).map(childSessionRun),
     readRuns: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).map(childSessionRun),
     readWorkOfEach: async (reader, sessionIds) => new Map([...await readSubagentWorkOfEach(reader, sessionIds)].map(([sessionId, outcome]) =>
-      [sessionId, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: { ...outcome.value, runs: outcome.value.runs.map(childSessionRun) } }])),
+      [sessionId, outcome.status === "rejected" ? outcome : { status: "fulfilled", value: {
+        ...outcome.value, runs: outcome.value.runs.map(childSessionRun),
+        publicationWindows: outcome.value.runs.flatMap((run) => run.agentType === "ship" && run.personaKind === "persona" && (run.status === "completed" || run.status === "partial")
+          && run.createPosition !== undefined && run.completionPosition !== undefined && run.prompt && publicationScope(run.prompt)
+          ? [{ start: run.createPosition, end: run.completionPosition }] : []).sort((a, b) => a.end - b.end),
+      } }])),
     preparePaused: (sessionId, childRunId, by) => prepareSessionFactAppend(sessionId, buildSubagentPaused({
       childRunId, pausedBy: by === "agent" ? "person" : by,
     })),

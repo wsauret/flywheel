@@ -522,6 +522,10 @@ When the background service cannot start for a cause that the kill command alone
 
 Each session has one list of its subagents, workflows and commands, including those a script started. The Agents tab holds the subagents and workflows, and the Commands tab holds the commands in start order. Neither the list nor its counts include scripts. A subagent or workflow that another child started shows under that child, joined to it by a line. A workflow is one row and its agents have no rows of their own. The list includes work outside the loaded part of the transcript and work that finished before Flywheel restarted.
 
+## PI-INTERACTION-316: The Agents tab shows what needs attention
+
+The Agents tab is a chat overview even when only a question or pull request is present. It opens the next pending question and distinguishes pull requests reported by agents from links mentioned in the chat or its delegated work. A shared branch alone never adds a link.
+
 ## PI-INTERACTION-092: The agents list groups agents by their state
 
 The Agents tab groups its rows under Working, Failed, Unfinished and Finished, and hides an empty group. Working holds agents that run or wait on their parent. Unfinished holds interrupted and partial agents, which can resume. Finished holds completed and canceled agents, newest first, and a long Finished group shows its newest agents with a control that shows the rest. A child stays under its parent, and both stand in the first of these groups that either one belongs to.

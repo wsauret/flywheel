@@ -127,6 +127,8 @@ interface ModalsDeps {
   /** Runs a module row's action: a runtime command or a client surface. */
   activateModuleRow: (action: ModuleRowAction) => void
   navigateToProcess: (toolUseId: string) => void
+  openLink: (url: string) => void
+  revealQuestion: () => void
   openTarget: Parameters<typeof useBackgroundModal>[0]["openTarget"]
 }
 
@@ -326,6 +328,8 @@ export function createModalModals(deps: ModalsDeps) {
       showToast: services.showToast,
       navigateToProcess: deps.navigateToProcess,
       openTarget: deps.openTarget,
+      openLink: deps.openLink,
+      revealQuestion: deps.revealQuestion,
       createSessionSurface: services.createSessionSurface,
     })
     return backgroundModal

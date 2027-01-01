@@ -51,6 +51,8 @@ const HELD_PER_FAMILY: ReadonlyMap<string, number> = new Map([
   // The children whose cards one large chat shows, each a small fold. A child
   // evicted past this bound starts again from its persisted fold, if any.
   ["subagent-measure", 256],
+  // The same delegated conversations. Only link sets and pending claims survive.
+  ["pull-requests", 256],
 ])
 const DEFAULT_HELD_PER_FAMILY = 64
 

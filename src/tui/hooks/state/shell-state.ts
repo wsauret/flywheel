@@ -104,7 +104,7 @@ export interface ShellSignals {
   /** Active background commands projected for the foreground session. */
   /** How many commands of the foreground session's agents list run. */
   runningCommands: Accessor<number>
-  /** What the prompt bar says of the foreground session's agents, or undefined while it has none. */
+  /** What the prompt bar says about the foreground session's Agents tab, or undefined when it is empty. */
   agentsHeader: Accessor<AgentsHeader | undefined>
   /** The single foreground transcript read surface OutputWindow renders. Live
    *  deltas and derived-history range reads both write into this one transcript store. */
@@ -675,7 +675,7 @@ export function createShellState(deps: {
   const waitingOnBackgroundWork = foregroundSurface.waitingOnBackgroundWork
   const foregroundIndex = () => { const id = foregroundId(); return id === undefined ? undefined : intake.background.state(id) }
   const runningCommands = createMemo(() => runningCommandCount(foregroundIndex()))
-  const foregroundAgents = createMemo<AgentsHeader | undefined>((shown) => keepEqual(shown, agentsHeader(foregroundIndex(), shown)))
+  const foregroundAgents = createMemo<AgentsHeader | undefined>((shown) => keepEqual(shown, agentsHeader(foregroundIndex(), shown, foregroundSurface.pendingQuestion() !== undefined)))
   const builtInCommands = commandCatalog.builtInCommands
 
   // Empty string means absent: the tab consumer falls back through `||`, so it

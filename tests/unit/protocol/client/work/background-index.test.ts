@@ -82,6 +82,11 @@ describe("background index rows", () => {
     expect(header(rows)?.working).toBe(2)
     expect(header([rows[0]!, ROWS[3]!])).toEqual({ working: 0, label: "Agents" })
     expect(header([ROWS[3]!])).toBeUndefined()
+    expect(agentsHeader({ status: "ready", rows: [] }, undefined, true)?.label).toBe("Agents")
+    const overview = Schema.decodeUnknownSync(SessionBackgroundWorkResultSchema, { onExcessProperty: "error" })({
+      snapshotPosition: 3, rows: [], pullRequests: [{ label: "acme/app#5", url: "https://github.com/acme/app/pull/5", source: "Mentioned" }],
+    })
+    expect(agentsHeader({ status: "ready", ...overview })?.label).toBe("Agents")
     // The count of the session before stays, marked, until the index of the next one is read.
     expect(agentsHeader({ status: "loading" }, header(rows))).toEqual({ working: 2, label: "2 working", updating: true })
     expect(agentsHeader({ status: "loading" })).toBeUndefined()
@@ -313,6 +318,7 @@ describe("background index readings", () => {
       state: (sessionId: string) => backgroundIndexState(held.get(sessionId)),
       setRows(next: readonly BackgroundWorkRow[]) { rows = next },
       publish: (event: FrontendEvent) => { for (const listener of listeners) listener(event) },
+      links: (payload: Extract<BackgroundPatchPayload, { kind: "background.links.updated" }>) => publish("chat", payload),
       updated: (sessionId: string, updated: BackgroundWorkRow) => publish(sessionId, { kind: "background.row.updated", row: updated }),
       removed: (sessionId: string, rowId: string) => publish(sessionId, { kind: "background.row.removed", rowId }),
       /** A patch was dropped at the bus limit, and its overflow invalidation follows it on the cursor. */
@@ -330,7 +336,11 @@ describe("background index readings", () => {
     server.counter.take()
 
     const finished = { ...ROWS[3]!, status: "completed" as const, durationMs: 2_000 }
+    const pullRequests = [{ label: "acme/app#1", source: "Mentioned", url: "https://github.com/acme/app/pull/1" }] as const
+    await server.links({ kind: "background.links.updated", pullRequests })
     await server.updated("chat", finished)
+    expect(server.state("chat")).toEqual({ status: "ready", rows: [finished], pullRequests })
+    await server.links({ kind: "background.links.updated" })
     await server.updated("chat", ROWS[4]!)
     expect(server.state("chat")).toEqual({ status: "ready", rows: [finished, ROWS[4]!] })
     await server.removed("chat", "server")
@@ -419,9 +429,13 @@ describe("background index readings", () => {
     server.counter.take()
 
     server.setRows(ROWS)
+    const pullRequests = [{ label: "acme/app#1", source: "Mentioned", url: "https://github.com/acme/app/pull/1" }] as const
+    await server.links({ kind: "background.links.updated", pullRequests })
     await server.overflowed("chat")
+    expect(server.state("chat")).toMatchObject({ pullRequests })
+    await server.links({ kind: "background.links.updated", pullRequests: [] })
     expect(server.counter.take().map((request) => request.method)).toEqual(["query"])
-    expect(server.state("chat")).toEqual({ status: "ready", rows: ROWS })
+    expect(server.state("chat")).toEqual({ status: "ready", rows: ROWS, pullRequests: [] })
     server.readings.dispose()
   })
 })

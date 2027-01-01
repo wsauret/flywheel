@@ -143,7 +143,7 @@ function startModals(published: Accessor<RuntimeAuthView | undefined>, inFront: 
     settings: services.settings, header: headerDisplay(), runtimeConfig, settingsOperations: { getFontStatus: () => fontStatus, installBundledFont: refuse, fontInstallSummary: () => "" },
     signInPage: signInPage({ kind: "local" }), onPaletteActivate: () => {}, commands: () => [],
     followModuleStatus: () => NO_MODULE_STATUS, moduleSettingsRows: () => [], activateModuleRow: () => {},
-    navigateToProcess: () => {}, openTarget: refuse,
+    navigateToProcess: () => {}, openTarget: refuse, openLink: refuse, revealQuestion: refuse,
   })
   return { modal, modals, dispatched, toasts }
 }

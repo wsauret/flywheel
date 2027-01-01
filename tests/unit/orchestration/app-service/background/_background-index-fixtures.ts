@@ -12,7 +12,7 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/session/control/background-work/background-work"
 import { createBackgroundIndex } from "../../../../../src/orchestration/app-service/background/background-index"
 import { composeBackgroundIndex } from "../../../../../src/orchestration/app-service/background/background-index-publisher"
-import { buildDurableSubagentCreated, buildSubagentCompleted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
+import { buildDurableSubagentCreated, buildSubagentCompleted, buildSubagentPrompted } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-fact-writers"
 import { openReplyWait, readReplyWaitViews } from "../../../../../src/orchestration/session/control/messaging/reply-waits"
 import type { Session } from "../../../../../src/orchestration/session/metadata/schemas"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer"
@@ -39,6 +39,7 @@ interface SessionRecord {
   readonly kind: "chat" | "subagent"
   readonly createdAtMs: number
   readonly label: string
+  readonly branch?: string
   readonly lifecycleState?: "active" | "inactive"
   readonly parent?: { readonly sessionId: string; readonly toolUseId: string }
   readonly children?: readonly string[]
@@ -78,6 +79,7 @@ function project(temporaryDirectory: (prefix: string) => string) {
     const createdAt = new Date(record.createdAtMs).toISOString()
     const shared = {
       label: record.label,
+      ...(record.branch === undefined ? {} : { branch: record.branch }),
       lastUpdated: createdAt,
       lifecycleState: record.lifecycleState ?? "active",
       createdAt,
@@ -132,6 +134,7 @@ function project(temporaryDirectory: (prefix: string) => string) {
       return memberId
     },
     index: indexOver(store),
+    reopen: open,
     /** The index a runtime that started again builds: a new store handle and nothing live. */
     restarted: () => {
       live.clear()
@@ -156,16 +159,19 @@ function project(temporaryDirectory: (prefix: string) => string) {
       await writer.record({ type: "tool.background_command.recorded", version: 1, actor: "flywheel", payload: record })
       writer.dispose()
     },
-    async subagentRun(sessionId: string, status?: "completed" | "partial" | "failed"): Promise<void> {
+    async subagentRun(sessionId: string, status?: "completed" | "partial" | "failed", shipRun?: string): Promise<void> {
       const writer = facts(sessionId)
       await writer.transaction(() => {
         void writer.record(buildDurableSubagentCreated({
-          childSessionId: sessionId, childRunId: `${sessionId}-run`, conversationId: `conversation-${sessionId}`,
+          childSessionId: sessionId, childRunId: shipRun ?? `${sessionId}-run`, conversationId: `conversation-${sessionId}`,
           parentSessionId: "chat", parentConversationId: "conversation", parentToolCallId: `${sessionId}-run`, modelRequestId: "request",
-          persona: { name: "worker", kind: "persona" },
+          persona: { name: shipRun ? "ship" : "worker", kind: "persona" },
           capabilityGrant: { operation: "subagent", required: [], capabilities: [], moduleIds: [], requireWorkflowConfirmation: false, workflowsMode: "off", identity: "grant" },
           admittedModuleIds: [], skillsRevision: 1, model: "model", effort: "low", tools: [], executionCwd: dir,
           budget: { maxTurns: 4, maxTokens: 0 }, parentDepth: 0, description: sessionId,
+        }))
+        if (shipRun) void writer.record(buildSubagentPrompted({
+          childRunId: shipRun, prompt: 'Publication scope: [{"repository":".","files":["a"],"pull_request":true,"branch":"feature"}]\nPublish', task: "Publish", toolNames: ["handoff"],
         }))
         if (status) void writer.record(buildSubagentCompleted({ childRunId: `${sessionId}-run`, status, isError: status === "failed", content: "done", durationMs: 10 }))
       })
@@ -176,9 +182,9 @@ function project(temporaryDirectory: (prefix: string) => string) {
       store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: Date.now(), type: "session.duration.recorded", version, actor: "flywheel", payload: { accumulatedActiveMs } })
     },
     /** Ends the run `subagentRun` started for `sessionId`. */
-    async endRun(sessionId: string, status: "completed" | "partial" | "failed"): Promise<void> {
+    async endRun(sessionId: string, status: "completed" | "partial" | "failed", childRunId = `${sessionId}-run`): Promise<void> {
       const writer = facts(sessionId)
-      await writer.record(buildSubagentCompleted({ childRunId: `${sessionId}-run`, status, isError: status === "failed", content: "done", durationMs: 10 }))
+      await writer.record(buildSubagentCompleted({ childRunId, status, isError: status === "failed", content: "done", durationMs: 10 }))
       writer.dispose()
     },
     close: () => { for (const opened of stores) opened.close() },
@@ -289,7 +295,7 @@ export function backgroundIndexFixtures() {
         for (const { payload } of patches.slice(applied)) {
           if (payload.kind === "background.row.updated") rows.set(payload.row.id, payload.row)
           else if (payload.kind === "background.row.removed") rows.delete(payload.rowId)
-          else throw new Error(`unexpected patch ${payload.kind}`)
+          else if (payload.kind !== "background.links.updated") throw new Error(`unexpected patch ${payload.kind}`)
         }
         applied = patches.length
         return byId([...rows.values()])

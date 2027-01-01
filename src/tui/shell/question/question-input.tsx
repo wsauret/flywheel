@@ -17,11 +17,19 @@ import { createContext, type ParentProps, useContext } from "solid-js"
 type KeyHandler = (evt: { name: string; ctrl?: boolean; meta?: boolean; shift?: boolean; sequence?: string; raw?: string; preventDefault?: () => void }) => boolean
 type PasteHandler = (text: string) => void
 
+interface QuestionHandlers {
+  onKey: KeyHandler
+  onPaste: PasteHandler
+  onReveal?: () => void
+}
+
 export interface QuestionInputContext {
+  /** Expand the active form without changing its answers or caret. */
+  reveal(): void
   /** Gives the keys to `handlers` until the returned release. A form that
    *  another form already replaced releases nothing, because the question of
    *  one project can mount before that of the project it replaces is gone. */
-  register(handlers: { onKey: KeyHandler; onPaste: PasteHandler }): () => void
+  register(handlers: QuestionHandlers): () => void
   input(evt: Parameters<KeyHandler>[0]): boolean
   /** While a question is pending, the prompt textarea (the only other paste
    *  receiver) is unmounted - a paste with no modal on top and no active
@@ -30,8 +38,9 @@ export interface QuestionInputContext {
 }
 
 export function createQuestionInputRegistry(): QuestionInputContext {
-  let active: { onKey: KeyHandler; onPaste: PasteHandler } | undefined
+  let active: QuestionHandlers | undefined
   return {
+    reveal: () => active?.onReveal?.(),
     register(handlers) {
       active = handlers
       return () => { if (active === handlers) active = undefined }

@@ -42,6 +42,12 @@ const submission = Schema.Struct({
   files_modified: Schema.Array(Schema.String),
   publications: Schema.Array(report).check(Schema.isMinLength(1)),
 })
+/** Extract only publication claims, never URLs in free-form summaries or failures. */
+export function reportedPullRequests(raw: unknown): readonly string[] {
+  const input = Option.getOrUndefined(Schema.decodeUnknownOption(submission)(raw))
+  return input?.publications.flatMap((claim) => claim.pull_request && !claim.problem ? [claim.pull_request] : []) ?? []
+}
+
 const prefix = "Publication scope: "
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 type Context = Pick<ToolContext, "executionCwd" | "spawnOwned" | "signal">

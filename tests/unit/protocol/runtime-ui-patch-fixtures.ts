@@ -55,6 +55,7 @@ function workspacePatch<const P extends RuntimeUiPatchPayload>(payload: P, domai
 
 export const RUNTIME_UI_PATCH_FIXTURES = {
   "settlement.changed": workspacePatch({ kind: "settlement.changed" }, "settlement"),
+  "background.links.updated": sessionPatch({ kind: "background.links.updated", pullRequests: [{ label: "acme/app#5", url: "https://github.com/acme/app/pull/5", source: "Mentioned" }] }, "background"),
   "background.row.updated": sessionPatch({ kind: "background.row.updated", row: { id: "toolu_1", kind: "command", title: "bun test", startedAtMs: 1, cardToolUseId: "toolu_1", status: "running", stop: { sessionId: "session-1", toolUseId: "toolu_1" } } }, "background"),
   "background.row.removed": sessionPatch({ kind: "background.row.removed", rowId: "toolu_1" }, "background"),
   "runtime.invalidate": workspacePatch({ kind: "runtime.invalidate", reason: "rebase" }, "runtime"),

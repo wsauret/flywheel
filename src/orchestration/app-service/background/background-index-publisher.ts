@@ -15,6 +15,7 @@ import { SESSION_DURATION_FACT_TYPES } from "../../session/runtime-facts/session
 import { onReplyWaitsChanged, readReplyWaitViews } from "../../session/control/messaging/reply-waits.js"
 import { parseStoredSessionRuntimeFact } from "../../../infra/substrate/runtime-facts/runtime-fact-parser.js"
 import type { RuntimeReadAnchor } from "../projections/runtime-ui-patch-sequencer.js"
+import { createBackgroundLinks } from "../projections/catalog/background-links.js"
 import { createBackgroundIndex, type BackgroundIndex, type BackgroundIndexDeps, type BackgroundIndexPart, type BackgroundIndexTree } from "./background-index.js"
 
 const log = Log.create({ service: "background-index-owner" })
@@ -31,6 +32,7 @@ const CHILD_LIST_FACT_TYPES: ReadonlySet<string> = new Set(["session.child.linke
 const CALL_RESULT_FACT_TYPES: ReadonlySet<string> = new Set(["tool.result.recorded", "workflow.tool_result.corrected", "workflow.tool_result.resumed"])
 
 export interface BackgroundIndexOwnerDeps {
+  readonly reader: AsyncEventStateReadSurface
   readonly index: Pick<BackgroundIndex, "tree">
   /** Where workflows sit in the tree. The owner passes it every stored batch. */
   readonly workflowPlacements: WorkflowPlacements
@@ -79,6 +81,7 @@ type Change =
 
 interface HeldIndex {
   readonly rootId: string
+  readonly links: ReturnType<typeof createBackgroundLinks>
   readonly tree: BackgroundIndexTree
   /** The changes that arrived while the tree was built, routed once it is. */
   backlog: Change[] | undefined
@@ -109,6 +112,11 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
     return held.get(index.rootId) === index
   }
 
+  function drop(index: HeldIndex): void {
+    held.delete(index.rootId)
+    index.links.dispose()
+  }
+
   function enqueue<T>(index: HeldIndex, task: () => Promise<T>): Promise<T> {
     const result = index.queue.then(task)
     index.queue = result.then(() => {}, () => {})
@@ -129,6 +137,7 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
           if (!current(index)) return
           await index.tree.update(next)
         }
+        index.links.flush()
       } catch (error) {
         fail(index, error)
       }
@@ -139,7 +148,7 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
    *  it go and tells clients to read it again, which builds it again. */
   function fail(index: HeldIndex, error: unknown): void {
     if (!current(index)) return
-    held.delete(index.rootId)
+    drop(index)
     recordBackgroundFailure(log, "background index update", { sessionId: index.rootId }, error)
     deps.publish({ cursor: backgroundCursor(index.rootId), payload: { kind: "runtime.invalidate", reason: "overflow" } })
   }
@@ -188,6 +197,7 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
 
   function routeFact(index: HeldIndex, event: StoredFact): void {
     const { tree } = index
+    index.links.stored(event, childRunFacts.has(event.type))
     const sessionId = event.sessionId
     const role = tree.role(sessionId)
     if (tree.hasWorkflow(sessionId)) mark(index, { kind: "workflow", workflowId: sessionId })
@@ -251,9 +261,16 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
   const stopWaits = deps.onReplyWaitsChange((sessionId) => { routeAll({ kind: "waits", sessionId }) })
 
   function hold(rootId: string): HeldIndex {
+    const links = createBackgroundLinks(deps.reader, () => current(index), (value) => {
+      deps.publish({ cursor: backgroundCursor(rootId), payload: { kind: "background.links.updated", ...value } })
+    }, (error, subject) => {
+      if (!subject) return fail(index, error)
+      recordBackgroundFailure(log, "background index link read", { sessionId: rootId, ...subject }, error instanceof Error ? error.name : typeof error)
+    })
     const index: HeldIndex = {
-      rootId,
+      rootId, links,
       tree: deps.index.tree(rootId, {
+        links,
         updated: (row) => { if (current(index)) deps.publish({ cursor: backgroundCursor(rootId), payload: { kind: "background.row.updated", row } }) },
         removed: (rowId) => { if (current(index)) deps.publish({ cursor: backgroundCursor(rootId), payload: { kind: "background.row.removed", rowId } }) },
       }),
@@ -265,12 +282,13 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
         await index.tree.build()
       } catch (error) {
         index.failure = error
-        if (current(index)) held.delete(rootId)
+        if (current(index)) drop(index)
         return
       }
       const backlog = index.backlog ?? []
       index.backlog = undefined
       for (const change of backlog) route(index, change)
+      links.flush()
     })
     return index
   }
@@ -280,11 +298,14 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
       const index = held.get(sessionId) ?? hold(sessionId)
       return enqueue(index, async () => {
         if (index.failure !== undefined) throw index.failure
-        return { snapshotPosition: deps.snapshotPosition({ kind: "cursor", cursor: backgroundCursor(sessionId) }), rows: [...index.tree.rows.values()] }
+        return { snapshotPosition: deps.snapshotPosition({ kind: "cursor", cursor: backgroundCursor(sessionId) }), rows: [...index.tree.rows.values()], ...index.links.snapshot() }
       })
     },
     release(sessionId) {
-      if (held.delete(sessionId)) log.info("background index released", { sessionId, held: held.size })
+      const index = held.get(sessionId)
+      if (!index) return
+      drop(index)
+      log.info("background index released", { sessionId, held: held.size })
     },
     dispose() {
       stopStored()
@@ -292,7 +313,7 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
       stopKept()
       stopAgents()
       stopWaits()
-      held.clear()
+      for (const index of held.values()) drop(index)
       liveCommands.clear()
     },
   }

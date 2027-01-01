@@ -18,6 +18,8 @@ export interface BackgroundIndexView {
   /** Starts following once the shell's first frame and runtime readiness
    *  passed, so the first read of an index never competes with startup. */
   start(): void
+  /** Read this session again while keeping its rows visible. */
+  refresh(sessionId: string): void
 }
 
 interface HeldIndexes {
@@ -70,5 +72,6 @@ export function createBackgroundIndexFollower(deps: {
     },
     state: (sessionId) => backgroundIndexState(held[sessionId]),
     start: () => setStarted(true),
+    refresh: (sessionId) => family.refresh([sessionId]),
   }
 }

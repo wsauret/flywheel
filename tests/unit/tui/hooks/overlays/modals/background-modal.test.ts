@@ -68,12 +68,13 @@ function createModal(options: {
   const modal = useBackgroundModal({
     modal: modals,
     renderModal: () => "mock-element",
+    openLink: () => {}, revealQuestion: () => {},
     signals: {
-      foregroundId: () => "chat-1",
+      foregroundId: () => "chat-1", pendingQuestion: () => undefined,
       backgroundIndex: options.index ?? {
         state: (sessionId) => { shown.add(sessionId); return state() },
         follow: (sessionId) => { followed.push(sessionId); return () => {} },
-        start: () => {},
+        start: () => {}, refresh: () => {},
       },
       streamingToolText,
       roleView: (sessionId: string) => roles()[sessionId],

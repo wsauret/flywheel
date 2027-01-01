@@ -129,6 +129,7 @@ export function fakeClient(members: Partial<ClientContextValue> = {}): ClientCon
     confirm: refuseDialog("confirmation"),
     prompt: refuseDialog("prompt"),
     focusComposer: noop,
+    attendQuestion: noop,
     insertText: noop,
     recallLocal: noop,
     openFind: noop,

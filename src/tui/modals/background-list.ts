@@ -3,7 +3,8 @@ import type { BackgroundWorkRow } from "../../protocol/session/background-index-
 
 /** One row of a tab. A heading takes no highlight. */
 export type BackgroundListRow =
-  | { readonly kind: "heading"; readonly id: string; readonly label: string; readonly count: number }
+  | { readonly kind: "heading"; readonly id: string; readonly label: string; readonly count?: number }
+  | { readonly kind: "action"; readonly id: string; readonly label: string; readonly detail?: string; readonly hint: string; readonly press: () => void }
   | { readonly kind: "agent"; readonly id: string; readonly entry: AgentEntry; readonly words: AgentRowWords }
   | { readonly kind: "more"; readonly id: string; readonly label: string }
   | { readonly kind: "command"; readonly id: string; readonly row: BackgroundWorkRow; readonly mark: BackgroundMark; readonly detail: string; readonly subagent: string | undefined }
