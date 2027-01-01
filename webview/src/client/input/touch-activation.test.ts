@@ -22,6 +22,7 @@ class Control extends EventTarget {
   }
   closest(selector: string): Control | null { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null }
   contains(node: Element | Control): boolean { return node === this || node.parentElement != null && this.contains(node.parentElement) }
+  focus() { this.ownerDocument.activeElement = this }
   click() { this.clicks += 1; this.dispatchEvent(new Event("click")) }
 }
 class Label extends Control {}
@@ -31,6 +32,8 @@ class DocumentFixture extends EventTarget {
   visibilityState: DocumentVisibilityState = "visible"
   hit: Control | null = null
   selected = false
+  readonly body = new Control("body", this)
+  activeElement: Control = this.body
   elementFromPoint() { return this.hit }
   getSelection() { return { isCollapsed: !this.selected } }
   override addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
@@ -110,6 +113,28 @@ test("a preexisting selection still permits exactly one click from a stationary 
   expect(action).toBe(1)
   f.send("touchend")
   expect(action).toBe(1)
+})
+
+test("a tap whose click removes the focused field leaves the focus on the tapped control, and any other tap leaves it alone", () => {
+  const f = fixture()
+  const field = new Control("textarea", f.document, f.root)
+  const tap = () => { f.send("touchstart"); f.send("touchend") }
+  field.focus()
+  tap()
+  expect(f.document.activeElement).toBe(field)
+  f.control.addEventListener("click", () => {
+    field.isConnected = false
+    f.document.activeElement = f.document.body
+  }, { once: true })
+  tap()
+  expect(f.document.activeElement).toBe(f.control)
+  // A control that takes the focus itself keeps it.
+  const next = new Control("textarea", f.document, f.root)
+  field.isConnected = true
+  field.focus()
+  f.control.addEventListener("click", () => { field.isConnected = false; next.focus() }, { once: true })
+  tap()
+  expect(f.document.activeElement).toBe(next)
 })
 
 test("semantic controls, options, disclosures, links, and labels share activation", () => {

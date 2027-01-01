@@ -3,6 +3,8 @@ const nativeGestures = 'textarea, select, [contenteditable], input:not([type="bu
 
 /** The document members touch activation listens on and reads. */
 type TouchActivationDocument = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener"> & {
+  readonly activeElement: { readonly isConnected: boolean } | null
+  readonly body: object
   elementFromPoint(x: number, y: number): EventTarget | null
   getSelection(): { readonly isCollapsed: boolean } | null
 }
@@ -19,6 +21,9 @@ export interface TouchActivationRoot {
  * WebKit can stop compatibility mouse events after hover when visible content
  * changes during a tap. An uncancelled single-finger control tap therefore
  * calls HTMLElement.click() during touchend and cancels compatibility events.
+ * A mouse press focuses its control before the click, but this click moves no
+ * focus. So when it removes the focused field, the tapped control takes the
+ * focus, and no other control stands in for the field.
  * Native editing, selection, scrolling and owned gestures remain native.
  * The start is read in the capture phase, because a surface that keeps its
  * touches from the page's swipe stops touchstart, and its controls still tap.
@@ -59,7 +64,9 @@ export function installTouchActivation(root: TouchActivationRoot): () => void {
     if (!valid || !active() || event.defaultPrevented || !event.cancelable || event.touches.length !== 0) return
     if (controlAt(document.elementFromPoint(touch.clientX, touch.clientY)) !== pending.control) return
     event.preventDefault()
+    const focused = document.activeElement
     pending.control.click()
+    if (focused?.isConnected === false && document.activeElement === document.body) pending.control.focus({ preventScroll: true })
   }
   const scroll = (event: Event) => {
     if (gesture && (Object.is(event.target, document) || event.target instanceof Element && event.target.contains(gesture.control))) cancel()
