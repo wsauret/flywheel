@@ -1,0 +1,36 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 543
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 166
+src/tui/components/activity/spinner-status-animation.ts
+  h_4b47e9e4a8b456 34-35,47-52,164,167,170-171,181,195
+src/tui/components/activity/spinner-status-model.ts
+  h_4b47e9e4a8b456 7,10
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 37,118-120,122,133,178
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 26-31,35,37,61-62,78-81,91-92,98,103-104,133
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 51,53,62-64,71,73
+tests/unit/tui/components/activity/spinner-status-animation.test.ts
+  h_4b47e9e4a8b456 141,145,263-264,268,271-273,275,278,281-282,306,308
+tests/unit/tui/components/composer/frame/prompt-border-fixtures.ts
+  h_4b47e9e4a8b456 6,111-112,121,142-143,166
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 154-156,160,162,171,175-176,179,201,208,211-212,216-217,226,435-442,445-454,458-476,479-481
+tests/unit/tui/hooks/spinner-status.test.ts
+  h_4b47e9e4a8b456 40,44,56,66,148,154,159,162,171,174,176
+tests/unit/tui/shell/terminal/terminal-agents.test.tsx
+  h_4b47e9e4a8b456 18,24-25,31,35,58-67,84-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fce3de9e74fc64fe9645e8752693b4168d431ae7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
