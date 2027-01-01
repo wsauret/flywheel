@@ -38,13 +38,6 @@ export type VisibleBlock = FrontendOutputBlock | ToolRun
 declare const presented: unique symbol
 export type PresentedTerminalRow = VisibleBlock & { readonly [presented]: true }
 
-/** Whether `next` stands directly under `previous`: two subagents that follow each other read as one list. */
-export function joinsSubagentLines(previous: VisibleBlock | undefined, next: VisibleBlock): boolean {
-  return isSubagentLine(previous) && isSubagentLine(next)
-}
-
-const isSubagentLine = (block: VisibleBlock | undefined): boolean => block?.kind === "agentGroup" && block.containerKind === "subagent"
-
 /** blockIdentity extended over the renderer's row vocabulary: the display fold
  *  keys by its window-stable synthetic id; every durable block keeps the shared
  *  identity so live and derived rows reconcile identically. */

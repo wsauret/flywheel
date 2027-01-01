@@ -9,7 +9,7 @@ import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, u
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import type { HeightIndex } from "./create-height-index.js"
 import type { OutputScrollController } from "./create-output-scroll-controller.js"
-import { joinsSubagentLines, OVERSCAN_ROWS, type PresentedTerminalRow, visibleBlockIdentity } from "../output-blocks/visible-output-blocks.js"
+import { OVERSCAN_ROWS, type PresentedTerminalRow, visibleBlockIdentity } from "../output-blocks/visible-output-blocks.js"
 import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
@@ -295,7 +295,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       return {
         id: seen === 0 ? identity : `${identity}~dup${seen}`,
         block,
-        joined: joinsSubagentLines(projection.timelineBlocks[r.start + i - 1], block),
         absoluteIndex: indices[i] ?? windowStart + i,
       }
     })
@@ -328,7 +327,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         {(row) => (
           <RowMount
             block={() => row().block}
-            joined={row().joined}
             absoluteIndex={() => row().absoluteIndex}
             tailCanGrow={props.tailCanGrow}
             settled={() => {
@@ -364,7 +362,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 interface RowDescriptor {
   readonly id: string
   readonly block: PresentedTerminalRow
-  readonly joined: boolean
   readonly absoluteIndex: number
 }
 
@@ -425,7 +422,6 @@ function clamp(value: number, min: number, max: number): number {
 
 interface RowMountProps {
   block: Accessor<PresentedTerminalRow>
-  joined: boolean
   absoluteIndex: Accessor<number>
   tailCanGrow: boolean
   settled: Accessor<boolean>
@@ -528,7 +524,6 @@ function RowMount(props: RowMountProps) {
       <RowGeometryProvider value={geometry}>
         <BlockRenderer
           block={props.block()}
-          joined={props.joined}
           tailCanGrow={props.tailCanGrow}
           showThinking={props.showThinking}
           diffColors={props.diffColors}

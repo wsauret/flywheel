@@ -52,7 +52,7 @@ it.each([{ place: "above the reader", scroll: 36 }, { place: "at the live end", 
     expect(shown()).toBe(before)
     for (let step = scroll; step < 48; step++) await result.mockMouse.scroll(5, 5, "up")
     await result.flush()
-    expect(result.captureCharFrame()).toMatch(/• Explorer · Goal of one.*\n │ └ ✓ Completed.*\n └─ ● first.*\n {4}└─ ● deep.*\n • Explorer · Goal of two/)
+    expect(result.captureCharFrame()).toMatch(/• Explorer · Goal of one.*\n │ └ ✓ Completed.*\n └─ ● first.*\n {4}└─ ● deep.*\n[ █▄▀]*\n • Explorer · Goal of two/)
   } finally {
     result.renderer.destroy()
   }
@@ -76,7 +76,9 @@ it("offers Cancel on the line of a running subagent under the pointer in a trans
     const finished = lines().findIndex((line) => line.includes("Review the change"))
     const running = lines().findIndex((line) => line.includes("Trace recovery"))
     const pointAt = async (row: number) => { await result.mockMouse.moveTo(6, row); await result.flush(); return lines()[row]! }
-    expect(running).toBe(finished + 2)
+    // One blank row stands between the two lines of a subagent and the next subagent.
+    expect(running).toBe(finished + 3)
+    expect(lines()[running - 1]!.trim()).toBe("")
     expect(await pointAt(finished)).not.toContain("Cancel")
     await result.mockMouse.click((await pointAt(running)).indexOf("Cancel") + 1, running)
     expect(stopChild.mock.calls).toEqual([["running-call", "Trace recovery", { kind: "subagent", interruptible: false }]])

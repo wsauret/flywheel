@@ -67,13 +67,8 @@
   .agent-line-menu { display: flex; }
 }
 
-/* Lines that follow each other read as one list. */
-.transcript-content > .row:has(> .timed-block > .subagent-block) + .row:has(> .timed-block > .subagent-block) { margin-top: 0; }
-.row:has(+ .row > .timed-block > .subagent-block) > .timed-block > .subagent-block { margin-bottom: 0; }
-.row:has(> .timed-block > .subagent-block) + .row > .timed-block > .subagent-block { margin-top: 0; }
-
-/* The time takes the edge between two lines, above their paint, so it covers no fact and asks for no
-   height. A press on it reaches the line. */
+/* The time takes the top edge of the row, above its paint, so it covers no fact and asks for no height.
+   A press on it reaches the line. */
 @container pane (width < 60rem) {
   .subagent-block > .row-meta:not(.inline-time) { top: 0; bottom: auto; right: var(--fw-s2); line-height: 1; transform: translateY(-50%); z-index: var(--fw-z-notice); pointer-events: none; }
 }

@@ -26,8 +26,6 @@ export interface BlockRendererProps {
   streamingToolText?: StreamingToolTextById
   showThinking?: boolean
   diffColors?: Accessor<DiffColorMode>
-  /** The block stands directly under the one before it, without the blank row between two entries. */
-  joined?: boolean
   /** Only a live window at the end of a running turn can gain calls. */
   tailCanGrow?: boolean
   /** Fetch omitted bodies through the transcript owner, using durable block identity.
@@ -56,7 +54,7 @@ export function BlockRenderer(props: BlockRendererProps) {
     <Show when={props.block.kind !== "thinking" || props.showThinking}>
       <FindBlockScope value={identity}>
       <box flexDirection="column" backgroundColor={landingBackground()}>
-        <box height={props.joined === true ? 0 : 1} width="100%" ref={(el: BoxRenderable) => { allowSelectionStart(el) }} />
+        <box height={1} width="100%" ref={(el: BoxRenderable) => { allowSelectionStart(el) }} />
         {/* Discriminated-union dispatch (Open/Closed in docs/elegance.md): new block kinds extend AnyBlock and add a Match here. */}
         <Switch>
           <Match when={props.block.kind === "text" ? props.block : undefined}>

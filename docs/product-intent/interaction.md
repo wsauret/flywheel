@@ -180,7 +180,7 @@ On every client, consecutive reads of the same kind share one line. Other calls 
 
 ## PI-INTERACTION-201: Tool rows stay compact
 
-In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. On narrow touch screens, one blank line separates top-level transcript entries. Calls inside an open group stay close together. A subagent's quiet line and its own subagents sit directly below its line. Hidden times add no space.
+In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. Blank space always separates top-level transcript entries, also subagents that follow each other. In the terminal and on narrow touch screens it is one blank line. Calls inside an open group stay close together. A subagent's quiet line and its own subagents sit directly below its line. Hidden times add no space.
 
 ## PI-INTERACTION-202: Skill changes appear as tool calls
 
