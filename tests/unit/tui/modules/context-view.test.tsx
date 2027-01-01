@@ -22,8 +22,11 @@ const theme = resolveTheme(flywheelTheme, "dark")
 const cleanups: (() => void)[] = []
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
 
+// The view names the year of a time only outside the current year.
+const YEAR = new Date().getFullYear()
+
 const REQUEST: ContextRequest = {
-  requestId: "r1", model: "gpt-5.5", sentAt: new Date(2026, 11, 24, 9, 5).getTime(), total: 23_457, exact: true,
+  requestId: "r1", model: "gpt-5.5", sentAt: new Date(YEAR, 11, 24, 9, 5).getTime(), total: 23_457, exact: true,
   groups: [
     { id: "system", parts: [
       { id: "section:logging", name: "Logging", tokens: 457, section: { switch: "logging" } },
@@ -35,7 +38,7 @@ const REQUEST: ContextRequest = {
   ],
 }
 const TITLE: ContextRequest = {
-  requestId: "t1", purpose: "session-title", model: "gpt-6-mini", sentAt: new Date(2026, 11, 24, 9, 4).getTime(), total: 300, exact: true,
+  requestId: "t1", purpose: "session-title", model: "gpt-6-mini", sentAt: new Date(YEAR, 11, 24, 9, 4).getTime(), total: 300, exact: true,
   groups: [{ id: "conversation", parts: [{ id: "message:0", name: "You", tokens: 300 }] }],
 }
 const VIEW: ContextView = {

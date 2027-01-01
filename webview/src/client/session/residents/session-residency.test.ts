@@ -95,7 +95,9 @@ test("a session's agents list takes its own row patches and none of another foll
   try {
     await settle()
     assert.deepEqual(session.backgroundIndex, { status: "ready", rows })
-    const from = fake.reads.length
+    // The first reads of other parts can still start later, so only the reads of the list count.
+    const listReads = () => fake.readsSince(0).filter((read) => read.startsWith("sessionBackgroundWork"))
+    assert.deepEqual(listReads(), ["sessionBackgroundWork chat-0"])
 
     // Another client follows the subagent, and the runtime broadcasts its index.
     fake.backgroundPatched("child", 1, { kind: "background.row.updated", row: agentRow("working", "interrupted") })
@@ -105,12 +107,12 @@ test("a session's agents list takes its own row patches and none of another foll
     fake.backgroundPatched("child", 3, { kind: "runtime.invalidate", reason: "overflow" })
     await settle()
     assert.deepEqual(session.backgroundIndex, { status: "ready", rows })
-    assert.deepEqual(fake.readsSince(from), [])
+    assert.deepEqual(listReads(), ["sessionBackgroundWork chat-0"])
 
     fake.backgroundPatched("chat-0", 11, { kind: "background.row.updated", row: agentRow("working", "failed") })
     await settle()
     assert.deepEqual(session.backgroundIndex, { status: "ready", rows: [agentRow("working", "failed"), agentRow("done", "completed")] })
-    assert.deepEqual(fake.readsSince(from), [])
+    assert.deepEqual(listReads(), ["sessionBackgroundWork chat-0"])
   } finally { session.workspace.dispose() }
 })
 
