@@ -92,7 +92,7 @@ describe("flywheel maintain project directory", () => {
     const root = repository()
     const { errors, exitCode } = await runCapturing(["--base-dir", root], root)
     expect(exitCode).toBe(1)
-    expect(errors[0]).toBe("Unknown option: --base-dir")
+    expect(errors).toEqual(["Unknown option: --base-dir\nRun 'flywheel events maintain --help' for usage."])
   })
 })
 

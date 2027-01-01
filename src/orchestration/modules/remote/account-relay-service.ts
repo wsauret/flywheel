@@ -25,7 +25,7 @@ import { ensureRemoteIdentity, remoteIdentityFrom, type RemoteIdentity } from ".
 import { transferProject } from "./pairing/project-transfer.js"
 import type { KeepAwake } from "./keep-awake.js"
 import { Log } from "../../../infra/diagnostics/log.js"
-import { projectInUse } from "../../../protocol/modules/remote.js"
+import { projectInUse } from "../../../protocol/runtime/project-holder.js"
 import { errorDetail, errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { createBackgroundLane, durationMs } from "../../../infra/diagnostics/operation-log.js"
 import { coalesceRepeats } from "../../../infra/diagnostics/repeat-coalescer.js"

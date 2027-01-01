@@ -424,7 +424,7 @@ describe("account relay service", () => {
       mkdirSync(openRoot)
       const { id: openId } = registry.record({ projectRoot: openRoot, label: "Open project" })
       await projects.open(openId, "explicit open")
-      expect(await answersTo(service, { type: "remote.project.forget", projectRoot: openRoot })).toEqual([{ type: "result", kind: "rejected", message: "Open project is in use. Close it before removing it from the list." }])
+      expect(await answersTo(service, { type: "remote.project.forget", projectRoot: openRoot })).toEqual([{ type: "result", kind: "rejected", message: expect.stringContaining("A Flywheel process has Open project open. A project stays open while work runs in it, and for 20 minutes after its last tab closes.") }])
       expect(registry.list().map(({ id }) => id)).toEqual([openId])
     } finally {
       await projects.dispose()

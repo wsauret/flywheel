@@ -1,3 +1,4 @@
+import { HOLD_MINUTES } from "../../../../protocol/runtime/project-holder.js"
 import type { Rpc } from "effect/rpc"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { createOrderedLane, type OrderedLane } from "../../../../infra/async/ordered-lane.js"
@@ -12,7 +13,7 @@ const log = Log.create({ service: "session-holds" })
  *  5 min 52%, within 10 min 64%, and within 20 min 77%. Twenty minutes is
  *  also the executor's idle limit for the transcript of a session that no
  *  runner holds (transcript-projection-cache.ts). */
-export const HOLD_GRACE_MS = 20 * 60 * 1000
+const HOLD_GRACE_MS = HOLD_MINUTES * 60_000
 
 /** One client connection, as the RPC server that serves it knows it. Only
  *  its identity is read. */

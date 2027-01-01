@@ -14,7 +14,7 @@ import {
   type OpenFrame,
   type Placement,
 } from "../../../protocol/modules/remote/relay-protocol.js"
-import { projectInUse, REMOTE_COMMAND_NAME, REMOTE_SURFACE, remoteCursor, remoteProtocol, type RemotePairingWindowView, type RemoteProjectView, type RemotePushSubscription, type RuntimeRemoteView } from "../../../protocol/modules/remote.js"
+import { REMOTE_COMMAND_NAME, REMOTE_SURFACE, remoteCursor, remoteProtocol, type RemotePairingWindowView, type RemoteProjectView, type RemotePushSubscription, type RuntimeRemoteView } from "../../../protocol/modules/remote.js"
 import { RUNTIME_PROTOCOL_VERSION } from "../../../protocol/runtime-liveness.js"
 import type { RuntimeUiPatchInput } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js"
@@ -22,6 +22,7 @@ import type { ProjectId, RecordedProject } from "../../../infra/projects/project
 import type { AccountProject, AccountProjectRegistry } from "../../app-service/account/account-project-registry.js"
 import { createMutationAdmission } from "../../app-service/mutations/mutation-admission.js"
 import { bridgeExternalPromise } from "../../agent-runtime/external-promise-bridge.js"
+import { projectInUse } from "../../../protocol/runtime/project-holder.js"
 import { createRelayControlChannel, linkConnection, linkFailure, type ControlFailure, type RelayLink, type ServedClient } from "./relay-control-channel.js"
 import { dialRelayDataChannel } from "./relay-data-channel.js"
 import type { AccountServiceInstallation } from "../../app-service/account/installation/account-service-platform.js"

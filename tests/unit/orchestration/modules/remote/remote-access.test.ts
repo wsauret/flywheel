@@ -533,7 +533,7 @@ describe("remote access against a relay", () => {
     expect(states()).toEqual({ own: "open", other: "open" })
 
     const { placementId: otherPlacement } = remote.view().projects.find((project) => project.projectLabel === "other")!
-    await expect(remote.forgetProject(otherPlacement)).rejects.toThrow("other is in use. Close it before removing it from the list.")
+    await expect(remote.forgetProject(otherPlacement)).rejects.toThrow("A Flywheel process has other open. A project stays open while work runs in it, and for 20 minutes after its last tab closes.")
     expect(states()).toEqual({ own: "open", other: "open" })
 
     open.delete(other)

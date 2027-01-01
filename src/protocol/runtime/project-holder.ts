@@ -18,3 +18,14 @@ export function holderOnAnotherSystem({ running }: OpenOnAnotherSystem): Project
 export function isOnAnotherSystem(holder: ProjectHolder | undefined): boolean {
   return holder === "another-system" || holder === "running-on-another-system"
 }
+
+/** How many minutes a disconnected client keeps its project open. */
+export const HOLD_MINUTES = 20
+/** Why a project whose tabs the person closed can still be open, as each
+ *  command that refuses an open project says. */
+export const PROJECT_STAYS_OPEN = `A project stays open while work runs in it, and for ${HOLD_MINUTES} minutes after its last tab closes.`
+
+/** Why Flywheel refuses to forget a project that a Flywheel process still has open. */
+export function projectInUse(label: string): string {
+  return `A Flywheel process has ${label} open. ${PROJECT_STAYS_OPEN} Close the project's tabs, let its work finish, wait ${HOLD_MINUTES} minutes, then remove it from the list.`
+}

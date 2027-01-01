@@ -1,3 +1,4 @@
+import { projectInUse } from "../../../../src/protocol/runtime/project-holder.js"
 import { Key } from "@solid-primitives/keyed"
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js"
 import { ADD_PROJECT_COPY, type ProjectOffers } from "../../../../src/protocol/client/projects/add-project.js"
@@ -135,7 +136,7 @@ export function useSessionBrowser(newLocal: () => void) {
     try {
       const result = await account.host.forget(project.id)
       if (client.signal.aborted) return
-      if (result === "in-use") client.report("warning", `${project.label} is in use. Close it before removing it from the list.`)
+      if (result === "in-use") client.report("warning", projectInUse(project.label))
       else client.report("info", `${project.label} removed from the list. ${offers() ? ADD_PROJECT_COPY.removed : "Open it again to bring it back."}`)
     } catch {
       if (!client.signal.aborted) client.report("warning", "Could not remove this project from the list. Try again.")

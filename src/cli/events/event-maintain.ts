@@ -2,7 +2,8 @@
 
 import { existsSync } from "node:fs"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
-import { HOLD_GRACE_MS } from "../../orchestration/app-service/account/projects/session-holds.js"
+import { usageError } from "../../infra/diagnostics/usage-error.js"
+import { HOLD_MINUTES, PROJECT_STAYS_OPEN } from "../../protocol/runtime/project-holder.js"
 import { Log } from "../../infra/diagnostics/log.js"
 import { resolveEventStoreDbFile } from "../../infra/platform/files/paths.js"
 import { isSqliteBusyError } from "../../infra/platform/files/sqlite-durability.js"
@@ -56,9 +57,7 @@ interface DryRunReport {
 export async function runMaintain(argv: readonly string[], { projectRoot, stateDir }: ProjectFolders, { busyTimeoutMs }: { readonly busyTimeoutMs?: number } = {}): Promise<void> {
   const parsed = parseArgs([...argv])
   if (!parsed.ok) {
-    console.error(parsed.error.message)
-    console.error("")
-    console.error(usage())
+    console.error(usageError(parsed.error.message, "flywheel events maintain"))
     process.exitCode = 1
     return
   }
@@ -104,8 +103,7 @@ export async function runMaintain(argv: readonly string[], { projectRoot, stateD
   }
 }
 
-const HOLD_MINUTES = HOLD_GRACE_MS / 60_000
-const PROJECT_OPEN = `A Flywheel process has this project open. A project stays open while work runs in it, and for ${HOLD_MINUTES} minutes after its last tab closes. To shrink the store now, run Reclaim storage in Flywheel. Otherwise, close the project's tabs, let its work finish, wait ${HOLD_MINUTES} minutes, then run this command again.`
+const PROJECT_OPEN = `A Flywheel process has this project open. ${PROJECT_STAYS_OPEN} To shrink the store now, run Reclaim storage in Flywheel. Otherwise, close the project's tabs, let its work finish, wait ${HOLD_MINUTES} minutes, then run this command again.`
 /** A program that takes no lease, such as a database browser, holds the store: `flywheel kill` would not release it. */
 const STORE_HELD = "Another program has this project's store open. Close that program, then run this command again. Nothing was changed."
 
