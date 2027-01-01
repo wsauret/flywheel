@@ -122,3 +122,29 @@ export async function continueChatSavedWork(input: {
   if (input.ended() || lease?.withdrawn) return
   await background.abandonSavedWork("its session could not prepare its tools")
 }
+
+/** Waits for the chat's module runtimes (`ChatPorts.hold`). An active turn is
+ *  assembling them already. Otherwise a maintenance turn assembles them,
+ *  consumes the hold, and parks on background work. Rejects when the turn
+ *  ends without them, as when the model route is refused. */
+export async function holdChatRuntime<Runtimes>(input: {
+  readonly turns: Pick<ChatTurnSlot, "activeTurnLease" | "settle">
+  readonly ended: () => boolean
+  readonly holdsForQuestion: () => boolean
+  readonly startMaintenanceTurn: () => void
+  readonly assembled: Promise<Runtimes>
+}): Promise<Runtimes> {
+  const { turns } = input
+  if (input.ended()) throw new Error("The runner has ended")
+  if (turns.activeTurnLease === null) {
+    // A maintenance turn would extend the conversation past a question
+    // that waits for the person (ARCH-SESSIONS-050).
+    if (input.holdsForQuestion()) throw new Error("The session waits for the person to answer its question")
+    input.startMaintenanceTurn()
+  }
+  const endedUnassembled = async (): Promise<never> => {
+    while (turns.activeTurnLease !== null) await turns.settle()
+    throw new Error("The session could not prepare its tools")
+  }
+  return Promise.race([input.assembled, endedUnassembled()])
+}

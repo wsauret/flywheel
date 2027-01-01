@@ -55,11 +55,13 @@ describe("SessionEventAdapter", () => {
 
     emit("agent.turn.interrupted", { sessionId: "s1", data: {} })
     const atRest = { runnerState: "idle", streamingStartedAt: null, waitingOnBackgroundWork: false } as const
-    expect(patches).toEqual([atRest])
+    // The cut turn can have been reconnecting, and it reports no later connection state.
+    const cut = { ...atRest, connectionState: "connected" } as const
+    expect(patches).toEqual([cut])
     emit("agent.turn.parked", { sessionId: "s1", data: { handoffWritten: false, turnCount: 1, activeBackgroundCount: 1, parkedOnBackgroundWork: false, userResumeRequired: true, park: "interrupted" } })
 
     // Background work still runs, but the park waits for the person.
-    expect(patches).toEqual([atRest, atRest])
+    expect(patches).toEqual([cut, atRest])
   })
 
   it("reports a finished turn idle only when the loop parks, not at its logical end", () => {

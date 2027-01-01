@@ -8,6 +8,7 @@ import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-st
 import { wakeInput, type AgentLoopWakeInput, type TurnEndedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import { randomUUID } from "node:crypto"
 
+import { recordUnreadResumes, watchChatRun } from "./chat-unread-input.js"
 import { endsRunLocally, localFailureMessage } from "../../agent-runtime/llm/routing/runtime-errors.js"
 import { createAgentGeneration } from "../../agent-runtime/runner/turn-host/host.js"
 import type { AgentHostContextOptions } from "../../agent-runtime/runner/turn-host/types.js"
@@ -41,7 +42,7 @@ import { NO_MODULE_RUNTIMES, type ModuleRuntimes } from "../../../infra/definiti
 import { createIdleCompaction } from "../idle-compaction.js"
 import { createChatInvocationCompletion, createChatTurnDurability, type ChatTurnEnding } from "../runner-completion.js"
 import { createChatCapacityWait } from "./chat-capacity-wait.js"
-import { continueChatSavedWork, createChatBackground } from "./chat-background.js"
+import { continueChatSavedWork, createChatBackground, holdChatRuntime } from "./chat-background.js"
 import { createSessionEngines } from "./session-engines.js"
 import { createChatRequestOptions } from "./chat-request-options.js"
 import { createChatTurnStops } from "../../session/control/chat-turn-stops.js"
@@ -52,8 +53,8 @@ interface RunningChatTurn {
   readonly completion: ReturnType<typeof createChatInvocationCompletion>
   readonly lease: ChatTurnLease
   preparatoryContextBuilt: boolean
-  /** A maintenance start's decision: whether the last turn waits for the person. */
-  readonly maintenance?: Promise<AgentLoopMaintenance>
+  /** The decision of an attempt that begins with a compaction or hold: whether the last turn waits for the person. */
+  maintenance?: Promise<AgentLoopMaintenance>
   /** The start consumes a Resume, which continues the open wait of a turn
    *  that an exit cut (`AgentLifecycleCallbacks.continuedWait`).
    *  A maintenance start that parks for the person carries it as well, for
@@ -61,7 +62,7 @@ interface RunningChatTurn {
   readonly resumes?: true
 }
 
-type TurnStartupPurpose = "interactive" | "maintenance"
+type TurnStartupPurpose = "interactive" | "queued" | "maintenance"
 
 interface ChatRunnerLifecycleInput {
   deps: ChatSessionDeps
@@ -213,13 +214,18 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // the agent runtime treats that trailing user as the current turn and
     // does not re-seed the instruction. A maintenance start answers no
     // person, so module work owed to the next person's turn waits for one.
-    if (startupPurpose === "interactive") await moduleHosts.beforeTurn()
-    const preparatoryMaintenanceBuild = startupPurpose === "maintenance" && !turn.preparatoryContextBuilt
-    const treeContext = await deps.treeWriter.buildContext(
-      preparatoryMaintenanceBuild ? { allowAssistantTail: true } : undefined,
-    )
+    if (startupPurpose !== "maintenance") await moduleHosts.beforeTurn()
+    // An attempt that begins with a compaction or hold sends no request on the
+    // stored history, so an assistant tail is no prefill, and it parks after it.
+    const maintenanceStart = startupPurpose === "maintenance" && firstBuild
+    const beginsWithControl = mailbox.offerOwedControl(maintenanceStart) || maintenanceStart
+    if (beginsWithControl && !maintenanceStart) turn.maintenance = wait.decideMaintenance(turn.lease)
+    // After a refused start, the next message follows the unread one in
+    // the mailbox. The loop appends them before its first provider request.
+    const preparatory = beginsWithControl || startupPurpose === "queued"
+    const treeContext = await deps.treeWriter.buildContext(preparatory ? { allowAssistantTail: true } : undefined)
     turn.preparatoryContextBuilt = true
-    if (preparatoryMaintenanceBuild && treeContext.messages.length === 0) {
+    if (beginsWithControl && treeContext.messages.length === 0) {
       mailbox.drainPending()
       throw new AgentTurnAborted()
     }
@@ -336,7 +342,6 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     message: string | AgentLoopWakeInput,
     opts: {
       source?: "user" | "background"
-      reason?: "new_input" | "queued_input"
       skipLogicalStart?: boolean
       purpose?: TurnStartupPurpose
       resumes?: true
@@ -350,12 +355,8 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     engines.turnStarted()
     lastTurnEnding = undefined
     const turn: RunningChatTurn = { lease, completion: deps.rootChatCompletion ?? createChatInvocationCompletion(undefined), preparatoryContextBuilt: false, ...(opts.purpose === "maintenance" ? { maintenance: wait.decideMaintenance(lease) } : {}), ...(opts.resumes ? { resumes: true as const } : {}) }
-    let runnerStarted = false
-    let userInputAfterStartupStop: (() => boolean) | undefined
-    const observeStartupInterrupt = (): void => {
-      if (!runnerStarted) userInputAfterStartupStop = mailbox.observeUserInput()
-    }
-    lease.signal.addEventListener("abort", observeStartupInterrupt, { once: true })
+    const reading = watchChatRun(mailbox)
+    lease.signal.addEventListener("abort", reading.interrupted, { once: true })
     durability.begin()
     if (opts.source !== "background" && opts.purpose !== "maintenance") wait.clearStall()
 
@@ -364,7 +365,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         sessionId,
         data: {
           origin: opts.source === "background" ? "background" : "user",
-          reason: opts.reason ?? "new_input",
+          reason: "new_input",
         },
       })
       turnStops.started()
@@ -414,10 +415,10 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           onContextCreated: (ctx) => {
             // The host aborts the context when this callback throws.
             if (!isLiveTurn(turn)) throw new AgentTurnAborted()
+            reading.started()
             state.attachRunner(ctx)
             deps.treeWriter.beginTurn()
           },
-          onContextStarted: () => { runnerStarted = true },
           message,
           resilience: {
             setConnectionState: (next) => { if (isLiveTurn(turn)) setConnectionState(next) },
@@ -425,7 +426,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
             onNotice: (operation) => {
               // Resilience clears notices before publishing a startup failure.
               // Input accepted in response must count as new authorization.
-              if (!runnerStarted) userInputAfterStartupStop ??= mailbox.observeUserInput()
+              reading.failed()
               if (!isLiveTurn(turn)) return
               emit("agent.notice.changed", { sessionId, data: { operation } })
             },
@@ -443,7 +444,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
               throw err
             }
           },
-        })
+        }).finally(() => { mailbox.dropOwedControl() })
         if (!turns.ownsTurn(turn.lease)) return
         // The runner is done: pending assistant/tool_result entries become
         // durable as one batch before any next provider request observes
@@ -456,7 +457,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       } catch (err) {
         if (!turns.ownsTurn(turn.lease)) return
         if (err instanceof PersistenceWriteRefused && result?.terminal.kind !== "local_persistence_error") reportPersistenceWriteRefusal(err, { pushSystemMessage: turnFailures.publish })
-        if (!runnerStarted) userInputAfterStartupStop ??= mailbox.observeUserInput()
+        reading.failed()
         if (!state.ended && endsRunLocally(err)) turnFailures.publish(localFailureMessage(err))
         else if (!state.ended && !(err instanceof PersistenceWriteRefused)) log.warn("agent turn exited unexpectedly", { error: errorMessage(err) })
         // Even on failure, completed messages already buffered must land:
@@ -464,9 +465,11 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         await durability.end().catch(() => undefined)
         state.detachRunner(session, "paused")
       } finally {
+        // A run that someone cut keeps its Resume unread: the cut decides what continues.
+        if (!reading.readQueue() && isLiveTurn(turn) && !state.ended && wait.turnCut() === undefined) await recordUnreadResumes({ mailbox, treeWriter: deps.treeWriter, onTreeFailure: deps.onTreeFailure })
         await turnFailures.save()
         if (turns.ownsTurn(turn.lease) && !deps.commandHandover?.handsOver()) await workspace.park()
-        lease.signal.removeEventListener("abort", observeStartupInterrupt)
+        lease.signal.removeEventListener("abort", reading.interrupted)
         const owned = turns.ownsTurn(turn.lease)
         if (owned) durability.finish()
         // The turn settled on every exit here, and its run no longer uses the chat's client. A turn that a newer turn
@@ -475,15 +478,11 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
         // The decision reads the queue as the open recall leaves it. An
         // interrupt can release the slot meanwhile, so ownership is read again.
         if (owned && recalls.open) await recalls.open
-        // A stopped preparation never consumed its queue. Only later explicit
-        // input can authorize a fresh lease after durable teardown, not old
-        // queued input or background completion. Running-agent interrupts keep
-        // the loop's existing in-memory continuation behavior.
-        const authorized = runnerStarted && !turn.lease.signal.aborted || userInputAfterStartupStop?.() === true
+        // Input that a run left unread waits for the person (`watchChatRun`).
         const canResume = !wait.stalled || mailbox.hasPendingUserMessage
         // Input queued behind a question that still waits, as a person's
         // interrupt of the parked ask leaves it, waits for the answer's turn.
-        if (turns.ownsTurn(turn.lease) && authorized && !state.ended && !turn.completion.sealed && mailbox.hasPending && canResume && !deps.treeWriter.holdsForQuestion()) {
+        if (turns.ownsTurn(turn.lease) && reading.admitsNext(turn.lease.signal.aborted) && !state.ended && !turn.completion.sealed && mailbox.hasPending && canResume && !deps.treeWriter.holdsForQuestion()) {
           turns.continueAfterTurn(turn.lease, startQueuedInputTurn)
         } else if (runEnding && isLiveTurn(turn) && !state.ended && background.tasks.awaitedTaskCount() === 0) {
           // A failed run stopped the chat, under the rule of the loop's idle
@@ -508,7 +507,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
   /** Starts the turn that drains the mailbox, for input that waits there
    *  with no loop left to consume it. */
   function startQueuedInputTurn(): void {
-    startTurn(wakeInput(), { source: "user", reason: "queued_input", skipLogicalStart: true })
+    startTurn(wakeInput(), { source: "user", purpose: "queued", skipLogicalStart: true })
   }
 
   // Single submission channel for both user input and subagent completion
@@ -572,6 +571,13 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     if (backgroundNotification ? await deps.treeWriter.awaitsAnswer() : deps.treeWriter.holdsForQuestion()) {
       if (backgroundNotification) mailbox.enqueueBackgroundNotification(backgroundNotification)
       else mailbox.enqueueNextTurn(input)
+      return true
+    }
+
+    // A message still in its cell is not in history: the turn reads it from
+    // the mailbox, after the input that waits there.
+    if (!backgroundNotification && typeof input !== "string" && input.dispatchIds?.length) {
+      restartWithQueuedInputs([input])
       return true
     }
 
@@ -713,6 +719,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       await notifications.settle()
       return accepted
     },
+    get unreadUserInput() { return mailbox.hasPendingUserMessage },
     drainQueuedUserInputs: () => mailbox.drainUserMessages(),
     recallQueuedUserInput: recalls.recall,
     restartWithQueuedInputs,
@@ -726,18 +733,13 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // for a spent limit and by the row itself for a rate limit or an outage,
     // and the turn waits as it waited before the exit.
     awaitOwedCapacity: () => capacity.resumeWaitAhead(() => !hasActiveTurn() && resumeCommitted({ explicit: true })),
-    hold: () => new Promise<ModuleRuntimes>((resolve, reject) => {
-      if (state.ended) { reject(new Error("The runner has ended")); return }
-      if (moduleRuntimes !== NO_MODULE_RUNTIMES) { resolve(moduleRuntimes); return }
-      // A maintenance turn would extend the conversation past a question
-      // that waits for the person (ARCH-SESSIONS-050).
-      if (!hasActiveTurn() && deps.treeWriter.holdsForQuestion()) { reject(new Error("The session waits for the person to answer its question")); return }
-      const listener = (modules: ModuleRuntimes): void => { runtimeListeners.delete(listener); resolve(modules) }
-      runtimeListeners.add(listener)
-      // An active turn is assembling already. Otherwise a maintenance turn
-      // assembles the runtime, consumes the hold, and parks on background work.
-      if (!hasActiveTurn()) startMaintenanceTurn()
-    }),
+    hold: async () => {
+      if (!state.ended && moduleRuntimes !== NO_MODULE_RUNTIMES) return moduleRuntimes
+      const assembled = Promise.withResolvers<ModuleRuntimes>()
+      runtimeListeners.add(assembled.resolve)
+      return holdChatRuntime({ turns, ended: () => state.ended, holdsForQuestion: deps.treeWriter.holdsForQuestion, startMaintenanceTurn, assembled: assembled.promise })
+        .finally(() => { runtimeListeners.delete(assembled.resolve) })
+    },
     capabilities: async () => deps.planCapabilities((await requestOptions.prestart(engines.chat)).options),
     promptSections: async () => deps.previewPromptSections((await requestOptions.prestart(engines.chat)).options),
     requestCompact: () => {

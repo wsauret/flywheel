@@ -252,8 +252,9 @@ export function createChatControls(controlsInput: ChatControlsInput): ChatContro
     }
     const text = chatInputText(input)
     // A message to a chat whose question waits is held behind it, as a
-    // message into a running turn is (ARCH-SESSIONS-050).
-    const queued = lifecycle.turnState === "active" || await treeWriter.awaitsAnswer()
+    // message into a running turn is (ARCH-SESSIONS-050), and a message behind
+    // unread input follows it, so the agent reads both in order (PI-INTERACTION-125).
+    const queued = lifecycle.turnState === "active" || lifecycle.unreadUserInput || await treeWriter.awaitsAnswer()
 
     if (lifecycle.turnState === "idle" && !state.providerConversationId) {
       log.debug("chat first send; queueing fresh runner")

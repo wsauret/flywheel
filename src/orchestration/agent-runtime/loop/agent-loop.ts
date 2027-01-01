@@ -27,7 +27,7 @@ import type { AssistantTurnResult } from "./turn/assistant-turn-result.js";
 import { createAssistantMessageSettlement } from "./turn/assistant-message-settlement.js";
 import { createToolResultCommit } from "./tool-calls/agent-loop-result-commit.js";
 import { createAgentLoopCompactionState } from "./agent-loop-compaction-state.js";
-import { consumeAgentLoopMessageInput, consumeAgentLoopResumeInput } from "./agent-loop-input.js";
+import { consumeAgentLoopMessageInput, consumeAgentLoopResumeInput, waitsOnEmptyStart } from "./agent-loop-input.js";
 import { consumeAgentLoopInput, createAgentLoopInputWaiter } from "./agent-loop-input-consumer.js";
 import type { AgentLoopOptions, AgentLoopTerminal } from "../agent-loop-types.js";
 import { createReplyNudge, SILENT_REPLY_NUDGE } from "./reply-nudge.js";
@@ -335,8 +335,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   if (restoredWait && !restoredWait.woken && !state.personWait) state = restoreAgentLoopWait(state, restoredWait, options.background?.tasks, (text) => { restoreNotices.push(text); });
   const initialConsumed = await consumeLoopInput(initialInput, lifecycle?.maintenance ? { compactAfter: "park" } : {});
   if (initialConsumed === "empty" && !restoredWait?.requestOwed) for (const notice of restoreNotices) enqueueRuntimeNotice(notice);
-  // A maintenance start parks or completes after its input without a request.
-  if (!restoredWait?.requestOwed && initialConsumed === "empty" && (restoredWait || ((initialInput?.kind === "compact" || initialInput?.kind === "hold") && lifecycle?.maintenance))) {
+  if (!restoredWait?.requestOwed && initialConsumed === "empty" && waitsOnEmptyStart(options, initialInput, closureMode)) {
     // A restored wait has no preceding request to own its interrupt signal.
     const waitingTurn = state.wait ? openTurn() : undefined;
     const end = await resolveTurnEnd(mergeAbortSignals(signal, waitingTurn?.signal)).finally(() => waitingTurn?.end());

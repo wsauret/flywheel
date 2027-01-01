@@ -51,6 +51,11 @@ export interface HeldMessage {
   readonly input: ChatInput
 }
 
+/** Input that the loop carries out without a turn of the person's. */
+function isControlInput(input: AgentLoopInput): boolean {
+  return input.kind === "compact" || input.kind === "hold";
+}
+
 function toChatInput(input: AgentLoopMessageInput): ChatInput {
   const { kind: _kind, origin: _origin, backgroundNotificationIds: _backgroundNotificationIds, ...chatInput } = input;
   return chatInput;
@@ -63,10 +68,14 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
   // withdraws it, so it is always the last input, and the withdrawal costs
   // nothing however long the queue is.
   private idleCompaction: AgentLoopInput | null = null;
+  // The compaction or hold that the loop carries out before it parks, until
+  // it parks or takes other input.
+  private owedControl: AgentLoopInput | undefined;
   // Each item's admission order, so a withdrawn input returns to its place
   // and an observation can tell input admitted after it.
   private readonly ordinals = new WeakMap<AgentLoopInput, number>();
   private admitted = 0;
+  private drainCount = 0;
   private waiter: Deferred.Deferred<WaiterWake> | null = null;
 
   /** True while the agent loop owns a pending wait reservation between turns. */
@@ -165,6 +174,24 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     this.idleCompaction = null;
   }
 
+  /** Offers the owed compaction or hold to the next attempt of a run, and
+   *  answers whether the run owes one. A maintenance start owes the one at the
+   *  head of the queue, and a parked loop the one that it woke for. A failed
+   *  attempt that drained it gives it back here. */
+  offerOwedControl(maintenanceStart: boolean): boolean {
+    const [head] = this.nextTurn;
+    if (maintenanceStart && head && isControlInput(head)) this.owedControl = head;
+    if (this.owedControl && !this.nextTurn.includes(this.owedControl)) this.readmit(this.owedControl);
+    return this.owedControl !== undefined;
+  }
+
+  /** Ends the run's attempts. When it still owes a compaction or hold, every
+   *  queued one goes, because the run stated why none can be carried out. */
+  dropOwedControl(): void {
+    if (this.owedControl) this.nextTurn.splice(0, this.nextTurn.length, ...this.nextTurn.filter((input) => !isControlInput(input)));
+    this.owedControl = undefined;
+  }
+
   /** Takes each held message this queue does not carry yet, in the order
    *  given, so a recall can take it back. Answers the messages it took. */
   adoptHeld(held: readonly HeldMessage[]): HeldMessage[] {
@@ -203,6 +230,14 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     this.enqueue(resumeInput(recovery));
   }
 
+  /** Takes each unread Resume out of the queue, for a run that ended before
+   *  it read them. */
+  takeResumes() {
+    const resumes = this.nextTurn.filter((input) => input.kind === "resume");
+    this.nextTurn.splice(0, this.nextTurn.length, ...this.nextTurn.filter((input) => input.kind !== "resume"));
+    return resumes;
+  }
+
   enqueueHold(): void {
     this.enqueue(holdInput());
   }
@@ -231,14 +266,7 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
       const item = this.nextTurn[i];
       if (!item || !isPersonMessage(item)) continue;
       this.nextTurn.splice(i, 1);
-      const ordinal = this.ordinals.get(item) ?? 0;
-      return {
-        input: toChatInput(item),
-        restore: () => {
-          const at = this.nextTurn.findIndex((queued) => (this.ordinals.get(queued) ?? 0) > ordinal);
-          this.admit(item, at < 0 ? this.nextTurn.length : at);
-        },
-      };
+      return { input: toChatInput(item), restore: () => { this.readmit(item); } };
     }
     return null;
   }
@@ -246,6 +274,13 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
   private enqueue(input: AgentLoopInput): void {
     this.ordinals.set(input, ++this.admitted);
     this.admit(input, this.nextTurn.length);
+  }
+
+  /** Puts a taken input back after the input admitted before it. */
+  private readmit(input: AgentLoopInput): void {
+    const ordinal = this.ordinals.get(input) ?? 0;
+    const at = this.nextTurn.findIndex((queued) => (this.ordinals.get(queued) ?? 0) > ordinal);
+    this.admit(input, at < 0 ? this.nextTurn.length : at);
   }
 
   private admit(input: AgentLoopInput, at: number): void {
@@ -262,8 +297,14 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     Effect.runSync(Deferred.succeed(waiter, reason));
   }
 
+  /** How often this queue was read, also when it was empty. */
+  get drains(): number {
+    return this.drainCount;
+  }
+
   /** Drain the next control item or contiguous next-turn text batch. */
   drainPending(): AgentLoopInput | null {
+    this.drainCount += 1;
     if (this.nextTurn.length === 0) {
       const compaction = this.idleCompaction;
       this.idleCompaction = null;
@@ -271,6 +312,7 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     }
     const first = this.nextTurn.shift();
     if (!first) return null;
+    if (first !== this.owedControl) this.owedControl = undefined;
     if (first.kind !== "message") return first;
 
     // An invocation message never coalesces: its text is an expanded step
@@ -325,6 +367,7 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     if (this.waiter !== null) {
       throw new Error("ChatTurnMailbox: concurrent input wait reservations are not supported");
     }
+    this.owedControl = undefined;
     let cancelWake = (): void => {};
     const wake: Promise<WaiterWake> = this.hasPending
       ? Promise.resolve("input")
@@ -351,7 +394,9 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     return {
       commit: async () => {
         finalize();
-        return await wake === "cancelled" ? null : this.drainPending();
+        const input = await wake === "cancelled" ? null : this.drainPending();
+        if (input && isControlInput(input)) this.owedControl = input;
+        return input;
       },
       cancel: async () => {
         finalize();

@@ -34,6 +34,9 @@ export interface ChatPorts {
   deliverBackgroundNotification(notification: HeldBackgroundNotification): Promise<boolean>
   requestWithContext(input: ChatInputLike, context: string): boolean
   drainQueuedUserInputs(): ChatInputLike[]
+  /** Whether input of the person waits unread, as a run that ended before it
+   *  read its queue leaves it with no turn. A later message queues behind it. */
+  readonly unreadUserInput: boolean
   /** The person's latest unread queued message, taken back for their editor
    *  (`recallQueuedInput`): resolves with it only once its hold is retired,
    *  null when nothing unread is queued, and rejects with the store's error

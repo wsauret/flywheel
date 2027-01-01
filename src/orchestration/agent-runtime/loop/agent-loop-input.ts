@@ -1,6 +1,8 @@
+import type { AgentLoopOptions } from "../agent-loop-types.js";
+import type { AgentLoopClosureMode } from "./closure/agent-loop-closure.js";
 import type { AgentLoopInput } from "../../../infra/substrate/events/agent-loop-events.js";
 import { chatInputContent } from "../../../infra/substrate/events/chat-input.js";
-import type { ContentBlock } from "../../../infra/providers/llm/conversation/conversation-message.js";
+import { trailingAlternatingMessage, type ContentBlock } from "../../../infra/providers/llm/conversation/conversation-message.js";
 import type { LoopUserMetadata } from "./turn/agent-loop-history.js";
 import { CONTINUATION_MESSAGES } from "../../session/conversation/turn-end-record.js";
 import { completionWorkIds } from "../../session/control/background-work/background-work-notifications.js";
@@ -54,11 +56,26 @@ export async function consumeAgentLoopMessageInput(
   return "continue";
 }
 
-/** Start a resumed turn and record the continuation before its request.
- *  Only automatic crash recovery uses the unexpected-exit message. */
+/** What a consumed Resume records. Only automatic crash recovery uses the unexpected-exit message. */
+export function resumeMessage(recovery = false): string {
+  return recovery ? CONTINUATION_MESSAGES.unexpected_exit : CONTINUATION_MESSAGES.resumed;
+}
+
+/** Start a resumed turn and record the continuation before its request. */
 export async function consumeAgentLoopResumeInput(startLogicalTurn: boolean, effects: MessageInputEffects, recovery = false): Promise<"continue"> {
   if (startLogicalTurn) effects.logicalTurnStarted("user");
-  await effects.pushUser(recovery ? CONTINUATION_MESSAGES.unexpected_exit : CONTINUATION_MESSAGES.resumed, false);
+  await effects.pushUser(resumeMessage(recovery), false);
   effects.visibleReplyRequired();
   return "continue";
+}
+
+/** Whether a start with no request owed and no new message returns to a wait.
+ *  A person can recall every queued message while the client opens. A wake
+ *  on an answered chat then has nothing to send, just like a hold. */
+export function waitsOnEmptyStart({ lifecycle, instruction, seed }: AgentLoopOptions, input: AgentLoopInput | null | undefined, mode: AgentLoopClosureMode): boolean {
+  if (lifecycle?.restoredWait) return true;
+  if (input) return (input.kind === "compact" || input.kind === "hold") && !!lifecycle?.maintenance;
+  if (mode !== "park" || instruction !== null || seed.kind !== "resume") return false;
+  const tail = trailingAlternatingMessage(seed.priorMessages);
+  return tail?.kind === "assistant" && !tail.incomplete;
 }

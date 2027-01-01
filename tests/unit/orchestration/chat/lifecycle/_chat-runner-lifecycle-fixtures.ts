@@ -35,7 +35,16 @@ export function makeLifecycle(selection?: Pick<ChatSessionDeps, "moduleSelection
     background = options.runtimeSurfaces?.background
     sends.push(sent)
     const done = new Promise<AgentRunResult>((resolve) => { resolvers.push(resolve) })
-    return { send(text: Parameters<Agent["send"]>[0]) { sent.push(text); runnerStarted.resolve() }, abort() {}, done }
+    return {
+      send(text: Parameters<Agent["send"]>[0]) {
+        sent.push(text)
+        // A loop reads its queue as it starts. A wake leaves what it would read to the test.
+        if (typeof text === "string") options.lifecycle.inputSource?.drainPending()
+        runnerStarted.resolve()
+      },
+      abort() {},
+      done,
+    }
   }
   const deps = createTestChatSessionDeps({
     sessionId: "session-respawn",

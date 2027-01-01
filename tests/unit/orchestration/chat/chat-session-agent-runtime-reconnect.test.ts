@@ -614,7 +614,8 @@ describe("chat session with agent runtime request-owned recovery", () => {
         sends,
         interruptCalls: 0,
         done: promise,
-        send(text: string) { sends.push(text) },
+        // The loop reads its queue as it starts.
+        send(text: string) { sends.push(text); options.lifecycle.inputSource?.drainPending() },
         interruptGeneration() { this.interruptCalls++; return true },
         abort() { resolve({ servedRequests: 0, durationMs: 1, providerSessionKey: "agent-test", terminal: { kind: "aborted" } }) },
       }

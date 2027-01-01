@@ -57,6 +57,7 @@ function lifecycleStub(): ChatPorts {
     messageState: async () => { throw new Error("unused") },
     deliverBackgroundNotification: async () => false,
     requestWithContext() { return false },
+    unreadUserInput: false,
     drainQueuedUserInputs() { return [] },
     async recallQueuedUserInput() { return null },
     restartWithQueuedInputs(_inputs: readonly ChatInputLike[]) {},

@@ -11,7 +11,11 @@ import type { ConversationMessage } from "../../../../src/infra/providers/llm/co
 import { asModelClient } from "../agent-runtime/_model-client"
 import type { ResolvedRoles } from "../../../../src/orchestration/config/roles"
 import type { WorkflowsMode } from "../../../../src/protocol/runtime/module-protocol-types.js"
-import { captureBlocks, createStoredChatSession, createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
+import { AllCandidatesExhaustedError } from "../../../../src/orchestration/agent-runtime/llm/errors"
+import { ApiError, ModelUnavailable } from "../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js"
+import { readOwesContinuation } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
+import { CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { appendTurnEnd, captureBlocks, createStoredChatSession, createTestChatSessionDeps } from "./_chat-session-agent-runtime-fixtures"
 import { renderSystemPrompt } from "../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types"
 import { createSqliteEventStore } from "../../../../src/infra/substrate/store/sqlite-event-store"
@@ -372,6 +376,230 @@ describe("chat session queued message recall", () => {
       await chat.dispose()
       store.close()
     }
+  })
+})
+
+describe("chat session whose model route is refused before the run reads its queue", () => {
+  const temporary = temporaryDirectories()
+  const REASON = "The command that gives this API key failed with exit code 7."
+  const crashed = async (tree: Parameters<Parameters<typeof createStoredChatSession>[0]["seed"]>[0]): Promise<void> => {
+    await tree.appendMessage({ kind: "user", content: "first message", origin: "human" })
+    await appendTurnEnd(tree, { reason: "crash", recovery: true })
+  }
+
+  /** A stored chat whose route `refuse` refuses until `repair`. It counts the starts that the route refused. */
+  async function refusedChat(
+    refuse: () => Error | Promise<Error>,
+    seed: Parameters<typeof createStoredChatSession>[0]["seed"] = async () => {},
+    failCheckpoint?: () => Promise<never>,
+    onOpen?: () => Promise<void>,
+  ) {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("chat-refused-route-"))))
+    let refused = 0
+    let repaired = false
+    const requests: string[] = []
+    const createClient = async () => {
+      if (!repaired) {
+        refused += 1
+        // Ends the loop of a broken implementation, so its test fails instead of hanging.
+        if (refused > 20) repaired = true
+        throw await refuse()
+      }
+      await onOpen?.()
+      return asModelClient({
+        accessProvider: "anthropic_api", modelFamily: "anthropic", model: "test", contextLimit: 100_000, outputLimit: 8_000,
+        supportsReasoning: false,
+        priceFor() { return { status: "unavailable" as const, reason: "missing-rate-card" as const } },
+        async *streamWithTools(options: StreamOptions) {
+          requests.push(JSON.stringify(options.messages))
+          const last = options.messages.at(-1)
+          if (failCheckpoint && typeof last?.content === "string" && last.content.includes("Save the checkpoint now:")) {
+            // The checkpoint fails in flight. The next run for queued input cannot even open a client.
+            repaired = false
+            await failCheckpoint()
+          }
+          yield { kind: "text_delta", text: "answer", blockKey: "b0" } as const
+          yield { kind: "done", stopReason: "end_turn" } as const
+        },
+      })
+    }
+    const view = captureBlocks()
+    const { chat, parked } = await createStoredChatSession({
+      sessionId: "chat-refused", conversationId: "conversation-refused", projectRoot: temporary("chat-refused-project-"),
+      reader: asAsyncEventReadSurface(store), writer: asAsyncEventWriter(store), seed,
+      overrides: { createAgent: (options) => newTestRunner(options, createClient), updateEntry: view.updateEntry },
+    })
+    const count = (text: string, reason: string): number => text.split(reason).length - 1
+    return {
+      chat, parked, requests,
+      refused: () => refused,
+      repair: () => { repaired = true },
+      /** Resolves once the chat rests, or after enough time for a chat that starts again at once to start many times. */
+      rested: async () => {
+        await chat.awaitLogicalTurnDurability().catch(() => {})
+        await Bun.sleep(100)
+      },
+      owesContinuation: () => readOwesContinuation(asAsyncEventReadSurface(store), "conversation-refused"),
+      stated: (reason: string) => ({
+        shown: count(JSON.stringify(view.blocks()), reason),
+        stored: count(JSON.stringify(store.read({})), reason),
+      }),
+      async [Symbol.asyncDispose]() {
+        await chat.dispose()
+        store.close()
+      },
+    }
+  }
+
+  // The first is every refused route, with its key command, variable, and
+  // time limit; the second a refused login; the third a local fault.
+  it.each([
+    ["a refused route", () => new ApiError({ message: REASON, recovery: { kind: "retry" } })],
+    ["a refused login", () => new ModelUnavailable({ message: REASON, missing: "login" })],
+    ["a local fault", () => new Error(REASON)],
+  ] as const)("states %s once after a crash, rests, and continues with the waiting input in order after the repair", async (_label, refuse) => {
+    await using fixture = await refusedChat(refuse, crashed)
+    const { chat, requests } = fixture
+
+    expect(chat.resume({ announce: false, recovery: true })).toBe(true)
+    await fixture.rested()
+    expect(fixture.refused()).toBe(1)
+    expect(fixture.stated(REASON)).toEqual({ shown: 1, stored: 1 })
+    expect(chat.holdsRunningTurn()).toBe(false)
+    expect(await fixture.owesContinuation()).toBe(false)
+
+    // Each act of the person asks the route once more.
+    await chat.send("second message")
+    await fixture.rested()
+    expect(fixture.refused()).toBe(2)
+    expect(chat.resume({ announce: false })).toBe(true)
+    await fixture.rested()
+    expect(fixture.refused()).toBe(3)
+
+    fixture.repair()
+    await chat.send("third message")
+    await fixture.parked(1)
+    expect(requests).toHaveLength(1)
+    const [request = ""] = requests
+    const order = ["first message", CONTINUATION_MESSAGES.unexpected_exit, "second message", CONTINUATION_MESSAGES.resumed, "third message"].map((text) => request.indexOf(text))
+    expect(order).toEqual(order.toSorted((left, right) => left - right))
+    expect(order).not.toContain(-1)
+    expect(request.split("second message")).toHaveLength(2)
+  })
+
+  const answered: Parameters<typeof createStoredChatSession>[0]["seed"] = async (tree) => {
+    await tree.appendMessage({ kind: "user", content: "first message", origin: "human" })
+    await tree.appendMessage({ kind: "assistant", content: "Answered." })
+  }
+
+  it.each(["send", "compact"] as const)("keeps a message queued during a refused %s start for the person's next message", async (start) => {
+    const refusal = Promise.withResolvers<Error>()
+    const starting = Promise.withResolvers<void>()
+    await using fixture = await refusedChat(() => {
+      starting.resolve()
+      return refusal.promise
+    }, start === "compact" ? answered : undefined)
+    const { chat, requests } = fixture
+
+    try {
+      if (start === "compact") expect(await chat.compact()).toBe(true)
+      else await chat.send("first message")
+      await starting.promise
+      await chat.send("second message")
+    } finally {
+      refusal.resolve(new ApiError({ message: REASON, recovery: { kind: "retry" } }))
+    }
+    await fixture.rested()
+    expect(fixture.refused()).toBe(1)
+    expect(fixture.stated(REASON)).toEqual({ shown: 1, stored: 1 })
+    expect(chat.holdsRunningTurn()).toBe(false)
+
+    fixture.repair()
+    await chat.send("third message")
+    await fixture.parked(1)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.match(/first message|second message|third message/g)).toEqual(["first message", "second message", "third message"])
+    expect(fixture.stated("assistant prefill")).toEqual({ shown: 0, stored: 0 })
+  })
+
+  it.each(["cold", "parked"] as const)("holds input through terminal checkpoint failure and route refusal on a %s loop until repair", async (start) => {
+    const checkpoint = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const refused = Promise.withResolvers<void>()
+    await using fixture = await refusedChat(
+      () => {
+        refused.resolve()
+        return new ModelUnavailable({ message: REASON, missing: "login" })
+      },
+      start === "cold" ? answered : undefined,
+      async () => {
+        checkpoint.resolve()
+        await release.promise
+        throw new AllCandidatesExhaustedError({ message: "No account can serve.", recovery: { kind: "none" } })
+      },
+    )
+    const { chat, requests } = fixture
+    fixture.repair()
+    if (start === "parked") {
+      await chat.send("initial request")
+      await fixture.parked(1)
+    }
+    const prior = requests.length
+    try {
+      expect(await chat.compact()).toBe(true)
+      await checkpoint.promise
+      expect(await chat.send("queued during checkpoint")).toBe("accepted")
+    } finally {
+      release.resolve()
+    }
+    await refused.promise
+    await fixture.rested()
+    expect(requests).toHaveLength(prior + 1)
+    expect(fixture.stated("No account can serve.")).toEqual({ shown: 1, stored: 1 })
+    expect(fixture.refused()).toBe(1)
+    expect(chat.holdsRunningTurn()).toBe(false)
+    expect(fixture.stated(REASON)).toEqual({ shown: 1, stored: 1 })
+
+    fixture.repair()
+    await chat.send("after repair")
+    await fixture.parked(start === "parked" ? 2 : 1)
+    expect(requests).toHaveLength(prior + 2)
+    expect(requests.at(-1)?.match(/queued during checkpoint|after repair/g)).toEqual(["queued during checkpoint", "after repair"])
+    expect(fixture.stated("assistant prefill")).toEqual({ shown: 0, stored: 0 })
+  })
+
+  it("parks without sending the old answer if the person recalls all waiting input during repair", async () => {
+    const refusal = Promise.withResolvers<Error>()
+    const ready = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    await using fixture = await refusedChat(() => refusal.promise, answered, undefined, async () => {
+      ready.resolve()
+      await release.promise
+    })
+    const { chat, requests } = fixture
+    expect(await chat.compact()).toBe(true)
+    await chat.send("queued")
+    refusal.resolve(new ModelUnavailable({ message: REASON, missing: "login" }))
+    await fixture.rested()
+    fixture.repair()
+    try {
+      await chat.send("after repair")
+      await ready.promise
+      expect(await chat.recallQueuedMessage()).toMatchObject({ text: "after repair" })
+      expect(await chat.recallQueuedMessage()).toMatchObject({ text: "queued" })
+    } finally {
+      release.resolve()
+    }
+    await fixture.parked(1)
+    expect(requests).toHaveLength(0)
+    expect(fixture.stated("assistant prefill")).toEqual({ shown: 0, stored: 0 })
+  })
+
+  it("answers a hold whose start was refused", async () => {
+    await using fixture = await refusedChat(() => new ApiError({ message: REASON, recovery: { kind: "retry" } }), crashed)
+    await expect(fixture.chat.hold()).rejects.toThrow("could not prepare its tools")
+    await fixture.rested()
+    expect(fixture.refused()).toBe(1)
   })
 })
 
