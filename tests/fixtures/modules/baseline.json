@@ -649,11 +649,8 @@
             "promptGuidelines": [],
             "promptExamples": null,
             "codeMode": null,
-            "directOnly": "by input",
-            "scriptResult": {
-              "type": "string",
-              "note": "A script that loads a skill must return its text, or you never read the instructions."
-            },
+            "directOnly": "The output limit of a script can cut the instructions of a skill, so you would follow only a part of them.",
+            "scriptResult": null,
             "codeModeOutput": null,
             "gateAdmission": null,
             "execution": {

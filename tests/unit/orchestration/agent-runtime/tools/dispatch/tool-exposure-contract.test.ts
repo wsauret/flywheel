@@ -272,10 +272,10 @@ describe("runtime tool exposure contract", () => {
   it("has every tool that ends, parks, moves or outlasts a script's turn say why a script cannot call it", () => {
     /** The calls of each tool that a script cannot make: every call, or the ones with these inputs. A tool whose call
      *  ends, parks, suspends or moves the turn, must be alone in its message, settles or reports to its own call in
-     *  the conversation, or can outlast a script states `directOnly`: from a script it would report success and do
-     *  nothing, or be cut. A new tool fails here until one of these lists names it. */
-    const everyCall = ["ask_user", "handoff", "change_directory", "code", "subagent", "workflow", "benchmark", "optimize", "run_experiment", "init_experiment", "generate_image", "trigger"];
-    const someCalls = new Map([["process.native", ["wait", "resume"]], ["message_session", ["wait: true"]], ["artifact", ["watch on: true"]], ["skill", ["child-run"]],
+     *  the conversation, can outlast a script, or returns text that must arrive whole states `directOnly`: from a
+     *  script it would report success and do nothing, or be cut. A new tool fails here until one of these lists names it. */
+    const everyCall = ["ask_user", "handoff", "change_directory", "code", "subagent", "workflow", "benchmark", "optimize", "run_experiment", "init_experiment", "generate_image", "trigger", "skill"];
+    const someCalls = new Map([["process.native", ["wait", "resume"]], ["message_session", ["wait: true"]], ["artifact", ["watch on: true"]],
       ["computer", ["click", "focus", "check", "uncheck", "clickPoint", "type", "fill", "select", "scroll", "press", "focusWindow"]]]);
     const scriptable = [
       "apply_patch", "bash", "checkpoint_decide", "checkpoint_read", "checkpoint_replace", "definition_overrides", "edit",

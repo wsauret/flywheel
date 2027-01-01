@@ -240,7 +240,8 @@ export interface RuntimeTool {
   binding?: string;
   /** Why a script cannot call the tool, or the one action that this input asks for, as a full sentence that the
    *  script reads in its refusal (ARCH-TOOLS-064). A tool states it when a call ends, parks, or moves the turn, must
-   *  be alone in its message, settles or reports to its own call in the conversation, or can outlast a script. */
+   *  be alone in its message, settles or reports to its own call in the conversation, can outlast a script, or returns
+   *  text that must arrive whole. */
   directOnly?: string | ((input: Readonly<RuntimeToolInput>) => string | undefined);
   /** What a script's call of a direct tool resolves to, when that is more than its text: the TypeScript type, and a
    *  note that a script writer needs. The catalog signature and the direct tool text both read it. */

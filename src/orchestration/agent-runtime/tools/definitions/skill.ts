@@ -26,7 +26,7 @@ const BASE_DESCRIPTION = `Read an installed skill: instructions, plus optional f
 - action:"resource": return one file that the loaded skill declares, one window at a time.
 - action:"child-run": run one script of a child skill that your work grants, with JSON input and output.`;
 
-const SCAN_THEN_LOAD_GUIDANCE = 'Scan the skill triggers before you start work and again whenever the work changes mode. A trigger is a pointer, never enough to act on: when one matches the work, load the skill with action:"load" first and follow it, because it defines how that work is done here. A skill whose `# Skill: <id>` block is already in this conversation needs no load, unless a tool refusal asks for one.';
+const SCAN_THEN_LOAD_GUIDANCE = 'Scan the skill triggers before you start work and again whenever the work changes mode. A trigger is a pointer, never enough to act on: when one matches the work, load the skill with action:"load" first and follow it, because it defines how that work is done here. Load a skill with a direct call, never from a script, and load several skills with several calls in one turn. A skill whose `# Skill: <id>` block is already in this conversation needs no load, unless a tool refusal asks for one.';
 
 const INPUT_SCHEMA = {
   type: "object",
@@ -129,9 +129,9 @@ export const SKILL_TOOL_DEFINITION: AdvertisedTool = {
   // noise. Resource output is bounded by the read window instead.
   uncappedOutput: true,
   isConcurrencySafe: true,
-  // A child run takes no abort signal, so a script's end would wait for it.
-  directOnly: ({ action }) => action === "child-run" ? "A child run can run longer than a script may, and the end of a script does not stop it." : undefined,
-  scriptResult: { type: "string", note: "A script that loads a skill must return its text, or you never read the instructions." },
+  // A script's output budget cuts a long result in the middle, and two or three skills already exceed it. A child run
+  // also takes no abort signal, so a script's end would wait for it.
+  directOnly: "The output limit of a script can cut the instructions of a skill, so you would follow only a part of them.",
 };
 
 /** The author of an external package writes its trigger, so its line marks the text as third-party data and the heading
