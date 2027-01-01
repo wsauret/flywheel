@@ -16,7 +16,7 @@ export interface ChatMessageDeliveryPorts {
   /** What the runner's turn waits for. */
   readonly wait: Pick<ChatWaitState, "leasedState" | "awaitsPerson" | "undecidedStart">
   landWhileIdle(reservation: ChatTurnLease, landing: IdleLanding<DeliveryOutcome>): Promise<DeliveryOutcome>
-  commitHeldMessage(input: ChatInput): Promise<string | null>
+  commitHeldMessage(input: ChatInput, stillAdmitted: () => boolean): Promise<string | null>
   /** Whether a question waits for the person (`holdsForQuestion`). */
   awaitsAnswer(): Promise<boolean>
   /** Whether the turn that holds the slot is parked on a question for the
@@ -80,17 +80,22 @@ export function createChatMessageDelivery(ports: ChatMessageDeliveryPorts) {
       if (await ports.awaitsAnswer()) return enqueue(decide("awaiting_answer"), input)
       const reservation = ports.turns.reserveTurn()
       if (!reservation) return enqueue(decide("running"), input)
+      let confirmed: DeliveryOutcome | undefined
       const outcome = await ports.landWhileIdle(reservation, {
         admit: (waits) => {
           const admitted = decide(waits ? "interrupted" : "idle")
           return { result: admitted, landing: admitted.status === "refused" ? "refuse" : admitted.status === "delivered" && admitted.startsTurn ? "wake" : "hold" }
         },
-        commit: () => ports.commitHeldMessage(input),
+        commit: () => ports.commitHeldMessage(input, () => {
+          confirmed = decide(ports.ended() ? "at_rest" : "idle")
+          return confirmed.status === "delivered" && confirmed.startsTurn
+        }),
         wake: () => ports.wake(input),
       })
       // The commit put the message in history, so its row is not queued.
-      if (outcome.status !== "refused") show(input, false)
-      return outcome
+      const result = confirmed ?? outcome
+      if (result.status !== "refused") show(input, false)
+      return result
     },
   }
 }

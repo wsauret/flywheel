@@ -28,7 +28,8 @@ interface ModuleSlotDeps {
   readonly modules: readonly TuiModule[]
   readonly intakes: ModuleDomainIntakes
   readonly foregroundId: Accessor<string | undefined>
-  readonly modal: Pick<ModalContext, "replace">
+  readonly modal: Pick<ModalContext, "replace" | "push" | "stack">
+  readonly sessionTitle: (id: string) => string
   readonly showToast: (toast: ToastInput) => void
   readonly client: Pick<AttachedRuntimeClient, "query" | "dispatch" | "onLane">
   /** The published module selection; undefined until the runtime publishes one. */
@@ -57,6 +58,7 @@ interface ModuleStatus {
 }
 
 export interface ModuleSlots {
+  readonly agentRows: (sessionId: string) => ReturnType<NonNullable<TuiModule["agentRows"]>>
   /** The rows every module contributes to the welcome card and Settings,
    *  for the foreground session, in registry order. */
   readonly composerStatus: Accessor<readonly ModuleComposerStatus[]>
@@ -87,6 +89,17 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   const settingsRows = createMemo(() => moduleRows("settings", foreground, deps.enabled()))
   // Until the runtime publishes a selection, every module counts as enabled.
   const enabled = (module: TuiModule): boolean => deps.enabled()?.includes(module.id) ?? true
+
+  function agentRows(sessionId: string) {
+    const read = createDomainReader(deps.intakes, () => sessionId, deps.answering)
+    return deps.modules.flatMap((module) => {
+      if (!module.agentRows || !enabled(module)) return []
+      return module.agentRows({
+        sessionId, read, sessionTitle: deps.sessionTitle, modal: deps.modal, client: deps.client, showToast: deps.showToast,
+        available: () => enabled(module) && deps.answering(),
+      })
+    })
+  }
 
   function followStatus(open: Accessor<boolean>): ModuleStatus {
     // The read waits for the auth of a new session, so one change of session starts one read. An auth that cannot be
@@ -240,7 +253,7 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
     })
   }
 
-  return { composerStatus, runShell, introRows, settingsRows, followStatus, Strips, surfaces }
+  return { composerStatus, runShell, introRows, settingsRows, agentRows, followStatus, Strips, surfaces }
 }
 
 function settled(held: Held<unknown>): boolean {

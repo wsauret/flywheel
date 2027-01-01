@@ -31,7 +31,8 @@ import type { ModuleRuntimeServices } from "../../../../../src/orchestration/age
 import { createBackgroundExecutionOwner, type BackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js"
 import { createForegroundBashHoldController } from "../../../../../src/orchestration/session/control/background-work/foreground-bash-hold.js"
 import { composeModuleRuntimes, NO_MODULE_RUNTIMES } from "../../../../../src/infra/definitions/modules/module-runtime.js"
-import { NO_MODULE_SERVICES } from "../../../../../src/infra/definitions/modules/module-service.js"
+import { moduleProcessServices } from "../../../../helpers/module-kernel.js"
+import { NO_MODULE_SERVICES, composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
 import { chatRunner } from "../../app-service/_frontend-projection-fixtures.js"
 import type { ChatRunner } from "../../../../../src/orchestration/chat/runner-types.js"
 import { createSessionMessaging } from "../../../../../src/orchestration/session/control/messaging/session-messaging.js"
@@ -157,7 +158,8 @@ export function continuationService(harness: SubagentChildHarness, createAgent: 
     },
   })
   const hosts = new Map<string, ReturnType<typeof continuationParentHost>>()
-  const service = createSubagentContinuationService({
+  const kernel = moduleProcessServices({
+    eventWriter: harness.writer,
     directories: { ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, userDataRoot: base.userDataRoot, accountHome: base.accountHome },
     sessionManager: harness.manager, sessionStore: harness.sessionStore, eventStore: harness.reader,
     projectionReader: harness.reader, enabled: () => true,
@@ -171,7 +173,9 @@ export function continuationService(harness: SubagentChildHarness, createAgent: 
       }),
     }),
   })
-  return { service, async close() { await Promise.all([...hosts.values()].map((host) => host.owner.close())); await admission.dispose() } }
+  const service = createSubagentContinuationService(kernel)
+  const services = { ...kernel, modules: composeModuleServices([["subagents", service]]) }
+  return { service, services, async close() { await Promise.all([...hosts.values()].map((host) => host.owner.close())); await admission.dispose() } }
 }
 
 /** Resolves once `reached` holds. A child's transcript and metrics reach the

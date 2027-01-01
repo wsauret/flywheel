@@ -1,0 +1,9 @@
+.watch-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-s1);
+  padding: 0 var(--fw-s2) var(--fw-s2);
+  overflow-wrap: anywhere;
+}
+.watch-instructions { white-space: pre-wrap; }
+.watch-actions { display: flex; flex-wrap: wrap; gap: var(--fw-s2); }

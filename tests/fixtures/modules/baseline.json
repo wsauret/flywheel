@@ -1381,6 +1381,25 @@
             "unboundedDuration": false
           }
         }
+      },
+      {
+        "name": "trigger",
+        "tool": "trigger",
+        "policy": {
+          "action": "ui_meta",
+          "personaBaseline": false
+        },
+        "category": "opt-in",
+        "capabilities": [
+          "triggers"
+        ],
+        "cloneInheritance": "reconstruct",
+        "learningReviewExecutable": false,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "omitted",
+          "reason": "Watches require an interactive chat."
+        }
       }
     ]
   },
@@ -1985,6 +2004,7 @@
       "spotlight",
       "subagents",
       "subscription-usage",
+      "triggers",
       "web",
       "web-chatgpt",
       "web-exa",

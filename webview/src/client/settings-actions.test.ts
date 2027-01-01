@@ -63,7 +63,7 @@ const nordSettings: PanelSettings = {
   moduleSettings: [],
   compactionThreshold: 50_000,
   idleCompaction: true, shellWriteGuard: true,
-  autoDeleteSessionDays: 0,
+  autoDeleteSessionDays: 0, monitorPrsUntil: "green",
   projectData: "project-folder",
   webSearchProvider: "chatgpt",
   header: ["context", "from-a-newer-build", "time"],

@@ -9,6 +9,7 @@ import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime
 import { chatOnlyCommandNotice, UNKNOWN_COMMAND_NOTICE } from "../../../../../src/protocol/client/commands/slash-route.js"
 import { summaryOf } from "../../../client/session/view-state.js"
 import { handlerRefusal, type CommandRoute } from "../../../client/commands/command-choices.js"
+import { agentsOverviewSections } from "../../../web-module.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { DoctorSheet } from "../doctor-sheet.js"
 import { openFont, openTheme } from "../settings/appearance.js"
@@ -59,7 +60,7 @@ function kernelSurfaces(client: ClientContextValue): KernelSurfaceTable {
       open: () => client.openSheet("background"),
       listed: () => {
         const { backgroundIndex, pendingQuestion } = client.state()
-        return backgroundRows(backgroundIndex).length > 0 || agentsHeader(backgroundIndex, undefined, pendingQuestion !== undefined) !== undefined
+        return backgroundRows(backgroundIndex).length > 0 || agentsHeader(backgroundIndex, undefined, pendingQuestion !== undefined) !== undefined || agentsOverviewSections(client.modules, client.state).length > 0
       },
       value: underway,
     },

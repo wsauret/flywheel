@@ -31,7 +31,7 @@ import type { ModuleProcessServices, ModuleServiceInstance, PortableModuleServic
 import type { AccountModuleService, AccountModuleServiceInputs, AccountModuleServiceOptions, AccountProjectModuleServices, ControlModuleServices } from "../app-service/account/projects/account-module-services.js"
 import type { ModuleConfigSection } from "../config/schema/config-section.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
-import type { CodeNamespace, DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
+import type { CodeNamespace, DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleSessionRetention, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ModuleExecutionEnvironments, ModuleMeasurements } from "./module-execution-environments.js"
@@ -489,6 +489,7 @@ export type FirstPartyModule = ModuleDescriptor<FirstPartyContributionMap, First
   /** Installed child-session semantics stay available for durable history even when dispatch is disabled. */
   readonly childSessionHistory?: ModuleChildSessionHistory
   readonly sessionDeletion?: ModuleSessionDeletion
+  readonly sessionRetention?: ModuleSessionRetention
   readonly childSession?: ModuleChildSession
   readonly sessionAdmission?: ModuleSessionAdmission
   readonly retainedDiagnostics?: ModuleRetainedDiagnostics

@@ -3,7 +3,7 @@ import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { createEmit, type EventBus } from "../../../infra/substrate/events/event-bus.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ConnectionState } from "../../../infra/substrate/events/output-blocks.js"
-import type { ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
+import { chatInputText, type ChatInput, type ChatInputLike } from "../../../infra/substrate/events/chat-input.js"
 import { PersistenceWriteRefused } from "../../../infra/substrate/store/event-store-types.js"
 import { wakeInput, type AgentLoopWakeInput, type TurnEndedContext } from "../../../infra/substrate/events/agent-loop-events.js"
 import { randomUUID } from "node:crypto"
@@ -35,14 +35,13 @@ import type { AskUserController } from "../../agent-runtime/tools/sessions/ask-u
 import { createModuleChatObservers } from "./module-observers.js"
 import { readChatTurnEndEvidence } from "../../session/control/chat-session-run-evidence.js"
 import { createChatWaitState } from "../runner-wait-state.js"
-import { watchNoticeRow } from "../../../infra/substrate/events/watch-notices.js"
 import { restoreChildWork } from "../../session/control/children/restored-child-work.js"
 import { isAutomaticCut, waitsForPerson } from "../../session/conversation/turn-end-record.js"
 import { NO_MODULE_RUNTIMES, type ModuleRuntimes } from "../../../infra/definitions/modules/module-runtime.js"
 import { createIdleCompaction } from "../idle-compaction.js"
 import { createChatInvocationCompletion, createChatTurnDurability, type ChatTurnEnding } from "../runner-completion.js"
 import { createChatCapacityWait } from "./chat-capacity-wait.js"
-import { continueChatSavedWork, createChatBackground, holdChatRuntime } from "./chat-background.js"
+import { commitIdleNotification, continueChatSavedWork, createChatBackground, holdChatRuntime } from "./chat-background.js"
 import { createSessionEngines } from "./session-engines.js"
 import { createChatRequestOptions } from "./chat-request-options.js"
 import { createChatTurnStops } from "../../session/control/chat-turn-stops.js"
@@ -343,6 +342,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     opts: {
       source?: "user" | "background"
       skipLogicalStart?: boolean
+      startCommitted?: boolean
       purpose?: TurnStartupPurpose
       resumes?: true
       /** The turn continues a settled question: the input held behind it
@@ -368,7 +368,7 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
           reason: "new_input",
         },
       })
-      turnStops.started()
+      if (!opts.startCommitted) turnStops.started()
     }
 
     emit("agent.run.started", { sessionId, data: { stepIndex: 0 } })
@@ -533,12 +533,11 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     // Every user-source submission is one real user turn: the review's
     // memory counter. Background notifications are not the user speaking.
     if (opts?.source !== "background") moduleHosts.noteUserTurn()
-    const backgroundText = opts?.source === "background" ? (typeof input === "string" ? input : input.text) : undefined
     let backgroundNotification
-    if (backgroundText !== undefined) {
-      const registryOwned = opts?.notificationKey !== undefined && completionWorkIds(opts.notificationKey).length > 0
+    if (opts?.source === "background") {
+      const registryOwned = opts.notificationKey !== undefined && completionWorkIds(opts.notificationKey).length > 0
       try {
-        backgroundNotification = await deps.treeWriter.holdBackgroundNotification(backgroundText, opts?.notificationKey)
+        backgroundNotification = await deps.treeWriter.holdBackgroundNotification(chatInputText(input), opts.notificationKey)
       } catch (err) {
         deps.onTreeFailure(err)
         return false
@@ -596,29 +595,21 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
       try {
         await landWhileIdle(reservation, {
           admit: (waits) => ({ result: true, landing: waits ? "hold" : "wake" }),
-          commit: async () => {
-            const entryId = await deps.treeWriter.commitBackgroundNotification(notification)
-            // The turn this commit wakes echoes the entry without its key, so
-            // the live row of a watch notice comes from the commit, under the
-            // entry id that stored history projects it with.
-            const row = entryId === null ? undefined : watchNoticeRow([entryId], notification.text)
-            if (entryId !== null && row !== undefined) {
-              session.pushSystemMessage(row.text, Date.now(), { id: entryId, watch: row.watch })
-              session.flush()
-            }
-            return entryId
-          },
-          wake: () => startTurn(typeof input === "string" ? input : input.text, opts),
+          commit: () => commitIdleNotification(deps.treeWriter, session, notification),
+          wake: () => startTurn(chatInputText(input), opts),
         })
       } catch {
         return false
       } finally { if (notification.key !== undefined) deliveringKeys.delete(notification.key) }
       return true
     }
-    startTurn(typeof input === "string" ? input : input.text, opts)
+    startTurn(chatInputText(input), opts)
     return true
   }
 
+  // A session cannot message itself. Its own producer identifies an
+  // assignment held by its authorizing source until the idle landing.
+  const ownAssignment = (input: ChatInput) => input.producer?.kind === "session" && input.producer.sessionId === sessionId
   const messages = createChatMessageDelivery({
     turns,
     mailbox,
@@ -626,12 +617,14 @@ export function createChatRunnerLifecycle(lifecycleInput: ChatRunnerLifecycleInp
     ended: () => state.ended || deps.rootChatCompletion?.sealed === true,
     wait,
     landWhileIdle,
-    commitHeldMessage: (input) => deps.treeWriter.commitHeldMessage(input),
+    commitHeldMessage: (input, stillAdmitted) => ownAssignment(input)
+      ? turnStops.startWith((start) => deps.treeWriter.commitHeldMessage(input, { start, stillAdmitted }))
+      : deps.treeWriter.commitHeldMessage(input),
     awaitsAnswer: () => deps.treeWriter.awaitsAnswer(),
     // A parked loop's ask, which the person can still answer. A person's
     // interrupt of it ends the loop, so no parked turn outlives its ask.
     leasedQuestionWaits: () => askUser.hasPendingQuestions(),
-    wake: (input) => startTurn(input.text, { source: "background" }),
+    wake: (input) => startTurn(input.text, { source: "background", startCommitted: ownAssignment(input) }),
   })
 
   function restartWithQueuedInputs(inputs: readonly ChatInputLike[]): void {

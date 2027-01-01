@@ -50,7 +50,7 @@ test("Settings opens by task, returns to the chosen topic and searches all topic
     mounted.open("Available models")
     assert.deepEqual(mounted.sheets, ["providers", "provider-models", "provider-models"])
     mounted.search("tidewater")
-    assert.deepEqual(mounted.rowLabels(), ["Header", "Auto-delete unused sessions", "Profile for this project"])
+    assert.deepEqual(mounted.rowLabels(), ["Header", "Auto-delete unused sessions", "Profile for this project", "Monitor PRs until"])
     mounted.search("no such setting")
     assert.match(mounted.text(), /No settings match/)
   } finally { mounted.dispose() }
@@ -79,7 +79,7 @@ test("Settings shows every catalog row, by its catalog name and in catalog order
       ["Sessions & storage", "Sessions", "Auto compact at", "Auto-delete unused sessions", "Idle compaction", "Project data"],
       ["Accounts & models", "Authentication", "Manage profiles", "Models", "Available models", "Active profile", "Profile for this project", "GitHub Copilot"],
       ["Usage & costs", "Copilot limit"],
-      ["Agents & workflows", "Built-in instructions", "Subagents", "Workflow mode"],
+      ["Agents & workflows", "Built-in instructions", "Monitor PRs until", "Subagents", "Workflow mode"],
       ["Tools & permissions", "Allow persistent processes", "Bash", "Restrict Bash writes", "Steps", "Web search", "Web search provider", "Exa web search"],
       ["Privacy & reporting", "Allow training routes", "Git AI attribution"],
       ["Remote devices", "Machines", "Remote access pairing", "Enable remote access"],

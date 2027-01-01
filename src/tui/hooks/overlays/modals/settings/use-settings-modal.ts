@@ -12,7 +12,7 @@ import type { GitAiAttributionStatus } from "../../../../../protocol/git/git-ai-
 import type { SettingsOperations, SettingsStore } from "../../../state/create-settings-store.js"
 import { MIN_PROACTIVE_COMPACTION_THRESHOLD, presentedSettingRow, SIMPLE_SETTING_DEFINITIONS } from "../../../../../orchestration/config/schema/setting-definitions.js"
 import type { PromptSectionSwitch } from "../../../../../protocol/settings/prompt-sections.js"
-import { renderSettingEntries, settingSections, settingCatalogRow, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
+import { renderSettingEntries, PR_WATCH_LABELS, settingSections, settingCatalogRow, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope } from "../../../../../protocol/settings/setting-catalog.js"
 import { PROJECTS_ELSEWHERE } from "../../../../../protocol/client/projects/project-data-copy.js"
 import { settingQuickAccess } from "../../../../../protocol/modules.js"
 import type { ModalContext } from "../../../../components/modal-stack.js"
@@ -484,6 +484,24 @@ export function useSettingsModal(deps: SettingsModalDeps): SettingsModalHook {
     "capability-preset": () => {
       const preset = capabilities()?.preset
       return preset ? [preset] : []
+    },
+    "monitor-prs-until": () => {
+      const row = named("monitor-prs-until")
+      const until = () => settings.projectSetting("monitorPrsUntil")
+      const toggle = () => {
+        const current = until()
+        if (current === undefined) return
+        void settings.updateProjectSetting("monitorPrsUntil", current === "green" ? "merged" : "green").then(result => {
+          if (!result.ok) reportRefusal(row.id, row.label, result.error.message)
+          else showMutationNotice(result)
+        }).catch((error: unknown) => reportRefusal(row.id, row.label, errorMessage(error)))
+      }
+      return [{
+        kind: "cycle", ...row,
+        value: () => { const current = until(); return current === undefined ? "N/A" : PR_WATCH_LABELS[current] },
+        unavailableReason: () => until() === undefined ? configPendingReason() : undefined,
+        ...cycleRowActions(toggle),
+      }]
     },
     "workflow-mode": () => {
       const mode = capabilities()?.workflowMode

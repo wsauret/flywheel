@@ -91,6 +91,7 @@ export interface ContinuationTarget {
   readonly maxTokens: number
   /** The JSON Schema that the run's answer must match (`agent()`). */
   readonly answerSchema?: unknown
+  readonly quietSuccess?: true
   readonly needsThisComputer?: true
 }
 
@@ -158,6 +159,7 @@ export async function resumeSubagentSession(
       maxTurns: resume.assignmentBudget ?? turnBudget ?? (resume.run.status === "partial" ? "none" : resume.run.maxTurns),
       statedMaxTurns: resume.run.maxTurns,
       maxTokens: resume.run.maxTokens,
+      ...((context.assignment ? context.assignment.quietSuccess : resume.run.quietSuccess) ? { quietSuccess: true } : {}),
       ...(resume.run.needsThisComputer ? { needsThisComputer: true } : {}),
     })
     // A refused dispatch is the answer; reporting "resumed" over it would

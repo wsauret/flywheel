@@ -102,6 +102,8 @@ type CatalogRowDeclaration = {
 export const COMPATIBLE_RENDERING_MODES = ["auto", "on", "off"] as const
 export const SESSION_LIST_PREVIEWS = [5, 10] as const
 export const SESSION_LIST_SIDES = ["right", "left"] as const
+export const PR_WATCH_DEFAULTS = ["green", "merged"] as const
+export const PR_WATCH_LABELS = { green: "Green", merged: "Merged" } as const
 
 const ROWS = {
   "auth-profile": { topic: "Accounts & models", shortcutRank: 10, tokens: ["profile"], keywords: "switch profiles chats", label: KERNEL_COMMAND_NAMES.profile, description: "Switch the profile for this session, new sessions or both.", control: "choice", scope: "chat" },
@@ -130,6 +132,7 @@ const ROWS = {
   "auto-delete-session-days": { setting: "autoDeleteSessionDays", topic: "Sessions & storage", shortcutRank: 130, keywords: "retention cleanup old chats", label: "Auto-delete unused sessions", description: "Permanently delete a session after this many unused days. 0 turns it off.", control: "number", scope: "project" },
   "project-data": { setting: "projectData", topic: "Sessions & storage", shortcutRank: 135, keywords: "folder location directory move central chats", label: "Project data", description: "Where each project's sessions and memory are. A move cannot be undone.", control: "choice", scope: "account" },
   "capability-preset": { topic: "Presets & reset", shortcutRank: 140, label: "Capabilities preset", description: "Full turns on the default features. Minimal turns all of them off.", control: "choice", scope: "account" },
+  "monitor-prs-until": { setting: "monitorPrsUntil", topic: "Agents & workflows", shortcutRank: 145, keywords: "GitHub pull requests watches", label: "Monitor PRs until", description: "Stop new watches at passing checks or merge. Never merge a PR.", control: "choice", scope: "project" },
   "workflow-mode": { topic: "Agents & workflows", shortcutRank: 150, label: "Workflow mode", description: "Let agents start workflows, ask first, or work without workflows.", control: "choice", scope: "account" },
   "disabled-prompt-sections": { topic: "Agents & workflows", keywords: `prompt sections ${PROMPT_SECTION_SWITCHES.map(({ name }) => name).join(" ")}`, label: "Built-in instructions", description: "Turn off parts of the instructions that Flywheel gives its agents.", control: "screen", scope: "account", setting: "disabledPromptSections" },
   "allow-persistent-processes": { topic: "Tools & permissions", shortcutRank: 180, keywords: "background server", label: "Allow persistent processes", description: "Let chosen processes keep running after Flywheel ends. You must stop them.", control: "switch", scope: "account", setting: "allowPersistentProcesses" },

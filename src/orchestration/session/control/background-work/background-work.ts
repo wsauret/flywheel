@@ -22,6 +22,7 @@ import {
   formatChildInterruptedNotification,
   commandCompletionText,
   formatWatchEvent,
+  quietChildHandoff,
   formatSubagentNotificationBatch,
   type BackgroundNotificationEntry,
   type NotificationSink,
@@ -828,6 +829,7 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
       announceInterruption(entry, result.interruptedBy);
       return;
     }
+    if (entry.meta.quietSuccess && quietChildHandoff(result)) return;
     completedSubagents.set(entry.meta.id, { meta: entry.meta, result });
     // The child session publishes its own completion through
     // reconciliation. When that publication itself rejected, no durable

@@ -115,6 +115,7 @@ async function prepareLaunch(
     description: descriptionText,
     ...(continuation?.fork || fork ? { fork: true as const } : {}),
     ...(schema === undefined ? {} : { answerSchema: schema }),
+    ...(continuation?.quietSuccess ? { quietSuccess: true as const } : {}),
     ...(preparation.needsThisComputer ? { needsThisComputer: true as const } : {}),
   });
   const { roleAssignmentEntryFromSelection } = await import("../../../config/models/session-role-resolver.js")

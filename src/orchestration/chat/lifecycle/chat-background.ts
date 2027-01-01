@@ -8,9 +8,29 @@ import { createBackgroundWorkRegistry } from "../../session/control/background-w
 import type { NoticedEnd } from "../../session/control/background-work/background-work-types.js"
 import type { ConversationTreeWriterController } from "../tree-writer.js"
 import type { HeldBackgroundNotification } from "../../session/conversation/queued-background-notifications.js"
+import { watchNoticeRow } from "../../../infra/substrate/events/watch-notices.js"
+import type { OutputSession } from "../../session-store/output-session.js"
 import type { ChatSessionDeps } from "../types.js"
 import type { ChatTurnMailbox } from "../turn-mailbox.js"
 import type { ChatTurnSlot } from "../turn-slot.js"
+
+/** Commit an idle notification before the next turn reads history. The turn
+ *  echoes the entry without its key, so only the commit can show a watch row
+ *  with the same id as the stored transcript. A failed commit rejects. */
+export async function commitIdleNotification(
+  tree: Pick<ConversationTreeWriterController, "commitBackgroundNotification">,
+  session: Pick<OutputSession, "pushSystemMessage" | "flush">,
+  notification: HeldBackgroundNotification,
+): Promise<string | null> {
+  const entryId = await tree.commitBackgroundNotification(notification)
+  if (entryId === null) return null
+  const row = watchNoticeRow([entryId], notification.text)
+  if (row) {
+    session.pushSystemMessage(row.text, Date.now(), { id: entryId, watch: row.watch })
+    session.flush()
+  }
+  return entryId
+}
 
 /** Holds a Chat completion before mailbox admission and acknowledges only its
  * keyed commit. A closing Chat keeps the hold without taking more input. */

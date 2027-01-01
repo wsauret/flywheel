@@ -136,7 +136,7 @@ export interface RuntimeCompositionOptions extends StartupDirectories {
   readonly headlessAuth?: HeadlessAuthSelection
   /** Tells the account the project's earliest owed capacity time and
    *  resolves once it holds it. Absent where no account serves the project. */
-  readonly recordCapacityWake?: (at: number | null) => Promise<void>
+  readonly recordCapacityWake?: (at: number | null, source?: string) => Promise<void>
 }
 
 export interface RuntimeComposition {
@@ -241,7 +241,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   startupTrace("runtime composition start")
   const executionCwd = resolve(options.executionCwd)
   const projectRoot = resolve(options.projectRoot)
-  const { userDataRoot, accountHome, stateDir, settingsDir, served } = options
+  const { userDataRoot, accountHome, stateDir, settingsDir, served, recordCapacityWake } = options
   const directories = { projectRoot, stateDir, ...(settingsDir === undefined ? {} : { settingsDir }), userDataRoot, accountHome } satisfies ProjectDirectories
   log.debug("runtime composition start", { projectRoot, executionCwd })
   stateFirstRoot(directories, served?.addressName)
@@ -314,7 +314,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // The durable rows of this executor's capacity waits (ARCH-SESSIONS-039).
   // The ledger closes as the stop begins, so every wait the stop ends
   // continues in the next executor.
-  const capacityWaits = scope.own("capacity-waits", registerCapacityWaits(eventReader, { reader: projectionReader, writer: eventWriter, ...(options.recordCapacityWake ? { recordWake: options.recordCapacityWake } : {}) }), (ledger) => { ledger.dispose() })
+  const capacityWaits = scope.own("capacity-waits", registerCapacityWaits(eventReader, { reader: projectionReader, writer: eventWriter, ...(recordCapacityWake ? { recordWake: recordCapacityWake } : {}) }), (ledger) => { ledger.dispose() })
   const commandHandover = composeExecutorCommandHandover({ reader: eventReader, projectionReader, writer: eventWriter, launcher: options.launcher, userDataRoot, stateDir, keeper })
   const streamingEditValidation = scope.own("streaming-edit-validation", createStreamingEditValidationService(), (service) => service.dispose())
   // It subscribes before each of its readers, so a commit marks its started
@@ -325,10 +325,13 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // can raise: the notify seam reads the live selection, so a module turned
   // off hears nothing and no kernel producer names one (ARCH-RUNTIME-048, ARCH-STRUCTURE-034).
   const transports = scope.own("module-transports", createModuleTransports(), (owner) => owner.dispose())
+  const deliverNotification = attachedRunnerDelivery(sessionStore)
   // The supervisor is composed after the services that hold this opener, so it reads the supervisor when it runs.
   const openChatRunner = async (sessionId: string): Promise<ChatRunner | undefined> =>
     await runtimeSupervisor.activateSession(sessionId) ? runtimeSupervisor.ensureChatRunner(sessionId) : undefined
   const moduleServices = scope.own("module-services", composeModuleProcessServices(installedModules(), () => moduleSelection().enabledModuleIds, {
+    admitModule: async (id, operation) => (await capabilities.admit({ operation, required: [id] })).ok,
+    ...(recordCapacityWake ? { reportDeadline: (source: string, at: number | null) => recordCapacityWake(at, source) } : {}),
     transports, onFrontendEvent: (listener) => { bus.addListener(listener); return () => bus.removeListener(listener) },
     directories: { ...directories, executionCwd }, eventStore: eventReader, projectionReader, eventWriter, onStored: eventStore.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
     // A standalone host keeps profile state in its own store (ARCH-RUNTIME-052).
@@ -342,7 +345,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     executionEnvironment: () => ({
       authAdmission: authRuntime.sessionAuthAdmission,
       attachProjection: childSessionProjectionAttachment(sessionStore),
-      deliverNotification: attachedRunnerDelivery(sessionStore),
+      deliverNotification,
       openChatRunner,
     }),
   }, options.notify !== undefined), (services) => services.dispose())
@@ -353,7 +356,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   // when it runs.
   const childSessions = createChildSessionControl({
     manager, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, stateDir,
-    modules: moduleServices.services, deliverNotification: attachedRunnerDelivery(sessionStore),
+    modules: moduleServices.services, deliverNotification,
     hosts: () => moduleHosts,
     interrupt: (sessionId, address) => runtimeSupervisor.interruptSession(sessionId, "agent", address),
   })
@@ -467,9 +470,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     log,
   }), (service) => service.dispose())
   startupTrace("runtime auth runtime created")
-  scope.own("module-selection-subscription", runtimeConfig.subscribe("moduleSelection", async () => {
-    await subscriptionUsage.refresh()
-  }), (unsubscribe) => unsubscribe())
+  scope.own("module-selection-subscription", runtimeConfig.subscribe("moduleSelection", () => subscriptionUsage.refresh()), (unsubscribe) => unsubscribe())
   // One subscriber for both tables: an edit that changes both runs it once.
   const applyConfigProviders = async (snapshot: RuntimeConfigSnapshot): Promise<void> => {
     publishCustomProvidersFromConfig(snapshot.config)
@@ -511,7 +512,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   if (served) {
     scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
     scope.own("execution-environments", serveExecutionEnvironments({
-      addressName: served.addressName, directories, projectionReader, eventWriter, launcher: options.launcher, config: runtimeConfig, deliverNotification: attachedRunnerDelivery(sessionStore),
+      addressName: served.addressName, directories, projectionReader, eventWriter, launcher: options.launcher, config: runtimeConfig, deliverNotification,
       adoptWorkspace: async sessionId => { await (await openChatRunner(sessionId))?.adoptHandedOver() },
     }, runtimeDefinitions), (environments) => environments?.dispose())
   }
@@ -558,7 +559,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     runnerCapabilities: () => runnerCapabilities,
     authProfileId: authRuntime.newSessionProfileId,
     onRunnerError,
-    sessionStops: bindSessionStops({ hosts: moduleHosts, modules: moduleServices.services, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, stateDir, read: manager.read, deliverNotification: attachedRunnerDelivery(sessionStore) }),
+    sessionStops: bindSessionStops({ hosts: moduleHosts, modules: moduleServices.services, reader: eventReader, projectionReader, writer: eventWriter, projectRoot, stateDir, read: manager.read, deliverNotification }),
     reconcileChildSessionCompletions: (parentSessionId, sweep) => reconcileChildSessionCompletions({
       parentSessionId,
       reader: eventReader,
@@ -687,7 +688,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     ...savedCommandSteps({ authority: commandHandover.authority, keep: commandHandover.keep, manager, supervisor: runtimeSupervisor }),
     continueCutWork: async (stopped) => served === undefined ? 0 : await continueOwedWork({ ...continuing, reader: eventReader, writer: eventWriter, manager, settle: served.settleRecovery, endSavedScripts: (work) => endSavedScriptsOf(commandHandover.authority, work), supervisor: runtimeSupervisor, stopped }),
     continueCapacityWaits: (signal) => continueCapacityWaits({ ...continuing, projectionReader, liveStore: eventReader, ledger: capacityWaits, signal }),
-    capacityTime: capacityWaits.wakeAt,
+    capacityTime: capacityWaits.wakeAt, wakeModules: moduleServices.wake,
   })
   const tasks = createProjectTasks(moduleSelection, {
     directories: { ...directories, executionCwd }, launcher: options.launcher, models: authRuntime.prepareUnattendedDeps,

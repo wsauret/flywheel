@@ -35,6 +35,7 @@ export type InlineSettingAction =
   | { readonly kind: "set-fast"; readonly on: boolean }
   | { readonly kind: "set-compaction-threshold"; readonly tokens: number }
   | { readonly kind: "set-auto-delete-session-days"; readonly days: number }
+  | { readonly kind: "set-monitor-prs-until"; readonly until: PanelSettings["monitorPrsUntil"] }
   | { readonly kind: "set-project-data"; readonly place: PanelSettings["projectData"] }
   | { readonly kind: "set-idle-compaction"; readonly on: boolean }
   | { readonly kind: "set-shell-write-guard"; readonly on: boolean }
@@ -70,7 +71,7 @@ export type SettingId =
   | "show-build" | "write-syntax-theme" | "diff-colors" | "git-attribution" | "training-routes" | "project-profile" | "reset" | "preset"
   | "idle-compaction" | "compatible-rendering" | "session-list-preview" | "session-list-side" | "reduce-motion"
   | "shell-write-guard"
-  | "auto-delete-session-days" | "project-data" | "header" | "header-tabs" | "prompt-sections"
+  | "auto-delete-session-days" | "monitor-prs-until" | "project-data" | "header" | "header-tabs" | "prompt-sections"
   | `provider-setting:${string}:${string}` | `module-setting:${string}` | `module:${string}`
 
 export function providerSettingId(setting: Pick<PanelProviderSetting, "providerId" | "key">): SettingId {
@@ -108,6 +109,7 @@ export function settingTarget(action: InlineSettingAction): SettingId {
     case "set-fast": return "effort"
     case "set-compaction-threshold": return "compaction"
     case "set-auto-delete-session-days": return "auto-delete-session-days"
+    case "set-monitor-prs-until": return "monitor-prs-until"
     case "set-project-data": return "project-data"
     case "set-idle-compaction": return "idle-compaction"
     case "set-shell-write-guard": return "shell-write-guard"
@@ -183,6 +185,7 @@ function settingValue(action: InlineSettingAction): string | undefined {
     case "set-fast": return `fast:${action.on}`
     case "set-compaction-threshold": return String(action.tokens)
     case "set-auto-delete-session-days": return String(action.days)
+    case "set-monitor-prs-until": return action.until
     case "set-project-data": return action.place
     case "set-idle-compaction":
     case "set-shell-write-guard":
@@ -364,8 +367,9 @@ export async function applyInlineSetting(connection: RuntimeConnection, action: 
       return resetDefaults(connection, action.profileId, current, autoInstall)
     }
     case "set-auto-delete-session-days":
-      if (action.days === current.autoDeleteSessionDays) return { kind: "applied" }
       return writeProjectSetting(connection, { id: "autoDeleteSessionDays", expected: { kind: "value", value: current.autoDeleteSessionDays }, desired: action.days })
+    case "set-monitor-prs-until":
+      return writeProjectSetting(connection, { id: "monitorPrsUntil", expected: { kind: "value", value: current.monitorPrsUntil }, desired: action.until })
     case "set-project-data":
       return writeProjectData(connection, current.projectData, action.place)
     case "set-compaction-threshold":
@@ -506,6 +510,7 @@ type ProfileConfigSetting = Extract<RuntimeConfigMutation, { readonly target: { 
 type ProjectConfigSetting = Extract<RuntimeConfigMutation, { readonly target: { readonly kind: "project" } }>["setting"]
 
 async function writeProjectSetting(connection: RuntimeConnection, setting: ProjectConfigSetting): Promise<SettingOutcome> {
+  if (setting.expected.kind === "value" && setting.expected.value === setting.desired) return { kind: "applied" }
   return settingOutcome(await connection.dispatch({ type: "config.mutate", target: { kind: "project" }, setting }))
 }
 

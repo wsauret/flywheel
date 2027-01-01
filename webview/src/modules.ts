@@ -7,6 +7,7 @@ import { mcpWeb } from "./modules/mcp/index.js"
 import { projectNotificationsWeb } from "./modules/project-notifications/index.js"
 import { remoteWeb } from "./modules/remote/index.js"
 import { sideQuestionWeb } from "./modules/side-question/index.js"
+import { triggersWeb } from "./modules/triggers/index.js"
 import type { WebModule } from "./web-module.js"
 import { workflowsWeb } from "./modules/workflows/index.js"
 import { bugReportsWeb } from "./modules/bug-reports/index.js"
@@ -15,4 +16,4 @@ import { reclaimStorageWeb } from "./modules/reclaim-storage/index.js"
 /** The web client's module registry. The app renders strips and resolves
  *  surfaces from this list alone, so a module's web presence is its home under
  *  `modules/<id>/` plus this one line. */
-export const WEB_MODULES = [bugReportsWeb, contextViewWeb, definitionOverridesWeb, experimentsWeb, mcpWeb, projectNotificationsWeb, subscriptionUsageWeb, remoteWeb, sideQuestionWeb, reclaimStorageWeb, workflowsWeb, cloudAgentsWeb] as const satisfies readonly WebModule[]
+export const WEB_MODULES = [bugReportsWeb, contextViewWeb, definitionOverridesWeb, experimentsWeb, mcpWeb, projectNotificationsWeb, subscriptionUsageWeb, remoteWeb, sideQuestionWeb, reclaimStorageWeb, triggersWeb, workflowsWeb, cloudAgentsWeb] as const satisfies readonly WebModule[]

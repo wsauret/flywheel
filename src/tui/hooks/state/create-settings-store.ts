@@ -40,6 +40,7 @@ function isLocalSettingsKey(key: string): key is LocalSettingsKey {
 /** The project settings that one write replaces whole. An edit of the header
  *  depends on the edit before it, so it goes through `changeHeader` or `updateHeaderTabs`. */
 type WholeProjectSettingId = Exclude<ProjectSettingId, "header" | "headerTabs">
+type ProjectSettingUpdate = { [Id in WholeProjectSettingId]: [id: Id, value: RuntimeConfigValues[Id]] }[WholeProjectSettingId]
 
 type SettingsPublication =
   | { readonly kind: "pending" }
@@ -63,7 +64,7 @@ export interface SettingsStore {
   /** The attached project's value of a project setting (ARCH-RUNTIME-086), or undefined before the view is published. */
   projectSetting<Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined
   /** Writes a setting of the attached project only; the runtime names the project. */
-  updateProjectSetting(id: WholeProjectSettingId, value: RuntimeConfigValues[WholeProjectSettingId]): Promise<SettingsMutationResult>
+  updateProjectSetting(...args: ProjectSettingUpdate): Promise<SettingsMutationResult>
   updateProfileProviderSetting(profileId: string, setting: ModuleProviderSetting, value: number): Promise<SettingsMutationResult>
   update(key: LocalSettingsKey, value: SettingsValues[LocalSettingsKey]): Promise<SettingsMutationResult>
   /** Read the declared scope. A profile control waits for the profile and the configuration. */
@@ -269,10 +270,13 @@ export function createSettingsStore(config: RuntimeConfigCache, appService: Pick
     return desired === disabledPromptSections ? undefined : { type: "config.mutate", setting: { id: "disabledPromptSections", expected: { kind: "value", value: disabledPromptSections }, desired } }
   })
   const projectSetting = <Id extends ProjectSettingId>(id: Id): RuntimeConfigValues[Id] | undefined => readyValues()?.[id]
-  const updateProjectSetting: SettingsStore["updateProjectSetting"] = async (id, value) => {
+  const updateProjectSetting = async (...[id, value]: ProjectSettingUpdate): Promise<SettingsMutationResult> => {
     const state = publication()
     if (state.kind !== "ready") return { ok: false, error: new Error(state.kind === "pending" ? "Configuration is still loading" : state.message) }
-    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "project" }, setting: { id, expected: { kind: "value", value: state.view.values[id] }, desired: value } }))
+    const setting = id === "monitorPrsUntil"
+      ? { id, expected: { kind: "value", value: state.view.values.monitorPrsUntil }, desired: value } as const
+      : { id, expected: { kind: "value", value: state.view.values.autoDeleteSessionDays }, desired: value } as const
+    return resultOf(await mutateRuntimeConfig(config, appService, { type: "config.mutate", target: { kind: "project" }, setting }))
   }
   const chooseProjectData: SettingsStore["chooseProjectData"] = async (place) => {
     const state = publication()

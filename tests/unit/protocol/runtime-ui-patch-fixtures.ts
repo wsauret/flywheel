@@ -16,7 +16,7 @@ const status = {
 const config = {
   revision: 1,
   values: {
-    header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 0, showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, projectData: "project-folder",
+    header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 0, showThinking: true, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, monitorPrsUntil: "green", projectData: "project-folder",
     writeSyntaxTheme: "nord", requireWorkflowConfirmation: true, diffColors: "theme", compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false,
     webSearchProvider: "chatgpt", fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 80,
     showBuild: false, moduleSections: {}, autoInstall: false, notificationsDesktop: false,
@@ -49,7 +49,7 @@ function workflowPatch<const P extends RuntimeUiPatchPayload>(payload: P, domain
 function sessionPatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: RuntimeSessionCursorIdentity["domain"]): RuntimeUiPatch & { readonly payload: P } {
   return { cursor: { scope: "session", domain, sessionId: "session-1" }, position: 17, prevPosition: 11, payload }
 }
-function workspacePatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: "runtime" | "auth" | "commands" | "updates" | "modules" | "config" | "gitAiAttribution" | "git" | "commandUsage" | "waitingSessions" | "unreadChats" | "chat_default" | "executor" | "service" | "settlement" | "definitionStaleness" | "mcp" | "papercuts" | "project_notifications" | "remote" | "github_status" | "reclaim_storage" | "cloud_agents"): RuntimeUiPatch & { readonly payload: P } {
+function workspacePatch<const P extends RuntimeUiPatchPayload>(payload: P, domain: "runtime" | "auth" | "commands" | "updates" | "modules" | "config" | "gitAiAttribution" | "git" | "commandUsage" | "waitingSessions" | "unreadChats" | "chat_default" | "executor" | "service" | "settlement" | "definitionStaleness" | "mcp" | "papercuts" | "triggers" | "project_notifications" | "remote" | "github_status" | "reclaim_storage" | "cloud_agents"): RuntimeUiPatch & { readonly payload: P } {
   return { cursor: { scope: "workspace", domain }, position: 17, prevPosition: 11, payload }
 }
 
@@ -96,6 +96,7 @@ export const RUNTIME_UI_PATCH_FIXTURES = {
   "mcp.changed": workspacePatch({ kind: "mcp.changed", servers: [], claudeAiConnectors: false }, "mcp"),
   "papercuts.changed": workspacePatch({ kind: "papercuts.changed", papercuts: { undisposedCount: 0 } }, "papercuts"),
   "persistent.changed": sessionPatch({ kind: "persistent.changed", mode: "on" }, "persistent-mode"),
+  "triggers.changed": workspacePatch({ kind: "triggers.changed", id: "watch", row: null }, "triggers"),
   "project_notifications.raised": workspacePatch({ kind: "project_notifications.raised", episode: notification }, "project_notifications"),
   "project_notifications.resolved": workspacePatch({ kind: "project_notifications.resolved", sourceId: "fixture", episodeId: "episode-1", resolvedAt: 2 }, "project_notifications"),
   "project_notifications.dismissed": workspacePatch({ kind: "project_notifications.dismissed", sourceId: "fixture", episodeId: "episode-1", dismissedAt: 2 }, "project_notifications"),

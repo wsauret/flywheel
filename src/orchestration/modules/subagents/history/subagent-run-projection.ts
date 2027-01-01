@@ -197,6 +197,7 @@ function createdRunEntry(
     ...(payload.effort ? { effort: payload.effort } : {}),
     ...(payload.fork ? { fork: true } : {}),
     ...(payload.answerSchema === undefined ? {} : { answerSchema: payload.answerSchema }),
+    ...(payload.quietSuccess ? { quietSuccess: true } : {}),
     ...(payload.needsThisComputer ? { needsThisComputer: true } : {}),
   }
 }

@@ -140,7 +140,7 @@ test("a bare slash keeps in-place settings in shortcut order between the top and
       "/profile · This session", "Profile for this project · workspace", "Show build",
       "Git AI attribution · Default", "Allow training routes · Default", "Copilot limit · Default",
       "Show thinking", "Write syntax theme", "Diff colors", "Compatible rendering", "Session list side", "Reduce motion", "Session list preview", "Automatic updates", "Auto compact at",
-      "Idle compaction", "Auto-delete unused sessions · workspace", "Project data", "Capabilities preset", "Workflow mode",
+      "Idle compaction", "Auto-delete unused sessions · workspace", "Project data", "Capabilities preset", "Monitor PRs until · workspace", "Workflow mode",
       "Subagents", "Web search", "Restrict Bash writes", "Allow persistent processes", "Bash", "Steps", "File search",
       "Web search provider", "Exa web search", "GitHub Copilot", "Enable remote access",
     ])

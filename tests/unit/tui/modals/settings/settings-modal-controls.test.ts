@@ -41,6 +41,11 @@ describe("useSettingsModal controls", () => {
       const { modal, settings, configDispatch } = createModal()
       modal.openSettingsModal()
 
+      expect(valueOf(modal, "monitor-prs-until")).toBe("Green")
+      activate(modal, "monitor-prs-until")
+      expect(configDispatch).toHaveBeenLastCalledWith({ type: "config.mutate", target: { kind: "project" }, setting: { id: "monitorPrsUntil", expected: { kind: "value", value: "green" }, desired: "merged" } })
+      expect(valueOf(modal, "monitor-prs-until")).toBe("Merged")
+
       expect(valueOf(modal, "diff-colors")).toBe("Theme")
       activate(modal, "diff-colors")
       expect(valueOf(modal, "diff-colors")).toBe("Standard")

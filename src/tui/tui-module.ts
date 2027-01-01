@@ -13,6 +13,7 @@ import type { OpenSettingsDestination } from "./modals/settings/settings-destina
 import type { Clipboard } from "./terminal/clipboard.js"
 import type { Held } from "../protocol/runtime/reading.js"
 import type { SettingsStore } from "./hooks/state/create-settings-store.js"
+import type { BackgroundListRow } from "./modals/background-list.js"
 
 /** The terminal client's module contract. A module contributes its presence
  *  through the slot map (ARCH-PROTOCOL-034): declarative rows come from its protocol
@@ -25,6 +26,15 @@ import type { SettingsStore } from "./hooks/state/create-settings-store.js"
 interface TuiSlotProps {
   readonly sessionId: string
   readonly read: DomainReader
+}
+
+/** A module may add headings and actions to Agents, never work or cancel targets. */
+export interface TuiAgentsHost extends TuiSlotProps {
+  readonly sessionTitle: (id: string) => string
+  readonly available: Accessor<boolean>
+  readonly client: Pick<RuntimeClient, "dispatch">
+  readonly modal: Pick<ModalContext, "push" | "stack">
+  readonly showToast: (toast: ToastInput) => void
 }
 
 export interface TuiStripProps extends TuiSlotProps {
@@ -166,6 +176,7 @@ export interface TuiFaultNoticeHost {
 }
 
 export interface TuiModule {
+  readonly agentRows?: (host: TuiAgentsHost) => readonly Extract<BackgroundListRow, { kind: "heading" | "action" }>[]
   /** The override for terminals that accept status reports but hide their alerts. */
   readonly desktopOnly?: ModuleConfigSectionBooleanControl
   readonly errorReport?: (props: TuiErrorReportProps) => TuiErrorReport

@@ -113,6 +113,7 @@ function projectRuntimeConfig(snapshot: RuntimeConfigSnapshot, { userDataRoot, p
     proactiveCompactionThreshold: config.proactive_compaction_threshold,
     showBuild: config.show_build,
     autoDeleteSessionDays: project.auto_delete_session_days,
+    monitorPrsUntil: project.monitor_prs_until,
     projectData: dataPlaceInForce(userDataRoot, config.project_data),
     moduleSections: modules.sections,
     autoInstall: config.updates.auto_install,

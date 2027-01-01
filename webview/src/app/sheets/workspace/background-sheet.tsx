@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack, type Accessor } from "solid-js"
+import { createMemo, createSignal, createUniqueId, ErrorBoundary, For, onCleanup, Show, untrack, type Accessor, type Component } from "solid-js"
 import { currentOf, hold, IDLE, isReading, offersRetry, READING, shownOf, standsIn, type Current, type Held, type Reading } from "../../../../../src/protocol/runtime/reading.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
 
@@ -17,6 +17,7 @@ import {
 import { markdownPreview } from "../../../../../src/protocol/client/work/markdown-preview.js"
 import { actionKey } from "../../../client/action-key.js"
 import { QUESTION_WITHOUT_TEXT, sessionNoun, summaryOf } from "../../../client/session/view-state.js"
+import { agentsOverviewSections } from "../../../web-module.js"
 import { useClient, useClientExtensions } from "../../client-context.js"
 import { childCancelRequest } from "../../controls/child-cancel.js"
 import { ReadingView, SheetEmpty } from "../sheet.js"
@@ -60,6 +61,7 @@ const LINK_PREVIEW = 3
 
 /** Only the links depend on the index. The question can open while work is still loading. */
 function AgentsOverview(props: {
+  readonly sections: readonly Component[]
   readonly question: string | undefined
   readonly index: Held<HeldBackgroundIndex>
   readonly scope: string | undefined
@@ -112,6 +114,11 @@ function AgentsOverview(props: {
           <div class="sheet-problem" role="status">Could not read pull requests. <button type="button" class="ghost-text" disabled={isReading(props.index)} onClick={client.actions.rereadBackground}>Retry</button></div>
         </Show>
       </Show>
+      <For each={props.sections}>{Section => (
+        <ErrorBoundary fallback={<div class="sheet-problem" role="alert">Could not show this section.</div>}>
+          <Section />
+        </ErrorBoundary>
+      )}</For>
     </div>
   )
 }
@@ -134,9 +141,10 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
     const pending = pendingQuestion()
     return pending && (markdownPreview(pending.questions[0]?.question ?? "") || QUESTION_WITHOUT_TEXT)
   })
+  const sections = createMemo(() => agentsOverviewSections(client.modules, client.state))
   const overview = () => {
     const index = shownOf(held())
-    return question() !== undefined || (index?.pullRequests?.length ?? 0) > 0 || index?.pullRequestsFailed
+    return question() !== undefined || (index?.pullRequests?.length ?? 0) > 0 || index?.pullRequestsFailed || sections().length > 0
   }
   const waiting = () => standsIn(held())
   const scope = createMemo(() => { const shown = held(); return shown.kind === "idle" ? undefined : shown.scope })
@@ -244,7 +252,7 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
         {() => <Show when={counts[tab()]() === 0 && (tab() === "commands" || !overview())}><SheetEmpty>{empty()}</SheetEmpty></Show>}
       </ReadingView>
       <div class="agents-panel" role="tabpanel" id={`${id}-agents`} aria-labelledby={`${id}-agents-tab`} hidden={tab() !== "agents"}>
-        <Show when={overview()}><AgentsOverview question={question()} index={held()} scope={scope()} /></Show>
+        <Show when={overview()}><AgentsOverview question={question()} index={held()} scope={scope()} sections={sections()} /></Show>
         <div class="agents-groups" ref={(parent) => keyedRows(parent, lines, line => line.key, agentsLine)} />
       </div>
       <div class="agents-panel" role="tabpanel" id={`${id}-commands`} aria-labelledby={`${id}-commands-tab`} hidden={tab() !== "commands"}

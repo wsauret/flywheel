@@ -219,6 +219,7 @@ function hostRuntimes(assembly: PromptAssembly, purpose: AgentPurpose): (readonl
     ["learning", { memory: { accountHome: assembly.accountHome }, skillManage: { userDataRoot: assembly.userDataRoot, origin: { kind: "agent", sessionId: "assembly-session" }, registry: () => assembly.definitions.skills } }],
     ...(purpose.kind === "interactive-chat" ? [["experiments", { tools: experimentTools, finalizeGrant: () => undefined, guard: async () => undefined, snapshot: async () => undefined }] as const] : []),
     ["web", () => ({ available: () => true, run: notDispatched })],
+    ...(purpose.kind === "interactive-chat" ? [["triggers", { list: notDispatched, register: notDispatched, control: notDispatched, defaultUntil: notDispatched }] as const] : []),
     ["definition-overrides", overrides],
     ["code-mode", codeMode],
     ["cloud-agents", { placesOnMachines: () => true }],

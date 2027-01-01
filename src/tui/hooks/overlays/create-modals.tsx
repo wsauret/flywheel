@@ -124,6 +124,7 @@ interface ModalsDeps {
   /** What every module adds to Status, after the kernel rows. */
   followModuleStatus: ModuleSlots["followStatus"]
   moduleSettingsRows: Accessor<readonly ModuleSettingsRow[]>
+  moduleAgentRows: ModuleSlots["agentRows"]
   /** Runs a module row's action: a runtime command or a client surface. */
   activateModuleRow: (action: ModuleRowAction) => void
   navigateToProcess: (toolUseId: string) => void
@@ -309,6 +310,7 @@ export function createModalModals(deps: ModalsDeps) {
   const background = kernelModal("background", () => kernelModalControllers.background(), ({ useBackgroundModal }) => {
     const backgroundModal = useBackgroundModal({
       modal,
+      moduleAgentRows: deps.moduleAgentRows,
       renderModal: () => (
         <LazyBackgroundModal
           tab={backgroundModal.backgroundModalTab()}

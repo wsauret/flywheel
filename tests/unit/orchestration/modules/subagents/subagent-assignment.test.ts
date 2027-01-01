@@ -4,10 +4,45 @@ import { makeContext, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtu
 import { subagentChildHarnesses, createRoot, waitForSettled, runs, continuationService, heldRunner } from "./_subagent-child-fixtures.js"
 import { projectFolders } from "../../../../helpers/directories.js"
 import { publishTestWorkflow, startTestWorkflowMember, succeedTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
+import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 
 const createHarness = subagentChildHarnesses()
 
 describe("new child assignments", () => {
+  test("an intermediate handoff stays inspectable without waking its parent or holding its next turn", async () => {
+    const runner = heldRunner()
+    const harness = createHarness(runner.createAgent)
+    try {
+      const root = await createRoot(harness.manager)
+      const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId })
+      const tool = harness.tool(root.sessionId)
+      const launch = await tool.execute({ persona: "delegator", prompt: "Inspect.", rationale: TEST_RATIONALE }, context)
+      const child: string = JSON.parse(launch.content).session_id
+      const finish = async (summary: string) => {
+        runner.options.at(-1)!.runtimeSurfaces!.handoff!.onContent({ summary })
+        runner.results.at(-1)!.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
+        await waitForSettled(harness, root.sessionId)
+      }
+      await finish("Started.")
+      const notices = () => harness.store.readInFlight(root.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
+      const initial = notices()
+      const pending = harness.backgroundTasks.awaitedTaskCount()
+      for (const summary of ["Still checking.", "READY: tests passed.", "DECISION: choose a release."]) {
+        const afterRunId = runs(harness.store, child).at(-1)!.childRunId
+        const assignment = { afterRunId, message: { text: "Check again." }, quietSuccess: true as const }
+        expect(await tool.resume(child, { ...context, assignment })).toMatchObject({ outcome: "ok" })
+        await finish(summary)
+        expect(runs(harness.store, child).at(-1)?.result).toContain(summary)
+        if (summary.startsWith("Still")) {
+          expect(notices()).toEqual(initial)
+          expect(harness.backgroundTasks.awaitedTaskCount()).toBe(pending)
+        } else {
+          expect(notices().some((notice) => String(notice.payload.text).includes(summary))).toBe(true)
+        }
+      }
+    } finally { await harness.close() }
+  })
+
   test.each(["person", "parent"])("a new assignment from the %s keeps its own brief through a Resume", async (sender) => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)

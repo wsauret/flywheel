@@ -42,7 +42,7 @@ export function configView(values: Partial<RuntimeConfigValues> = {}): RuntimeCo
     values: {
       header: [], headerTabs: 1, disabledPromptSections: [], moduleSelection: [], allowPersistentProcesses: false, foregroundBashHoldSeconds: 0, showThinking: true, idleCompaction: true, shellWriteGuard: true,
       writeSyntaxTheme: "nord", requireWorkflowConfirmation: true, diffColors: "theme", compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false, webSearchProvider: "chatgpt",
-      fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 0, autoDeleteSessionDays: 0, projectData: "project-folder", showBuild: false,
+      fontTipDismissed: false, tabsHintDismissed: false, proactiveCompactionThreshold: 0, autoDeleteSessionDays: 0, monitorPrsUntil: "green", projectData: "project-folder", showBuild: false,
       moduleSections: {}, autoInstall: false, notificationsDesktop: false, profiles: {}, keybindings: {},
       budget: { max_invocations: 1, max_tokens: 1, max_wall_clock_minutes: 1 }, workflow: { max_attempts: 1 },
       ...values,

@@ -217,6 +217,7 @@ describe("continuation of saved work", () => {
         return 0
       },
       continueScripts: async () => { steps.push("scripts"); return [] },
+      wakeModules: async () => { steps.push("modules") },
       continueCapacityWaits: async () => { steps.push("capacity"); return { pending: 0, next: null } },
       capacityTime: async () => null,
     })
@@ -232,7 +233,7 @@ describe("continuation of saved work", () => {
       release.resolve()
       await settled
     }
-    expect(steps).toEqual(stop ? ["adopt", "cuts"] : ["adopt", "cuts", "scripts", "capacity", "adopt", "cuts", "scripts", "capacity"])
+    expect(steps).toEqual(stop ? ["adopt", "cuts"] : ["adopt", "cuts", "scripts", "capacity", "modules", "adopt", "cuts", "scripts", "capacity", "modules"])
     expect((await settled).map(({ status }) => status)).toEqual(stop ? ["rejected", "rejected"] : ["fulfilled", "fulfilled"])
   })
 

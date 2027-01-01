@@ -390,6 +390,7 @@ test("the context explanation offers the view of what is sent only while its mod
   const mounted = fixture.mountToolbarBudget("phone")
   const offer = () => mounted.popoverButton("Show what is sent")
   try {
+    mounted.setModules([])
     mounted.setBudget(ready)
     mounted.click(mounted.contextButton())
     assert.ok(mounted.popoverButton("Compact now"))
@@ -531,6 +532,19 @@ test("the header counts the working agents of its session on every layout, and o
       assert.equal(mounted.agents(), undefined)
       mounted.setFrame({ backgroundIndex: { status: "ready", rows: [], pullRequests: [{ label: "acme/mobile#482", url: "https://github.com/acme/mobile/pull/482", source: "Mentioned" }] } })
       assert.equal(mounted.agents()?.textContent, "Agents")
+      let reads = 0
+      const triggers = Array.from({ length: 20 }, (_, i) => ({
+        id: `watch-${i}`, ownerId: "parent", get targetId() { reads++; return i === 19 ? "session-b" : "other" },
+        title: "Recheck", status: "Paused", paused: true, rule: "Once", instructions: "Report", lastEvent: null, nextAt: null,
+      }))
+      mounted.setModules(["triggers"])
+      mounted.setFrame({ ...index(), modules: { triggers } })
+      assert.equal(mounted.agents()?.textContent, "Agents", "a paused watch alone opens the overview")
+      reads = 0
+      for (let i = 0; i < 5; i++) mounted.setFrame({ streamingToolText: { call: { content: String(i) } } })
+      assert.equal(reads, 0, "a streamed frame must not scan the project's watches")
+      mounted.setModules([])
+      assert.equal(mounted.agents(), undefined)
       mounted.setFrame({ ...index(), pendingQuestion: { kind: "question", toolUseId: "ask", timestamp: 1, questions: [{ question: "Which layout?", multiSelect: false, choices: [{ kind: "freeform", label: "Other" }] }] } })
       assert.equal(mounted.agents()?.textContent, "Agents", "a question alone opens the overview")
     } finally { mounted.dispose() }

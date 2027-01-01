@@ -4,6 +4,7 @@ import { bashTui } from "./modules/bash/index.js"
 import { contextViewTui } from "./modules/context-view/index.js"
 import { definitionOverridesTui } from "./modules/definition-overrides/index.js"
 import { subscriptionUsageTui } from "./modules/subscription-usage/index.js"
+import { triggersTui } from "./modules/triggers/index.js"
 import { experimentsTui } from "./modules/experiments/index.js"
 import { mcpTui } from "./modules/mcp/index.js"
 import { sideQuestionTui } from "./modules/side-question/index.js"
@@ -22,7 +23,7 @@ import type { JSX } from "solid-js"
 /** The terminal client's module registry. The slot host renders strips,
  *  surfaces, and rows from this list alone, so a module's terminal presence is
  *  its home under `modules/<id>/` plus this one line. */
-export const TUI_MODULES = [remoteTui, experimentsTui, mcpTui, bashTui, contextViewTui, definitionOverridesTui, sideQuestionTui, projectNotificationsTui, subscriptionUsageTui, workflowsTui, bugReportsTui, reclaimStorageTui, cloudAgentsTui] as const satisfies readonly TuiModule[]
+export const TUI_MODULES = [remoteTui, experimentsTui, mcpTui, bashTui, contextViewTui, definitionOverridesTui, sideQuestionTui, projectNotificationsTui, subscriptionUsageTui, triggersTui, workflowsTui, bugReportsTui, reclaimStorageTui, cloudAgentsTui] as const satisfies readonly TuiModule[]
 
 /** Module surfaces that read the foreground chat rather than the open agent. */
 export const foregroundModuleSurfaces: ReadonlySet<string> = new Set(

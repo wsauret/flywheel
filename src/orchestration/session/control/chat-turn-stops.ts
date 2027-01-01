@@ -100,6 +100,8 @@ function stoppedFact(conversationId: string, ending: ChatTurnEnding, answer?: An
 export interface ChatTurnStops {
   /** A turn started or a parked turn continued. */
   started(): void
+  /** Commit an idle assignment and its start together, after earlier stops. */
+  startWith(commit: (start: ChatTurnStartedFact) => Promise<string | null>): Promise<string | null>
   /** The model ended the turn with `ending`; the park that follows decides. */
   turnEnded(ending: ChatTurnEnding): void
   /** The loop parked as `park`: an idle park after a turn end is the stop. */
@@ -109,7 +111,10 @@ export interface ChatTurnStops {
   runEnded(ending: ChatTurnEnding): Promise<void>
 }
 
-const NO_STOPS: ChatTurnStops = { started() {}, turnEnded() {}, parked: async () => {}, runEnded: async () => {} }
+const NO_STOPS: ChatTurnStops = {
+  started() {}, turnEnded() {}, parked: async () => {}, runEnded: async () => {},
+  async startWith() { throw new Error("An unattended run cannot take a new assignment") },
+}
 
 /** The recorder of one runner life. A stop is recorded only after a start of
  *  this life: a compaction or a maintenance start of a chat at rest ends a
@@ -133,6 +138,11 @@ export function createChatTurnStops(input: {
   let startedSinceStop = false
   let owed: ChatTurnEnding | undefined
   let writes = Promise.resolve()
+  const start: ChatTurnStartedFact = { type: "chat.turn.started", version: 1, actor: "flywheel", payload: { conversationId } }
+  function noteStart() {
+    startedSinceStop = true
+    owed = undefined
+  }
   /** Queues `fact` behind every earlier write. `onStored` runs once the
    *  store holds it. */
   const write = (fact: ChatTurnStopFact, onStored?: () => void): Promise<void> => {
@@ -155,10 +165,14 @@ export function createChatTurnStops(input: {
   }
   return {
     started() {
-      startedSinceStop = true
-      owed = undefined
-      const fact: ChatTurnStartedFact = { type: "chat.turn.started", version: 1, actor: "flywheel", payload: { conversationId } }
-      void write(fact)
+      noteStart()
+      void write(start)
+    },
+    async startWith(commit) {
+      await writes
+      const id = await commit(start)
+      if (id !== null) noteStart()
+      return id
     },
     turnEnded(ending) { owed = ending },
     async parked(park) {

@@ -3,6 +3,7 @@ import { createMemo, createSignal, Show } from "solid-js"
 
 import { sessionLocationOf, sessionMark, summaryOf } from "../../client/session/view-state.js"
 import { actionKey } from "../../client/action-key.js"
+import { agentsOverviewSections } from "../../web-module.js"
 import { useClient, useClientExtensions } from "../client-context.js"
 import { agentsHeader, type AgentsHeader } from "../../../../src/protocol/client/work/background-index.js"
 import { WorkMark } from "../work/work-mark.js"
@@ -92,8 +93,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
   })
   // The index keeps its identity between frames, so a frame of streamed text counts nothing.
   const backgroundIndex = createMemo(() => state().backgroundIndex)
-  const hasQuestion = createMemo(() => state().pendingQuestion !== undefined)
-  const counted = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(backgroundIndex(), shown, hasQuestion()))
+  const hasOverview = createMemo(() => state().pendingQuestion !== undefined || agentsOverviewSections(client.modules, client.state).length > 0)
+  const counted = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(backgroundIndex(), shown, hasOverview()))
   /** The agents of the shown session. An agent that has no session yet has none. */
   const agents = () => modulePlace()?.sessionless ? undefined : counted()
   const nested = () => props.nested || place() !== undefined

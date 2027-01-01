@@ -21,6 +21,7 @@ import type { SessionSurface } from "../../state/sessions/create-session-surface
 import type { ShellServices, ShellSignals } from "../../state/shell-state.js"
 import type { BackgroundListRow, BackgroundTabView, CancelQuestion } from "../../../modals/background-list.js"
 import { childCancelKeyAnswer } from "../../../modals/child-cancel-confirmation.js"
+import type { ModuleSlots } from "../create-module-slots.js"
 
 /** Lines of live output shown for each expanded process. */
 const TAIL_LINES = 12
@@ -37,6 +38,7 @@ interface CommandOutputSource {
 }
 
 interface BackgroundModalDeps {
+  moduleAgentRows?: ModuleSlots["agentRows"]
   modal: ModalContext
   renderModal: () => JSX.Element
   signals: Pick<ShellSignals, "foregroundId" | "pendingQuestion" | "backgroundIndex" | "streamingToolText" | "roleView" | "ensureRoleViews">
@@ -163,8 +165,12 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     }
     return rows
   })
+  const moduleRows = createMemo(() => {
+    const id = target()?.sessionId
+    return id === undefined ? [] : deps.moduleAgentRows?.(id) ?? []
+  })
   const agentRows = createMemo(() => {
-    const rows = [...questionRows(), ...linkRows(), ...groupedRows()]
+    const rows = [...questionRows(), ...linkRows(), ...moduleRows(), ...groupedRows()]
     untrack(() => agentSelection.reconcile(keysOf(rows)))
     return rows
   })

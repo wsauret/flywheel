@@ -392,7 +392,7 @@ Interrupting a subagent or a workflow agent also ends its background commands an
 
 ## PI-AGENT-072: Any non-final subagent can resume under its running parent
 
-The person or parent may resume interrupted, partial, or failed subagents. Completed and canceled assignments admit no Resume. Only the person or parent can message a completed subagent for another assignment in the same conversation. Cancel remains final. Failed agents in unfinished workflows admit Resume for any error, even while siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle parent session without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
+The person or parent may resume interrupted, partial, or failed subagents. Completed and canceled assignments admit no Resume. Only the person or direct parent assigns work after completion, directly or through a trigger they authorized. Cancel remains final. Failed agents in unfinished workflows admit Resume for any error, even while siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle parent session without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
 
 ## PI-AGENT-073: A person's interrupt binds the parent agent
 
@@ -658,9 +658,13 @@ Independent units of work start at the same time. A unit waits only for a named 
 
 Flywheel carries out a tool call whose meaning is clear even when its form is wrong. Examples are a value in the wrong type or encoding, a misspelled key or option, a wrapped argument object, or another form of a path to exactly one existing file. The result begins with a note that states how Flywheel read the call. Flywheel never changes an already valid value, invents missing content, or chooses between two meanings. It never relaxes a safety, permission, or containment check. It refuses a call that needs any of these, with what the agent needs to correct it.
 
-## PI-AGENT-033: Every finished background task reaches its parent
+## PI-AGENT-033: Background results reach the parent according to their assignment
 
-When a subagent, workflow, background command, or background script ends, its result reaches the conversation of the agent that started it. The result of a subagent that completed for a script that waits for it reaches only that script. A subagent that did not complete, or whose result the script did not take before it ended, also reports to the conversation. This holds after contention, a restart, a planned replacement, or a stop, and while that agent is mid-turn or waiting. Until it arrives, it counts as that agent's outstanding work.
+Every triggered handoff stays inspectable. Only readiness, decisions, failures, partial results and final outcomes of triggered work notify the parent. Other subagent, workflow, command and script results reach the initiating agent’s conversation. A waiting script alone receives a completed child’s result if it takes it. Otherwise the conversation receives it, including incomplete results. Delivery survives contention, restart, planned replacement and stops, even mid-turn or during a wait. An owed result counts as outstanding work until it arrives.
+
+## PI-AGENT-215: Watches outlive the assignment that sets them
+
+Authorized watches survive handoff and restart. They combine related events, recheck current state and start separate assignments within the original permission. External content grants no authority. While Flywheel runs, an authorized watch can wake a sleeping project without an open client. After sleep or restart, Flywheel checks what is still due. A released project waits for a deliberate open. A watch never resumes a session the person interrupted.
 
 ## PI-AGENT-034: Each model request is inspectable
 
@@ -668,7 +672,7 @@ A person can inspect which context sources each model request used and what each
 
 ## PI-AGENT-035: Subagent results are condensed and cited
 
-A subagent takes bounded work off its parent. The parent receives a condensed result with evidence such as file locations, event IDs, URLs, or session IDs. When a subagent fails or reaches its budget without a result, the parent receives the reason and a short record of tool outcomes, including available shell summaries, without another model request. A result that exceeds the parent's share of its remaining context is cut to fit. The parent reads which parts were cut and where the full result is kept. The subagent row shows the first sentence of its summary.
+A subagent takes bounded work off its parent. Each notification gives the parent a condensed result with evidence such as file locations, event IDs, URLs or session IDs. If the subagent fails or exhausts its budget without a result, the parent receives the reason and a short record of tool outcomes, including available shell summaries, without another model request. A result exceeding the parent’s share of remaining context is cut to fit. The parent sees what was cut and where to find the full result. The subagent row shows its summary’s first sentence.
 
 ## PI-AGENT-036: Outcomes explain themselves
 

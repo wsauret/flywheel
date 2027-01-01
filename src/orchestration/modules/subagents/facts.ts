@@ -52,6 +52,7 @@ export const ChildRunCreatedV4Schema = defineFact({
     answerSchema: Schema.optionalKey(Schema.JsonObject),
     /** The launching agent stated that the task needs the project's computer, which a run that starts after a restart reads. */
     needsThisComputer: Schema.optionalKey(Schema.Literal(true)),
+    quietSuccess: Schema.optionalKey(Schema.Literal(true)),
   }),
 })
 

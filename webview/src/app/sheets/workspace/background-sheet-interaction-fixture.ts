@@ -4,6 +4,8 @@ import { backgroundCursor, type BackgroundPatchPayload, type BackgroundWorkRow, 
 import { backgroundIndexState, createBackgroundIndexReadings, type HeldBackgroundIndex } from "../../../../../src/protocol/client/work/background-index.js"
 import { ClientContext, ClientExtensionsProvider } from "../../client-context.js"
 import type { WebModuleClient } from "../../../web-module-client.js"
+import { WEB_MODULES } from "../../../modules.js"
+import type { ModuleDomainViews } from "../../../client/domains/module-domain-views.js"
 import type { RoleAssignmentView, RuntimeRoleAssignmentEntry } from "../../../../../src/protocol/auth/role-protocol-types.js"
 
 import { createElement, insert, MemoryElement, nodes, textContent, type FixtureEvent } from "../../../test-support/render-ownership-host-fixture.js"
@@ -44,7 +46,7 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         return { ...window, range: { kind: "unavailable", consistencyToken: null, anchor, window: place, unavailable: { title: "Unavailable", message: "the session is gone", diagnostic: "gone" } } }
       },
     },
-    mutations: { "background.terminate": () => ({ ok: true }), "background.release": () => ({ ok: true }), "subagent.interrupt": () => ({ ok: true }), "subagent.resume": () => ({ ok: true }) },
+    mutations: { "background.terminate": () => ({ ok: true }), "background.release": () => ({ ok: true }), "subagent.interrupt": () => ({ ok: true }), "subagent.resume": () => ({ ok: true }), "triggers.control": () => ({ ok: true }) },
   }, {
     ...lanes.client,
     subscribe(listener) {
@@ -60,7 +62,9 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
   let liveReads = 0
   const roleListeners = new Map<string, (view: RoleAssignmentView | undefined) => void>()
   let pending: string | undefined
+  let modules = fakeViewState().modules
   const viewState = () => fakeViewState({
+    modules,
     ...(pending === undefined || shown !== "chat" ? {} : { pendingQuestion: {
       kind: "question", toolUseId: pending, timestamp: 1, questions: [{ question: pending, multiSelect: false, choices: [{ kind: "freeform", label: "Other" }] }],
     } }),
@@ -104,6 +108,7 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
     const attended: string[] = []
     const links: string[] = []
     const client = fakeClient({
+      modules: WEB_MODULES,
       attendQuestion: (id) => { attended.push(id) },
       state,
       actions: fakeClientActions({
@@ -166,6 +171,7 @@ export async function mountBackgroundSheet(rows: readonly BackgroundWorkRow[], s
         else Reflect.deleteProperty(globalThis, "Element")
       },
       ready: tick,
+      publish(views: Partial<ModuleDomainViews>) { modules = { ...modules, ...views }; setState(viewState()) },
       attended, links,
       ask(question?: string) { pending = question; setState(viewState()) },
       listed: () => client.surface("background")?.listed?.(),

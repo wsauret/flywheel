@@ -219,7 +219,7 @@ export function createProjectExecutorClient(input: {
    *  null for none, each time the generation reports it; resolves once the
    *  account store holds it, which the executor waits for. Absent in a
    *  composition no account serves. */
-  readonly onCapacityWake?: (at: number | null) => Promise<void>
+  readonly onCapacityWake?: (at: number | null, source?: string) => Promise<void>
   /** Whether a client holds the project now. A stop sends it, so the
    *  executor keeps an empty chat for each tab that attaches it again. */
   readonly clientsHold: () => boolean

@@ -11,7 +11,7 @@ import { DEFAULT_MODULE_IDS } from "../../../protocol/runtime/module-ids.js";
 import { DEFAULT_HEADER, DEFAULT_HEADER_TABS } from "../../../protocol/client/session/header/header-choice.js";
 import { type FirstPartyModule, installedModules } from "../../module-contract/module-catalog.js";
 import { installedConfigSections } from "./config-section.js";
-import { COMPATIBLE_RENDERING_MODES, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRowFor, type SettingCatalogRow } from "../../../protocol/settings/setting-catalog.js";
+import { COMPATIBLE_RENDERING_MODES, PR_WATCH_DEFAULTS, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRowFor, type SettingCatalogRow } from "../../../protocol/settings/setting-catalog.js";
 import { changePromptSections } from "../../../protocol/settings/prompt-sections.js";
 import { DEFAULT_WRITE_SYNTAX_THEME_ID, WRITE_SYNTAX_THEME_IDS, WRITE_SYNTAX_THEME_OPTIONS, WriteSyntaxThemeIdSchema } from "../../../protocol/settings/write-syntax-theme.js";
 
@@ -191,6 +191,7 @@ const PROFILE_BOOLEAN_SETTING_DEFINITIONS = {
  *  value has the default; no account-wide value sits under it. `row` is the
  *  setting whose row edits this one, and so shows its problems. */
 const PROJECT_SETTING_DEFINITIONS = {
+  monitorPrsUntil: { key: "monitor_prs_until", row: "monitorPrsUntil", defaultValue: "green" },
   autoDeleteSessionDays: { key: "auto_delete_session_days", row: "autoDeleteSessionDays", defaultValue: 0 },
   header: { key: "header", row: "header", defaultValue: DEFAULT_HEADER },
   headerTabs: { key: "header_tabs", row: "header", defaultValue: DEFAULT_HEADER_TABS },
@@ -210,6 +211,7 @@ export function projectSettingRowOfKey(key: string): ProjectSettingRowId | undef
 }
 
 const ProjectSettingsSchema = Schema.Struct({
+  monitor_prs_until: described(Schema.Literals(PR_WATCH_DEFAULTS).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.monitorPrsUntil.defaultValue))), "The default stopping condition for new pull request watches in this project."),
   auto_delete_session_days: described(NonNegativeInt.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.autoDeleteSessionDays.defaultValue))), "Permanently delete this project's sessions that no one has used for this many days. 0 turns it off."),
   // The ids are open strings: a closed list would reject the whole value for one id that a newer Flywheel wrote.
   header: described(Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(PROJECT_SETTING_DEFINITIONS.header.defaultValue)), Schema.annotate({ exampleValue: PROJECT_SETTING_DEFINITIONS.header.defaultValue })), "The readings that the header shows in this project, in order."),

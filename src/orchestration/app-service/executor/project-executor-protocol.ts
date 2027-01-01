@@ -193,7 +193,8 @@ const ProjectExecutorCommandSchema = Schema.Union([
  *  id that `capacity_wake_recorded` answers: before an agent writes the row
  *  of its wait, after a wait is withdrawn, and once the executor's start
  *  continued the waits an earlier executor left. The account opens the
- *  project at that time and asks it to continue them.
+ *  project at that time and asks it to continue them. With a source, the
+ *  same exchange records that module's deadline instead (ARCH-RUNTIME-112).
  *  `saved_work_continued` answers `continue_saved_work`: how many due
  *  waits are still owed by a continuation that could not start, the
  *  project's earliest owed time, and the earliest time of a wait the
@@ -214,7 +215,7 @@ const ProjectExecutorEventSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("stopped") }),
   Schema.Struct({ kind: Schema.Literal("failed"), reason: NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("blockers"), id: Schema.optionalKey(PositiveInteger), blockers: Schema.Array(ReplacementBlockerSchema) }),
-  Schema.Struct({ kind: Schema.Literal("capacity_wake"), id: PositiveInteger, at: Schema.NullOr(NonNegativeInteger) }),
+  Schema.Struct({ kind: Schema.Literal("capacity_wake"), id: PositiveInteger, at: Schema.NullOr(NonNegativeInteger), source: Schema.optionalKey(NonEmptyString) }),
   Schema.Struct({ kind: Schema.Literal("saved_work_continued"), id: PositiveInteger, pending: NonNegativeInteger, at: Schema.NullOr(NonNegativeInteger), next: Schema.NullOr(NonNegativeInteger) }),
   Schema.Struct({ kind: Schema.Literal("processor_claims"), claims: Schema.Array(Schema.Struct({
     token: NonEmptyString, pid: PositiveInteger, order: NonNegativeInteger, exempt: Schema.Boolean,

@@ -127,6 +127,57 @@ test("Agents opens the newest three pull requests or all, keeping focus and the 
   assert.doesNotMatch(mounted.text(), /Pull requests/)
 }))
 
+test("a watch alone opens Agents for its owner and target, with live controls but no agent count", () => withSheet([], async (mounted) => {
+  const watch = {
+    id: "watch", ownerId: "chat", targetId: "reviewer", title: "Shepherd PR #482", status: "CI running",
+    rule: "Until merged", lastEvent: "New commit", instructions: "Review the patch", paused: false, nextAt: null,
+  }
+  mounted.publish({ triggers: [watch, { ...watch, id: "elsewhere", ownerId: "other", targetId: "other" }] })
+  assert.equal(mounted.listed(), true)
+  assert.deepEqual(mounted.tabs(), ["Agents 0 (shown)", "Commands 0"])
+  assert.match(mounted.text(), /Watching 1.*Shepherd PR #482.*CI running · Until merged/)
+  assert.doesNotMatch(mounted.text(), /No agents|Review the patch/)
+  const row = mounted.button("Shepherd PR")
+  row.click()
+  assert.match(mounted.text(), /Owner: chat.*reviewer.*New commit.*Review the patch/)
+  mounted.patch({ kind: "background.row.updated", row: agent("reviewer", 1, "completed", { title: "Hand off First" }) })
+  assert.equal(mounted.button("Shepherd PR"), row)
+  assert.match(mounted.text(), /Assigned to: Hand off First/)
+  mounted.patch({ kind: "background.row.removed", rowId: "reviewer" })
+  assert.match(mounted.text(), /Assigned to: reviewer/)
+  mounted.click("Pause")
+  await mounted.ready()
+  mounted.click("Edit")
+  const input = mounted.elements().find(node => node.tag === "textarea")
+  assert.ok(input && typeof input.properties.onInput === "function")
+  assert.equal(input.properties.value, watch.instructions)
+  input.properties.onInput({ currentTarget: { value: "Recheck CI" } })
+  mounted.publish({ triggers: [{ ...watch, paused: true, status: "Paused" }] })
+  assert.equal(mounted.button("Shepherd PR"), row)
+  assert.ok(mounted.elements().includes(input))
+  assert.match(row.textContent, /Paused/)
+  mounted.click("Save")
+  await mounted.ready()
+  mounted.click("Resume")
+  await mounted.ready()
+  mounted.click("Stop")
+  mounted.settleConfirmation(true)
+  await mounted.ready()
+  assert.deepEqual(mounted.mutations(), [
+    { type: "triggers.control", id: "watch", action: "pause" },
+    { type: "triggers.control", id: "watch", action: "edit", instructions: "Recheck CI" },
+    { type: "triggers.control", id: "watch", action: "resume" },
+    { type: "triggers.control", id: "watch", action: "stop" },
+  ])
+  mounted.show("other")
+  assert.doesNotMatch(mounted.text(), /Watching/)
+  mounted.show("reviewer")
+  assert.match(mounted.text(), /Watching 1/)
+  mounted.publish({ triggers: [] })
+  assert.doesNotMatch(mounted.text(), /Watching/)
+  assert.equal(mounted.listed(), false)
+}))
+
 test("retrying pull requests keeps existing work usable", () => withSheet([REVIEWER], async (mounted) => {
   const row = mounted.row("Reviewer")
   mounted.patch({ kind: "background.links.updated", pullRequestsFailed: true })

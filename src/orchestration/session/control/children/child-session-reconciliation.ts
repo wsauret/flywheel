@@ -1,11 +1,7 @@
 import type { AggregateSeqConflict, AsyncEventStateReadSurface, AsyncEventWriter, GuardedEventStoreAppend, StoredFact } from "../../../../infra/substrate/store/event-store-types.js"
 import type { BackgroundWorkResult } from "../background-work/background-work-types.js"
 import { liveWorkflowControl } from "../live-session-control.js"
-import {
-  childSessionBackgroundResult,
-  durableSubagentCompletionNotification,
-  hasDurableSubagentNotificationEvidence,
-} from "../background-work/background-work-notifications.js"
+import { childSessionBackgroundResult, quietChildHandoff, durableSubagentCompletionNotification, hasDurableSubagentNotificationEvidence } from "../background-work/background-work-notifications.js"
 import { installedChildSessionHistory } from "../module-session-operations.js"
 import type { ChildSessionRun, ModuleChildSessionHistory } from "../../../module-contract/module-seams.js"
 import { readPendingTurnEnds } from "../chat-session-run-evidence.js"
@@ -387,7 +383,8 @@ async function publishSubagentCompletions(
       return tool ? [{ ...candidate, tool }] : []
     })
     const held = await reader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
-    const published = currentCandidates.filter(({ run, tool }) => !run.isScriptResult || (!awaitedByScript(tool) && !takenByScript(tool)))
+    const published = currentCandidates.filter(({ run, tool, result }) =>
+      !(run.quietSuccess && quietChildHandoff(result)) && (!run.isScriptResult || (!awaitedByScript(tool) && !takenByScript(tool))))
     const notices = published.flatMap((candidate) => subagentNotices(candidate)
       .filter(({ notice }) => !hasDurableSubagentNotificationEvidence(state.completedNotificationRunIds, held, notice.childRunId)))
     const missingResults = published.filter(({ run, tool }) =>

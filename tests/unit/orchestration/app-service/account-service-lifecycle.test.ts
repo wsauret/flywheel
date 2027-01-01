@@ -9,13 +9,58 @@ import { createRuntimeOwnership } from "../../../../src/orchestration/app-servic
 import { runRuntimeShutdownBarrier } from "../../../../src/orchestration/app-service/runtime/runtime-shutdown.js"
 import { encodeAccountAttach, newAccountAttachCredential } from "../../../../src/protocol/runtime/account-attach.js"
 import { claimedAt, projectAt, testDirectories } from "../../../helpers/directories.js"
-import { onFakeClock } from "../../../helpers/fake-clock.js"
+import { createProjectIdleReclaim } from "../../../../src/orchestration/app-service/account/projects/project-control-runtime.js"
+import { IDLE_RECLAIM_DELETION_SETTLE_MS, IDLE_RECLAIM_INTERVAL_MS } from "../../../../src/orchestration/app-service/account/projects/idle-store-reclaim.js"
+import { onFakeClock, takeTimers } from "../../../helpers/fake-clock.js"
 
 // `testDirectories` answers the real path of a root that exists, and a hosted Windows runner has the folder `D:\a`.
 const A = "/scratch/account-service/a"
 const B = "/scratch/account-service/b"
 
 const deferred = <T>() => Promise.withResolvers<T>()
+
+test("idle reclaim keeps its hourly limit through project wakes, except after deletion", async () => {
+  using clock = takeTimers()
+  await using cleanup = new AsyncDisposableStack()
+  const deadlines = new Map<ReturnType<typeof projectAt>, number>()
+  const runs: string[] = []
+  const open = (root: string) => {
+    const owner = createProjectIdleReclaim(projectAt(root), deadlines, {
+      blockers: async () => [],
+      lastClientAction: Date.now,
+      convert: () => false,
+      start: () => {
+        runs.push(root)
+        return { settled: Promise.resolve(true), withdraw: async () => {} }
+      },
+    })
+    cleanup.defer(() => owner.dispose())
+    owner.check()
+    return owner
+  }
+  const first = open(A)
+  await clock.advance(60_000)
+  await first.dispose()
+  const second = open(A)
+  second.check()
+  open(B)
+  await clock.advance(0)
+  expect(runs).toEqual([A, B])
+  await clock.advance(IDLE_RECLAIM_INTERVAL_MS - 60_001)
+  expect(runs).toEqual([A, B])
+  await clock.advance(1)
+  expect(runs).toEqual([A, B, A])
+  await second.dispose()
+  const third = open(A)
+  third.deletionStored()
+  await clock.advance(IDLE_RECLAIM_DELETION_SETTLE_MS)
+  expect(runs).toEqual([A, B, A, A])
+  third.deletionStored()
+  await third.dispose()
+  open(A)
+  await clock.advance(0)
+  expect(runs).toEqual([A, B, A, A, A])
+})
 
 describe("AccountService monotonic lifecycle", () => {
   test("failed transport and rollback retain both errors and the claim until retry succeeds", async () => {

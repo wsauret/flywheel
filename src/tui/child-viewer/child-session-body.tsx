@@ -81,6 +81,7 @@ export interface ChildSessionBodyProps extends ChildTranscriptOptions {
    *  and effort reaches this agent while its view is in front. */
   readonly transcriptInView: Pick<TranscriptInView, "show">
   readonly onOpenBackground: (target: BackgroundModalTarget, tab: BackgroundTab) => void
+  readonly hasModuleAgentRows?: (sessionId: string) => boolean
   /** Follows the background index of the shown session while this view is
    *  open, so its agents list opens on held rows. Returns the end. */
   readonly followBackground: (sessionId: string) => () => void
@@ -102,7 +103,7 @@ export interface ChildSessionBodyProps extends ChildTranscriptOptions {
 
 /** What the client supplies to show one child session, whichever view shows it. */
 export type ChildSessionViewProps = Pick<ChildTranscriptSource, "layoutSlot" | "sessionIntro">
-  & Pick<ChildSessionBodyProps, "createProcessControls" | "showThinking" | "diffColors" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "followBackground" | "backgroundIndex" | "roleView" | "childStatus" | "ensureChildViews">
+  & Pick<ChildSessionBodyProps, "createProcessControls" | "showThinking" | "diffColors" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "hasModuleAgentRows" | "followBackground" | "backgroundIndex" | "roleView" | "childStatus" | "ensureChildViews">
 
 /** Ordinary child conversation, independent of modal or workflow chrome. It
  * stays mounted while its caller moves it to another session: the composer
@@ -138,7 +139,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   }))
   const index = () => props.sessionId === undefined ? undefined : props.backgroundIndex(props.sessionId)
   const runningCommands = createMemo(() => runningCommandCount(index()))
-  const agents = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(index(), shown))
+  const agents = createMemo<AgentsHeader | undefined>((shown) => agentsHeader(index(), shown, props.sessionId !== undefined && props.hasModuleAgentRows?.(props.sessionId)))
   const openBackground = (tab: BackgroundTab): void => {
     if (props.sessionId !== undefined) props.onOpenBackground({ sessionId: props.sessionId, streamingToolText: surface.streamingToolText, navigateToProcess }, tab)
   }

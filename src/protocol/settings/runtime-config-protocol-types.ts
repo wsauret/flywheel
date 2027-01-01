@@ -1,4 +1,4 @@
-import type { SESSION_LIST_PREVIEWS } from "./setting-catalog.js"
+import type { PR_WATCH_DEFAULTS, SESSION_LIST_PREVIEWS } from "./setting-catalog.js"
 import type { Effort } from "../../infra/definitions/workflow/workflow-types.js"
 import type { RuntimePosition } from "../runtime/runtime-ui-protocol-types.js"
 import type { WriteSyntaxThemeId } from "./write-syntax-theme.js"
@@ -51,6 +51,7 @@ export interface RuntimeConfigValues {
   readonly showBuild: boolean
   /** Days after which the attached project's unused chats are deleted; 0 is off (PI-INTERACTION-065). */
   readonly autoDeleteSessionDays: number
+  readonly monitorPrsUntil: (typeof PR_WATCH_DEFAULTS)[number]
   /** Where the data of new projects goes (PI-INTERACTION-260): the person's choice, or without one the place that holds
    *  for the account. A mutation can state this value as expected also while no one chose. */
   readonly projectData: "project-folder" | "flywheel-folder"
@@ -90,7 +91,7 @@ type RuntimeConfigSettingId =
   | "showThinking" | "idleCompaction" | "writeSyntaxTheme" | "requireWorkflowConfirmation" | "diffColors" | "compatibleRendering" | "sessionListPreview" | "sessionListSide" | "reduceMotion"
   | "webSearchProvider" | "fontTipDismissed" | "tabsHintDismissed" | "acknowledgedReleaseVersion"
   | "proactiveCompactionThreshold" | "gitAiAttribution" | "allowTrainingRoutes"
-  | "autoInstall" | "notificationsDesktop" | "showBuild" | "autoDeleteSessionDays" | "projectData"
+  | "autoInstall" | "notificationsDesktop" | "showBuild" | "autoDeleteSessionDays" | "monitorPrsUntil" | "projectData"
 
 export type RuntimeConfigDiagnostic = {
   readonly kind: "setting"
@@ -165,6 +166,7 @@ type RuntimeConfigProfileSetting =
 
 type RuntimeConfigProjectSetting =
   | RuntimeConfigSettingMutation<"autoDeleteSessionDays", number>
+  | RuntimeConfigSettingMutation<"monitorPrsUntil", RuntimeConfigValues["monitorPrsUntil"]>
   | RuntimeConfigSettingMutation<"header", readonly string[]>
   | RuntimeConfigSettingMutation<"headerTabs", number>
 

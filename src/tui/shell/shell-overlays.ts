@@ -7,6 +7,7 @@ import { createSurfaceOpener } from "../../protocol/client/commands/surface-pres
 import type { AccountDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
+import { subagentTitle } from "../../protocol/client/work/background-index.js"
 import type { BackgroundWorkTarget } from "../../protocol/session/background-index-protocol-types.js"
 import type { Clipboard } from "../terminal/clipboard.js"
 import { createAsyncReporter } from "../context/toast-presenter.js"
@@ -85,6 +86,10 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
   const slots = createModuleSlots({
     modules: TUI_MODULES, intakes: signals.modules, foregroundId: signals.foregroundId, modal, showToast: toast.show, client: deps.appService, enabled: () => signals.moduleSelection()?.moduleIds, auth: signals.auth,
     answering: () => signals.runtimeHealth().kind !== "faulted",
+    sessionTitle: (id) => {
+      const foreground = signals.foregroundId()
+      return signals.sessionRow(id)?.title || (foreground && subagentTitle(signals.backgroundIndex.state(foreground), id)) || id
+    },
     contextTokens: deps.header.contextTokens,
     projectRoot: signals.projectRoot,
     clipboard: deps.clipboard,
@@ -109,6 +114,7 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     onPaletteActivate: (text) => { void deps.dispatchCommand(text) },
     commands: () => transcriptInView.agentInView() ? composer.agentCatalog() : composer.commandCatalog(),
     moduleSettingsRows: slots.settingsRows,
+    moduleAgentRows: slots.agentRows,
     followModuleStatus: slots.followStatus,
     activateModuleRow,
     navigateToProcess: deps.navigateToProcess,

@@ -131,6 +131,15 @@ describe("Runtime protocol RPC mapping", () => {
     expect(() => Schema.decodeUnknownSync(experimentViewDomain.patch)({ kind: "workflow_view.updated", experimentView })).toThrow()
   })
 
+  test("watch controls travel as lossless mutations and reject unknown actions", () => {
+    const rpc = RuntimeProtocolRpc.requests.get("RuntimeDispatch")
+    if (!rpc) throw new Error("Missing mutation RPC")
+    const decode = Schema.decodeUnknownSync(rpc.payloadSchema)
+    const edit = { type: "triggers.control", action: "edit", id: "watch", instructions: "Only check readiness" } as const
+    expect(decode(edit)).toEqual(edit)
+    expect(() => decode({ ...edit, action: "merge" })).toThrow()
+  })
+
   test("papercut snapshot and full-view patch round-trip with a workspace cursor", () => {
     const query = RuntimeProtocolRpc.requests.get("RuntimeQuery")
     expect(query).toBeDefined()

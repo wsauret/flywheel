@@ -526,6 +526,10 @@ Each session has one list of its subagents, workflows and commands, including th
 
 The Agents tab is a chat overview even when only a question or pull request is present. It opens the next pending question and distinguishes pull requests reported by agents from links mentioned in the chat or its delegated work. A shared branch alone never adds a link.
 
+## PI-INTERACTION-317: Watching shows what a chat will do later
+
+Watching in Agents shows each watch, its owner, status, instructions and stopping condition. A waiting watch does not count as a working agent. The person may pause, resume, edit or stop it. A paused watch checks nothing and starts no assignment. Resume checks current state. Deleting the chat stops its watches. The project setting Monitor PRs until offers Green by default or Merged for new watches. An explicit stopping condition takes precedence. Monitoring never grants permission to merge.
+
 ## PI-INTERACTION-092: The agents list groups agents by their state
 
 The Agents tab groups its rows under Working, Failed, Unfinished and Finished, and hides an empty group. Working holds agents that run or wait on their parent. Unfinished holds interrupted and partial agents, which can resume. Finished holds completed and canceled agents, newest first, and a long Finished group shows its newest agents with a control that shows the rest. A child stays under its parent, and both stand in the first of these groups that either one belongs to.
@@ -738,7 +742,7 @@ A child knows its parent, and a parent can find its child sessions and the agent
 
 ## PI-INTERACTION-132: A message that no one can read is refused or returned
 
-A deleted or canceled target refuses messages. Only the person or direct parent may give a completed subagent a new assignment. A finished workflow agent accepts no further input. The same message sent again from the same sender to the same target and address within 30 seconds is refused while the recipient has sent nothing back. A message that no intended reader read returns to its sender when its target finishes or is deleted.
+A deleted or canceled target refuses messages. Only the person or direct parent assigns work after completion, directly or through a trigger they authorized. A finished workflow agent accepts no further input. The same message sent again from the same sender to the same target and address within 30 seconds is refused while the recipient has sent nothing back. A message that no intended reader read returns to its sender when its target finishes or is deleted.
 
 ## PI-INTERACTION-133: Session messages show as compact rows
 
@@ -987,7 +991,7 @@ An automatic report holds the error name and stack frames with file names only, 
 
 ## PI-INTERACTION-065: Unused sessions can delete themselves
 
-Automatic deletion of unused sessions is a setting of each project, off by default. When a person sets it to a whole number of days, Flywheel deletes each session of that project that no one has used and has done no work for that many days. This deletion is the same as a person's delete, including the workflows and agents it removes. A session that is open in a tab, working, or owning running work is never deleted this way. Flywheel deletes when the project opens, once a day while it stays open, and when its setting changes.
+Automatic deletion is off by default per project. With a whole number of days set, Flywheel deletes sessions unused and idle for that many days, including their workflows and agents, just like manual deletion. An open tab, current work, running background work or an active watch protects the session. A paused watch does not prevent automatic deletion. Flywheel checks when the project opens, daily while open and when the setting changes.
 
 ## PI-INTERACTION-066: An activity turns red only for a real stall
 

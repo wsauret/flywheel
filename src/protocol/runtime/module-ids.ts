@@ -64,6 +64,7 @@ export const MODULE_IDS = [
   "spotlight",
   "subagents",
   "subscription-usage",
+  "triggers",
   "web",
   "web-chatgpt",
   "web-exa",

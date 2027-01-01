@@ -2,7 +2,7 @@ import { UNTITLED_SESSION_TITLE } from "../../protocol/runtime/untitled-session.
 import { canonicalDirectory } from "../../infra/platform/files/directory-authorities.js"
 import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import { historyCorrected } from "./conversation/tree/conversation-history-correction-pass.js"
-import { workflowRunOwner } from "../module-contract/module-catalog.js"
+import { workflowRunOwner, type ModuleId } from "../module-contract/module-catalog.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type AsyncEventWriter, type EventStoreAppend, type EventStoreReadSurface, type LocalEventWrites, type GuardedAppendResult, type GuardedEventStoreAppend } from "../../infra/substrate/store/event-store-types.js"
 import { createWorkflowPublication, type WorkflowCommitPublication } from "./publication/workflow-publication.js"
 import { Log } from "../../infra/diagnostics/log.js"
@@ -120,8 +120,9 @@ export interface SessionManager extends SessionMetadataReader {
   unlinkChild(parentId: string, childId: string): Promise<void>
   /** Persists recursive deletion authority. With an epoch-millisecond cutoff, admits
    * only chats whose complete owned tree is inactive and old enough; refusal
-   * returns an empty plan without writing or deleting anything. */
-  admitDeletion(id: string, inactiveBefore?: number): Promise<ChildSessionDeletionPlan>
+   * returns an empty plan without writing or deleting anything. Without a
+   * known selection, all installed modules can protect a session. */
+  admitDeletion(id: string, inactiveBefore?: number, selectedModules?: readonly ModuleId[]): Promise<ChildSessionDeletionPlan>
   /** Rechecks one admitted target and its live binding before deleting its
    * artifacts, unlinking it, and tombstoning it. Resolves with the notices
    * that the delete held for the senders of the messages the target never
@@ -551,8 +552,8 @@ export function createSessionManager(deps: SessionManagerDeps): SessionManager &
     })
   }
 
-  async function admitDeletion(id: string, inactiveBefore?: number): Promise<ChildSessionDeletionPlan> {
-    return serializeStructuralMutation(() => childDeletion.admit(id, inactiveBefore))
+  async function admitDeletion(id: string, inactiveBefore?: number, selectedModules?: readonly ModuleId[]): Promise<ChildSessionDeletionPlan> {
+    return serializeStructuralMutation(() => childDeletion.admit(id, inactiveBefore, selectedModules))
   }
 
   async function finalizeDeletionTarget(target: ChildSessionDeletionTarget): Promise<readonly ReturnedNotice[]> {

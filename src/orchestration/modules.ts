@@ -29,6 +29,7 @@ import { sideQuestionModule } from "./modules/side-question/module.js"
 import { skillsModule } from "./modules/skills.js"
 import { spotlightModule } from "./modules/spotlight/module.js"
 import { subagentsModule } from "./modules/subagents.js"
+import { triggersModule } from "./modules/triggers/module.js"
 import { subscriptionUsageModule } from "./modules/subscription-usage/module.js"
 import { webChatgptModule } from "./modules/web-chatgpt.js"
 import { webModule } from "./modules/web.js"
@@ -39,5 +40,5 @@ import { workflowsModule } from "./modules/workflows.js"
  *  these. A source run adds the development catalog to this half through
  *  `installModuleCatalog`; nothing here names that catalog by value, so a
  *  release bundle never contains it. */
-export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, cloudAgentsModule, codeModeModule, computerUseModule, contextViewModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, githubStatusModule, imageGenerationModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, sideQuestionModule, skillsModule, spotlightModule, subagentsModule, subscriptionUsageModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
+export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, cloudAgentsModule, codeModeModule, computerUseModule, contextViewModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, githubStatusModule, imageGenerationModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, sideQuestionModule, skillsModule, spotlightModule, subagentsModule, subscriptionUsageModule, triggersModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
 publishShippedOtherModules(SHIPPED_OTHER_MODULES)

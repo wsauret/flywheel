@@ -481,8 +481,10 @@
  *  field.
  *  Version 142: `linkedFile` reads one piece of a file that a reply links. An
  *  older runtime rejects the query.
+ *  Version 143: clients read and control watches and require the project's
+ *  default PR stopping condition. Older peers lack those requests and values.
  */
-export const RUNTIME_PROTOCOL_VERSION = 142
+export const RUNTIME_PROTOCOL_VERSION = 143
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

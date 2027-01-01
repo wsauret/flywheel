@@ -47,6 +47,7 @@ import { subagentDisplay } from "./displays/subagent.js";
 import { writeDisplay } from "./displays/write.js";
 import { handoffDisplay } from "./displays/handoff.js";
 import { processDisplay } from "./displays/process.js";
+import { triggerDisplay } from "./displays/trigger.js";
 import { listSessionsDisplay, messageSessionDisplay } from "./displays/message-session.js";
 import { modelsDisplay } from "./displays/models.js";
 import { benchmarkDisplay } from "./displays/benchmark.js";
@@ -84,6 +85,7 @@ const BUILT_IN: readonly ToolDisplay[] = [
   ...checkpointDisplays,
   askUserDisplay,
   processDisplay,
+  triggerDisplay,
   messageSessionDisplay,
   listSessionsDisplay,
   modelsDisplay,

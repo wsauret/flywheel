@@ -7,8 +7,8 @@ import { createRuntimeConfigOwner, type RuntimeConfigOwnerOptions } from "../../
 import { temporaryDirectories } from "../../../helpers/directories.js";
 
 const temporaryDirectory = temporaryDirectories();
-/** What a project's header is until a person changes it. */
-const HEADER = { header: ["project", "context", "money-spent", "subscription-value", "time", "token-speed"], header_tabs: 1 };
+/** The other defaults in a project that sets only its retention period. */
+const OTHER_DEFAULTS = { monitor_prs_until: "green" as const, header: ["project", "context", "money-spent", "subscription-value", "time", "token-speed"], header_tabs: 1 };
 
 describe("RuntimeConfigOwner of a project with its own settings file", () => {
   const ACCOUNT = 'theme = "azure"\n[projects."/work/app"]\nauto_delete_session_days = 90\n[projects."/work/other"]\nauto_delete_session_days = 7\n[auth.project_profiles]\n"/work/app" = "from-table"\n"/work/other" = "other"\n';
@@ -28,20 +28,37 @@ describe("RuntimeConfigOwner of a project with its own settings file", () => {
     const owner = await test.open();
     try {
       expect(owner.snapshot()).toMatchObject({ status: { kind: "valid" }, projectStatus: { kind: "missing" } });
-      expect(owner.snapshot().config.projects).toEqual({ "/work/other": { ...HEADER, auto_delete_session_days: 7 } });
+      expect(owner.snapshot().config.projects).toEqual({ "/work/other": { ...OTHER_DEFAULTS, auto_delete_session_days: 7 } });
       expect(owner.snapshot().config.auth.project_profiles).toEqual({ "/work/other": "other" });
 
       expect(await owner.mutateProjectSetting("autoDeleteSessionDays", "/work/app", 90, 30)).toMatchObject({ ok: false, kind: "stale" });
       expect((await owner.mutateProjectSetting("autoDeleteSessionDays", "/work/app", 0, 30)).ok).toBe(true);
       expect(readFileSync(test.settingsFile, "utf8")).toBe("auto_delete_session_days = 30\n");
       expect(readFileSync(test.accountFile, "utf8")).toBe(ACCOUNT);
-      expect(owner.snapshot().config.projects["/work/app"]).toEqual({ ...HEADER, auto_delete_session_days: 30 });
+      expect(owner.snapshot().config.projects["/work/app"]).toEqual({ ...OTHER_DEFAULTS, auto_delete_session_days: 30 });
 
       expect((await owner.mutateProjectSetting("autoDeleteSessionDays", "/work/other", 7, 8)).ok).toBe(true);
       expect((await owner.mutate("theme", "azure", "peach")).ok).toBe(true);
       expect(readFileSync(test.accountFile, "utf8")).toBe(ACCOUNT.replace("= 7", "= 8").replace("azure", "peach"));
-      expect(owner.snapshot().config.projects["/work/app"]).toEqual({ ...HEADER, auto_delete_session_days: 30 });
+      expect(owner.snapshot().config.projects["/work/app"]).toEqual({ ...OTHER_DEFAULTS, auto_delete_session_days: 30 });
     } finally { await owner.dispose(); }
+  });
+
+  it("stores the stopping rule for new PR watches in this project's file only", async () => {
+    const test = own(ACCOUNT, "auto_delete_session_days = 30\n");
+    const owner = await test.open();
+    try {
+      expect(owner.snapshot().config.projects["/work/app"]?.monitor_prs_until).toBe("green");
+      expect((await owner.mutateProjectSetting("monitorPrsUntil", "/work/app", "green", "merged")).ok).toBe(true);
+      expect(readFileSync(test.accountFile, "utf8")).toBe(ACCOUNT);
+      expect(Bun.TOML.parse(readFileSync(test.settingsFile, "utf8"))).toEqual({ auto_delete_session_days: 30, monitor_prs_until: "merged" });
+    } finally { await owner.dispose(); }
+
+    const restarted = await test.open();
+    try {
+      expect(restarted.snapshot().config.projects["/work/app"]?.monitor_prs_until).toBe("merged");
+      expect(restarted.snapshot().config.projects["/work/other"]?.monitor_prs_until).toBe("green");
+    } finally { await restarted.dispose(); }
   });
 
   it("ignores an unknown key of the project's file with a warning", async () => {
@@ -62,7 +79,7 @@ describe("RuntimeConfigOwner of a project with its own settings file", () => {
       const faulty = await owner.refresh();
       expect(faulty).toMatchObject({ status: { kind: "valid" }, projectStatus: { kind: "malformed", fallback: "last-valid" } });
       expect(faulty.config.theme).toBe("peach");
-      expect(faulty.config.projects["/work/app"]).toEqual({ ...HEADER, auto_delete_session_days: 30 });
+      expect(faulty.config.projects["/work/app"]).toEqual({ ...OTHER_DEFAULTS, auto_delete_session_days: 30 });
       expect(faulty.config.auth.project_profiles["/work/app"]).toBe("work");
       expect(faulty.diagnostics).not.toHaveLength(0);
 
@@ -90,7 +107,7 @@ describe("RuntimeConfigOwner of a project with its own settings file", () => {
     const owner = await test.open();
     try {
       expect(owner.snapshot()).toMatchObject({ status: { kind: "malformed", fallback: "defaults" }, projectStatus: { kind: "valid" } });
-      expect(owner.snapshot().config.projects).toEqual({ "/work/app": { ...HEADER, auto_delete_session_days: 30 } });
+      expect(owner.snapshot().config.projects).toEqual({ "/work/app": { ...OTHER_DEFAULTS, auto_delete_session_days: 30 } });
       expect((await owner.mutateProjectSetting("autoDeleteSessionDays", "/work/app", 30, 5)).ok).toBe(true);
       expect(owner.snapshot()).toMatchObject({ status: { kind: "malformed" }, config: { projects: { "/work/app": { auto_delete_session_days: 5 } } } });
       expect(readFileSync(test.accountFile, "utf8")).toBe(broken);

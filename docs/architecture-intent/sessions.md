@@ -103,11 +103,11 @@ Not: A private host, adoption path, child-specific coordinator, or child process
 
 ## ARCH-SESSIONS-021: A new child run requires explicit direction
 
-Only a new assignment from the person or direct parent starts a run after completion. The subagent keeps its conversation and binding. Each run owns its handoff and completion notice. Earlier results stay immutable. A workflow agent's conversation can seed a separate assignment without extending the workflow. Resume continues unfinished work only. Recovery continues the same unfinished run only when an exit cut its work. Deliberate interruptions stay interrupted. Provider recovery remains inside the run.
+A new assignment after completion requires direction from the person or direct parent, immediate or recorded as a trigger. The subagent keeps its conversation and binding. Each run owns its handoff and notification decision. Earlier results stay immutable. A workflow agent's conversation can seed a separate assignment without extending the workflow. Resume continues unfinished work only. Recovery continues the same unfinished run only when an exit cut its work. Deliberate interruptions stay interrupted. Provider recovery remains inside the run.
 
 ## ARCH-SESSIONS-022: Child completion is reconciled from durable authorities
 
-Child completion derives from the child's terminal run facts, the run binding, and the parent conversation's tool state. Reconciliation settles a pending parent tool call and holds the model-visible notification in one atomic publication keyed by the child runs it covers, for every kind of parent. A completion stays owed until its keyed entry commits into the parent conversation, failed delivery is scheduled again, and recovery never runs the child again to recover a result.
+Child completion derives from the child's terminal run facts, the run binding, and the parent conversation's tool state. Reconciliation settles a pending parent tool call and holds any owed model-visible notification in one atomic publication keyed by the child runs it covers, for every kind of parent. A reportable completion stays owed until its keyed entry commits into the parent conversation, failed delivery is scheduled again, and recovery never runs the child again to recover a result.
 Not: A parallel deduplication table or delivery receipt for completions.
 
 ## ARCH-SESSIONS-056: A script reads the result of a subagent that it started
@@ -169,7 +169,7 @@ A new turn-end reason or actor is spelled so that an older release reads it as t
 
 ## ARCH-SESSIONS-038: Attachment and passive reads never continue work
 
-Open tabs attach on open and reattach. Attachment and passive reads never start turns. Without a visible tab, only work that an exit cut, a restored wait, or explicit input can continue.
+Open tabs attach on open and reattach. Attachment and passive reads never start turns. Without a visible tab, work starts or continues only after an exit cut, a restored wait, explicit input, or an authorized trigger.
 
 ## ARCH-SESSIONS-039: Saved execution state decides continuation
 
@@ -196,7 +196,7 @@ A side question runs on a copy of the chat's live context and appends nothing to
 
 ## ARCH-SESSIONS-044: The runtime sets each message's producer
 
-Each message has one durable producer that the runtime sets from the tool context and the model never sets. A parent's message is delivered only after the session authority rechecks the durable direct-parent binding, and delivery decides delivered, held, or refused from recipient state and producer provenance alone.
+Each message has one durable producer that the runtime sets from the tool context or recorded trigger authorization and the model never sets. A parent's message is delivered only after the session authority rechecks the durable direct-parent binding, and delivery decides delivered, held, or refused from recipient state and producer provenance alone.
 Not: Sender identity supplied by the model.
 
 ## ARCH-SESSIONS-045: Human provenance is explicit, never inferred

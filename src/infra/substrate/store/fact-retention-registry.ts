@@ -308,6 +308,10 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "cloud_machine.placed": HISTORY,
   } },
 
+  { owner: "triggers", families: {
+    "trigger.watch.changed": { policy: "replace-latest-keyed", key: "$.id" },
+  } },
+
   { owner: "project-notifications", families: {
     // Episodes keep their disposal record.
     "project.notification.raised": HISTORY,

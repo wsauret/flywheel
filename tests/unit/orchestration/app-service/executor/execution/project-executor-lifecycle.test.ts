@@ -54,7 +54,7 @@ function lifecycleFixture(handlers: Partial<ProjectExecutorLifecycleHandlers> = 
     command: async (value: unknown) => { await deliver?.(value) },
     /** The runtime reports, unasked, that its blockers changed. */
     reportBlockers: () => served.reportBlockers(),
-    recordCapacityWake: (at: number | null) => served.recordCapacityWake(at),
+    recordCapacityWake: served.recordCapacityWake,
     /** The transport of the lifecycle channel is lost. */
     detach: () => { for (const handler of detached) handler(new Error("socket reset")) },
     /** A new transport carries the lifecycle channel again. */
@@ -245,16 +245,16 @@ describe("executor capacity wake reports", () => {
     const wakes = () => executor.sent.filter((frame) => typeof frame === "object" && frame !== null && "kind" in frame && frame.kind === "capacity_wake")
     let settled = 0
     const first = executor.recordCapacityWake(1_000).then(() => { settled += 1 })
-    const second = executor.recordCapacityWake(null).then(() => { settled += 1 })
+    const second = executor.recordCapacityWake(null, "probe").then(() => { settled += 1 })
     await Bun.sleep(0)
     // Neither answer arrives on the transport that carried the times.
     executor.reattach()
     await Bun.sleep(0)
     expect(wakes()).toEqual([
       { kind: "capacity_wake", id: 1, at: 1_000 },
-      { kind: "capacity_wake", id: 2, at: null },
+      { kind: "capacity_wake", id: 2, at: null, source: "probe" },
       { kind: "capacity_wake", id: 1, at: 1_000 },
-      { kind: "capacity_wake", id: 2, at: null },
+      { kind: "capacity_wake", id: 2, at: null, source: "probe" },
     ])
     await executor.command({ kind: "capacity_wake_recorded", id: 1 })
     await executor.command({ kind: "capacity_wake_recorded", id: 2 })

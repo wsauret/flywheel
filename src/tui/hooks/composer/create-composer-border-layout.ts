@@ -1,6 +1,7 @@
 import type { Accessor } from "solid-js"
 import { createMemo, createSignal } from "solid-js"
 import type { ModuleComposerStatus } from "../../../protocol/protocol-module.js"
+import { agentsHeader } from "../../../protocol/client/work/background-index.js"
 import type { UpdateStatusView } from "../../../protocol/runtime/update-protocol-types.js"
 import type { ShellSignals } from "../state/shell-state.js"
 import type { ComposerBorderLayout, ComposerBorderUpdate } from "../../components/composer/frame/composer-border-layout.js"
@@ -12,6 +13,7 @@ export interface ComposerBorderLayoutDeps {
   signals: ShellSignals
   terminalWidth: Accessor<number>
   composerStatus?: Accessor<readonly ModuleComposerStatus[]>
+  hasModuleAgentRows?: Accessor<boolean>
   /** The effective chord for a command. The border reads it inside its memo,
    *  so a [keybindings] change that publishes later reaches every hint. */
   chordFor: Keymap["chordFor"]
@@ -78,7 +80,7 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
   const updateStatus = createDismissibleUpdateStatus(signals.updateStatus)
   const layout = createMemo(() => computeComposerBorderLayout({
     terminalWidth: deps.terminalWidth(),
-    agents: signals.agentsHeader(),
+    agents: signals.agentsHeader() ?? (deps.hasModuleAgentRows?.() ? agentsHeader(undefined, undefined, true) : undefined),
     runningCommands: signals.runningCommands(),
     unreadWatchLines: signals.outputTranscript().unreadWatch?.()?.newLines ?? 0,
     modelLabel: signals.activeModelLabel(),

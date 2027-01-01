@@ -6,7 +6,9 @@ import { countStateRequests } from "../../../../tests/helpers/state-requests.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import { DEFAULT_HEADER, type HeaderChange } from "../../../../src/protocol/client/session/header/header-choice.js"
 import type { UpdateStatus } from "../../../../src/protocol/runtime/update-protocol-types.js"
+import { DEFAULT_MODULE_IDS } from "../../../../src/protocol/runtime/module-ids.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
+import { WEB_MODULES } from "../../modules.js"
 import { createElement, insert, MemoryElement, nodes, resizeElements, textContent, type FixtureEvent } from "../../test-support/render-ownership-host-fixture.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
 import { settle } from "../../test-support/session-connection-fixture.js"
@@ -51,7 +53,7 @@ const isOut = (node: FixtureNode | undefined) => Object.entries(node?.properties
 /** Mounts the toolbar with `header` as the chosen readings and the module that owns Stats turned on. */
 export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow" = "wide", header: readonly string[] = DEFAULT_HEADER) {
   return createRoot((dispose) => {
-    const withHeader = (ids: readonly string[], moduleIds: EnabledModules = ["github-status", "subscription-usage"]) => {
+    const withHeader = (ids: readonly string[], moduleIds: EnabledModules = DEFAULT_MODULE_IDS) => {
       const settings = fakePanelSettings({ header: ids, moduleIds })
       return { settings, panelSettings: currentHeld(settings) }
     }
@@ -81,7 +83,7 @@ export function mountToolbarBudget(layout: "wide" | "folded" | "phone" | "narrow
     const [nested, setNested] = createSignal(false)
     const [place, setPlace] = createSignal<HeaderPlace>()
     const context: ClientContextValue = {
-      ...fakeClient({ state: current, connection: scripted.reader, actions: owner }),
+      ...fakeClient({ state: current, connection: scripted.reader, actions: owner, modules: WEB_MODULES }),
       openSheet: (sheet) => { opened.push(sheet) }, openSurface: (surface) => { opened.push(surface) },
       ...(layout === "phone" ? { stack: chatStack({ project: "Phone project", machine: "Phone machine" }) } : {}),
     }

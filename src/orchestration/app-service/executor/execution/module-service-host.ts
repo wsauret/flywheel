@@ -1,3 +1,4 @@
+import type { ModuleId } from "../../../../protocol/runtime/module-ids.js"
 import type { ModuleTransports } from "./module-transports.js"
 import type { FrontendEvent } from "../../../../protocol/runtime/app-service-types.js"
 import type { AuthRuntime } from "../../auth/auth-runtime.js"
@@ -47,6 +48,11 @@ export interface ProfileStateStore {
  *  the services of the modules built before it. Every field is a kernel
  *  authority; a module-owned value lives in the module's own service. */
 export interface ModuleProcessServices {
+  /** Check the current configuration before a module starts a new operation. */
+  readonly admitModule: (id: ModuleId, operation: string) => Promise<boolean>
+  /** Persist a source's next wake (epoch milliseconds), or clear it with null.
+   *  Rejects if the account cannot record it. Absent outside served executors. */
+  readonly reportDeadline?: (source: string, at: number | null) => Promise<void>
   readonly transports: Pick<ModuleTransports, "addListener">
   readonly onFrontendEvent: (listener: (event: FrontendEvent) => void) => () => void
   /** Profile accounting and admission evidence remain kernel authorities. Read only from a service start hook or a later request, after auth composition. */
@@ -99,6 +105,8 @@ export type PortableModuleServices = Pick<ModuleProcessServices, "directories" |
  *  it in the durable-state flush, before the event store writer closes, and
  *  calls `closeAdmission` first when shutdown begins. */
 export interface ModuleServiceInstance {
+  /** Reconcile due work from project state and report the next deadline. */
+  wake?(): Promise<void>
   /** Starts optional work after every kernel authority is available. */
   start?(): void
   /** Resolves once the work `start` began has settled, success or failure,
@@ -131,11 +139,16 @@ export interface ComposedModuleServices {
   readonly instances: readonly (readonly [moduleId: string, instance: ModuleServiceInstance])[]
 }
 
+interface ComposedProcessServices extends ComposedModuleServices {
+  /** Ask started, enabled services to reconcile. Failures retry the account wake. */
+  wake(): Promise<void>
+}
+
 /** Owns service activation for the process. The composition root registers this
  *  owner before its first reconcile, so a constructor failure still disposes
  *  every dependency already built. Disabled factories never run; a later valid
  *  selection activates them through the same dependency walk. */
-export function composeModuleProcessServices(modules: readonly FirstPartyModule[], enabledModuleIds: () => readonly string[], kernel: Omit<ModuleProcessServices, "modules" | "enabled">, accountAttached = false): ComposedModuleServices {
+export function composeModuleProcessServices(modules: readonly FirstPartyModule[], enabledModuleIds: () => readonly string[], kernel: Omit<ModuleProcessServices, "modules" | "enabled">, accountAttached = false): ComposedProcessServices {
   return composeServiceInstances(modules, enabledModuleIds, (module, services, enabled) =>
     module.host !== "account" && !(accountAttached && module.host === "control") ? module.service?.create({ ...kernel, modules: services, enabled }) : undefined)
 }
@@ -152,7 +165,7 @@ export function composePortableModuleServices(modules: readonly FirstPartyModule
 /** The one activation walk of every module service composition: it
  *  constructs each enabled module that `create` places, after its
  *  dependencies, and owns their start, settlement, and disposal. */
-export function composeServiceInstances(modules: readonly FirstPartyModule[], enabledModuleIds: () => readonly string[], create: (module: FirstPartyModule, services: ModuleServices, enabled: () => boolean) => ModuleServiceInstance | undefined): ComposedModuleServices {
+export function composeServiceInstances(modules: readonly FirstPartyModule[], enabledModuleIds: () => readonly string[], create: (module: FirstPartyModule, services: ModuleServices, enabled: () => boolean) => ModuleServiceInstance | undefined): ComposedProcessServices {
   const byId = new Map(modules.map((module) => [module.id, module]))
   const built: (readonly [string, ModuleServiceInstance])[] = []
   const byInstanceId = new Map<string, ModuleServiceInstance>()
@@ -201,6 +214,12 @@ export function composeServiceInstances(modules: readonly FirstPartyModule[], en
     instances: built,
     reconcile,
     start() { if (!closed) { ready = true; reconcile() } },
+    async wake() {
+      for (const [id, instance] of built) {
+        if (closed) return
+        if (instance.wake && started.has(instance) && enabledModuleIds().includes(id)) await instance.wake()
+      }
+    },
     async settleStartup() {
       const settled = await Promise.all(built.map(async ([moduleId, instance]) => {
         try {

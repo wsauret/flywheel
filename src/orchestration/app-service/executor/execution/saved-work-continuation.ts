@@ -40,6 +40,8 @@ export interface SavedWorkSteps {
    *  and never rejects. */
   readonly continueScripts: (signal: AbortSignal) => Promise<readonly Promise<void>[]>
   readonly continueCapacityWaits: (signal: AbortSignal) => Promise<{ readonly pending: number; readonly next: number | null }>
+  /** Recheck module work after any cut turns and capacity waits have resumed. */
+  readonly wakeModules?: () => Promise<void>
   readonly capacityTime: () => Promise<number | null>
 }
 
@@ -65,6 +67,8 @@ export function createSavedWorkContinuation(steps: SavedWorkSteps): SavedWorkCon
         for (const attempt of await steps.continueScripts(signal)) hold(attempt)
         signal.throwIfAborted()
         const { pending, next } = await steps.continueCapacityWaits(signal)
+        signal.throwIfAborted()
+        await steps.wakeModules?.()
         signal.throwIfAborted()
         return { pending: cut + pending, at: await steps.capacityTime(), next }
       }).finally(() => { calls -= 1 })

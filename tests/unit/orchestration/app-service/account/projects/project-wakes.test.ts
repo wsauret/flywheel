@@ -38,6 +38,8 @@ function memoryStore(initial: Awaited<ReturnType<CapacityWakeStore["capacityWake
   const rows = new Map(initial.map(({ project, at }) => [project, at]))
   return {
     rows,
+    moduleDeadlines: () => [],
+    recordModuleDeadline: async () => { throw new Error("This store only records capacity") },
     capacityWakes: async () => [...rows].map(([project, at]) => ({ project, at })),
     recordCapacityWake: async (_lane, project, at) => { if (at === null) rows.delete(project); else rows.set(project, at) },
   }
@@ -102,7 +104,9 @@ describe("the account's project wakes", () => {
     ["the lane released it", new ServeStartupFailure("Released", { kind: "project-released" })],
   ] as const)("leave a project when %s until something wakes it, and keep its stored time", async (_reason, error) => {
     const clock = manualClock()
-    const store = memoryStore([{ project: projectAt("/gone"), at: NOW }])
+    const project = projectAt("/gone")
+    const store = memoryStore([{ project, at: NOW }])
+    store.moduleDeadlines = () => [{ project, source: "later", at: NOW + 60_000 }]
     let attempts = 0
     const wakes = createProjectWakes({ lane: "installed", store, clock, wake: async () => {
       attempts += 1
@@ -176,6 +180,51 @@ describe("the account's project wakes", () => {
       expect(attempts).toEqual([NOW + 199, at])
     } finally {
       wakes.dispose()
+    }
+  })
+
+  test("restores source deadlines independently of capacity and honors a stop during a wake", async () => {
+    const clock = manualClock()
+    const folder = directory("fw-deadlines-")
+    const account = accountAt(join(folder, "account"))
+    const before = createAccountProjectRegistry(account)
+    const project = before.open(folder).id
+    const initial = createProjectWakes({ lane: "installed", store: before, clock, wake: async () => DONE })
+    const capacity = NOW + 30_000
+    try {
+      await initial.report(project, capacity)
+      await initial.report(project, NOW + 1_000, "first")
+      await initial.report(project, NOW + 2_000, "other")
+    } finally {
+      initial.dispose()
+      await before.dispose()
+    }
+    const store = createAccountProjectRegistry(account)
+    const first = Promise.withResolvers<ProjectWakeResult>()
+    const calls: unknown[] = []
+    const wakes = createProjectWakes({ lane: "installed", store, clock, wake: async (id, at, due) => {
+      calls.push([id, at, due])
+      return calls.length === 1 ? await first.promise : DONE
+    } })
+    try {
+      expect(store.moduleDeadlines("dev")).toEqual([])
+      expect(store.moduleDeadlines("installed").map(({ source }) => source).sort()).toEqual(["first", "other"])
+      wakes.start()
+      await clock.advance(1_000)
+      expect(calls).toEqual([[project, capacity, true]])
+      await wakes.report(project, null, "first")
+      await wakes.report(project, null, "other")
+      first.resolve({ ...DONE, at: capacity, next: capacity })
+      await clock.advance(1_000)
+      expect(calls).toHaveLength(1)
+      await clock.advance(28_000)
+      expect(calls.at(1)).toEqual([project, capacity, false])
+      expect(store.moduleDeadlines("installed")).toEqual([])
+    } finally {
+      first.resolve(DONE)
+      wakes.dispose()
+      await clock.advance(0)
+      await store.dispose()
     }
   })
 

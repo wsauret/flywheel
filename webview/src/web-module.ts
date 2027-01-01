@@ -6,6 +6,7 @@ import type { FaultReach } from "../../src/protocol/client/runtime/copy/runtime-
 import type { RuntimeHealth } from "../../src/protocol/runtime/app-service-types.js"
 import type { ModuleRow, DomainReader } from "../../src/protocol/protocol-module.js"
 import type { SettingLink } from "../../src/protocol/settings/setting-catalog.js"
+import { pageDomainReader } from "./client/domains/module-domain-views.js"
 import type { ClientHost } from "./host.js"
 import type { ClientContextValue } from "./app/client-context.js"
 import type { PlacementLabels } from "./app/screens/screen-stack.js"
@@ -91,6 +92,8 @@ export interface WebModule {
   readonly status?: WebModuleStatus
   /** Rendered above the composer for the open session, in registry order. */
   readonly strip?: Component<{ readonly sessionId: string }>
+  /** A stable section for the open chat, or none. Its presence opens Agents without adding to the working count. */
+  readonly agentsOverview?: (read: DomainReader, sessionId: string) => Component | undefined
   /** A client-wide notice that stays visible on the session list as well as a chat. */
   readonly notice?: Component<{ readonly visible: boolean }>
   readonly surfaces?: readonly WebSurface[]
@@ -107,4 +110,18 @@ export interface WebModule {
 /** Only a published selection can exclude a module, including before connection. */
 export function webModuleEnabled(id: ModuleId, enabled: readonly ModuleId[] | undefined): boolean {
   return enabled?.includes(id) ?? true
+}
+
+/** The header, command menu and Agents tab agree on which sections are present. */
+export function agentsOverviewSections(modules: readonly WebModule[], state: ClientContextValue["state"]): readonly Component[] {
+  const { sessionId, settings } = state()
+  if (sessionId === undefined) return []
+  const read = pageDomainReader(state)
+  const sections: Component[] = []
+  for (const module of modules) {
+    if (!module.agentsOverview || !webModuleEnabled(module.id, settings?.moduleIds)) continue
+    const section = module.agentsOverview(read, sessionId)
+    if (section) sections.push(section)
+  }
+  return sections
 }

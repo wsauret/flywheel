@@ -237,7 +237,7 @@ test("a workspace read lost with its lane shows no failure", async () => {
   const diagnostics: string[] = []
   const fake = laneConnection({ lose: [
     "snapshot", "authStatusSnapshot", "updateSnapshot", "commandCatalog", "configSnapshot", "gitSnapshot", "waitingSessionsSnapshot", "unreadChatsSnapshot", "modelAssignments",
-    "moduleSnapshot", "gitAiAttributionSnapshot", "definitionStalenessSnapshot", "githubStatusSnapshot", "mcpStatusSnapshot", "papercutCountSnapshot", "projectNotificationSnapshot", "remoteSnapshot", "storageSnapshot", "cloudAgentsSnapshot",
+    "moduleSnapshot", "gitAiAttributionSnapshot", "definitionStalenessSnapshot", "githubStatusSnapshot", "mcpStatusSnapshot", "papercutCountSnapshot", "projectNotificationSnapshot", "remoteSnapshot", "storageSnapshot", "cloudAgentsSnapshot", "triggerSnapshot",
   ] })
   const session = createWorkspace({ connection: fake.connection, onDiagnostic: (message) => { diagnostics.push(message) } }).openView()
   fake.lanes.open()

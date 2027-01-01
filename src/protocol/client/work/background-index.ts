@@ -394,6 +394,11 @@ export function backgroundRows(state: BackgroundIndexState | undefined): readonl
   return state === undefined || state.status === "loading" ? NO_ROWS : state.rows ?? NO_ROWS
 }
 
+/** The Agents title of a child, even before the client opens its session. */
+export function subagentTitle(state: BackgroundIndexState | undefined, sessionId: string): string | undefined {
+  return backgroundRows(state).find(row => row.kind === "subagent" && row.id === sessionId)?.title
+}
+
 /** The state of a followed session's index from what the client's store holds for it. */
 export function backgroundIndexState(held: HeldBackgroundIndex | undefined): BackgroundIndexState {
   return held ?? LOADING

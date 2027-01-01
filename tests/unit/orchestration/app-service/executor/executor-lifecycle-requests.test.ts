@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createExecutorLifecycleRequests } from "../../../../../src/orchestration/app-service/executor/executor-lifecycle-requests.js"
-import type { ProjectExecutorCommand } from "../../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
+import { decodeProjectExecutorEvent, type ProjectExecutorCommand } from "../../../../../src/orchestration/app-service/executor/project-executor-protocol.js"
 
 const never = new Promise<never>(() => {})
 
@@ -22,17 +22,19 @@ describe("account lifecycle requests of one executor generation", () => {
   })
 
   test("a capacity wake is answered once the account recorded it, and with the refusal when it could not", async () => {
-    const recorded: (number | null)[] = []
-    const requests = createExecutorLifecycleRequests(async (at) => {
+    const recorded: unknown[] = []
+    const requests = createExecutorLifecycleRequests(async (at, source) => {
       if (at === 2_000) throw new Error("account store busy")
-      recorded.push(at)
+      recorded.push([at, source])
     })
     const answers: unknown[] = []
     const send = async (message: ProjectExecutorCommand) => { answers.push(message) }
-    requests.hear({ kind: "capacity_wake", id: 1, at: 1_000 }, send)
+    const frame = decodeProjectExecutorEvent({ kind: "capacity_wake", id: 1, at: 1_000, source: "probe" })
+    if (!frame) throw new Error("The module deadline did not decode")
+    requests.hear(frame, send)
     requests.hear({ kind: "capacity_wake", id: 2, at: 2_000 }, send)
     await Bun.sleep(0)
-    expect(recorded).toEqual([1_000])
+    expect(recorded).toEqual([[1_000, "probe"]])
     expect(answers).toEqual([
       { kind: "capacity_wake_recorded", id: 1 },
       { kind: "capacity_wake_recorded", id: 2, error: "account store busy" },

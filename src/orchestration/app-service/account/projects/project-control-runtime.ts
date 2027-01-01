@@ -44,7 +44,7 @@ import { createRuntimeOwnership } from "../../runtime/runtime-ownership.js"
 import { runRuntimeShutdownBarrier } from "../../runtime/runtime-shutdown.js"
 import { createRuntimeBackgroundLane, serveRuntimeBackgroundQuery } from "../../background/runtime-background-lane.js"
 import type { MaintenanceQueue } from "../../background/runtime-maintenance-owner.js"
-import { createIdleStoreReclaim } from "./idle-store-reclaim.js"
+import { createIdleStoreReclaim, IDLE_RECLAIM_INTERVAL_MS } from "./idle-store-reclaim.js"
 import { createProjectStorage, type StorageReclaimHost } from "./project-storage.js"
 import { resolveEventStoreDbFile } from "../../../../infra/platform/files/paths.js"
 import { sessionDeletionFactTypes } from "../../../session/persistence/storage/deleted-session-erase.js"
@@ -93,7 +93,54 @@ interface ProjectSavedWork {
   readonly commands: boolean
 }
 
+/** Carry only the next eligible start across opens. A sleeping project owns
+ *  neither a timer nor a reference to its previous composition. */
+export function createProjectIdleReclaim(projectId: ProjectId, deadlines: Map<ProjectId, number> | undefined,
+  options: Parameters<typeof createIdleStoreReclaim>[0]) {
+  const reclaim = createIdleStoreReclaim({
+    ...options,
+    start() {
+      deadlines?.set(projectId, Date.now() + IDLE_RECLAIM_INTERVAL_MS)
+      return options.start()
+    },
+  })
+  let delay: ReturnType<typeof setTimeout> | undefined
+  let first = true
+  return {
+    ...reclaim,
+    check() {
+      if (delay) return
+      if (first) {
+        first = false
+        const remaining = (deadlines?.get(projectId) ?? 0) - Date.now()
+        if (remaining > 0) {
+          delay = setTimeout(() => {
+            delay = undefined
+            reclaim.check()
+          }, remaining)
+          delay.unref()
+          return
+        }
+      }
+      reclaim.check()
+    },
+    deletionStored() {
+      deadlines?.delete(projectId)
+      clearTimeout(delay)
+      delay = undefined
+      reclaim.deletionStored()
+    },
+    dispose() {
+      // Withdrawing startup maintenance can settle it after this disposal.
+      first = false
+      clearTimeout(delay)
+      return reclaim.dispose()
+    },
+  }
+}
+
 export interface ProjectControlRuntimeOptions {
+  readonly idleReclaimDeadlines?: Map<ProjectId, number>
   readonly reportFault?: RuntimeFaultReporter
   readonly readServiceFaultReport?: () => string | undefined
   readonly onStartupStep?: (reached: StartupReached) => void
@@ -161,7 +208,7 @@ export interface ProjectControlRuntimeOptions {
     /** The earliest continue time of the project's capacity waits, or null
      *  for none, as an executor reported it; resolves once the account
      *  store holds it. */
-    readonly report: (at: number | null) => Promise<void>
+    readonly report: (at: number | null, source?: string) => Promise<void>
     /** A generation ended while the project stays open: the account arms
      *  the wake it holds for the project again, at once when it is due. */
     readonly rearm: () => void
@@ -234,7 +281,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     // so its cost follows the change, not the store's whole history.
     const searchedThrough: { [search: string]: number } = {}
     let lastClientAction = Date.now()
-    const idleReclaim = scope.own("idle-reclaim", createIdleStoreReclaim({
+    const idleReclaim = scope.own("idle-reclaim", createProjectIdleReclaim(projectId, options.idleReclaimDeadlines, {
       blockers: () => runtimeBlockers(),
       lastClientAction: () => lastClientAction,
       convert: () => storage.convertOlderStore(),
@@ -253,9 +300,10 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
     // for it. One stored before the first check is covered by the first run.
     const deletionTypes: ReadonlySet<string> = new Set(sessionDeletionFactTypes())
     scope.own("idle-reclaim-facts", state.onStored((facts) => {
-      if (!idleReclaimArmed) return
-      idleReclaim.factsStored()
-      if (facts.some((fact) => deletionTypes.has(fact.type))) idleReclaim.deletionStored()
+      if (idleReclaimArmed) idleReclaim.factsStored()
+      if (!facts.some((fact) => deletionTypes.has(fact.type))) return
+      if (idleReclaimArmed) idleReclaim.deletionStored()
+      else options.idleReclaimDeadlines?.delete(projectId)
     }), (stop) => stop())
     const selection = () => composeRealmModuleSnapshot({ moduleIds: config.snapshot().config.modules })
     const enabled = () => selection().enabledModuleIds
@@ -613,11 +661,11 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
        *  and its serving executor continues the saved work (ARCH-SESSIONS-039).
        *  The wake waits on each generation that serves, so one proven wedged
        *  is ended. During a replacement, the successor continues the work. */
-      async continueSavedWork(capacityAt: number | null = null): Promise<ProjectWakeResult> {
+      async continueSavedWork(capacityAt: number | null = null, moduleDue = false): Promise<ProjectWakeResult> {
         using _work = admission.enter()
         const release = generations.awaitAnswer("continuation")
         try {
-          if (await generations.repairPaused() && (capacityAt === null || capacityAt > Date.now())) {
+          if (await generations.repairPaused() && !moduleDue && (capacityAt === null || capacityAt > Date.now())) {
             const { cut, commands } = await readSavedWork()
             if (!cut && !commands) return { owed: false, at: capacityAt, next: capacityAt }
           }

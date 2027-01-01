@@ -142,7 +142,7 @@ it("activates initially disabled services once in dependency order, starts only 
   } } } satisfies FirstPartyModule
   const dependent = { ...probeModule, service: { handle: probeService, create: (ports: ModuleProcessServices) => {
     calls.push("create:probe")
-    return { received: [], dependencyGreeting: ports.modules.get(greeterService)?.greeting, start() { calls.push("start:probe") }, closeAdmission() { calls.push("close:probe") }, dispose() { calls.push("dispose:probe") } }
+    return { received: [], dependencyGreeting: ports.modules.get(greeterService)?.greeting, start() { calls.push("start:probe") }, async wake() { calls.push("wake") }, closeAdmission() { calls.push("close:probe") }, dispose() { calls.push("dispose:probe") } }
   } } } satisfies FirstPartyModule
   const never = { ...greeterModule, id: "never", service: { handle: moduleServiceHandle("never"), create: () => { throw new Error("disabled factory ran") } } } satisfies FirstPartyModule
   const owner = composeModuleProcessServices([dependent, dependency, never], () => selected, kernel)
@@ -155,17 +155,20 @@ it("activates initially disabled services once in dependency order, starts only 
   expect(bindings.get(probeService)?.dependencyGreeting).toBe("hello")
   owner.start()
   owner.reconcile()
+  await owner.wake()
   selected = []
   owner.reconcile()
+  await owner.wake()
   selected = ["probe", "greeter"]
   owner.reconcile()
-  expect(calls).toEqual(["create:greeter", "create:probe", "start:greeter", "start:probe"])
+  expect(calls).toEqual(["create:greeter", "create:probe", "start:greeter", "start:probe", "wake"])
   owner.closeAdmission()
+  await owner.wake()
   selected = ["never", "probe", "greeter"]
   owner.reconcile()
   owner.start()
   await Promise.all([owner.dispose(), owner.dispose()])
-  expect(calls.slice(4)).toEqual(["close:probe", "close:greeter", "dispose:probe", "dispose:greeter"])
+  expect(calls.slice(5)).toEqual(["close:probe", "close:greeter", "dispose:probe", "dispose:greeter"])
 })
 
 it("starts a service activated after kernel readiness and releases dependencies after constructor failure", async () => {

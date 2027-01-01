@@ -518,14 +518,18 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
    * Explicit closes invalidate startup before ordering. Conditional cleanup
    * does so only after admission, so refusal leaves an open tab untouched. */
   async function runLifecycle(disposition: "delete" | "close", inactiveBefore?: number): Promise<() => Promise<boolean>> {
-    // An explicit close is already closing, so startup cannot attach.
-    // Wait only briefly for orderly settlement; a wedged cold start must not
-    // hold the close past the client's control deadline.
-    if (inactiveBefore !== undefined && ctx.sessionStore.has(sessionId)) return ready(false)
-    if (inactiveBefore === undefined) await settleStartup()
-    const deletion = inactiveBefore === undefined ? await teardown(disposition) : await ctx.manager.admitDeletion(sessionId, inactiveBefore)
-    if (inactiveBefore !== undefined) {
-      if (!deletion?.targets.length) return ready(false)
+    let deletion: ChildSessionDeletionPlan | null
+    if (inactiveBefore === undefined) {
+      // An explicit close is already closing, so startup cannot attach.
+      // A wedged cold start must not hold it past the client's control deadline.
+      await settleStartup()
+      deletion = await teardown(disposition)
+    } else {
+      if (ctx.sessionStore.has(sessionId)) return ready(false)
+      // Read the person's selection at use time, not the set of services that finished starting.
+      const admission = await (await ctx.runnerCapabilities()).capabilities?.admit({ operation: "Automatic session deletion", required: [] })
+      deletion = await ctx.manager.admitDeletion(sessionId, inactiveBefore, admission?.ok ? admission.grant.moduleIds : undefined)
+      if (!deletion.targets.length) return ready(false)
       markClosing()
     }
     return async () => {

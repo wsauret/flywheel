@@ -230,12 +230,12 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   const wakes = createProjectWakes({
     lane: options.lane,
     store: options.registry,
-    wake: async (id, capacityAt) => {
+    wake: async (id, capacityAt, moduleDue) => {
       // A project that a person ended owes nothing any more.
       const still = options.registry.find(id)
       if (still === undefined) return { owed: false, at: null, next: null }
       const project = await projects.open(id, "saved work")
-      const result = await project.composition.continueSavedWork(capacityAt)
+      const result = await project.composition.continueSavedWork(capacityAt, moduleDue)
       if (project.continues && project.browserState?.kind !== "ready") await project.openBrowser()
       return result
     },
@@ -262,7 +262,11 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
   // Created with the account service, which starts its addresses at once.
   // The account service starts the hub as it is created, before any open runs.
   let webAddresses!: AccountWebAddresses
-  const forgotten = (id: ProjectId) => { webAddresses.release(id) }
+  const idleReclaimDeadlines = new Map<ProjectId, number>()
+  const forgotten = (id: ProjectId) => {
+    idleReclaimDeadlines.delete(id)
+    webAddresses.release(id)
+  }
   const known = createProjectStates({ service: () => projects, registry: options.registry, forgotten })
   const storageReclaims = createStorageReclaims({ projects: () => projects, maintenance })
   const releases = options.registry.projectReleases(options.lane)
@@ -296,9 +300,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       endStage = timeline.begin("control-runtime")
       const runtimeHolder: ProjectRuntimeHolder = {}
       const composition = await createProjectControlRuntime({
-        projectId: id,
-        directories,
-        onStartupStep,
+        projectId: id, directories, onStartupStep,
         launcher: options.launcher,
         persistentProcesses: options.persistentProcessManager,
         allowPersistentProcesses: options.allowPersistentProcesses,
@@ -320,10 +322,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
           // the project again once it has closed; a stopping service wakes none.
           if (cut && release !== "released") wakes.wake(id)
         },
-        replacement: {
-          state: () => replacement.state,
-          changed: replacement.refresh,
-        },
+        replacement: { state: () => replacement.state, changed: replacement.refresh },
         // Until the project runtime exists, no hold can be registered, and a
         // stop then, such as the rollback of a failed open, knows nothing of
         // the client that asked for the project, so it keeps every empty
@@ -344,10 +343,10 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
         processorAdmission: processorGovernor,
         wakes: {
           wake: () => { wakes.wake(id) },
-          report: (at) => wakes.report(id, at),
+          report: (at, source) => wakes.report(id, at, source),
           rearm: () => { wakes.rearm(id) },
         },
-        maintenance,
+        maintenance, idleReclaimDeadlines,
         storageReclaim: storageReclaims.host(id, directories),
         ...(buildProof === undefined ? {} : { buildProof }),
       })
@@ -573,7 +572,7 @@ export async function createAccountServiceRuntime(options: AccountServiceRuntime
       blockers: (project) => project.composition.blockers(),
       ended: (id) => {
         webAddresses.release(id)
-        uses.runInBackground("end", () => wakes.report(id, null))
+        uses.runInBackground("end", () => wakes.end(id))
       },
     })
     const router = createAccountSocketRouter<BunRawSocketConnection>({

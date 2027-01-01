@@ -2763,6 +2763,7 @@ Permanently delete this project's sessions that no one has used for this many da
 
 ```toml
 [projects."/workspace/project"]
+monitor_prs_until = "green"
 header = ["project", "context", "money-spent", "subscription-value", "time", "token-speed"]
 header_tabs = 1
 auto_delete_session_days = 0
@@ -2779,6 +2780,7 @@ The readings that the header shows in this project, in order.
 
 ```toml
 [projects."/workspace/project"]
+monitor_prs_until = "green"
 auto_delete_session_days = 0
 header_tabs = 1
 header = ["project", "context", "money-spent", "subscription-value", "time", "token-speed"]
@@ -2795,9 +2797,27 @@ How many whole tabs the terminal header always shows in this project. The header
 
 ```toml
 [projects."/workspace/project"]
+monitor_prs_until = "green"
 auto_delete_session_days = 0
 header = ["project", "context", "money-spent", "subscription-value", "time", "token-speed"]
 header_tabs = 0
+```
+
+### `projects."*".monitor_prs_until`
+
+- Type: `string`
+- Allowed values: `"green"`, `"merged"`
+- Default: `"green"`
+- Application: `live`. Applies to the running interface immediately.
+
+The default stopping condition for new pull request watches in this project.
+
+```toml
+[projects."/workspace/project"]
+auto_delete_session_days = 0
+header = ["project", "context", "money-spent", "subscription-value", "time", "token-speed"]
+header_tabs = 1
+monitor_prs_until = "green"
 ```
 
 ## `reduce_motion`

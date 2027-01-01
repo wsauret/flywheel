@@ -144,6 +144,27 @@ test("terminal rendering changes in place using the published expectation", asyn
   } finally { mounted.dispose() }
 })
 
+test("Monitor PRs until changes only this project and keeps the selected button in place", async () => {
+  const mounted = mountCapabilityPreset("settings")
+  try {
+    mounted.search("Monitor PRs until")
+    assert.equal(mounted.button("Green")?.properties["aria-checked"], true)
+    const merged = mounted.button("Merged")
+    mounted.choose("Merged")
+    await mounted.ready()
+    assert.deepEqual(mounted.mutations, [{
+      type: "config.mutate", target: { kind: "project" }, setting: { id: "monitorPrsUntil", expected: { kind: "value", value: "green" }, desired: "merged" },
+    }])
+    const workspace = await readWorkspaceSettings({ query: runtimeQuery({
+      moduleSnapshot: async () => ({ snapshotPosition: 2, capabilities: modulesView() }),
+      configSnapshot: async () => ({ snapshotPosition: 2, config: configView({ monitorPrsUntil: "merged" }) }),
+    }) })
+    mounted.publishSettings(workspace)
+    assert.equal(mounted.button("Merged"), merged)
+    assert.equal(merged?.properties["aria-checked"], true)
+  } finally { mounted.dispose() }
+})
+
 test("project data moves to the Flywheel folder only after its question, with Cancel focused, and back at once", async () => {
   const mounted = mountCapabilityPreset("settings")
   const { places, confirmation } = PROJECT_DATA_COPY

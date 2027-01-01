@@ -139,6 +139,14 @@ export interface ModuleRuntimeInvocationTool {
   input(operation: RecordedRuntimeInvocation["operation"]): { readonly [key: string]: unknown }
 }
 
+/** Selected modules can prevent automatic cleanup. A failed read refuses cleanup.
+ *  All installed modules retire deleted sessions, even when disabled.
+ *  Retirement runs before the first tombstone and must tolerate replay after a failure. */
+export interface ModuleSessionRetention {
+  protectedSessionIds(reader: AsyncEventStateReadSurface): Promise<readonly string[]>
+  retireSessions(reader: AsyncEventStateReadSurface, writer: AsyncEventWriter, ids: readonly string[]): Promise<void>
+}
+
 /** Installed kind owner settles durable work before deletion removes its facts. */
 export interface ModuleSessionDeletion {
   readonly kind: Session["kind"]
@@ -175,6 +183,8 @@ export interface ChildSessionPorts extends SessionStorePorts {
 /** A message that starts a separate run after the specified completed assignment.
  *  Its queued input commits with activation, never before it. */
 export interface ChildAssignment {
+  /** Routine success needs no parent turn. The run retains its full handoff. */
+  readonly quietSuccess?: true
   readonly afterRunId: string
   readonly message: ChatInput
 }
@@ -441,6 +451,7 @@ export type ModuleSessionFact = {
 }
 
 export interface ChildSessionRun {
+  readonly quietSuccess?: true
   /** The attempt a script can take, set by the parent's reconciliation fold. */
   readonly isScriptResult?: boolean
   readonly childSessionId: string

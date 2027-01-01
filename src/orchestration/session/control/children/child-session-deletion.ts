@@ -3,7 +3,7 @@ import type { ParentNotificationDelivery } from "../../../module-contract/module
 import { settleInstalledSessionDeletion } from "../module-session-operations.js"
 import { wakeAfterSettlement, type ReturnedNotice } from "../messaging/session-input-delivery.js"
 import type { Session } from "../../metadata/schemas.js"
-import { workflowRunOwner, workflowRunReader } from "../../../module-contract/module-catalog.js"
+import { installedModules, workflowRunOwner, workflowRunReader, type ModuleId } from "../../../module-contract/module-catalog.js"
 import { workflowMembershipReader } from "../../metadata/workflow-membership.js"
 import { readWorkflowActivity } from "../../../../workflows/vm/recovery/control-status.js"
 
@@ -61,7 +61,7 @@ interface ChildSessionDeletionExecutorPorts extends ChildSessionDeletionSettleme
 }
 
 export interface ChildSessionDeletionState {
-  admit(rootSessionId: string, inactiveBefore?: number): Promise<ChildSessionDeletionPlan>
+  admit(rootSessionId: string, inactiveBefore?: number, selectedModules?: readonly ModuleId[]): Promise<ChildSessionDeletionPlan>
   finalize(target: ChildSessionDeletionTarget): Promise<readonly ReturnedNotice[]>
   blocksLaunch(parentSessionId: string): Promise<boolean>
 }
@@ -102,17 +102,55 @@ export function decodeRetainedChildSessionDeletion(
   return { rootSessionId, targets }
 }
 
-/** Owns durable admission, structural authorization, progress, and finalization. */
-export function createChildSessionDeletionState(ports: ChildSessionDeletionStatePorts): ChildSessionDeletionState {
-  async function retained(rootSessionId: string): Promise<ChildSessionDeletionPlan | null> {
-    const rows = await ports.projectionReader.readInFlight(rootSessionId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND)
-    if (rows.length === 0) return null
-    if (rows.length !== 1) throw new Error(`Session ${rootSessionId} has multiple recursive deletion operations`)
-    const row = rows.at(0)
-    if (!row) return null
-    return decodeRetainedChildSessionDeletion(row.payload, rootSessionId)
+async function retained(reader: AsyncEventStateReadSurface, rootSessionId: string): Promise<ChildSessionDeletionPlan | null> {
+  const rows = await reader.readInFlight(rootSessionId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND)
+  if (rows.length === 0) return null
+  if (rows.length !== 1) throw new Error(`Session ${rootSessionId} has multiple recursive deletion operations`)
+  const row = rows.at(0)
+  if (!row) return null
+  return decodeRetainedChildSessionDeletion(row.payload, rootSessionId)
+}
+
+/** Checks the retained deletion plans that bar new work, including in a remote executor. */
+export async function isSessionPendingDeletion(reader: AsyncEventStateReadSurface, sessionId: string, read: ChildSessionDeletionStatePorts["read"]): Promise<boolean> {
+  /** Whether `sessionId` is `rootSessionId` or a child session linked below
+   *  it. A chat ends the walk: a fork outlives its origin's deletion. */
+  async function linkedBelow(rootSessionId: string): Promise<boolean> {
+    const visited = new Set<string>()
+    let current: string | undefined = sessionId
+    while (current !== undefined && !visited.has(current)) {
+      if (current === rootSessionId) return true
+      visited.add(current)
+      const session = await read(current)
+      if (!session || session.kind === "chat") return false
+      current = session.launchedFrom?.parentSessionId
+    }
+    return false
   }
 
+  /** A cell that does not read names only its root for certain, not the
+   *  targets it admitted. So it holds every launch below its root, at any
+   *  depth, the subtree a recursive deletion of that root would own, and
+   *  none elsewhere. It never stops the project's other work; recovery
+   *  reports it (ARCH-SUBSTRATE-013). */
+  for (const owner of await reader.sessionsWithInFlight(CHILD_SESSION_DELETION_IN_FLIGHT_KIND)) {
+    let plan: ChildSessionDeletionPlan | null
+    try {
+      plan = await retained(reader, owner)
+    } catch {
+      if (await linkedBelow(owner)) return true
+      continue
+    }
+    if (plan && (
+      plan.rootSessionId === sessionId
+      || plan.targets.some((target) => target.kind === "workflow" ? target.workflowId === sessionId : target.sessionId === sessionId)
+    )) return true
+  }
+  return false
+}
+
+/** Owns durable admission, structural authorization, progress, and finalization. */
+export function createChildSessionDeletionState(ports: ChildSessionDeletionStatePorts): ChildSessionDeletionState {
   async function preparePlan(rootSessionId: string, requireReadable: boolean): Promise<ChildSessionDeletionPlan | null> {
     const targets: ChildSessionDeletionTarget[] = []
     const visited = new Set<string>()
@@ -158,10 +196,10 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
     return requireReadable && unreadable ? null : { rootSessionId, targets }
   }
 
-  async function admit(rootSessionId: string, inactiveBefore?: number): Promise<ChildSessionDeletionPlan> {
+  async function admit(rootSessionId: string, inactiveBefore?: number, selectedModules?: readonly ModuleId[]): Promise<ChildSessionDeletionPlan> {
     const refused = { rootSessionId, targets: [] }
     if (inactiveBefore !== undefined && (await ports.read(rootSessionId))?.kind !== "chat") return refused
-    const existing = await retained(rootSessionId)
+    const existing = await retained(ports.projectionReader, rootSessionId)
     if (existing) return inactiveBefore === undefined ? existing : refused
     if (!await workflowRunReader(ports.projectionReader).read(rootSessionId)
       && !await ports.read(rootSessionId) && (await tombstoned(rootSessionId) || !await ports.isKnown(rootSessionId))) {
@@ -179,6 +217,11 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
           const session = await ports.read(target.sessionId)
           if (!session || session.lifecycleState !== "inactive" || !(Date.parse(session.lastUpdated) <= inactiveBefore)) return refused
         }
+      }
+      for (const { id, sessionRetention } of installedModules()) {
+        if (!sessionRetention || (selectedModules && !selectedModules.some((selected) => selected === id))) continue
+        const protectedIds = new Set(await sessionRetention.protectedSessionIds(ports.projectionReader))
+        if (operation.targets.some((target) => target.kind !== "workflow" && protectedIds.has(target.sessionId))) return refused
       }
     }
     await ports.writer.putInFlight(rootSessionId, CHILD_SESSION_DELETION_IN_FLIGHT_KIND, rootSessionId, { version: 2, ...operation })
@@ -202,7 +245,7 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
   }
 
   async function finalize(target: ChildSessionDeletionTarget): Promise<readonly ReturnedNotice[]> {
-    const plan = await retained(target.rootSessionId)
+    const plan = await retained(ports.projectionReader, target.rootSessionId)
     if (!plan) {
       if (
         target.kind === "root"
@@ -274,43 +317,7 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
     return workflowRunOwner().deleted(ports.projectionReader, workflowId)
   }
 
-  /** Whether `sessionId` is `rootSessionId` or a child session linked below
-   *  it. A chat ends the walk: a fork outlives its origin's deletion. */
-  async function linkedBelow(sessionId: string, rootSessionId: string): Promise<boolean> {
-    const visited = new Set<string>()
-    let current: string | undefined = sessionId
-    while (current !== undefined && !visited.has(current)) {
-      if (current === rootSessionId) return true
-      visited.add(current)
-      const session = await ports.read(current)
-      if (!session || session.kind === "chat") return false
-      current = session.launchedFrom?.parentSessionId
-    }
-    return false
-  }
-
-  /** A cell that does not read names only its root for certain, not the
-   *  targets it admitted. So it holds every launch below its root, at any
-   *  depth, the subtree a recursive deletion of that root would own, and
-   *  none elsewhere. It never stops the project's other work; recovery
-   *  reports it (ARCH-SUBSTRATE-013). */
-  async function blocksLaunch(parentSessionId: string): Promise<boolean> {
-    for (const owner of await ports.projectionReader.sessionsWithInFlight(CHILD_SESSION_DELETION_IN_FLIGHT_KIND)) {
-      let plan: ChildSessionDeletionPlan | null
-      try {
-        plan = await retained(owner)
-      } catch {
-        if (await linkedBelow(parentSessionId, owner)) return true
-        continue
-      }
-      if (plan && (
-        plan.rootSessionId === parentSessionId
-        || plan.targets.some((target) => target.kind === "workflow" ? target.workflowId === parentSessionId : target.sessionId === parentSessionId)
-      )) return true
-    }
-    return false
-  }
-
+  const blocksLaunch = (id: string) => isSessionPendingDeletion(ports.projectionReader, id, ports.read)
   return { admit, finalize, blocksLaunch }
 }
 
@@ -360,6 +367,11 @@ export async function executeChildSessionDeletionPlan(
   plan: ChildSessionDeletionPlan,
 ): Promise<void> {
   const deleted = new Set(plan.targets.flatMap((target) => target.kind === "workflow" ? [] : [target.sessionId]))
+  if (deleted.size) {
+    for (const { sessionRetention } of installedModules()) {
+      await sessionRetention?.retireSessions(ports.projectionReader, ports.writer, [...deleted])
+    }
+  }
   const { deliverNotification } = ports
   const settlementPorts: ChildSessionDeletionSettlementPorts = deliverNotification
     ? { ...ports, deliverNotification: async (parentSessionId, notification) => !deleted.has(parentSessionId) && await deliverNotification(parentSessionId, notification) }

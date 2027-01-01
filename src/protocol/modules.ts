@@ -5,6 +5,7 @@ import { cloudAgentsProtocol } from "./modules/cloud-agents.js"
 import { bugReportsProtocol } from "./modules/bug-reports.js"
 import { sideQuestionProtocol } from "./modules/side-question.js"
 import { subscriptionUsageProtocol } from "./modules/subscription-usage.js"
+import { triggersProtocol } from "./modules/triggers.js"
 import type { BudgetView } from "./session/budget-protocol-types.js"
 import type { ModuleId } from "./runtime/module-ids.js"
 import type { Schema } from "effect"
@@ -58,7 +59,7 @@ import {
  *  Its value-import closure is pure schema: the module homes name no
  *  orchestration path and reach no Bun API, which is what lets a Node-hosted
  *  editor extension and a browser hold the whole contract (ARCH-PROTOCOL-033). */
-export const PROTOCOL_MODULES = [bashProtocol, bugReportsProtocol, cloudAgentsProtocol, contextViewProtocol, definitionOverridesProtocol, experimentsProtocol, githubStatusProtocol, mcpProtocol, papercutsProtocol, persistentProtocol, projectNotificationsProtocol, reclaimStorageProtocol, remoteProtocol, sideQuestionProtocol, subagentsProtocol, subscriptionUsageProtocol, workflowsProtocol] as const satisfies readonly ProtocolModule[]
+export const PROTOCOL_MODULES = [bashProtocol, bugReportsProtocol, cloudAgentsProtocol, contextViewProtocol, definitionOverridesProtocol, experimentsProtocol, githubStatusProtocol, mcpProtocol, papercutsProtocol, persistentProtocol, projectNotificationsProtocol, reclaimStorageProtocol, remoteProtocol, sideQuestionProtocol, subagentsProtocol, subscriptionUsageProtocol, triggersProtocol, workflowsProtocol] as const satisfies readonly ProtocolModule[]
 
 /** A contract the registry holds; the runtime serves no other. */
 export type ProtocolRegistryModule = (typeof PROTOCOL_MODULES)[number]

@@ -30,7 +30,7 @@ interface ProjectExecutorLifecycle {
   /** Tells the account the project's earliest owed capacity time, or null,
    *  and resolves once the account store holds it. Rejects when the account
    *  refused it or the channel could not carry it. */
-  recordCapacityWake(at: number | null): Promise<void>
+  recordCapacityWake(at: number | null, source?: string): Promise<void>
 }
 
 /** The executor's side of its lifecycle channel. Each account command goes
@@ -86,18 +86,18 @@ export function serveProjectExecutorLifecycle(input: {
   // The account keeps the last time to arrive as the project's wake time,
   // so times are sent in the order they were asked.
   let wakeRequestId = 0
-  const wakeRequests = new Map<number, { readonly at: number | null; readonly reply: PromiseWithResolvers<void> }>()
+  const wakeRequests = new Map<number, { readonly at: number | null; readonly source: string | undefined; readonly reply: PromiseWithResolvers<void> }>()
   let wakeSent: Promise<void> = Promise.resolve()
-  const sendWake = (id: number, at: number | null): Promise<void> => {
-    const sent = wakeSent.then(() => lifecycle.send({ kind: "capacity_wake", id, at }))
+  const sendWake = (id: number, at: number | null, source: string | undefined): Promise<void> => {
+    const sent = wakeSent.then(() => lifecycle.send({ kind: "capacity_wake", id, at, ...(source === undefined ? {} : { source }) }))
     wakeSent = sent.catch(() => {})
     return sent
   }
-  const recordCapacityWake = (at: number | null): Promise<void> => {
+  const recordCapacityWake = (at: number | null, source?: string): Promise<void> => {
     const id = ++wakeRequestId
     const reply = Promise.withResolvers<void>()
-    wakeRequests.set(id, { at, reply })
-    return sendWake(id, at).then(() => reply.promise).finally(() => { wakeRequests.delete(id) })
+    wakeRequests.set(id, { at, source, reply })
+    return sendWake(id, at, source).then(() => reply.promise).finally(() => { wakeRequests.delete(id) })
   }
   // An account that the lost transport separated from this executor may have
   // restarted, so it learns the whole set again, and its answer states what
@@ -108,7 +108,7 @@ export function serveProjectExecutorLifecycle(input: {
   lifecycle.onDetach(() => { input.processor.accountDetached() })
   lifecycle.onReattach(() => {
     sendClaims()
-    for (const [id, { at }] of wakeRequests) sendWake(id, at).catch(() => {})
+    for (const [id, { at, source }] of wakeRequests) sendWake(id, at, source).catch(() => {})
   })
   const answer = async (command: ProjectExecutorCommand): Promise<void> => {
     switch (command.kind) {

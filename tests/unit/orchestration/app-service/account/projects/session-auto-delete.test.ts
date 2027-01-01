@@ -4,6 +4,9 @@ import { join } from "node:path"
 import type { NotificationEpisodeInput } from "../../../../../../src/infra/substrate/events/notification-episode.js"
 import { DebugLog, type DebugLogRecordInput } from "../../../../../../src/infra/diagnostics/debug-log.js"
 import { createRuntimeConfigOwner } from "../../../../../../src/orchestration/config/runtime-config-owner.js"
+import { startModulePolicy } from "../../../../../../src/orchestration/config/policy/module-policy.js"
+import { createTriggerService } from "../../../../../../src/orchestration/modules/triggers/service.js"
+import { moduleProcessServices } from "../../../../../helpers/module-kernel.js"
 import { createRuntimeSupervisor } from "../../../../../../src/orchestration/app-service/supervisor/runtime-supervisor.js"
 import { createProjectStateSessionManager, createProjectStateSessionsService } from "../../../../../../src/orchestration/app-service/project-state/project-state-sessions.js"
 import { createSessionAutoDelete } from "../../../../../../src/orchestration/app-service/account/projects/session-auto-delete.js"
@@ -53,13 +56,21 @@ async function sweepWhileOff(ports: AutoDeletePorts): Promise<void> {
 }
 
 describe("automatic session deletion", () => {
-  test("deletes old chats and owned children, keeps recent or active chats and independent forks, and does nothing while this project is off", async () => {
+  test("deletes an old chat and its child only after watch disablement, keeping recent and active chats and independent forks", async () => {
     const ctx = createSupervisorTestContext()
     const configPath = join(ctx.baseDir, "config.toml")
     const config = await createRuntimeConfigOwner({ configPath, watch: false })
     const state = createProjectStateSessionsService(ctx.manager)
     const manager = createProjectStateSessionManager({ request: (command) => state.request(structuredClone(command)), subscribe: state.subscribe })
-    const supervisor = createRuntimeSupervisor({ ...supervisorBaseDeps(ctx), manager })
+    const selection = await startModulePolicy({ configPath }, config)
+    const capabilities = selection.policy
+    const deps = supervisorBaseDeps(ctx, ctx.sessionStore, { capabilities })
+    const supervisor = createRuntimeSupervisor({ ...deps, manager })
+    const watches = createTriggerService(moduleProcessServices({
+      sessionManager: manager, projectionReader: deps.projectionReader, eventWriter: deps.writer,
+      enabled: () => capabilities.enabled("triggers"), onSelectionChanged: (listener) => capabilities.onChange(listener),
+      onStored: ctx.store.onStored, publish: createRuntimeUiBus().publish,
+    }))
     const now = Date.now()
     const old = now - 14 * 86_400_000
     const age = (id: string, timestamp: number, lifecycleState: "active" | "inactive") => ctx.store.append({
@@ -96,8 +107,13 @@ describe("automatic session deletion", () => {
       const failed = await sweepOnce({ ...ports, deleteSession: async () => { throw new Error("Store unavailable") } })
       expect(failed.deleted).toBe(0)
       expect(failed.records).toContainEqual({ type: "session.auto_delete.failed", sessionId: "old", notable: true, payload: { projectId: ports.projectId, stage: "delete", thresholdDays: 14 } })
+      await watches.register("old", "child", { kind: "timer", at: now + 60_000, everySeconds: null }, "Inspect")
+      expect((await sweepOnce(ports)).deleted).toBe(0)
+      expect((await capabilities.select(capabilities.state().moduleIds.filter((id) => id !== "triggers"))).ok).toBe(true)
+      expect(await watches.list()).toHaveLength(1)
       const pass = await sweepOnce(ports)
       expect(pass.deleted).toBe(1)
+      expect(await watches.list()).toEqual([])
       expect(await ctx.manager.read("old")).toBeNull()
       expect(await ctx.manager.read("child")).toBeNull()
       for (const id of ["recent", "active", fork]) expect(await ctx.manager.read(id)).not.toBeNull()
@@ -108,6 +124,8 @@ describe("automatic session deletion", () => {
       expect(again.deleted).toBe(0)
       expect(again.records.filter((input) => input.type === "session.auto_delete.deleted")).toHaveLength(0)
     } finally {
+      await watches.dispose()
+      await selection.dispose()
       await config.dispose()
       await supervisor.disposeAll()
       await disposeSupervisorTestContext(ctx)

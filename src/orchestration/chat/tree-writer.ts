@@ -28,6 +28,13 @@ import { noteBackgroundNotificationHeld } from "../session/control/messaging/rep
 import { capacityWaitRetirement } from "../session/control/capacity-wait-cell.js"
 import { readQuestionMayWait } from "../session/control/chat-session-run-evidence.js"
 import type { HeldMessage } from "./turn-mailbox.js"
+import type { ChatTurnStartedFact } from "../session/persistence/chat-turn-stop-facts.js"
+import { prepareSessionFactAppend } from "../session/persistence/session-fact-writer.js"
+
+interface AssignmentStart {
+  readonly start: ChatTurnStartedFact
+  stillAdmitted(): boolean
+}
 
 interface ConversationTreeWriterDeps {
   conversationId: string
@@ -188,8 +195,9 @@ export interface ConversationTreeWriterController {
   /** Commits one held message between turns under its cell key, retiring
    *  the cell: the input carries that key as its one dispatch id. Behind a
    *  waiting question it commits nothing and answers null: the message
-   *  stays in its cell. */
-  commitHeldMessage(input: ChatInputLike): Promise<string | null>
+   *  stays in its cell. An idle assignment instead carries its start and
+   *  commits both or neither. A repeat returns null and starts no turn. */
+  commitHeldMessage(input: ChatInputLike, assignment?: AssignmentStart): Promise<string | null>
   /** Durably hold and canonicalize produced background input before mailbox
    *  admission. Nothing for a keyed notification the conversation already
    *  committed, whose repeat then reaches no turn; a cell a repeat left under
@@ -505,11 +513,19 @@ export function createConversationTreeWriterController(
     return conversationPersonMessage(deps.projectionReader, { sessionId: deps.sessionId, conversationId: deps.conversationId, kind: "chat" }, key)
   }
 
-  async function commitHeldMessage(input: ChatInputLike): Promise<string | null> {
+  async function commitHeldMessage(input: ChatInputLike, assignment?: AssignmentStart): Promise<string | null> {
     if (await awaitsAnswer()) return null
-    const { writer } = await ensureResolved()
+    const { writer, tree } = await ensureResolved()
     const message = toUserMessage(input)
-    return writer.commitUserTurn(message, message.dispatchIds?.length === 1 ? message.dispatchIds[0] : undefined)
+    const id = message.dispatchIds?.length === 1 ? message.dispatchIds[0] : undefined
+    if (!assignment) return writer.commitUserTurn(message, id)
+    if (!id) throw new Error("An idle assignment needs a dispatch id")
+    await writer.commitHeldInput()
+    const entries = await tree.prepareMessagesAppend([{ id, message }])
+    if (!entries.length || !assignment.stillAdmitted()) return null
+    const result = await deps.writer.appendBatchGuarded([...entries, prepareSessionFactAppend(deps.sessionId, assignment.start)])
+    if (result.kind !== "stored") throw new Error("The conversation changed during assignment")
+    return id
   }
 
   async function holdBackgroundNotification(text: string, notificationKey?: string, end?: NoticedEnd): Promise<HeldBackgroundNotification | undefined> {

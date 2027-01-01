@@ -71,7 +71,7 @@ export function fakePanelSettings(fields: Partial<PanelSettings> = {}): PanelSet
   return {
     capabilities, moduleIds: [], capabilitiesOn: 0, capabilitiesTotal: 0, capabilityPreset: "custom",
     workflowMode: capabilities.workflowsMode, persistentProcesses: capabilities.persistentProcesses, moduleSettings: [],
-    compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, projectData: "project-folder", webSearchProvider: "chatgpt",
+    compactionThreshold: 50_000, idleCompaction: true, shellWriteGuard: true, autoDeleteSessionDays: 0, monitorPrsUntil: "green", projectData: "project-folder", webSearchProvider: "chatgpt",
     header: [], headerTabs: 1, disabledPromptSections: [], showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme",
     compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false, fontTipDismissed: false,
     profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],

@@ -14,7 +14,7 @@ import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime
 import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
 import { RESET_POLICIES_PENDING, prepareSettingsReset, resetSettingsDetail } from "../../../../../src/protocol/settings/settings-reset.js"
-import { COMPATIBLE_RENDERING_MODES, renderSettingEntries, searchSettings, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { COMPATIBLE_RENDERING_MODES, PR_WATCH_DEFAULTS, PR_WATCH_LABELS, renderSettingEntries, searchSettings, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 import { namedTheme } from "../../../../../src/protocol/settings/themes.js"
 import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../../../../src/protocol/modules.js"
@@ -429,6 +429,11 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
       // Custom is a reading, never a write: it names a selection that matches neither preset.
       options: presetOptions(current().capabilityPreset).map(({ value, label }) => ({ value, label, writing: client.actions.working(presetKeys(value).write), select: () => { if (value !== "custom") void state.apply({ kind: "set-capability-preset", preset: value }) } })),
     }) },
+    "monitor-prs-until": { kind: "choice", read: () => ({
+      ...shownFor("monitor-prs-until", "monitor-prs-until"),
+      value: current().monitorPrsUntil,
+      options: PR_WATCH_DEFAULTS.map(until => choice(until, PR_WATCH_LABELS[until], { kind: "set-monitor-prs-until", until })),
+    }) },
     "workflow-mode": { kind: "choice", read: () => {
       const shown = shownFor("workflow-mode", "workflow-mode")
       const view = current().capabilities
@@ -476,6 +481,7 @@ function browserSettingParts(client: ClientContextValue, state: SettingRowState,
     "auto-install": inPlace("auto-install"),
     "proactive-compaction-threshold": inPlace("proactive-compaction-threshold"),
     "idle-compaction": inPlace("idle-compaction"),
+    "monitor-prs-until": inPlace("monitor-prs-until"),
     "auto-delete-session-days": inPlace("auto-delete-session-days"),
     "project-data": inPlace("project-data"),
     "capability-preset": inPlace("capability-preset"),

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { backgroundCursor, type BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import { questionCursor } from "../../../../../src/protocol/session/question-protocol-types.js"
+import { workspaceDomainCursor } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { question } from "../question/question-dock-fixture.js"
 import { resolvedTheme, sameColor, spanColor } from "../../components/composer/frame/prompt-border-fixtures.js"
 import { IDLE, click, terminals, waitUntil } from "./_terminal-shell-fixtures.js"
@@ -130,6 +131,73 @@ describe("the count of working agents", () => {
     await waitUntil(t, "> Continue?")
     t.alpha.publish({ cursor: questionCursor("same"), payload: { kind: "question.removed" } })
     await waitUntil(t, "No agents in this session")
+  })
+
+  it("opens this chat's watches without counting them as agents and controls the selected watch across updates", async () => {
+    const watch = {
+      id: "one", title: "Mobile PR 28", ownerId: "same", targetId: "reviewer", status: "Active",
+      paused: false, rule: "Until green", instructions: "Fix checks", lastEvent: "Head changed", nextAt: null,
+    }
+    const t = await terminal(({ alpha }) => {
+      alpha.queries.sessionBackgroundWork = () => ({ snapshotPosition: 0, rows: [] })
+      alpha.queries.triggerSnapshot = () => ({ snapshotPosition: 0, triggers: [watch, { ...watch, id: "other", title: "Another chat", ownerId: "elsewhere" }] })
+      alpha.mutations["triggers.control"] = ({ action }) => action === "edit" ? { ok: false, error: "Edit refused" } : { ok: true }
+    })
+    const publish = (row: typeof watch | null) => t.alpha.publish({
+      cursor: workspaceDomainCursor("triggers"), payload: { kind: "triggers.changed", id: watch.id, row },
+    })
+    expect(border(t)).toContain("○ Agents")
+    await click(t, "○ Agents")
+    await waitUntil(t, "Watching")
+    expect(t.screen()).toContain("Agents 0")
+    expect(t.screen()).toContain("> Mobile PR 28")
+    expect(t.screen()).not.toContain("Another chat")
+    t.mockInput.pressEnter()
+    await waitUntil(t, "Fix checks")
+    expect(sameColor(spanColor(t.captureSpans(), "Mobile PR 28")!, resolvedTheme.text)).toBe(true)
+    for (const label of ["Owner: Alpha chat", "reviewer", "Until green", "Head changed", "Pause", "Edit", "Stop"]) expect(t.screen()).toContain(label)
+    t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.updated", row: agent("reviewer", "completed", { title: "Hand off First" }) } })
+    await waitUntil(t, "Agent: Hand off First")
+    t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.removed", rowId: "reviewer" } })
+    await waitUntil(t, "Agent: reviewer")
+    await click(t, "Pause")
+    publish({ ...watch, status: "Paused", paused: true })
+    await waitUntil(t, "Resume")
+    await click(t, "Resume")
+    publish(watch)
+    await waitUntil(t, "Pause")
+    t.renderer.resize(34, 20)
+    await t.settle()
+    t.mockInput.pressKey("e")
+    await t.settle()
+    await t.mockInput.pasteBracketedText("\nReport failures")
+    publish({ ...watch, lastEvent: "New review" })
+    await waitUntil(t, "Report failures")
+    t.mockInput.pressEnter()
+    await t.settle()
+    expect(t.toast.current).toEqual({ variant: "error", message: "Edit refused" })
+    expect(t.screen()).toContain("Report failures")
+    t.alpha.mutations["triggers.control"] = () => ({ ok: true })
+    await t.mockInput.typeText(".")
+    t.mockInput.pressEnter()
+    await t.settle()
+    expect(t.screen()).toContain("New review")
+    await click(t, "Stop")
+    await waitUntil(t, "Confirm stop")
+    t.mockInput.pressEnter()
+    await t.settle()
+    expect(t.alpha.commands.filter(({ type }) => type === "triggers.control")).toEqual([
+      { type: "triggers.control", id: "one", action: "pause" },
+      { type: "triggers.control", id: "one", action: "resume" },
+      { type: "triggers.control", id: "one", action: "edit", instructions: "Fix checks\nReport failures" },
+      { type: "triggers.control", id: "one", action: "edit", instructions: "Fix checks\nReport failures." },
+      { type: "triggers.control", id: "one", action: "stop" },
+    ])
+    publish(null)
+    await waitUntil(t, "No agents in this session")
+    t.mockInput.pressEscape()
+    await t.settle()
+    expect(border(t)).not.toContain("○ Agents")
   })
 
   it("retries a failed pull request reading from Agents without any work rows", async () => {

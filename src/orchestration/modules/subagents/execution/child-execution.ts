@@ -26,14 +26,7 @@ import { publishLiveParentResult, reconcileParentCompletion } from "./parent-del
 import { HandoffCorrectionExhausted } from "../../../agent-runtime/handoff-failures.js";
 import { maxLLMCallsOf } from "../../../../infra/definitions/turn-budget.js";
 import { createRefusedHandoff } from "../../../agent-runtime/tools/sessions/handoff-tool-schema.js";
-import {
-  deliveredHandoffResult,
-  failedRunResult,
-  resolveSubagentResult,
-  unlandedRunResult,
-  usageFromStats,
-  type SubagentResultContext,
-} from "./result/result-resolver.js";
+import { deliveredHandoffResult, failedRunResult, resolveSubagentResult, unlandedRunResult, usageFromStats, type SubagentResultContext } from "./result/result-resolver.js";
 import { createFilteredSubagentStream, createSubagentStats } from "./result/stream-filter.js";
 import { createSubagentTurnLog } from "./result/work-log.js";
 import { resultCharBudget } from "./result/result-budget.js";
@@ -166,6 +159,7 @@ export function createChildExecution(options: {
     type: "subagent",
     description: descriptionText,
     ...childRunSummary(agentType, descriptionText),
+    ...(continuation?.quietSuccess ? { quietSuccess: true as const } : {}),
     ...(toolUseId ? { toolUseId } : {}),
     ...(context.parentToolUseId ? { parentToolUseId: context.parentToolUseId } : {}),
     ...(modelRequestId ? { modelRequestId } : {}),

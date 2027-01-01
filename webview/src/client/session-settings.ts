@@ -71,6 +71,7 @@ export interface WorkspaceSettings {
   readonly persistentProcesses: { readonly effective: boolean; readonly persisted: boolean; readonly forcedByCli: boolean }
   readonly compactionThreshold: number
   readonly autoDeleteSessionDays: number
+  readonly monitorPrsUntil: RuntimeConfigValues["monitorPrsUntil"]
   readonly projectData: "project-folder" | "flywheel-folder"
   readonly idleCompaction: boolean
   readonly shellWriteGuard: boolean
@@ -216,6 +217,7 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     persistentProcesses: view.persistentProcesses,
     compactionThreshold: values.proactiveCompactionThreshold,
     autoDeleteSessionDays: values.autoDeleteSessionDays,
+    monitorPrsUntil: values.monitorPrsUntil,
     projectData: values.projectData,
     idleCompaction: values.idleCompaction,
     shellWriteGuard: values.shellWriteGuard,

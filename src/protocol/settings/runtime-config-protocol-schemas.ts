@@ -10,7 +10,7 @@ import type {
   RuntimeConfigView,
 } from "./runtime-config-protocol-types.js"
 import { PROMPT_SECTION_SWITCHES, type PromptSectionPreview } from "./prompt-sections.js"
-import { SESSION_LIST_PREVIEWS } from "./setting-catalog.js"
+import { PR_WATCH_DEFAULTS, SESSION_LIST_PREVIEWS } from "./setting-catalog.js"
 import { WriteSyntaxThemeIdSchema } from "./write-syntax-theme.js"
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
@@ -36,11 +36,12 @@ const ConfigStatusSchema = Schema.Union([
 ])
 const TierConfigViewSchema = Schema.Struct({ model: Schema.optionalKey(Schema.String), effort: Schema.optionalKey(EffortSchema) })
 const SessionListPreviewSchema = Schema.Literals(SESSION_LIST_PREVIEWS)
+const MonitorPrsUntilSchema = Schema.Literals(PR_WATCH_DEFAULTS)
 const ProjectDataSchema = Schema.Literals(["project-folder", "flywheel-folder"])
 const RuntimeConfigValuesSchema = Schema.Struct({
   theme: Schema.optionalKey(Schema.String), header: Schema.Array(Schema.String), headerTabs: NonNegativeInt, moduleSelection: Schema.Array(Schema.String), disabledPromptSections: Schema.Array(Schema.String), allowPersistentProcesses: Schema.Boolean, shellWriteGuard: Schema.Boolean, foregroundBashHoldSeconds: Schema.Int,
   showThinking: Schema.Boolean, idleCompaction: Schema.Boolean, writeSyntaxTheme: WriteSyntaxThemeIdSchema, requireWorkflowConfirmation: Schema.Boolean, diffColors: Schema.Literals(["theme", "standard"]), compatibleRendering: Schema.Literals(["auto", "on", "off"]), sessionListPreview: SessionListPreviewSchema, sessionListSide: Schema.Literals(["right", "left"]), reduceMotion: Schema.Boolean, webSearchProvider: Schema.Literals(["chatgpt", "exa"]),
-  fontTipDismissed: Schema.Boolean, tabsHintDismissed: Schema.Boolean, proactiveCompactionThreshold: Schema.Int, autoDeleteSessionDays: NonNegativeInt, projectData: ProjectDataSchema, showBuild: Schema.Boolean, moduleSections: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.Int)]))), autoInstall: Schema.Boolean, notificationsDesktop: Schema.Boolean,
+  fontTipDismissed: Schema.Boolean, tabsHintDismissed: Schema.Boolean, proactiveCompactionThreshold: Schema.Int, autoDeleteSessionDays: NonNegativeInt, monitorPrsUntil: MonitorPrsUntilSchema, projectData: ProjectDataSchema, showBuild: Schema.Boolean, moduleSections: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Union([Schema.Boolean, Schema.Array(Schema.Int)]))), autoInstall: Schema.Boolean, notificationsDesktop: Schema.Boolean,
   acknowledgedReleaseVersion: Schema.optionalKey(ReleaseVersionSchema),
   profiles: Schema.Record(Schema.String, Schema.Struct({
     gitAiAttribution: Schema.Boolean, allowTrainingRoutes: Schema.Boolean, roles: Schema.Record(Schema.String, TierConfigViewSchema),
@@ -53,7 +54,7 @@ const RuntimeConfigSettingIdSchema = Schema.Literals([
   "theme", "header", "moduleSelection", "disabledPromptSections", "allowPersistentProcesses", "shellWriteGuard", "foregroundBashHoldSeconds", "showThinking", "idleCompaction", "writeSyntaxTheme",
   "requireWorkflowConfirmation", "diffColors", "compatibleRendering", "sessionListPreview", "sessionListSide", "reduceMotion", "webSearchProvider",
   "fontTipDismissed", "tabsHintDismissed", "acknowledgedReleaseVersion", "proactiveCompactionThreshold", "allowTrainingRoutes",
-  "autoInstall", "notificationsDesktop", "showBuild", "autoDeleteSessionDays", "projectData",
+  "autoInstall", "notificationsDesktop", "showBuild", "autoDeleteSessionDays", "projectData", "monitorPrsUntil",
 ])
 const RuntimeConfigDiagnosticSchema = Schema.Struct({
   kind: Schema.Literal("setting"),
@@ -85,6 +86,7 @@ const profileSettingMutationSchema = Schema.Union([
   Schema.Struct({ id: Schema.Literal("provider"), providerId: Schema.NonEmptyString, key: Schema.NonEmptyString, expected: configExpectedSchema(Schema.Number), desired: Schema.Number }),
 ])
 const projectSettingMutationSchema = Schema.Union([
+  configSettingMutationSchema("monitorPrsUntil", MonitorPrsUntilSchema),
   configSettingMutationSchema("autoDeleteSessionDays", NonNegativeInt), configSettingMutationSchema("header", Schema.Array(Schema.String)), configSettingMutationSchema("headerTabs", NonNegativeInt),
 ])
 export const RuntimeConfigMutationSchema: Schema.Codec<RuntimeConfigMutation> = Schema.Union([

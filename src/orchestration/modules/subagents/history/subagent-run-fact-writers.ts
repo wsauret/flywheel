@@ -46,6 +46,7 @@ export function buildDurableSubagentCreated(input: DurableSubagentRunCreateInput
       description: input.description,
       ...(input.fork ? { fork: true } : {}),
       ...(input.answerSchema === undefined ? {} : { answerSchema: input.answerSchema }),
+      ...(input.quietSuccess ? { quietSuccess: true } : {}),
       ...(input.needsThisComputer ? { needsThisComputer: true } : {}),
     },
   })

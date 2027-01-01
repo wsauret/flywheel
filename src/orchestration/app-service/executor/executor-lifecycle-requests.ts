@@ -30,7 +30,7 @@ export interface ExecutorLifecycleRequests {
 /** Requests reject when the executor reports that it could not do the
  *  command or when `failure` rejects first, such as when the generation ends.
  *  `recordWake` records the project's capacity wake in the account. */
-export function createExecutorLifecycleRequests(recordWake: ((at: number | null) => Promise<void>) | undefined): ExecutorLifecycleRequests {
+export function createExecutorLifecycleRequests(recordWake: ((at: number | null, source?: string) => Promise<void>) | undefined): ExecutorLifecycleRequests {
   let lastId = 0
   const waiting = new Map<number, PromiseWithResolvers<ExecutorReply>>()
   const ask = async (send: Send, message: (id: number) => ProjectExecutorCommand, failure: Promise<never>): Promise<ExecutorReply> => {
@@ -55,7 +55,7 @@ export function createExecutorLifecycleRequests(recordWake: ((at: number | null)
         waiting.get(frame.id)?.reject(new Error(frame.reason))
       } else if (frame.kind === "capacity_wake") {
         const { id } = frame
-        void Promise.resolve(recordWake?.(frame.at)).then(
+        void Promise.resolve(recordWake?.(frame.at, frame.source)).then(
           () => send({ kind: "capacity_wake_recorded", id }),
           (error: unknown) => send({ kind: "capacity_wake_recorded", id, error: errorMessage(error) || "the capacity wake was not recorded" }),
         ).catch(() => {})

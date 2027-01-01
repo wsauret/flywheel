@@ -86,6 +86,7 @@ export function identityOf(meta: ToolCallIdentity): ToolCallIdentity {
 }
 
 interface BackgroundWorkMetaBase extends ToolCallIdentity {
+  quietSuccess?: true;
   id: string;
   type: string;
   description: string;

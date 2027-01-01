@@ -13,10 +13,21 @@ import { contentEvidence } from "../../../../../../src/infra/substrate/runtime-f
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer"
 import { readToolExecution } from "../../../../../../src/orchestration/session/runtime-facts/tool-execution-projection"
 import { ConversationTreeStorage } from "../../../../../../src/orchestration/session/conversation/tree/conversation-tree-storage"
-import { workflowRunReader } from "../../../../../../src/orchestration/module-contract/module-catalog.js"
+import * as catalog from "../../../../../../src/orchestration/module-contract/module-catalog.js"
+import type { ModuleSessionRetention } from "../../../../../../src/orchestration/module-contract/module-seams.js"
+import { createTriggerService } from "../../../../../../src/orchestration/modules/triggers/service.js"
+import { moduleProcessServices } from "../../../../../helpers/module-kernel.js"
 import { deliverWorkflowInput } from "../../../../../../src/orchestration/session/control/messaging/session-input-delivery"
 
 afterEach(cleanupTmpRoot)
+
+const { workflowRunReader } = catalog
+
+function installRetention(retention: ModuleSessionRetention) {
+  const modules = catalog.installedModules()
+  return spyOn(catalog, "installedModules").mockReturnValue(modules.map((module, index) =>
+    index === 0 ? { ...module, sessionRetention: retention } : module))
+}
 
 describe("recursive child session deletion", () => {
   test("admits automatic deletion only when the chat and its owned sessions are old and inactive", async () => {
@@ -35,9 +46,48 @@ describe("recursive child session deletion", () => {
     await manager.updateLifecycleState("child", "inactive")
     const child = await manager.read("child")
     if (!child) throw new Error("missing child")
+    const watches = createTriggerService(moduleProcessServices({
+      sessionManager: manager, projectionReader: deps.projectionReader, eventWriter: asAsyncEventWriter(store),
+      onSelectionChanged: () => () => {}, onStored: store.onStored,
+    }))
+    const id = await watches.register("parent", "child", { kind: "timer", at: cutoff, everySeconds: null }, "Inspect")
+    expect((await manager.admitDeletion("parent", cutoff)).targets).toEqual([])
+    await watches.control({ id, action: "pause" })
     const plan = await manager.admitDeletion("parent", Date.parse(child.lastUpdated))
     expect(plan.targets.map((target) => target.kind)).toEqual(["child", "root"])
     await expect(manager.updateLifecycleState("parent", "active")).rejects.toThrow("deletion")
+    await executeChildSessionDeletionPlan({
+      projectRoot, reader: deps.projectionReader, projectionReader: deps.projectionReader, writer: asAsyncEventWriter(store),
+      read: manager.read, finalizeDeletionTarget: manager.finalizeDeletionTarget,
+    }, plan)
+    expect(await watches.list()).toEqual([])
+    await watches.dispose()
+    store.close()
+  })
+
+  test("retries a failed retirement before deleting a protected chat on explicit request", async () => {
+    const projectRoot = makeTmpDir()
+    const { deps, store } = makeDepsWithStore(projectRoot)
+    const manager = createSessionManager(deps)
+    const root = await manager.createChat({ id: "root", initialState: "inactive" })
+    const attempts: string[][] = []
+    using _catalog = installRetention({
+      protectedSessionIds: async () => [root],
+      retireSessions: async (_reader, _writer, ids) => {
+        attempts.push([...ids])
+        if (attempts.length === 1) throw new Error("retirement failed")
+      },
+    })
+    const writer = asAsyncEventWriter(store)
+    await expect(executeChildSessionDeletionPlan({
+      projectRoot, reader: deps.projectionReader, projectionReader: deps.projectionReader, writer,
+      read: manager.read, finalizeDeletionTarget: manager.finalizeDeletionTarget,
+    }, await manager.admitDeletion(root))).rejects.toThrow("retirement failed")
+    expect(await manager.isPendingDeletion(root)).toBe(true)
+    expect(await manager.read(root)).not.toBeNull()
+    await recoverProject({ directories: testDirectories(projectRoot), reader: deps.projectionReader, writer }, true)
+    expect(attempts).toEqual([[root], [root]])
+    expect(await manager.read(root)).toBeNull()
     store.close()
   })
   test("does not admit automatic deletion of a running workflow before its first member starts", async () => {

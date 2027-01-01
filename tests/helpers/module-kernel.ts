@@ -111,6 +111,7 @@ export function kernelPorts(provided: Partial<KernelPorts> = {}): KernelPorts {
     executionEnvironment: refuse("executionEnvironment"),
     configView: refuse("configView"),
     moduleSelection: composeFirstPartyModules,
+    admitModule: refuse("admitModule"),
     onSelectionChanged: refuse("onSelectionChanged"),
     notify: refuse("notify"),
     interactive: false,

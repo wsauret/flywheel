@@ -261,6 +261,19 @@ export function childSessionBackgroundResult(run: ChildSessionCompletionResult):
   }
 }
 
+/** A routine handoff closes its live task without a notice, also on replay.
+ *  A missing or invalid handoff must not hide a problem from the parent. */
+export function quietChildHandoff(result: BackgroundWorkResult): boolean {
+  if (result.status !== "completed") return false
+  try {
+    const handoff: unknown = JSON.parse(result.content)
+    return typeof handoff === "object" && handoff !== null && "summary" in handoff && typeof handoff.summary === "string"
+      && !/^\s*(?:ready|decision|failed|partial|final):/i.test(handoff.summary)
+  } catch {
+    return false
+  }
+}
+
 export interface DurableSubagentCompletionNotification {
   readonly key: string
   readonly completionRunIds: readonly string[]

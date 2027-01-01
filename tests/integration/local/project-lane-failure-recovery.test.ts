@@ -183,7 +183,7 @@ async function withLaneRuntime(
     const opened = Promise.withResolvers<ProjectControlRuntime>()
     const wakes = options.automaticWake ? createProjectWakes({
       lane: "installed", store: registry,
-      wake: async (_projectRoot, capacityAt) => (await opened.promise).continueSavedWork(capacityAt),
+      wake: async (_projectRoot, capacityAt, moduleDue) => (await opened.promise).continueSavedWork(capacityAt, moduleDue),
     }) : undefined
     try {
       const runtime = await createProjectControlRuntime({
@@ -200,7 +200,7 @@ async function withLaneRuntime(
         listen: options.listen,
         ...(wakes ? { wakes: {
           wake: () => wakes.wake(projectId),
-          report: (at) => wakes.report(projectId, at),
+          report: (at, source) => wakes.report(projectId, at, source),
           rearm: () => wakes.rearm(projectId),
         } } : {}),
         ...(options.replacement === undefined ? {} : { replacement: options.replacement }),

@@ -20,6 +20,7 @@ import { type FormerList, type FormerProject, formerListTaken, formerProjects, n
 
 const HANDOFF_IN_FLIGHT_KIND = "account.replacement_handoff"
 const RELEASE_IN_FLIGHT_KIND = "account.project_release"
+const MODULE_DEADLINE_KIND = "account.module_deadline"
 const CAPACITY_WAKE_IN_FLIGHT_KIND = "account.project_wake"
 /** The wakes that releases up to v0.1.7 keep, by the project's path. */
 const FORMER_WAKE_IN_FLIGHT_KIND = "account.capacity_wake"
@@ -156,13 +157,15 @@ interface CapacityWake {
   readonly at: number
 }
 
-/** The account store's capacity wake rows, one per project of a lane,
- *  which only the serving process reads and writes. */
+/** Only the serving process reads and writes its lane's capacity and module deadlines. */
 export interface CapacityWakeStore {
   /** The wakes the lane holds, with those that a release up to v0.1.7 left
    *  since the last call. A row of a shape this release cannot read is reported
    *  and left in place. */
   capacityWakes(lane: ServeLane): Promise<readonly CapacityWake[]>
+  /** Each module reports its own deadline, independent of capacity. */
+  moduleDeadlines(lane: ServeLane): readonly (CapacityWake & { readonly source: string })[]
+  recordModuleDeadline(lane: ServeLane, project: ProjectId, source: string, at: number | null): Promise<void>
   /** Records the project's wake, or retires it for null. */
   recordCapacityWake(lane: ServeLane, project: ProjectId, at: number | null): Promise<void>
 }
@@ -562,6 +565,23 @@ export function createAccountProjectRegistry(options: AccountProjectRegistryOpti
         log.warn("a capacity wake row names no project or has a shape this release cannot read; it is left in place", { lane, key: row.key, version: String(row.payload.version) })
         return []
       })
+    },
+    moduleDeadlines(lane) {
+      return store.readInFlight(laneScope(lane), MODULE_DEADLINE_KIND).flatMap(({ key, payload }) => {
+        const { version, project, source, at } = payload
+        if (version === 1 && typeof project === "string" && projects.has(entryName(project))
+          && typeof source === "string" && source && key === JSON.stringify([project, source])
+          && typeof at === "number" && Number.isSafeInteger(at) && at >= 0) {
+          return [{ project: entryName(project), source, at }]
+        }
+        log.warn("an unreadable project deadline was left in place", { lane, version: String(version) })
+        return []
+      })
+    },
+    async recordModuleDeadline(lane, project, source, at) {
+      const key = JSON.stringify([project, source])
+      if (at === null) await store.dropInFlight(laneScope(lane), MODULE_DEADLINE_KIND, key)
+      else await store.putInFlight(laneScope(lane), MODULE_DEADLINE_KIND, key, { version: 1, project, source, at })
     },
     async recordCapacityWake(lane, project, at) {
       if (at === null) await store.dropInFlight(laneScope(lane), CAPACITY_WAKE_IN_FLIGHT_KIND, project)

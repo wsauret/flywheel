@@ -280,6 +280,22 @@ describe("runtime config projection", () => {
     expect(JSON.stringify(patches)).not.toContain("/scratch/other")
   })
 
+  test("only accepts Green or Merged for new watches in the attached project", async () => {
+    const configPath = join(temporaryDirectory("project-watches-"), "flywheel.toml")
+    const owner = await createRuntimeConfigOwner({ configPath, watch: false, env: {} })
+    const projection = createRuntimeConfigProjection({ owner, userDataRoot: ACCOUNT, projectRoot: PROJECT, publish: () => {} })
+    try {
+      expect(projection.view().values.monitorPrsUntil).toBe("green")
+      const setting = { id: "monitorPrsUntil", expected: { kind: "value", value: "green" }, desired: "merged" } as const
+      const command = { type: "config.mutate", target: { kind: "project" }, setting } as const
+      expect(Schema.is(RuntimeConfigMutationSchema)({ ...command, setting: { ...setting, desired: "ready" } })).toBe(false)
+      expect(Schema.is(RuntimeConfigMutationSchema)({ type: "config.mutate", setting })).toBe(false)
+      expect(await projection.mutate(Schema.decodeUnknownSync(RuntimeConfigMutationSchema)(command))).toMatchObject({ kind: "committed" })
+      expect(projection.view().values.monitorPrsUntil).toBe("merged")
+      expect(projectSettings(owner.snapshot().config, PROJECT).monitor_prs_until).toBe("merged")
+    } finally { await owner.dispose() }
+  })
+
   test("reports an invalid project value on that project's row only, while its last valid value stays in force", async () => {
     const configPath = join(temporaryDirectory("config-project-diagnostic-"), "flywheel.toml")
     const table = (days: number) => `[projects.${JSON.stringify(PROJECT)}]\nauto_delete_session_days = ${days}\n`

@@ -54,8 +54,9 @@ export function createChatIdleLanding(ports: ChatIdleLandingPorts) {
       turns.releaseTurn(reservation)
       return admission.result
     }
+    let committed: string | null
     try {
-      await landing.commit()
+      committed = await landing.commit()
     } catch (err) {
       turns.releaseTurn(reservation)
       ports.onTreeFailure(err)
@@ -67,7 +68,7 @@ export function createChatIdleLanding(ports: ChatIdleLandingPorts) {
     // The one ended check after the last await: the runner can end during
     // the commit or the recall, and no turn starts after it ended.
     if (ports.ended()) turns.releaseTurn(reservation)
-    else if (admission.landing === "wake" && admitsAgentWork()) landing.wake()
+    else if (committed !== null && admission.landing === "wake" && admitsAgentWork()) landing.wake()
     else if (userInputArrived()) ports.startQueuedInputTurn()
     else turns.releaseTurn(reservation)
     return admission.result

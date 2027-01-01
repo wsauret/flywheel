@@ -138,11 +138,15 @@ Not: A file watch, which misses the commits of a process that keeps its store op
 
 ## ARCH-RUNTIME-017: Executor readiness never resolves a serving profile
 
-Executor readiness never resolves or prepares a serving profile. The account retains the resolved chat default as pending, none, or an exact model and effort across executor generations. It seeds each generation with that default and publishes a latest-collapsible view. Tier vocabulary never crosses the client boundary. Profile choice and provider admission are captured only when the person sends or resumes work.
+Executor readiness never resolves or prepares a serving profile. The account retains the resolved chat default as pending, none, or an exact model and effort across executor generations. It seeds each generation with that default and publishes a latest-collapsible view. Tier vocabulary never crosses the client boundary. A send or resume by the person or an authorized trigger admits work through ordinary profile and provider checks, never through executor readiness.
+
+## ARCH-RUNTIME-112: The account wakes projects for due work
+
+The account wake owner retains deadline hints by lane, project and source. A hint grants no permission. The executor reconciles due work against project facts and current admission before dispatch. A waiting trigger holds no project open and delays no replacement.
 
 ## ARCH-RUNTIME-018: Generation acquisition is the one owner of executor restarts
 
-Generation acquisition owns executor restarts and gives work only to ready generations. Input, an open tab, a transcript read, or owed recovery can request execution after a generation ends. Repeated early deaths back off without refusing input. Only failed recovery refuses input in the person's terms.
+Generation acquisition owns executor restarts and gives work only to ready generations. Input, an open tab, a transcript read, a due trigger or owed recovery can request execution after a generation ends. Repeated early deaths back off without refusing input. Only failed recovery refuses input in the person's terms.
 
 ## ARCH-RUNTIME-019: Account-executor channels behave like pipes, never fuses
 
@@ -446,7 +450,7 @@ Because: Startup responsiveness is load-bearing, and an established project need
 
 ## ARCH-RUNTIME-072: A handed-over command is adopted once and completes once
 
-The successor's host for the same conversation adopts each handed-over command (ARCH-RUNTIME-033) before its first model request. The executor keeps each command that no attached chat adopts, as its one durable record. Exactly one consumer retires each handover. In the same step it holds an ended agent command's completion for the conversation, or gives the end to the saved script that waits for it. A person's command reports only to the transcript. Publications are keyed by command, so a repeated delivery adds nothing. Only held completions and watch events deliver background outcomes to an idle agent.
+The successor's host for the same conversation adopts each handed-over command (ARCH-RUNTIME-033) before its first model request. The executor keeps each command that no attached chat adopts, as its one durable record. Exactly one consumer retires each handover. In the same step it holds an ended agent command's completion for the conversation, or gives the end to the saved script that waits for it. A person's command reports only to the transcript. Publications are keyed by command, so a repeated delivery adds nothing. Only held completions, watch events and authorized trigger notices deliver background outcomes to an idle agent.
 
 ## ARCH-RUNTIME-073: Role and root-command selection precede composition
 

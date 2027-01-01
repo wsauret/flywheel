@@ -37,7 +37,7 @@ interface ShellNavigationDeps {
   readonly clipboard: Clipboard
   readonly places: ShellPlaces
   readonly header: Pick<HeaderDisplay, "readingsOf">
-  readonly overlays: Pick<ShellOverlays, "modals" | "transcriptInView">
+  readonly overlays: Pick<ShellOverlays, "modals" | "transcriptInView" | "slots">
   readonly processControls: (sessionId: string) => RowProcessControls
   readonly transcriptLayout: (sessionId: string) => TranscriptLayoutSlot
   readonly sessionIntro: SharedSessionIntro
@@ -67,6 +67,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     },
     transcriptInView: deps.overlays.transcriptInView,
     onOpenBackground: (target, tab) => openBackgroundModal({ target, tab }),
+    hasModuleAgentRows: (id) => deps.overlays.slots.agentRows(id).length > 0,
     followBackground: signals.backgroundIndex.follow,
     backgroundIndex: signals.backgroundIndex.state,
     readingsOf: deps.header.readingsOf,

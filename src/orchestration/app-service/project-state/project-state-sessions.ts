@@ -1,5 +1,6 @@
 import { ChatInputObjectSchema } from "../../../infra/substrate/events/chat-input-schema.js"
 import { Schema } from "effect"
+import { ModuleIdSchema } from "../../../protocol/runtime/module-ids.js"
 import type { SessionManager, SessionMetadataChange } from "../../session/manager.js"
 import { SessionSchema } from "../../session/metadata/schemas.js"
 import { WorkflowMembershipSchema } from "../../../infra/definitions/workflow/session-workflow-membership.js"
@@ -236,7 +237,7 @@ export function projectStateSessionCommandSchema<S extends Schema.Top, A extends
   Schema.Struct({ kind: Schema.Literal("session.update-role"), id: Schema.String, roleId: Schema.String, assignment: RoleAssignmentEntrySchema }),
   Schema.Struct({ kind: Schema.Literal("session.remove-role"), id: Schema.String, roleId: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("session.unlink-child"), parentId: Schema.String, childId: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("session.admit-child-deletion"), id: Schema.String, inactiveBefore: Schema.optionalKey(Schema.Number) }),
+  Schema.Struct({ kind: Schema.Literal("session.admit-child-deletion"), id: Schema.String, inactiveBefore: Schema.optionalKey(Schema.Number), selectedModules: Schema.optionalKey(Schema.Array(ModuleIdSchema)) }),
   Schema.Struct({ kind: Schema.Literal("session.finalize-child-deletion-target"), target: ChildSessionDeletionTargetSchema }),
   Schema.Struct({ kind: Schema.Literal("session.recover-orphaned-runs") }),
   Schema.Struct({ kind: Schema.Literal("session.defer-recovery"), id: Id, conversationId: Id, owner: Schema.Literals(["idle", "gone"]) }),
@@ -437,7 +438,7 @@ export function createProjectStateSessionsService(manager: SessionManager, work:
         case "session.admit-child-deletion": {
           return {
             kind: "session.admit-child-deletion.result",
-            value: await manager.admitDeletion(command.id, command.inactiveBefore),
+            value: await manager.admitDeletion(command.id, command.inactiveBefore, command.selectedModules),
           }
         }
         case "session.finalize-child-deletion-target": {
@@ -611,8 +612,12 @@ export function createProjectStateSessionManager(transport: ProjectStateSessions
     updateRoleAssignment: (id, roleId, assignment) => booleanValue({ kind: "session.update-role", id, roleId, assignment }, "session.update-role.result"),
     removeRoleAssignment: (id, roleId) => booleanValue({ kind: "session.remove-role", id, roleId }, "session.remove-role.result"),
     unlinkChild: (parentId, childId) => done({ kind: "session.unlink-child", parentId, childId }, "session.unlink-child.result"),
-    async admitDeletion(id, inactiveBefore) {
-      const result = await request({ kind: "session.admit-child-deletion", id, ...(inactiveBefore === undefined ? {} : { inactiveBefore }) })
+    async admitDeletion(id, inactiveBefore, selectedModules) {
+      const result = await request({
+        kind: "session.admit-child-deletion", id,
+        ...(inactiveBefore === undefined ? {} : { inactiveBefore }),
+        ...(selectedModules === undefined ? {} : { selectedModules }),
+      })
       if (result.kind !== "session.admit-child-deletion.result") throw new Error(`Unexpected session result: ${result.kind}`)
       return result.value
     },

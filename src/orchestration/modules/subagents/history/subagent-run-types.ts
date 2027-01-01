@@ -10,6 +10,7 @@ type SubagentRunStatus = "created" | "completed" | "partial" | "failed" | "inter
 type SubagentInterruptionReason = "runtime_restarted"
 
 export interface DurableSubagentRunCreateInput {
+  quietSuccess?: true
   childSessionId: string
   childRunId: string
   conversationId: string
@@ -102,6 +103,7 @@ export interface SubagentResumeInput {
 }
 
 export interface SubagentRunEntry {
+  quietSuccess?: true
   /** The attempt a script can take, set by the parent's reconciliation fold. */
   readonly isScriptResult?: boolean
   childSessionId: string

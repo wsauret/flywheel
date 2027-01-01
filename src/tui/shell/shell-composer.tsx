@@ -135,10 +135,15 @@ export function ShellComposer(props: {
     const target = signals.foregroundTarget()
     return target?.kind === "pending" ? target.key : target?.sessionId
   }
+  const hasModuleAgentRows = createMemo(() => {
+    const id = signals.foregroundId()
+    return id !== undefined && slots.agentRows(id).length > 0
+  })
   const { layout: promptBorderLayout, dismissUpdate: dismissUpdateStatus } = createComposerBorderLayout({
     signals,
     terminalWidth: lineWidth,
     composerStatus: slots.composerStatus,
+    hasModuleAgentRows,
     chordFor: keymap.chordFor,
     resumeOffered: () => composer.sessionControls.offered().primary === "resume",
     // eslint-disable-next-line solid/reactivity -- the terminal's accessors are static for the shell's lifetime
