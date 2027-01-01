@@ -21,6 +21,7 @@ import { accountEngineSession, processClaudeEngine } from "../claude-engine/clau
 import { resolveMcpClient } from "../clients.js"
 import { McpRegistrationRefusedError } from "../errors.js"
 import { MCP_USAGE, parseMcpArgs } from "./args.js"
+import { usageError } from "../../../../infra/diagnostics/usage-error.js"
 
 const SENSITIVE_HEADER = /^(authorization|proxy-authorization|cookie|.*(?:token|api[-_]?key|secret).*)$/i
 // A config-safe sensitive header value is a single ${VAR} template, optionally framed by one
@@ -79,7 +80,7 @@ export async function runMcp(
     ?? (launcher ? (url) => openExternalUrl(launcher, url) : async () => false)
   const action = parseMcpArgs(args)
   if (action.kind === "help") { console.log(MCP_USAGE); return }
-  if (action.kind === "error") { console.error(`${action.message}\n\n${MCP_USAGE}`); process.exitCode = 2; return }
+  if (action.kind === "error") { console.error(usageError(action.message, "flywheel mcp")); process.exitCode = 2; return }
   const configPath = options.configPath ?? globalConfigFile(directories.userDataRoot)
   const runtimeConfig = await createRuntimeConfigOwner({ configPath, userDataRoot: directories.userDataRoot, project: directories, watch: false })
   const scope = action.local ? "project" : "global"

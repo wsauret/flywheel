@@ -87,9 +87,9 @@ describe("events beside a Flywheel on another system", () => {
 })
 
 describe("events search error output", () => {
-  test("an argument error prints the message and the usage", async () => {
+  test("an argument error prints only the message and the help command", async () => {
     const { err } = await runCommand(["--limit", "1e0"])
-    expect(err).toStartWith("--limit requires a non-negative integer\n\nUsage:")
+    expect(err.trimEnd()).toBe("--limit requires a non-negative integer\nRun 'flywheel events search --help' for usage.")
     expect(process.exitCode).toBe(1)
   })
 

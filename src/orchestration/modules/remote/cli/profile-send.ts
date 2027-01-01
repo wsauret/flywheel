@@ -259,7 +259,7 @@ export async function runProfileSendCommand(args: readonly string[], context: Pi
 export function profileSendDependencies(context: Pick<CliCommandContext, "launcher" | "prompt">): ProfileSendDependencies & { readonly prompt: CliCommandContext["prompt"] } {
   return {
     interactive: process.stdin.isTTY === true,
-    print: (line) => { process.stdout.write(`${sanitizeExternalText(line)}\n`) },
+    print: (line) => { console.log(sanitizeExternalText(line)) },
     error: (line) => { process.stderr.write(`${sanitizeExternalText(line)}\n`) },
     prompt: (question, options) => context.prompt(sanitizeExternalText(question), options),
     openUrl: (url) => openExternalUrl(context.launcher.scope, url),

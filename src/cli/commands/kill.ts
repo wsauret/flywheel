@@ -1,6 +1,7 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
 
+import { usageError } from "../../infra/diagnostics/usage-error.js"
 import type { AccountDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { ServeLane } from "../../infra/platform/cli-subprocess.js"
 import { checkoutKind } from "../../infra/environment/flywheel-checkout.js"
@@ -333,7 +334,7 @@ export async function runKill(args: readonly string[], directories: AccountDirec
     else if (arg === MACHINE_SCOPE_WORD) scope = { kind: "machine" }
     else if (isServeLane(arg)) selected.add(arg)
     else {
-      deps.print(KILL_USAGE)
+      deps.print(usageError(`Unknown kill argument: ${arg}`, "flywheel kill"))
       return 2
     }
   }

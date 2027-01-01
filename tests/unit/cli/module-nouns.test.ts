@@ -109,7 +109,7 @@ describe("a synthetic module noun", () => {
     expect(invocations[0]?.context).toEqual({ directories, launcher, resources, accountRequest: expect.any(Function), prompt: expect.any(Function), cancelledPromptStatus: expect.any(Function), enabledModuleIds: expect.any(Array), machineSetups: expect.any(Array), machineEstimates: expect.any(Array), machineEnrollments: expect.any(Array) })
   })
 
-  it("answers a missing or unknown verb with the reason and the noun's usage on stderr and exit code 2", async () => {
+  it("answers a missing verb with the usage, and an unknown one with only the reason and the help command, on stderr with exit code 2", async () => {
     const dispatch = await probeDispatch()
 
     const directories = projectDisabling()
@@ -119,8 +119,8 @@ describe("a synthetic module noun", () => {
 
     expect(errors).toEqual([
       "Usage: flywheel probe ping [args]",
-      "Unknown flywheel probe command: pong\n", "Usage: flywheel probe ping [args]",
-      "Unknown flywheel probe option: --json\n", "Usage: flywheel probe ping [args]",
+      "Unknown flywheel probe command: pong\nRun 'flywheel probe --help' for usage.",
+      "Unknown flywheel probe option: --json\nRun 'flywheel probe --help' for usage.",
     ])
     expect(process.exitCode).toBe(2)
     expect(invocations).toEqual([])

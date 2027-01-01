@@ -1,6 +1,7 @@
 import { join, posix, relative, resolve, sep } from "node:path"
 
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { usageError } from "../../../../infra/diagnostics/usage-error.js"
 import { projectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import { foldersAt } from "../../../../infra/projects/project-place.js"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
@@ -128,7 +129,7 @@ export async function runMachineSetup<Client extends SetupClient>(args: readonly
     return 0
   }
   if (request === undefined) {
-    deps.error(`Setup takes --clone <project> or --fresh, --repository <owner/repo or git address>, --copy-env, --profile <profile name or id>, and --no-open, and then the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.\n\n${MACHINE_SETUP_USAGE}`)
+    deps.error(usageError(`Setup takes --clone <project> or --fresh, --repository <owner/repo or git address>, --copy-env, --profile <profile name or id>, and --no-open, and then the SSH command you use to connect to the machine, for example ${SSH_EXAMPLE}.`, "flywheel remote machines setup"))
     return 2
   }
   let managed: ManagedSetup | undefined

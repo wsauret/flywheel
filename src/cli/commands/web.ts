@@ -1,4 +1,5 @@
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
+import { usageError } from "../../infra/diagnostics/usage-error.js"
 import type { ExternalUrlOpener } from "../../infra/substrate/output/notify/open-external-url.js"
 import { projectFailureText } from "../../protocol/client/copy/start-failure-copy.js"
 import type { AccountRuntimeAttach } from "../account-service/runtime-attach.js"
@@ -29,7 +30,7 @@ export async function runWeb(
 ): Promise<void> {
   const unexpected = args[0]
   if (unexpected !== undefined) {
-    dependencies.error(`Unknown web argument: ${unexpected}\n\n${WEB_USAGE}`)
+    dependencies.error(usageError(`Unknown web argument: ${unexpected}`, "flywheel web"))
     process.exitCode = 1
     return
   }

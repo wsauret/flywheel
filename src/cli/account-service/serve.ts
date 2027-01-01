@@ -1,5 +1,6 @@
 import * as fs from "node:fs"
 
+import { usageError } from "../../infra/diagnostics/usage-error.js"
 import { readAppVersion } from "../../infra/update/distribution/app-version.js"
 import { serveLaneFor, type ServeLane } from "../../infra/platform/cli-subprocess.js"
 import { DebugLog, resolveDebugLogDirectory } from "../../infra/diagnostics/debug-log.js"
@@ -252,7 +253,7 @@ export async function runServe(
   seams: ServeSeams = {},
 ): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
-    process.stdout.write(`${USAGE}\n`)
+    console.log(USAGE)
     return 0
   }
   const scheduledTask = args[0] === SCHEDULED_TASK_ARGUMENT
@@ -613,11 +614,11 @@ async function runServeOperation(
       // this command's output. An update prints nothing. An obstacle, which
       // install states, is not a failure: Flywheel is installed and runs there.
       const obstacle = await installation.obstacle()
-      if (obstacle !== undefined) process.stdout.write(`${obstacle === "foreign home"
+      if (obstacle !== undefined) console.log(`${obstacle === "foreign home"
         ? `Process initiation cannot be registered for ${directories.accountHome}, because it is not the home you log in to.`
-        : "Flywheel cannot start at login on this machine, because systemd does not run here."} Flywheel starts its account service when you open a project.\n`)
+        : "Flywheel cannot start at login on this machine, because systemd does not run here."} Flywheel starts its account service when you open a project.`)
       const lingerOffFor = await installation.lingerOffFor()
-      if (lingerOffFor !== undefined) process.stdout.write(`${lingerNotice(lingerOffFor)}\n`)
+      if (lingerOffFor !== undefined) console.log(lingerNotice(lingerOffFor))
     } else await installation.uninstall()
   } catch (error) {
     // A registration operation starts no service, so its refusal names the
@@ -629,8 +630,8 @@ async function runServeOperation(
   return 0
 }
 
-/** Names the one word after `serve` that it does not know, with the usage, and fails. */
-const refuseServeArgument = (word: string): number => { process.stderr.write(`flywheel serve: unknown argument: ${word}\n\n${USAGE}\n`); return 1 }
+/** Names the one word after `serve` that it does not know, and fails. */
+const refuseServeArgument = (word: string): number => { process.stderr.write(`${usageError(`flywheel serve: unknown argument: ${word}`, "flywheel serve")}\n`); return 1 }
 
 /** Finds or starts this lane's account service by the same rules a terminal
  *  attaches by, and answers once it listens. It prints the handshake records

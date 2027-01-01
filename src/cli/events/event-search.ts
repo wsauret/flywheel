@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
+import { usageError } from "../../infra/diagnostics/usage-error.js"
 import { startHardExitClock } from "../../infra/process/workers/hard-exit-clock.js"
 import { listEventTypes, requestIndexMissing, rowActor, rowTimestamp, rowType, searchEvents, type EventSearchQuery } from "../../infra/substrate/store/search/event-search.js"
 import { analyzeStreamGaps, formatStreamGapReport } from "../../orchestration/session/diagnostics/provider-stream-gaps.js"
@@ -22,9 +23,7 @@ type EventSearchOptions = CliOptions & Pick<ProjectFolders, "stateDir">
 export async function runEventSearch(args: readonly string[], { projectRoot, stateDir }: ProjectFolders): Promise<void> {
   const parsed = parseArgs([...args])
   if (!parsed.ok) {
-    console.error(parsed.error.message)
-    console.error("")
-    console.error(eventSearchUsage())
+    console.error(usageError(parsed.error.message, "flywheel events search"))
     process.exitCode = 1
     return
   }

@@ -538,10 +538,7 @@ describe("group@1", () => {
 describe("flywheel workflow reducers", () => {
   it("lists each reducer with the parameters that its join takes", () => {
     const written: string[] = []
-    const write = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => {
-      written.push(String(chunk))
-      return true
-    })
+    const write = spyOn(console, "log").mockImplementation((text: string) => { written.push(`${text}\n`) })
     try {
       runWorkflowReducers()
     } finally {

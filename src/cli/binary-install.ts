@@ -46,7 +46,7 @@ export async function runBinaryInstall(): Promise<number> {
         sourceDir: path.dirname(process.execPath),
         runCommand: ownedCommandRunner(launcher.scope),
       })
-      if (installed.serviceOutput) process.stdout.write(`${installed.serviceOutput}\n`)
+      if (installed.serviceOutput) console.log(installed.serviceOutput)
     } finally {
       await launcher.dispose()
     }

@@ -1,13 +1,13 @@
 import { parseArgs } from "node:util"
 import { Option, Schema } from "effect"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { usageError } from "../../../../infra/diagnostics/usage-error.js"
 import { formatClock, formatDateTime } from "../../../../protocol/client/format.js"
 import { shownOf } from "../../../../protocol/runtime/reading.js"
 import type { CloudAgentsProblem, CloudAgentsView } from "../../../../protocol/modules/cloud-agents.js"
 import { decodeCloudAgentsAnswer, MachineRegistrationSchema, type CloudAgentsAccountAnswer, type CloudAgentsAccountRequest } from "../../../../protocol/modules/cloud-agents/account-requests.js"
 import { cloudAgentsConsentItems, cloudAgentsPlanItems, cloudAgentsPage, cloudAgentsProblemItems, cloudAgentsScreen, type CloudAgentsItem, type CloudAgentsSurfaceState } from "../../../../protocol/modules/cloud-agents/surface.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
-import { CLOUD_AGENTS_USAGE } from "./usage.js"
 
 type Verb = "status" | "setup" | "build" | "log" | "remove"
 const OPTIONS = { "check-idle": { type: "boolean" }, "ensure-image": { type: "boolean" }, "machine-certificate": { type: "boolean" }, "machine-registration": { type: "string" }, account: { type: "string" }, profile: { type: "string" }, region: { type: "string" }, everyone: { type: "boolean" } } as const
@@ -30,7 +30,7 @@ export async function runCloudAgentsVerb(verb: Verb, args: readonly string[], co
     options = readOptions(verb, args)
     if ((options["machine-certificate"] || options["machine-registration"] !== undefined) && Object.keys(options).length !== 1) throw new Error("Machine setup takes one request at a time.")
   } catch (error) {
-    console.error(`${errorMessage(error)}\n\n${CLOUD_AGENTS_USAGE}`)
+    console.error(usageError(errorMessage(error), "flywheel cloud-agents"))
     process.exitCode = 2
     return
   }

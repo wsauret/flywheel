@@ -16,6 +16,7 @@
  *  command that quietly turned it back on would be worse than one that
  *  refuses. */
 
+import { usageError } from "../../infra/diagnostics/usage-error.js";
 import type { AccountDirectories, StartupDirectories } from "../../infra/platform/files/directory-authorities.js";
 import { buildPlatformArch } from "../../infra/platform/native-assets.js";
 import { updateAuthorityDbFile } from "../../infra/platform/files/paths.js";
@@ -94,7 +95,7 @@ export async function runUpdate(args: readonly string[], directories: StartupDir
   }
   const unexpected = args[0];
   if (unexpected !== undefined) {
-    console.error(`Unknown update argument: ${unexpected}\n\n${USAGE}`);
+    console.error(usageError(`Unknown update argument: ${unexpected}`, "flywheel update"));
     process.exitCode = 1;
     return;
   }

@@ -7,6 +7,7 @@ import { accountProjectDirectories, type AccountDirectories, type StartupDirecto
 import { projectDirectories } from "../../infra/projects/project-place.js"
 import { openProject, type ProjectLookup, type RecordedProject } from "../../infra/projects/project-records.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
+import { usageError } from "../../infra/diagnostics/usage-error.js"
 import type { LaunchFront, LaunchState } from "../../infra/update/distribution/launch-state.js"
 import type { LogHome } from "../../infra/diagnostics/debug-log.js"
 import { Log } from "../../infra/diagnostics/log.js"
@@ -184,8 +185,7 @@ export async function prepareCliStartup(rootAction: Exclude<RootCliAction, { kin
   const jsonlMode = args.includes("--headless") && args.includes("--jsonl") && !isHeadlessChat(args)
   const output = jsonlMode ? (await import("../../orchestration/app-service/headless/headless-output.js")).createHeadlessOutputObserver(process.stdout) : undefined
   if (rootAction.kind === "error") {
-    // The whole help is longer than a terminal, so it would push the reason off the screen.
-    sayWhyStartupEnds(`${rootAction.message}\nRun 'flywheel --help' for usage.`)
+    sayWhyStartupEnds(usageError(rootAction.message, "flywheel"))
     if (output) await publishFailedHeadlessTerminal(output, process.cwd(), "usage_error")
     process.exit(1)
   }

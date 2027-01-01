@@ -118,7 +118,7 @@ export interface CliNounContribution {
   readonly machineEnrollment?: MachineEnrollment
   readonly machineEstimate?: (region: string) => Promise<string>
   /** The noun's usage: help prints it to stdout, also the help of a verb that does not answer help itself, and a
-   *  missing or unknown verb prints it to stderr. */
+   *  missing verb prints it to stderr. */
   readonly usage: string
   /** Flags without a value that every verb accepts, which a person can also give before the verb. Dispatch hands
    *  them to the verb with its other arguments. */

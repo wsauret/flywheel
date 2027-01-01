@@ -63,7 +63,7 @@ export async function runHeadlessSnapshotAuth(args: readonly string[], directori
     ...(providerIds === undefined ? {} : { providerIds }),
     environment: process.env,
   })
-  process.stdout.write(`${profile}\n`)
+  console.log(profile)
 }
 
 /** Reads `--flag value` pairs, or undefined for an unknown or valueless flag, or a repeated flag that is not repeatable. */

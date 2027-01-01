@@ -16,6 +16,7 @@
 // composition root owns.
 
 import { importComposing } from "./composition/module-registries.js"
+import { usageError } from "../infra/diagnostics/usage-error.js"
 import type { AccountDirectories, StartupDirectories } from "../infra/platform/files/directory-authorities.js"
 import type { LauncherContext } from "../infra/process-supervisor.js"
 import type { ProjectStateStandby } from "../orchestration/app-service/project-state/project-state-standby.js"
@@ -48,8 +49,8 @@ async function printedHelp(args: readonly string[], usage: () => Promise<string>
 }
 
 /** The verb of `flywheel <noun> <args>` and the arguments it receives, or what the dispatcher answers instead: help
- *  prints `usage` to stdout with exit code 0, and a missing or unknown verb prints a reason and `usage` to stderr with
- *  exit code 2. A help flag among the verb's arguments is help too, unless `answersHelp` says that the verb answers it
+ *  prints `usage` to stdout with exit code 0, a missing verb prints `usage` to stderr with exit code 2, and an unknown
+ *  verb prints the reason and the help command to stderr with exit code 2. A help flag among the verb's arguments is help too, unless `answersHelp` says that the verb answers it
  *  itself, so asking for help never runs a verb that does not. A flag after `--` belongs to the command that the
  *  verb passes those arguments to, and is not help. The flags of `leadingOptions` can come before the verb; the verb
  *  receives them first. */
@@ -62,8 +63,7 @@ function selectVerb<V>(noun: string, args: readonly string[], verbs: { readonly 
   }
   const selected = verb !== undefined && Object.hasOwn(verbs, verb) ? verbs[verb] : undefined
   if (selected === undefined) {
-    if (verb !== undefined) console.error(`Unknown flywheel ${noun} ${verb.startsWith("-") ? "option" : "command"}: ${verb}\n`)
-    console.error(usage)
+    console.error(verb === undefined ? usage : usageError(`Unknown flywheel ${noun} ${verb.startsWith("-") ? "option" : "command"}: ${verb}`, `flywheel ${noun}`))
     process.exitCode = 2
     return undefined
   }

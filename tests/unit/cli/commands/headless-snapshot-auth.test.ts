@@ -56,13 +56,13 @@ describe("flywheel headless snapshot-auth", () => {
     access.writeFile("auth.json", JSON.stringify(Object.fromEntries(Object.entries(lineages).map(([providerId, lineageId]) => [providerId, { type: "api_key", key: `${providerId}-key`, lineageId }]))))
     access.close()
     const output = privateOutput(root)
-    const printed = spyOn(process.stdout, "write").mockImplementation(() => true)
+    const printed = spyOn(console, "log").mockImplementation(() => {})
     try {
       await runHeadlessSnapshotAuth([
         "--auth-profile", "CLI Filter Profile", "--output", output, "--as-profile", "benchmark",
         "--provider", "openai_api", "--provider", "deepseek", "--min-valid-seconds", "3600",
       ], directories, async (key) => Redacted.make(`resolved-${key}`), PROVIDERS)
-      expect(printed.mock.calls.map(([text]) => String(text))).toEqual(["benchmark\n"])
+      expect(printed.mock.calls.map(([text]) => String(text))).toEqual(["benchmark"])
     } finally {
       printed.mockRestore()
     }
@@ -86,7 +86,7 @@ describe("flywheel headless snapshot-auth", () => {
     access.writeFile("auth.json", JSON.stringify({ hosted: { type: "api_key", key: "hosted-key", lineageId }, ollama: { type: "api_key", key: "stale-key", lineageId: crypto.randomUUID() } }))
     access.close()
     const output = privateOutput(root)
-    const printed = spyOn(process.stdout, "write").mockImplementation(() => true)
+    const printed = spyOn(console, "log").mockImplementation(() => {})
     try {
       const providers = await snapshotAuthProviders(directories)
       // A headless run serves the local provider with no credential, so the snapshot has nothing to carry for it.

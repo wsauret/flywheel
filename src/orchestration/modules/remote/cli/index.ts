@@ -4,11 +4,11 @@ import { serveLaneFor } from "../../../../infra/platform/cli-subprocess.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import { defaultRelayUrl, readRemotePairingStore } from "../remote-pairing-store.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
-import { REMOTE_USAGE } from "./usage.js"
 import { PAIR_FROM_INSTALLED_APP } from "../../../../protocol/modules/remote.js"
 import { decodeRemoteAccountAnswer, type RemoteAccountAnswer, type RemoteAccountRequest } from "../../../../protocol/modules/remote/account-requests.js"
 import type { CliCommandContext } from "../../../module-contract/cli-contribution.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
+import { usageError } from "../../../../infra/diagnostics/usage-error.js"
 import { lingerNotice } from "../../../../protocol/client/copy/process-initiation-copy.js"
 import { qrCodeRows } from "../../../../infra/substrate/output/text/qr-code.js"
 import { accountServicePlatform, createAccountServiceInstallation } from "../../../app-service/account/installation/account-service-installation.js"
@@ -24,7 +24,7 @@ interface RemoteCliIo {
 /** The remote commands act on the lane of the executable that runs them. */
 const LANE = serveLaneFor(process.execPath)
 
-const defaultIo: RemoteCliIo = { log: (line) => process.stdout.write(`${line}\n`), error: (line) => process.stderr.write(`${line}\n`) }
+const defaultIo: RemoteCliIo = { log: console.log, error: (line) => process.stderr.write(`${line}\n`) }
 
 /** True black on true white regardless of the terminal theme, because a
  *  camera reads a QR code by contrast. */
@@ -91,7 +91,7 @@ export async function runDevices(args: readonly string[], context: RemoteCommand
   if (args[0] === "revoke") {
     const id = args[1]
     if (id === undefined) {
-      io.error(`revoke requires a device id\n\n${REMOTE_USAGE}`)
+      io.error(usageError("revoke requires a device id", "flywheel remote"))
       process.exitCode = 2
       return
     }
@@ -110,7 +110,7 @@ export async function runProjects(args: readonly string[], context: RemoteComman
   if (args[0] === "forget") {
     const given = args[1]
     if (given === undefined) {
-      io.error(`forget requires a project root\n\n${REMOTE_USAGE}`)
+      io.error(usageError("forget requires a project root", "flywheel remote"))
       process.exitCode = 2
       return
     }
@@ -139,14 +139,14 @@ export async function runPair(args: readonly string[], context: RemoteCommandCon
     if (args[index] === "--relay") {
       relayUrl = args[index + 1]
       if (relayUrl === undefined) {
-        io.error(`--relay requires a URL\n\n${REMOTE_USAGE}`)
+        io.error(usageError("--relay requires a URL", "flywheel remote"))
         process.exitCode = 2
         return
       }
       index += 1
       continue
     }
-    io.error(`Unknown option: ${args[index]}\n\n${REMOTE_USAGE}`)
+    io.error(usageError(`Unknown option: ${args[index]}`, "flywheel remote"))
     process.exitCode = 2
     return
   }

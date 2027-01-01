@@ -54,12 +54,12 @@ export async function runFlywheelCli(): Promise<void> {
     const action = await rootCliAction(process.argv.slice(2))
     if (action.kind === "help") {
       const [{ rootUsage }, { environmentAccountHome }, { FLYWHEEL_DIR_NAME }, { join }] = await Promise.all([import("./root-help.js"), import("../infra/platform/files/directory-authorities.js"), import("../infra/platform/files/project-state-directory.js"), import("node:path")])
-      process.stdout.write(`${await rootUsage({ userDataRoot: join(environmentAccountHome(process.env), FLYWHEEL_DIR_NAME) })}\n`)
+      console.log(await rootUsage({ userDataRoot: join(environmentAccountHome(process.env), FLYWHEEL_DIR_NAME) }))
       return
     }
     if (action.kind === "version") {
       const [{ buildIdentityBeside, versionLine }, { readAppVersion }] = await Promise.all([import("../infra/update/build-identity.js"), import("../infra/update/distribution/app-version.js")])
-      process.stdout.write(`${versionLine(await readAppVersion(), buildIdentityBeside(process.execPath)?.buildId)}\n`)
+      console.log(versionLine(await readAppVersion(), buildIdentityBeside(process.execPath)?.buildId))
       return
     }
     // The startup module is light and settles the terminal's service launch

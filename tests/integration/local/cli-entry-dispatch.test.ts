@@ -148,6 +148,21 @@ describe("the CLI entry's subcommand dispatch", () => {
     expect(exitCode).toBe(1);
   });
 
+  // The reader ends before the command prints, as `head` does once it has its lines.
+  it.skipIf(process.platform === "win32").each([
+    "--help", "--version", "remote status", "remote devices", "remote projects", "remote machines", "workflow reducers", "serve --help", "auth status", "mcp status",
+  ])("`flywheel %s` prints no error when its reader closed the pipe", async (args) => {
+    const proc = Bun.spawn(["bash", "-c", `"$@" | true; exit "\${PIPESTATUS[0]}"`, "bash", "bun", ENTRY, ...args.split(" ")], {
+      cwd: projectRoot,
+      env: { ...process.env, HOME: home, FLYWHEEL_PROJECT_ROOT: projectRoot },
+      stdout: "pipe",
+      stderr: "pipe",
+      windowsHide: true,
+    });
+    const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+    expect({ stderr, exitCode }).toEqual({ stderr: "", exitCode: 0 });
+  });
+
   it("registers canonical skills cleanup help without a colon alias", async () => {
     const canonical = await runEntry(["skills", "cleanup", "--help"]);
     const alias = await runEntry(["skills:cleanup", "--force"]);

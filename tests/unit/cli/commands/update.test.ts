@@ -53,11 +53,10 @@ describe("the update command's arguments", () => {
     expect(out.join("\n")).not.toMatch(/restart/i);
   });
 
-  test("refuses an argument it does not take, and says what it takes", async () => {
+  test("refuses an argument it does not take, and names the help command", async () => {
     await runUpdate(["--force"], directories, launcher);
 
-    expect(errors.join("\n")).toContain("Unknown update argument: --force");
-    expect(errors.join("\n")).toContain("Usage: flywheel update");
+    expect(errors).toEqual(["Unknown update argument: --force\nRun 'flywheel update --help' for usage."]);
     expect(out).toEqual([]);
     expect(process.exitCode).toBe(1);
   });

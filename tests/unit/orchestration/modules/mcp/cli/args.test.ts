@@ -191,10 +191,10 @@ describe("MCP CLI arguments", () => {
     expect(process.exitCode).toBe(1)
   })
 
-  test("a usage error names the problem before the usage and exits 2; help goes to stdout", async () => {
+  test("a usage error names only the problem and the help command, and exits 2; help goes to stdout", async () => {
     const directories = testDirectories(temporaryDirectory("flywheel-mcp-usage-"))
     await runMcp(["status", "--bogus"], directories)
-    expect(errorLines[0]).toStartWith("Unknown mcp status option: --bogus\n\nUsage: flywheel mcp")
+    expect(errorLines).toEqual(["Unknown mcp status option: --bogus\nRun 'flywheel mcp --help' for usage."])
     expect(process.exitCode).toBe(2)
     process.exitCode = 0
     await runMcp(["add", "--help"], directories)

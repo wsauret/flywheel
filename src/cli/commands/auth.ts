@@ -8,6 +8,7 @@ import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { CredentialProviderId } from "../../infra/providers/auth/store/auth-store-types.js"
 import type { CredentialProviderCli } from "../../infra/providers/auth/provider-account.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
+import { usageError } from "../../infra/diagnostics/usage-error.js"
 import { providerStatusReading } from "../../protocol/client/auth/auth-status-state.js"
 import { authFileRepair, keptFreePlanMessage } from "../../protocol/client/auth-login.js"
 import { moduleDisabledReason } from "../../protocol/runtime/module-ids.js"
@@ -235,7 +236,7 @@ export async function runAuth(args: string[], directories: ProjectDirectories, d
         try { await logout(providerId, profile.directory, access, deps) } finally { access.close() }
         break
       }
-      default: deps.error(`Unknown auth command: ${command}\n\n${usage(providers)}`); deps.exit(1)
+      default: deps.error(usageError(`Unknown auth command: ${command}`, "flywheel auth")); deps.exit(1)
     }
   } catch (error) {
     if (!(error instanceof PromptCancelled)) throw error

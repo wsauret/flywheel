@@ -18,7 +18,7 @@ async function printed(
 ): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
   const out: string[] = []
   const err: string[] = []
-  const stdout = spyOn(process.stdout, "write").mockImplementation((chunk: string | Uint8Array) => { out.push(String(chunk)); return true })
+  const stdout = spyOn(console, "log").mockImplementation((line: string) => { out.push(`${line}\n`) })
   const stderr = spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => { err.push(String(chunk)); return true })
   try {
     const code = await runServe(args, DIRECTORIES, unusedLauncher(), createPersistentProcessManager(), false, { serviceInstallation: () => installationOf(installation) })
@@ -63,11 +63,11 @@ describe("what flywheel serve says when it registers nothing or refuses", () => 
     }
   })
 
-  test("an argument it does not know is named, with the usage", async () => {
+  test("an argument it does not know is named, with the help command", async () => {
     for (const [args, word] of [[["bogus"], "bogus"], [["install", "extra"], "extra"], [["install", "--update", "extra"], "extra"], [["ensure", "x"], "x"]] as const) {
       const result = await printed(args)
       expect(result.code).toBe(1)
-      expect(result.stderr).toStartWith(`flywheel serve: unknown argument: ${word}\n\nUsage: flywheel serve`)
+      expect(result.stderr).toBe(`flywheel serve: unknown argument: ${word}\nRun 'flywheel serve --help' for usage.\n`)
     }
   })
 

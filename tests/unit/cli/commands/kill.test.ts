@@ -424,5 +424,5 @@ test("a lane whose start lock a claim that names no claimant keeps is named with
 test("a word that is not a lane is a usage error", async () => {
   const printed: string[] = []
   expect(await runKill(["prod"], own, fakeDependencies(printed))).toBe(2)
-  expect(printed[0]).toContain("Usage: flywheel kill [all] [installed|dev]")
+  expect(printed).toEqual(["Unknown kill argument: prod\nRun 'flywheel kill --help' for usage."])
 })

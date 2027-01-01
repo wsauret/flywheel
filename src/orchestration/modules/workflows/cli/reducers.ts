@@ -4,7 +4,7 @@ import { REGISTERED_REDUCERS } from "../../../../workflows/reducers/registry.js"
  *  `<id>@<version>` with the parameters that a phase's `join.with` gives it,
  *  so a person can see what a phase's `join.reducer` accepts. */
 export function runWorkflowReducers(): void {
-  process.stdout.write(`${workflowReducerLines().join("\n")}\n`)
+  console.log(workflowReducerLines().join("\n"))
 }
 
 function workflowReducerLines(): readonly string[] {

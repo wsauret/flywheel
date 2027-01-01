@@ -27,11 +27,9 @@ describe("font cli", () => {
     process.exit = originalExit
   })
 
-  it("prints unknown-command errors and usage together on stderr", async () => {
+  it("prints only the reason and the help command for an unknown command, on stderr", async () => {
     await expect(runFont(["wat"], directories, refusingLauncher)).rejects.toThrow("process.exit")
-    const output = errorLines.join("\n")
-    expect(output).toContain("Unknown font command: wat")
-    expect(output.indexOf("Unknown font command: wat")).toBeLessThan(output.indexOf("Usage: flywheel font <command>"))
+    expect(errorLines).toEqual(["Unknown font command: wat\nRun 'flywheel font --help' for usage."])
     expect(lines).toEqual([])
   })
 })

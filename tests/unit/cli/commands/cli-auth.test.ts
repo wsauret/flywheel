@@ -123,11 +123,9 @@ describe("auth cli", () => {
     mockSettleCatalog.mockClear()
   })
 
-  it("prints unknown-command errors and usage together on stderr", async () => {
+  it("prints only the reason and the help command for an unknown command, on stderr", async () => {
     await expect(auth(["wat"])).rejects.toThrow("process.exit")
-    const output = errorLines.join("\n")
-    expect(output).toContain("Unknown auth command: wat")
-    expect(output.indexOf("Unknown auth command: wat")).toBeLessThan(output.indexOf("Usage: flywheel auth <command>"))
+    expect(errorLines).toEqual(["Unknown auth command: wat\nRun 'flywheel auth --help' for usage."])
     expect(lines).toEqual([])
   })
 

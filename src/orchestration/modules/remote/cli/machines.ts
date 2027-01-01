@@ -16,7 +16,7 @@ interface MachinesIo {
   readonly error: (line: string) => void
 }
 
-const defaultIo: MachinesIo = { log: (line) => process.stdout.write(`${line}\n`), error: (line) => process.stderr.write(`${line}\n`) }
+const defaultIo: MachinesIo = { log: console.log, error: (line) => process.stderr.write(`${line}\n`) }
 
 const NOT_PAIRED = "This terminal is not paired with a machine. To set one up, run `flywheel remote machines setup`."
 

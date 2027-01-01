@@ -1,4 +1,5 @@
 import { errorMessage } from "../../infra/diagnostics/error-message.js";
+import { usageError } from "../../infra/diagnostics/usage-error.js";
 import type { AccountDirectories } from "../../infra/platform/files/directory-authorities.js";
 import { ownedCommandRunner } from "../../infra/owned-command.js";
 import type { LauncherScope } from "../../infra/process-supervisor.js";
@@ -41,7 +42,7 @@ export async function runFont(args: string[], directories: AccountDirectories, l
       break;
     }
     default:
-      console.error(`Unknown font command: ${command}\n\n${USAGE}`);
+      console.error(usageError(`Unknown font command: ${command}`, "flywheel font"));
       process.exit(1);
   }
 }
