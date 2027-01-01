@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"
+import { nodes } from "../../../test-support/render-ownership-host-fixture.js"
 import { mountToolGroup } from "../render-ownership-loader-fixture.js"
 
 const LINE = 20
@@ -21,7 +22,7 @@ function wrapped(length: number) {
   let width = 800
   let measuredText = 0
   const rows = () => mounted.rows().map(({ node }) => node)
-  const textOf = (row: Node) => mounted.elements().find((node) => node.nodeType === 3 && row.contains(node) && node.parent?.properties.class === "user-text")
+  const textOf = (row: Node) => nodes(row).find((node) => node.nodeType === 3 && node.parent?.properties.class === "user-text")
   const perLine = (row: Node) => Math.floor(Number(String(row.properties["style:width"] ?? Math.min(width, MEASURE)).replace("px", "")) / CHARACTER)
   const room = () => width < 960 ? ROOM : 0
   const heightOf = (row: Node) => room() + Math.ceil((textOf(row)?.textContent.length ?? 1) / perLine(row)) * LINE
