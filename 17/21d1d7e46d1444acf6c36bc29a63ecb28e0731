@@ -1,0 +1,32 @@
+webview/src/app/controls/row-focus.ts
+  h_4b47e9e4a8b456 139-161
+webview/src/app/sheets/settings/appearance.tsx
+  h_4b47e9e4a8b456 1,9,12-13,31-46,59-72,77
+webview/src/app/sheets/settings/theme-style.ts
+  h_4b47e9e4a8b456 12-14,96-97,99-109,111,115-142
+webview/editor/vscode-theme.css
+  h_4b47e9e4a8b456 8,67-68,78-79,87-88
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 102-106,216
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 35,45-114
+webview/src/styles/theme-gallery.css
+  h_4b47e9e4a8b456 1-60
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 1004-1007
+webview/src/app/sheets/settings/appearance-fixture.tsx
+  h_4b47e9e4a8b456 39-43,47-58
+webview/local/theme.css
+  h_4b47e9e4a8b456 7,10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "1721d1d7e46d1444acf6c36bc29a63ecb28e0731",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
