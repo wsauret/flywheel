@@ -103,9 +103,6 @@ export function ToolRow(props: ToolRowProps) {
   // that churn, so formatting reruns only when what it reads changes.
   const rowBody = createMemo(() => toolRowBody(props.tool, { hideOutput: props.hideOutput, streamingToolText: props.streamingToolText }))
   const authored = createMemo(() => rowBody().disclosesInvocation)
-  const shownLive = createLiveOutput(() => props.tool, () => props.streamingToolText)
-  const reading = createOutputReading(() => authored() ? undefined : shownLive())
-  const liveOutput = reading.live
   const hasInlineInvocationBody = createMemo(() => props.line === undefined && rowBody().inline)
   const hasExpandableOutput = createMemo(() => props.line === undefined && rowBody().expandable)
   const identity = createMemo(() => rowBody().identity)
@@ -117,6 +114,9 @@ export function ToolRow(props: ToolRowProps) {
   const reportWatch = useContext(WatchVisibilityContext)
   const landingBackground = useLandingBackground(() => props.line === undefined ? [props.tool.id] : props.line.open ? [] : props.line.shared.members.map(member => member.id))
   const outputExpanded = () => props.readSection || (disclosure.disclosure(outputKey()) ?? !!props.tool.personShell)
+  const shownLive = createLiveOutput(() => props.tool, () => props.streamingToolText, outputExpanded)
+  const reading = createOutputReading(() => authored() ? undefined : shownLive())
+  const liveOutput = reading.live
   const contentKey = () => `${identity()}#content`
   const contentExpanded = () => disclosure.disclosure(contentKey()) === true
   const presentation = createMemo(() => {

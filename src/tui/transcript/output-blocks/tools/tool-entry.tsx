@@ -206,7 +206,7 @@ function AgentToolEntry(props: ToolEntryProps) {
     held: false,
     managed: toolProcess(props.rowControls?.status(), props.block.id).managed,
   }).active
-  const shownLive = createLiveOutput(() => props.block, () => props.streamingToolText)
+  const shownLive = createLiveOutput(() => props.block, () => props.streamingToolText, bodyExpanded)
   const reading = createOutputReading(() => authored() ? undefined : shownLive())
   const executionOutput = reading.live
   const hasStreamingContent = () => !presentsEdit() && !!streamingText()?.content

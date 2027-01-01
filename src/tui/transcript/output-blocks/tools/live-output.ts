@@ -88,18 +88,18 @@ export function liveExecutionOutput(tool: ToolRenderEntry, streamingToolText: St
 
 /** The output that a row draws as live. It is what the call streams, and after the call settles it is the last text
  *  that the transcript store keeps in `content` beside `contentOmittedLines` until the result is read. So the lines on
- *  screen stay as they are until the result replaces them. A row that never showed the call live draws `content` as a
- *  result, and so does a person's command, whose settled block carries its own tail. */
-export function createLiveOutput(tool: Accessor<ToolRenderEntry>, streamingToolText: Accessor<StreamingToolTextById | undefined>): Accessor<string | undefined> {
+ *  screen stay as they are until the result replaces them. A row that was closed when the call settled had no lines on
+ *  screen, so it draws `content` as a result, and so does a person's command, whose settled block carries its own tail. */
+export function createLiveOutput(tool: Accessor<ToolRenderEntry>, streamingToolText: Accessor<StreamingToolTextById | undefined>, open: Accessor<boolean>): Accessor<string | undefined> {
   let shownFor: string | undefined
   return createMemo<string | undefined>(() => {
     const entry = tool()
     const live = liveExecutionOutput(entry, streamingToolText())
     if (live !== undefined) {
-      shownFor = entry.id
+      shownFor = open() ? entry.id : undefined
       return live
     }
-    if (shownFor === entry.id && !entry.personShell && (entry.contentOmittedLines ?? 0) > 0 && entry.content !== undefined) return entry.content
+    if (shownFor === entry.id && open() && !entry.personShell && (entry.contentOmittedLines ?? 0) > 0 && entry.content !== undefined) return entry.content
     shownFor = undefined
     return undefined
   })
