@@ -9,6 +9,9 @@ interface PaletteStyle {
   [token: `--fw-${string}`]: string
   "color-scheme"?: "dark"
 }
+interface RoleColors {
+  readonly [role: string]: RgbColor
+}
 const black = { r: 0, g: 0, b: 0 }
 const white = { r: 255, g: 255, b: 255 }
 
@@ -75,7 +78,6 @@ function palette(source: Palette, mode: Mode) {
   const warning = text("warning")
   const error = text("error")
   return {
-    ...Object.fromEntries(projectPalette(bg, fg, raised, hover, warning, error).map((color, slot) => [`project-${slot}`, color])),
     bg, fg, "fg-muted": text("textMuted"), "fg-prose": mix(fg, ink, 0.35), "fg-strong": mix(fg, ink, 0.82),
     "list-ground": listGround, "list-card": ink === white ? mix(listGround, fg, 0.10) : mix(listGround, white, 0.72),
     accent, "accent-fg": pole(accent), "accent-hover": mix(accent, ink, 0.15),
@@ -91,24 +93,53 @@ function palette(source: Palette, mode: Mode) {
   }
 }
 
-/** Set only the client root's palette. System and unset preferences inherit every host token. */
-function themeStyle(name: string | undefined): PaletteStyle | undefined {
-  const id = namedTheme(name)
-  if (!id || id === "system") return undefined
-  const dark = palette(THEMES[id], "dark")
-  const light = palette(THEMES[id], "light")
-  // Some named themes provide only a dark ground. Write uses the active color scheme independently.
-  const darkOnly = pole(light.bg) === white
+/** The style of one theme's colors in both schemes. Some named themes provide only a dark ground. */
+function paletteStyle(dark: RoleColors, light: RoleColors, darkOnly: boolean): PaletteStyle {
   const style: PaletteStyle = {}
+  for (const [role, color] of Object.entries(dark)) {
+    style[`--fw-${role}`] = darkOnly ? hex(color) : `light-dark(${hex(light[role]!)}, ${hex(color)})`
+  }
+  return style
+}
+
+function convert(source: Palette) {
+  const dark = palette(source, "dark")
+  const light = palette(source, "light")
+  const darkOnly = pole(light.bg) === white
+  const style = paletteStyle(dark, light, darkOnly)
   if (darkOnly) {
+    // Write uses the active color scheme independently.
     style["color-scheme"] = "dark"
     style["--fw-input-backdrop"] = "var(--fw-input-backdrop-dark)"
   }
-  const variants = new Map(Object.entries(light))
-  for (const [role, color] of Object.entries(dark)) {
-    style[`--fw-${role}`] = darkOnly ? hex(color) : `light-dark(${hex(variants.get(role)!)}, ${hex(color)})`
-  }
-  return style
+  return { dark, light, darkOnly, style }
+}
+
+const converted = new Map<string, ReturnType<typeof convert>>()
+
+/** Each theme converts once for the life of the page. System and unset preferences have no palette of their own. */
+function convertedTheme(name: string | undefined) {
+  const id = namedTheme(name)
+  if (!id || id === "system") return undefined
+  const theme = converted.get(id) ?? convert(THEMES[id])
+  converted.set(id, theme)
+  return theme
+}
+
+/** The colors of a theme for a preview, without its project colors: a preview shows none, and they cost several times
+ *  as much as all the others together. */
+export function themePreviewStyle(name: string): PaletteStyle | undefined {
+  return convertedTheme(name)?.style
+}
+
+/** Set only the client root's palette. System and unset preferences inherit every host token. */
+function themeStyle(name: string | undefined): PaletteStyle | undefined {
+  const theme = convertedTheme(name)
+  if (!theme) return undefined
+  const projects = (colors: typeof theme.dark) => Object.fromEntries(
+    projectPalette(colors.bg, colors.fg, colors["menu-bg"], colors["list-hover"], colors.warning, colors.error).map((color, slot) => [`project-${slot}`, color]))
+  const dark = projects(theme.dark)
+  return { ...theme.style, ...paletteStyle(dark, theme.darkOnly ? dark : projects(theme.light), theme.darkOnly) }
 }
 
 /** Convert colors only when a different account theme arrives or the host switches appearance. */

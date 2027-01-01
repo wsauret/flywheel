@@ -36,10 +36,26 @@ export function mountAppearance(account = false) {
       }),
     })
     insert(root, <Show when={sheet()} keyed>{Surface => <Surface />}</Show>)
-    const row = (label: string) => nodes(root).find(node => node.tag === "button" && textContent(node).startsWith(label))
+    type Node = ReturnType<typeof createElement>
+    /** What a screen reader gets, without the sample of a theme. */
+    const spoken = (node: Node): string => node.properties["aria-hidden"] === "true" ? "" : node.children.length > 0 ? node.children.map(spoken).join("") : textContent(node)
+    const row = (label: string) => nodes(root).find(node => node.tag === "button" && spoken(node).startsWith(label))
+    const gallery = () => nodes(root).find(node => node.properties.class === "theme-gallery")
     return {
       dispose, mutations, reports, confirmations, row, style,
       text: () => textContent(root),
+      tiles: () => gallery()?.children.map(tile => ({ tile, name: spoken(tile).trim(), preview: tile.children.find(node => node.properties.class === "theme-preview") })) ?? [],
+      focused: (node: Node) => root.ownerDocument.activeElement === node,
+      /** Presses a key on the focused tile of a gallery that shows `columns` tiles in a row. */
+      pressInGallery(key: string, columns: number) {
+        const grid = gallery()
+        const press = grid?.properties.onKeyDown
+        if (!grid || typeof press !== "function") throw new TypeError("No theme gallery")
+        for (const [at, tile] of grid.children.entries()) tile.properties.offsetTop = Math.floor(at / columns) * 100
+        let prevented = false
+        press({ key, currentTarget: grid, preventDefault() { prevented = true } })
+        return prevented
+      },
       publish: (theme: string, fontTipDismissed = false) => publish({ ...state(), settings: fakePanelSettings({ theme, fontTipDismissed }) }),
       confirm: () => { answer = true },
       failFont: (fails: boolean) => { fontFails = fails },

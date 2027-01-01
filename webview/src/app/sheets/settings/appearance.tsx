@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, Show } from "solid-js"
+import { createSignal, onCleanup, Show } from "solid-js"
 import { newerOf } from "../../../../../src/protocol/runtime/reading.js"
 import { KERNEL_COMMAND_NAMES } from "../../../../../src/protocol/commands/command-names.js"
 import type { RuntimeConfigMutation } from "../../../../../src/protocol/settings/runtime-config-protocol-types.js"
@@ -6,8 +6,11 @@ import { namedTheme, THEME_NAMES } from "../../../../../src/protocol/settings/th
 import { actionKey } from "../../../client/action-key.js"
 import { createReading } from "../../../client/reading/create-reading.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
+import { moveGridFocus } from "../../controls/row-focus.js"
 import type { ClientContextValue } from "../../client-context.js"
 import { ReadingView, Sheet, SheetRow } from "../sheet.js"
+import { themePreviewStyle } from "./theme-style.js"
+import "../../../styles/theme-gallery.css"
 
 type Setting = Extract<RuntimeConfigMutation, { target?: { kind: "workspace" } }>["setting"]
 
@@ -25,6 +28,22 @@ function save(client: ClientContextValue, setting: Extract<Setting, { id: "theme
   }, setting.id === "theme" ? undefined : cause => client.report("warning", describeFailure(cause)))
 }
 
+const CHOICES = ["system", ...THEME_NAMES.filter(name => name !== "system")]
+
+/** A few lines of a conversation in the colors that the page takes when the person chooses this theme. */
+function ThemePreview(props: { readonly name: string }) {
+  const style = () => themePreviewStyle(props.name)
+  return <span class="theme-preview" aria-hidden="true" data-theme={style() && "named"} style={{ ...style() }}>
+    <span class="theme-preview-person">Why is it slow?</span>
+    <span class="theme-preview-prose">The timer waits <b>twice</b>.</span>
+    <span class="theme-preview-tool"><span class="tool">Edit</span> timer.ts</span>
+    <span class="theme-preview-code">
+      <span class="removed">- <span class="keyword">await</span> <span class="function">sleep</span>(<span class="number">500</span>)</span>
+      <span class="added">+ <span class="keyword">await</span> <span class="function">ready</span>(<span class="string">"ui"</span>)</span>
+    </span>
+  </span>
+}
+
 /** Open the account theme picker. A choice saves immediately and keeps the picker open. */
 export function openTheme(client: ClientContextValue): void {
   client.openLocalSheet(() => {
@@ -37,19 +56,25 @@ export function openTheme(client: ClientContextValue): void {
       const value = previous.theme
       save(client, { id: "theme", expected: value === undefined ? { kind: "absent" } : { kind: "value", value }, desired })
     }
-    const matches = () => THEME_NAMES.filter(name => name.includes(query().trim().toLowerCase()))
+    const saving = () => client.actions.working(actionKey("setting", "theme"))
+    // Made once, so a search takes tiles out and puts the same ones back without drawing them again.
+    const tiles = CHOICES.map(name => {
+      const chosen = () => settings() !== undefined && name === current()
+      const waits = () => !settings() || saving()
+      return { name, tile: <button type="button" class="theme-choice" classList={{ chosen: chosen() }}
+        aria-disabled={waits() || undefined} aria-busy={client.actions.working(actionKey("setting", "theme", name)) || undefined}
+        ref={element => { if (name === current()) element.dataset.autofocus = "" }}
+        onClick={() => { if (!waits()) choose(name) }}>
+        <ThemePreview name={name} />
+        <span class="theme-choice-name"><span>{name}</span> <small>{chosen() ? "Current" : name === "system" ? "Device colors" : ""}</small></span>
+      </button> }
+    })
+    const matches = () => tiles.filter(({ name }) => name.includes(query().trim().toLowerCase()))
     return <Sheet title={KERNEL_COMMAND_NAMES.theme} fill onClose={client.closeSheet}
       search={<input class="sheet-search" type="search" aria-label="Search themes" placeholder="Search themes" onInput={event => setQuery(event.currentTarget.value)} />}
     >
       <Show when={matches().length === 0}><div class="sheet-section">No matching themes</div></Show>
-      <For each={matches()}>{name =>
-        <SheetRow label={name} value={settings() && name === current() ? "Current" : undefined}
-          detail={name === "system" ? "Use this device's colors." : undefined}
-          working={client.actions.working(actionKey("setting", "theme", name))}
-          disabled={!settings() || client.actions.working(actionKey("setting", "theme"))}
-          rowRef={element => { if (name === current()) element.dataset.autofocus = "" }}
-          onClick={() => choose(name)} />
-      }</For>
+      <div class="theme-gallery" onKeyDown={moveGridFocus}>{matches().map(({ tile }) => tile)}</div>
     </Sheet>
   })
 }

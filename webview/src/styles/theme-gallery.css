@@ -1,0 +1,60 @@
+/* The theme picker: one tile per theme, each with a few lines of a
+   conversation in that theme's own colours. tokens.css and each host's theme
+   give a preview its tokens. */
+
+.theme-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--fw-s2); padding-block: var(--fw-s1); }
+@container client (min-width: 40rem) { .theme-gallery { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.theme-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-s1);
+  min-width: 0;
+  padding: var(--fw-s1);
+  border-radius: var(--fw-radius-lg);
+  background: transparent;
+  color: var(--fw-fg);
+  text-align: start;
+  cursor: pointer;
+}
+.theme-choice:hover:not([aria-disabled="true"]) { background: var(--fw-list-hover); }
+.theme-choice[aria-disabled="true"] { color: var(--fw-fg-muted); cursor: default; }
+.theme-choice.chosen > .theme-preview { outline: 2px solid var(--fw-focus); }
+/* One line, so the mark of the current theme moves without a change of height. */
+.theme-choice-name { display: flex; align-items: baseline; justify-content: space-between; gap: var(--fw-s2); font-size: var(--fw-text-sm); font-weight: 500; }
+.theme-choice-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-choice-name > small { flex: none; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); font-weight: 400; }
+
+/* The browser skips a preview that is out of view, so the picker opens without
+   drawing every theme. The stated height, which is five lines, the person's
+   padding, three gaps, and the frame, keeps a skipped tile at its final size. */
+.theme-preview {
+  content-visibility: auto;
+  box-sizing: border-box;
+  height: calc(5lh + 4px + 3 * var(--fw-s1) + 2 * var(--fw-s2) + 2px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--fw-s1);
+  overflow: hidden;
+  padding: var(--fw-s2);
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius);
+  background: var(--fw-bg);
+  color: var(--fw-fg);
+  font-size: var(--fw-text-2xs);
+  line-height: var(--fw-leading-tight);
+  white-space: nowrap;
+}
+.theme-preview-person { padding: 2px var(--fw-s1); border-inline-start: 2px solid var(--fw-user-accent); background: var(--fw-bg-raised-strong); }
+.theme-preview-prose { color: var(--fw-fg-prose); }
+.theme-preview-prose > b { color: var(--fw-link); }
+.theme-preview-tool { color: var(--fw-fg-muted); }
+.theme-preview-tool > .tool { color: var(--fw-tool-name); }
+.theme-preview-code { display: flex; flex-direction: column; font-family: var(--fw-font-mono); }
+.theme-preview-code > span { padding-inline: var(--fw-s1); }
+.theme-preview-code > .added { background: var(--fw-diff-add-bg); }
+.theme-preview-code > .removed { background: var(--fw-diff-del-bg); }
+.theme-preview-code .keyword { color: var(--fw-chat-code-keyword); }
+.theme-preview-code .function { color: var(--fw-chat-code-function); }
+.theme-preview-code .string { color: var(--fw-chat-code-string); }
+.theme-preview-code .number { color: var(--fw-chat-code-number); }

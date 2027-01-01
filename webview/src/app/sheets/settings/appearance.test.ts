@@ -32,13 +32,83 @@ test("Theme keeps the same buttons on publication and checks the saved id, inclu
     assert.match(ui.reports.join(" "), /configuration changed/)
     ui.publish("azure")
     assert.equal(ui.row("azure"), current)
-    assert.match(ui.text(), /azureCurrent/)
+    assert.match(ui.text(), /azure Current/)
     ui.click("system")
     await settle()
     assert.deepEqual(ui.mutations, [
       { type: "config.mutate", setting: { id: "theme", expected: { kind: "absent" }, desired: "github" } },
       { type: "config.mutate", setting: { id: "theme", expected: { kind: "value", value: "azure" }, desired: "system" } },
     ])
+  } finally { ui.dispose() }
+})
+
+test("Theme shows the device's colors first and each theme in the palette that the page would take", () => {
+  const ui = mountAppearance()
+  try {
+    ui.publish("azure")
+    ui.open("theme")
+    const tiles = ui.tiles()
+    assert.equal(tiles[0]?.name, "system Device colors")
+    assert.equal(tiles[0]?.preview?.properties["data-theme"], undefined)
+    assert.deepEqual(tiles.map(({ name }) => name.split(" ")[0]).sort(), [...THEME_NAMES].sort())
+    for (const { name: words, preview } of tiles.slice(1)) {
+      const name = words.replace(" Current", "")
+      ui.publish(name)
+      assert.equal(preview?.properties["data-theme"], "named", name)
+      const page = Object.fromEntries(Object.entries(ui.style() ?? {}).filter(([token]) => !token.startsWith("--fw-project-")))
+      assert.deepEqual(preview?.properties.style, page, name)
+    }
+  } finally { ui.dispose() }
+})
+
+test("Theme keeps its tiles and their samples through a search and a change of the current theme", () => {
+  const ui = mountAppearance()
+  try {
+    ui.publish("github")
+    ui.open("theme")
+    const before = ui.tiles()
+    ui.search("cat")
+    assert.deepEqual(ui.tiles().map(({ name }) => name), ["catppuccin", "catppuccin-frappe", "catppuccin-macchiato"])
+    ui.search("")
+    ui.publish("azure")
+    const after = ui.tiles()
+    assert.equal(after.length, before.length)
+    for (const [at, { tile, preview }] of after.entries()) assert.ok(tile === before[at]?.tile && preview === before[at]?.preview, before[at]?.name)
+    assert.deepEqual(after.filter(({ name }) => name.endsWith("Current")).map(({ name }) => name), ["azure Current"])
+  } finally { ui.dispose() }
+})
+
+test("Theme marks the choice that is being saved, takes no other until it ends, and then says why it failed", async () => {
+  const ui = mountAppearance()
+  try {
+    ui.publish("azure")
+    ui.open("theme")
+    ui.click("github")
+    assert.equal(ui.row("github")?.properties["aria-busy"], true)
+    assert.equal(ui.row("aura")?.properties["aria-busy"], undefined)
+    assert.ok(ui.tiles().every(({ tile }) => tile.properties["aria-disabled"] === true))
+    ui.click("aura")
+    await settle()
+    assert.equal(ui.mutations.length, 1)
+    assert.match(ui.reports.join(" "), /configuration changed/)
+    assert.ok(ui.tiles().every(({ tile }) => tile.properties["aria-disabled"] === undefined && tile.properties["aria-busy"] === undefined))
+    assert.ok(ui.row("azure Current"))
+  } finally { ui.dispose() }
+})
+
+test("arrow keys move between theme tiles by row and column and stop at the edges", () => {
+  const ui = mountAppearance()
+  try {
+    ui.open("theme")
+    const tiles = ui.tiles().map(({ tile }) => tile)
+    const at = () => tiles.findIndex(tile => ui.focused(tile))
+    tiles[1]?.focus()
+    const walk = (columns: number, ...keys: string[]) => keys.map(key => { ui.pressInGallery(key, columns); return at() })
+    assert.deepEqual(walk(3, "ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft", "ArrowUp"), [4, 5, 2, 1, 1])
+    assert.deepEqual(walk(2, "ArrowDown", "ArrowLeft"), [3, 2])
+    tiles.at(-1)?.focus()
+    assert.deepEqual(walk(3, "ArrowDown", "ArrowRight"), [tiles.length - 1, tiles.length - 1])
+    assert.equal(ui.pressInGallery("a", 3), false)
   } finally { ui.dispose() }
 })
 

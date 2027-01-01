@@ -136,6 +136,29 @@ function standIn(lost: HTMLElement, records: readonly MutationRecord[]): HTMLEle
   return dialog ? dialog.querySelector<HTMLElement>('button[aria-label="Close"]') ?? controlsIn(dialog)[0] : undefined
 }
 
+/** Moves the focus between the controls that are the children of a CSS grid:
+ *  Up and Down to the one above and below, Left and Right to the neighbour. At
+ *  an edge the focus stays. The layout answers how many columns there are. */
+export function moveGridFocus(event: KeyboardEvent & { readonly currentTarget: HTMLElement }): void {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const cells = [...event.currentTarget.children].filter(isElement)
+  const focused = event.currentTarget.ownerDocument.activeElement
+  const at = focused && isElement(focused) ? cells.indexOf(focused) : -1
+  if (at === -1) return
+  const columns = () => cells.filter(cell => cell.offsetTop === cells[0]?.offsetTop).length
+  let step: number
+  switch (event.key) {
+    case "ArrowLeft": step = -1; break
+    case "ArrowRight": step = 1; break
+    case "ArrowUp": step = -columns(); break
+    case "ArrowDown": step = columns(); break
+    default: return
+  }
+  // The key would scroll the list.
+  event.preventDefault()
+  cells[at + step]?.focus()
+}
+
 /** Keeps the keyboard's place in `root` when a row moves or leaves. A browser
  *  drops the focus of a node that it moves or removes, and keys then reach
  *  nothing. A moved control gets its focus back; a control that left hands it

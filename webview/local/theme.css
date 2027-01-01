@@ -4,10 +4,10 @@
    dark value survives onto a light ground. The light set is the dark set's
    warm family: warm off-white ground, warm near-black text, warm greys. */
 
-:root { color-scheme: light dark; }
+:root, .theme-preview { color-scheme: light dark; }
 
 @media (prefers-color-scheme: light) {
-  :root {
+  :root, .theme-preview:not([data-theme]) {
     --fw-host-bg: #faf9f7;
     --fw-fg: #2b2926;
     --fw-fg-muted: #5f5a53;

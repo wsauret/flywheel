@@ -99,8 +99,11 @@
 }
 
 /* A named theme provides its colors on the client root. Recompute the
-   dependent tokens there instead of inheriting the host's resolved mixes. */
-:root, .client[data-theme] {
+   dependent tokens there instead of inheriting the host's resolved mixes.
+   A theme preview does the same inside a page that wears another theme. The
+   preview without `data-theme` shows the host's own colors, so each host gives
+   it what the host gives `:root`. */
+:root, .client[data-theme], .theme-preview {
   /* Ground and text. A warm near-black with warm greys over it, the way the
      panel reads in the editor: no blue cast anywhere, so the surface feels
      soft rather than cold, and text sits a few steps below white. */
@@ -210,7 +213,7 @@
   --fw-chat-code-type: #4ec9b0;
 }
 
-.client[data-theme] {
+.client[data-theme], .theme-preview[data-theme] {
   color: var(--fw-fg);
   background: var(--fw-bg);
   --fw-focus: var(--fw-accent);

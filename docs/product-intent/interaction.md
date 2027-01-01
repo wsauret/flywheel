@@ -1001,6 +1001,10 @@ In the terminal, the status line shows how long the current activity has gone wi
 
 On every client, a change to a setting is saved as soon as the person makes it, and no settings surface has a Save key or a Save button. A choice, such as a checkbox, a switch, or a highlighted theme, saves when the person changes it. A typed value, such as a number or a name, saves when the person presses Enter or Escape, leaves the field, or closes the surface. Entering an API key is part of connecting an account and is submitted explicitly.
 
+## PI-INTERACTION-326: The web theme picker previews each theme
+
+In the browser and on the phone, the theme picker shows each theme as a small sample conversation in that theme's own colors. The system choice comes first and shows the device's colors. The samples follow a change between light and dark appearance. Saving a choice or searching moves no sample out of its own colors, and the current theme stays marked.
+
 ## PI-INTERACTION-100: Settings controls show the saved value
 
 Each settings control shows the saved value, and while a change is being saved the control says so. A change that cannot be saved returns the control to the saved value with a notice that says why. A typed value that is not valid is not saved, and the field says why.

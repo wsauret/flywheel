@@ -5,7 +5,7 @@
    theme the editor is showing without any component knowing an editor exists.
    Fallback chains cover themes that define only a subset of the variables. */
 
-:root {
+:root, .theme-preview:not([data-theme]) {
   --fw-font: var(--vscode-font-family);
   --fw-font-mono: var(--vscode-editor-font-family);
 
@@ -64,6 +64,8 @@
   --fw-chat-code-type: var(--vscode-symbolIcon-classForeground, #4ec9b0);
 }
 
+body:is(.vscode-light, .vscode-high-contrast-light) .theme-preview { color-scheme: light; }
+body:is(.vscode-light, .vscode-high-contrast-light) .theme-preview:not([data-theme]),
 body.vscode-light,
 body.vscode-high-contrast-light {
   color-scheme: light;
@@ -73,7 +75,8 @@ body.vscode-high-contrast-light {
   --fw-input-backdrop: var(--fw-input-backdrop-light);
 }
 body.vscode-dark,
-body.vscode-high-contrast { color-scheme: dark; }
+body.vscode-high-contrast,
+body:is(.vscode-dark, .vscode-high-contrast) .theme-preview { color-scheme: dark; }
 
 /* The conversation itself is the brightest text in the panel. Dark themes'
    default foreground sits several steps below white and reads dim next to the
@@ -81,6 +84,7 @@ body.vscode-high-contrast { color-scheme: dark; }
    the tool rows. Light themes keep the plain foreground, because the same mix
    would wash out dark-on-light text. */
 body.vscode-dark,
-body.vscode-high-contrast {
+body.vscode-high-contrast,
+body:is(.vscode-dark, .vscode-high-contrast) .theme-preview:not([data-theme]) {
   --fw-fg-prose: color-mix(in srgb, var(--vscode-foreground) 65%, white);
 }
