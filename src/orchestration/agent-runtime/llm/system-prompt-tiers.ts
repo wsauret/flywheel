@@ -15,8 +15,9 @@
  * breakpoints (Anthropic) marks the stable and the session tier, so every such
  * session reads the stable tier from cache, and every such conversation reads
  * the session tier too. The conversation tier carries no breakpoint of its own:
- * the breakpoint on the last message covers it. Providers without breakpoints
- * receive the tiers joined in order.
+ * the breakpoint on the last message covers it. OpenAI's own routes get one item
+ * for each tier (`openAIDeveloperItems`). Other providers receive the tiers joined
+ * in order.
  */
 export interface SystemPromptTiers {
   readonly stable: string;

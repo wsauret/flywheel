@@ -7,7 +7,7 @@ import { toAnthropicMessagesRequest } from "../../../../../../src/orchestration/
 import type { StreamOptions } from "../../../../../../src/orchestration/agent-runtime/llm/types.js";
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import type { ModelInfo } from "../../../../../../src/infra/providers/llm/models/models.js";
-import { resolveOpenAISystemPrompt } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
+import { prepareOpenAIResponsesRequest } from "../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.js";
 import type { AgentPurpose } from "../../../../../../src/orchestration/agent-runtime/types.js";
 import { promptOptions, type ToolPromptFields } from "../../../../../helpers/prompt-capabilities.js";
 import { loadEngineeringDoctrine, loadSystemPrompt } from "../../../../../../src/infra/definitions/agent-assets/system-prompt.js";
@@ -144,8 +144,8 @@ describe("providers without cache breakpoints receive the tiers joined in order"
     expect(body.messages).toEqual([{ role: "system", content: joined }, expect.objectContaining({ role: "user" })]);
   });
 
-  test("the responses system prompt carries the joined text", () => {
-    expect(resolveOpenAISystemPrompt({ messages: [], systemPrompt: tiers })).toBe(joined);
+  test("a Responses request records the joined text", () => {
+    expect(prepareOpenAIResponsesRequest({ accessProvider: "chatgpt", model: "gpt-test", info, isChatGPT: true, options }).systemPrompt).toBe(joined);
   });
 });
 

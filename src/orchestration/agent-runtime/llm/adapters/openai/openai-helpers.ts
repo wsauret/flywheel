@@ -45,7 +45,7 @@ type OpenAIResponseParamsWithCacheOptions = ResponseCreateParamsStreaming & {
 /** Whether the route takes `prompt_cache_options`: the OpenAI API, for a model whose
  *  rate card prices cache writes (`cost.cacheWrite` above zero). Such a model takes
  *  its lifetime there, and the older `prompt_cache_retention` field is not sent. */
-function openAIAcceptsPromptCacheOptions(accessProvider: AccessProviderId, info: ModelInfo): boolean {
+export function openAIAcceptsPromptCacheOptions(accessProvider: AccessProviderId, info: ModelInfo): boolean {
   return accessProvider === "openai_api" && (info.cost.cacheWrite ?? 0) > 0;
 }
 
@@ -204,7 +204,7 @@ function buildReasoningParams(
   };
 }
 
-/** The Responses request body. `input` carries the system prompt as its first item (ARCH-PROVIDERS-084), so the
+/** The Responses request body. `input` carries the system prompt as its opening items (ARCH-PROVIDERS-084), so the
  *  body has no top-level `instructions`. */
 export function buildOpenAIParams(
   model: string,

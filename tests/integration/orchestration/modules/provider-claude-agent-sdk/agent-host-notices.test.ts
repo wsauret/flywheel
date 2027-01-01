@@ -10,6 +10,7 @@ import { formatRuntimeNotification } from "../../../../../src/infra/providers/ll
 import { captureForkMessages } from "../../../../../src/orchestration/agent-runtime/loop/turn/agent-loop-history.js";
 import { toOpenAIResponsesRequestInput } from "../../../../../src/orchestration/agent-runtime/llm/conversions/openai-responses.js";
 import { openAIResponsesTarget, resolveOpenAISystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.js";
+import { renderSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { DISPATCH_TEXT } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text.js";
 import { conversationTierEntry, ENGINE_INSTRUCTIONS } from "../../../../helpers/hosted-engine-text.js";
 import { parseRuntimeReminder } from "../../../../../src/infra/providers/llm/runtime-reminder-format.js";
@@ -124,7 +125,7 @@ describe("a runtime notice after a parked batch", () => {
       for (const text of hostText) expect(history.some((message) => textOf(message) === text)).toBe(true);
       const openai = openAIResponsesTarget("openai_api", "o4");
       const failover = JSON.stringify(toOpenAIResponsesRequestInput(openai, history).input);
-      const instructions = resolveOpenAISystemPrompt({ messages: history, systemPrompt: { ...SYSTEM, conversation: tier } });
+      const instructions = renderSystemPrompt(resolveOpenAISystemPrompt({ messages: history, systemPrompt: { ...SYSTEM, conversation: tier } }));
       const fork = JSON.stringify(toOpenAIResponsesRequestInput(openai, await captureForkMessages(history)).input);
       const encoded = (text: string) => JSON.stringify(text).slice(1, -1);
       for (const text of hostText) {

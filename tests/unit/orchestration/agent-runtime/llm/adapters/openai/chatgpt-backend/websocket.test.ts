@@ -288,7 +288,7 @@ describe("the input of a continued WebSocket request", () => {
       content: [{ type: "output_text", text: "answer", annotations: [] }],
     } satisfies ResponseOutputMessage;
     const { input: replay } = buildOpenAIResponseInput({
-      systemPrompt: "",
+      developer: [],
       messages: [{
         kind: "assistant", api: "openai-responses", provider: "openai", accessProvider: "chatgpt", model: "gpt-5.5", timestamp: 1, stopReason: "end_turn",
         content: [{ type: "text", text: "answer", signature: JSON.stringify({ v: 1, id: response.id, ...(phase ? { phase } : {}) }) }],

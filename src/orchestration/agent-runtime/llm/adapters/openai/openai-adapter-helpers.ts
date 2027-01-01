@@ -4,7 +4,7 @@ import { toOpenAIResponsesRequestInput, type ReasoningEffortUpdates } from "../.
 import type { ReasoningEffort } from "../../../../../infra/providers/llm/models/models.js";
 import { sanitizeSurrogates } from "../../history/sanitize-unicode.js";
 import { extractSystemPrompt } from "./openai-helpers.js";
-import { renderSystemPrompt, type SystemPromptTiers } from "../../system-prompt-tiers.js";
+import { renderSystemPrompt, stableSystemPrompt, type SystemPromptTiers } from "../../system-prompt-tiers.js";
 import { OPENAI_RESPONSES_TOOL_PRESENTATION } from "../../provider-description.js";
 import type { StreamOptions, ToolPresentation } from "../../types.js";
 import type { ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
@@ -33,13 +33,45 @@ export function createOpenAITools(
   });
 }
 
-/** The system prompt of a Responses request. Sanitized like every other outbound string: an unpaired surrogate in
- *  the prompt fails the whole request. */
+/** The system prompt of a Responses request: the request's tiers, or the system message of a history that carries the
+ *  prompt itself. */
 export function resolveOpenAISystemPrompt(options: {
   messages: ConversationMessage[];
   systemPrompt?: SystemPromptTiers;
-}): string {
-  return sanitizeSurrogates((options.systemPrompt && renderSystemPrompt(options.systemPrompt)) || extractSystemPrompt(options.messages));
+}): SystemPromptTiers {
+  const { messages, systemPrompt } = options;
+  return systemPrompt && renderSystemPrompt(systemPrompt) ? systemPrompt : stableSystemPrompt(extractSystemPrompt(messages));
+}
+
+/** How a route ends a cached prefix inside the system prompt. `item`: where an input item ends. `breakpoint`: where
+ *  an item ends with an explicit breakpoint. */
+export type OpenAIPromptCacheBoundary = "item" | "breakpoint";
+
+/**
+ * The system prompt as the opening items of a Responses request, with the developer role (ARCH-PROVIDERS-084). With a
+ * `boundary`, each tier is its own item, so agents that share the stable or the session tier read it from the cache
+ * although each agent's own text follows. Without one the prompt is one item: a server that renders the input through a
+ * chat template can refuse a second system message. Sanitized like every other outbound string: an unpaired surrogate
+ * in the prompt fails the whole request.
+ */
+export function openAIDeveloperItems(
+  systemPrompt: SystemPromptTiers,
+  boundary: OpenAIPromptCacheBoundary | undefined,
+): ResponseInput {
+  const item = (text: string, breakpoint: boolean): ResponseInput[number] => ({
+    role: "developer",
+    content: [{ type: "input_text", text: sanitizeSurrogates(text), ...(breakpoint ? { prompt_cache_breakpoint: { mode: "explicit" as const } } : {}) }],
+  });
+  if (boundary === undefined) {
+    const text = renderSystemPrompt(systemPrompt);
+    return text ? [item(text, false)] : [];
+  }
+  const { stable, session, conversation } = systemPrompt;
+  const shared = boundary === "breakpoint";
+  // The breakpoint that OpenAI places at the last message covers the conversation tier.
+  return ([[stable, shared], [session, shared], [conversation, false]] as const)
+    .filter(([tier]) => tier.length > 0)
+    .map(([tier, breakpoint]) => item(tier, breakpoint));
 }
 
 /** The replay identity that a Responses adapter stamps on its turns and lowers history for. */
@@ -55,13 +87,13 @@ interface OpenAIResponseInput {
 }
 
 /**
- * The input of a Responses request: the system prompt as the first item, with the developer role (ARCH-PROVIDERS-084),
- * then the history. With `effortUpdates`, a change of effort inside the conversation is an appended configuration
- * update and `reasoningEffort` is the conversation's baseline (ARCH-CONTEXT-041); without it `reasoningEffort` is
- * undefined and the request runs at its own effort. `history` is the input without the system prompt.
+ * The input of a Responses request: the system prompt's `developer` items (`openAIDeveloperItems`), then the history.
+ * With `effortUpdates`, a change of effort inside the conversation is an appended configuration update and
+ * `reasoningEffort` is the conversation's baseline (ARCH-CONTEXT-041); without it `reasoningEffort` is undefined and
+ * the request runs at its own effort. `history` is the input without the system prompt.
  */
 export function buildOpenAIResponseInput(options: {
-  systemPrompt: string;
+  developer: ResponseInput;
   messages: ConversationMessage[];
   accessProvider: AccessProviderId;
   model: string;
@@ -92,6 +124,5 @@ export function buildOpenAIResponseInput(options: {
   // at the one adapter boundary.
   // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: convert the canonical response input union to the SDK wire union
   const history = converted.input as ResponseInput;
-  const developer: ResponseInput = options.systemPrompt ? [{ role: "developer", content: [{ type: "input_text", text: options.systemPrompt }] }] : [];
-  return { input: [...developer, ...history], history, reasoningEffort: converted.reasoningEffort };
+  return { input: [...options.developer, ...history], history, reasoningEffort: converted.reasoningEffort };
 }

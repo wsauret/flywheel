@@ -240,7 +240,7 @@ Not: Deriving session identity from the prompt-cache key.
 
 ## ARCH-PROVIDERS-027: Prompt-prefix holds belong to request admission
 
-Request admission decides when a workflow attempt's first model request reaches the provider, not the workflow host. The hold key is the prompt prefix that the serving route states it can share between conversations, so a route that cannot share a prefix never holds a request. On a Responses route that prefix starts with the developer item that carries the system prompt. Chats and subagents never take the hold.
+Request admission decides when a workflow attempt's first model request reaches the provider, not the workflow host. The hold key is the prompt prefix that the serving route states it can share between conversations, so a route that cannot share a prefix never holds a request. On a Responses route that prefix starts with the developer items that carry the system prompt. Chats and subagents never take the hold.
 
 Because: Only request admission knows the serving route and the exact prompt that decide whether two requests share a cached prefix.
 Not: Staggering attempt starts in workflow admission.
@@ -483,11 +483,11 @@ Usage records how many cache-write tokens the provider created at each lifetime,
 Because: A one-hour write costs more than a five-minute write, and one rate for both understates the cost of a chat.
 Not: One cache-write rate for every lifetime.
 
-## ARCH-PROVIDERS-084: A Responses request carries the system prompt as its first input item
+## ARCH-PROVIDERS-084: A Responses request opens with the system prompt
 
-A Responses request carries the rendered system prompt as its first input item, with the developer role, and sends no top-level instructions.
-Because: Newer models place top-level instructions after the input and never read them from the prompt cache.
-Not: Top-level instructions for some model versions and a developer item for others.
+A Responses request opens with the system prompt, with the developer role, and sends no top-level instructions. On OpenAI's own routes each cache tier of the prompt is its own item, and each shared tier ends with a cache breakpoint where the route takes one. Another Responses route gets the prompt as one item.
+Because: Newer models never cache top-level instructions, and they cache a shared prefix only where an item or a breakpoint ends it, before an agent's own text.
+Not: Top-level instructions for some model versions and a developer item for others, or separate items on every route, because a server that applies a chat template can refuse a second system message.
 
 ## ARCH-PROVIDERS-098: The tool form of a Responses request follows the model
 

@@ -1,8 +1,10 @@
 import type { AccessProviderId } from "../../../../../infra/providers/llm/access/access-provider.js";
 import type { ModelInfo } from "../../../../../infra/providers/llm/models/models.js";
-import { buildOpenAIResponseInput, createOpenAITools, resolveOpenAISystemPrompt } from "./openai-adapter-helpers.js";
+import { buildOpenAIResponseInput, createOpenAITools, openAIDeveloperItems, resolveOpenAISystemPrompt } from "./openai-adapter-helpers.js";
 import { responsesToolPresentation } from "../../provider-description.js";
-import { buildOpenAIParams, openAIWireReasoningEffort } from "./openai-helpers.js";
+import { buildOpenAIParams, openAIAcceptsPromptCacheOptions, openAIWireReasoningEffort } from "./openai-helpers.js";
+import { sanitizeSurrogates } from "../../history/sanitize-unicode.js";
+import { renderSystemPrompt } from "../../system-prompt-tiers.js";
 import { supportsAdaptiveEffort, supportsReasoningEffortUpdates } from "../../../../../infra/providers/llm/models/model-compat.js";
 import { immutablePreparedRequest, resolveCacheRetention, type PreparedProviderRequest, type StreamOptions, type ToolPresentation } from "../../types.js";
 
@@ -11,7 +13,7 @@ type OpenAIResponseParams = ReturnType<typeof buildOpenAIParams>;
 export type PreparedOpenAIResponsesRequest = PreparedProviderRequest<"openai-responses", OpenAIResponseParams>;
 
 /** Prepares the complete Responses request without constructing a transport client. `messages` holds the input
- *  without the system prompt, which `systemPrompt` holds and the input carries as its first item. */
+ *  without the system prompt, which `systemPrompt` holds and the input carries as its opening items. */
 export function prepareOpenAIResponsesRequest(input: {
   accessProvider: AccessProviderId;
   model: string;
@@ -28,12 +30,17 @@ export function prepareOpenAIResponsesRequest(input: {
   const effort = input.options.reasoningEffort ?? "medium";
   const options = { ...input.options, reasoningEffort: effort, cacheRetention: resolveCacheRetention(accessProvider, input.options) };
   const systemPrompt = resolveOpenAISystemPrompt({ messages: options.messages, systemPrompt: options.systemPrompt });
+  const isOpenAIRoute = accessProvider === "openai_api" || accessProvider === "chatgpt";
   // Only OpenAI's own routes take an appended effort update; another route that serves the same model runs at the
   // request's effort.
-  const takesEffortUpdates = info.reasoning && (accessProvider === "openai_api" || accessProvider === "chatgpt") && supportsReasoningEffortUpdates(model);
+  const takesEffortUpdates = info.reasoning && isOpenAIRoute && supportsReasoningEffortUpdates(model);
+  // The ChatGPT backend caches the prefix that ends with an item and refuses a breakpoint. The OpenAI API caches inside
+  // the prompt only at a breakpoint, which a cache-disabled request must not carry.
+  const breakpoints = openAIAcceptsPromptCacheOptions(accessProvider, info) && options.cacheRetention !== "none";
+  const boundary = breakpoints ? "breakpoint" : isOpenAIRoute ? "item" : undefined;
   const supportsAdaptive = supportsAdaptiveEffort(accessProvider, model);
   const prepared = buildOpenAIResponseInput({
-    systemPrompt,
+    developer: openAIDeveloperItems(systemPrompt, boundary),
     messages: options.messages,
     accessProvider,
     model,
@@ -58,7 +65,7 @@ export function prepareOpenAIResponsesRequest(input: {
   return immutablePreparedRequest<PreparedOpenAIResponsesRequest>({
     endpoint: "openai-responses",
     params,
-    systemPrompt,
+    systemPrompt: sanitizeSurrogates(renderSystemPrompt(systemPrompt)),
     messages: prepared.history,
     tools: params.tools,
     providerOptions: options.providerOptions,

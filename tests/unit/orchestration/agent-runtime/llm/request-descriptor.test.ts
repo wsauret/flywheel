@@ -241,6 +241,41 @@ describe("immutable prepared provider requests", () => {
     expect(Object.isFrozen(openai.params.input)).toBe(true);
   });
 
+  // ARCH-PROVIDERS-084: agents that share a tier share its cached prefix only where the route ends one.
+  describe("the system prompt of a Responses request", () => {
+    const tiers = { stable: "STABLE", session: "SESSION", conversation: "OWN" };
+    const developerContent = (accessProvider: "openai_api" | "chatgpt" | "github_copilot", change: Partial<StreamOptions> = {}, cacheWrite = 1) => {
+      const { params } = prepareOpenAIResponsesRequest({
+        accessProvider, model: "gpt-test", info: { ...info, cost: { input: 1, output: 1, cacheWrite } }, isChatGPT: accessProvider === "chatgpt",
+        options: { ...directOptions, systemPrompt: tiers, cacheRetention: "5m", ...change },
+      });
+      return (Array.isArray(params.input) ? params.input : []).flatMap((item) => "content" in item && "role" in item && item.role === "developer" ? [item.content] : []);
+    };
+    const plain = (text: string) => [{ type: "input_text" as const, text }];
+    const marked = (text: string) => [{ type: "input_text" as const, text, prompt_cache_breakpoint: { mode: "explicit" as const } }];
+
+    test("is one item for each tier on ChatGPT, which refuses a breakpoint", () => {
+      expect(developerContent("chatgpt")).toEqual([plain("STABLE"), plain("SESSION"), plain("OWN")]);
+    });
+
+    test("ends a cache breakpoint after each shared tier on the OpenAI API", () => {
+      expect(developerContent("openai_api")).toEqual([marked("STABLE"), marked("SESSION"), plain("OWN")]);
+    });
+
+    test("carries no breakpoint when caching is off or the model prices no cache write", () => {
+      expect(developerContent("openai_api", { cacheRetention: "none" })).toEqual([plain("STABLE"), plain("SESSION"), plain("OWN")]);
+      expect(developerContent("openai_api", {}, 0)).toEqual([plain("STABLE"), plain("SESSION"), plain("OWN")]);
+    });
+
+    test("stays one item on a route that OpenAI does not run", () => {
+      expect(developerContent("github_copilot")).toEqual([plain("STABLE\n\n---\n\nSESSION\n\n---\n\nOWN")]);
+    });
+
+    test("leaves out an empty tier", () => {
+      expect(developerContent("chatgpt", { systemPrompt: { ...tiers, conversation: "" } })).toEqual([plain("STABLE"), plain("SESSION")]);
+    });
+  });
+
   // ARCH-PROVIDERS-084: the system prompt opens the input, so a later change of the history never moves it.
   test.each(["openai_api", "chatgpt", "github_copilot"] as const)("Responses on %s sends the system prompt as the first developer item and no instructions", (accessProvider) => {
     const prepared = prepareOpenAIResponsesRequest({ accessProvider, model: "gpt-test", info, isChatGPT: accessProvider === "chatgpt", options });
