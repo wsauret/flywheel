@@ -1,0 +1,30 @@
+docs/architecture-intent/providers.md
+  h_4b47e9e4a8b456 243,486,488-490
+src/orchestration/agent-runtime/llm/adapters/openai/openai-adapter-helpers.ts
+  h_4b47e9e4a8b456 7,36-37,41-74,90-93,96,127
+src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.ts
+  h_4b47e9e4a8b456 48,207
+src/orchestration/agent-runtime/llm/adapters/openai/openai-responses.ts
+  h_4b47e9e4a8b456 3,5-7,16,33,36-40,43,68
+src/orchestration/agent-runtime/llm/system-prompt-tiers.ts
+  h_4b47e9e4a8b456 18-20
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host-notices.test.ts
+  h_4b47e9e4a8b456 13,128
+tests/unit/orchestration/agent-runtime/llm/adapters/openai/chatgpt-backend/websocket.test.ts
+  h_4b47e9e4a8b456 291
+tests/unit/orchestration/agent-runtime/llm/request-descriptor.test.ts
+  h_4b47e9e4a8b456 244-278
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-tiers.test.ts
+  h_4b47e9e4a8b456 10,147-148
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6bc24ee8a3fdfb00c52a2daecf81335b6561358f",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
