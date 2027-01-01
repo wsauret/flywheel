@@ -1,0 +1,46 @@
+src/orchestration/agent-runtime/llm/history/runtime-reminders.ts
+  h_4b47e9e4a8b456 84-85
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-bridge.ts
+  h_4b47e9e4a8b456 25,327
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-gate.ts
+  h_4b47e9e4a8b456 5,94-97,105,140,187,190,251-256
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host-plugin/hooks/register.js.txt
+  h_4b47e9e4a8b456 40-45
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host.ts
+  h_4b47e9e4a8b456 22,85,684,690
+src/orchestration/modules/provider-claude-agent-sdk/bridge/bridge.ts
+  h_4b47e9e4a8b456 461,586
+src/orchestration/modules/provider-claude-agent-sdk/engine/model-statement.ts
+  h_4b47e9e4a8b456 1-36
+src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.ts
+  h_4b47e9e4a8b456 78
+src/orchestration/modules/provider-claude-agent-sdk/engine/step-gate-plugin/hooks/register.js.txt
+  h_4b47e9e4a8b456 11,13,17,22-26,32,40-45,47
+src/orchestration/modules/provider-claude-agent-sdk/engine/step-gate.ts
+  h_4b47e9e4a8b456 9,11,61-63,73-74,85,91-92,112,206-207,209,214-217
+src/orchestration/modules/provider-claude-agent-sdk/engine/transcript.ts
+  h_4b47e9e4a8b456 11,39-41,237
+src/orchestration/modules/provider-claude-agent-sdk/query/in-place.ts
+  h_4b47e9e4a8b456 26-32,213,215,230-231
+tests/integration/orchestration/modules/provider-claude-agent-sdk/_agent-host.ts
+  h_4b47e9e4a8b456 30-43
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host.test.ts
+  h_4b47e9e4a8b456 23,380,382-383,416-439,663
+tests/integration/orchestration/modules/provider-claude-agent-sdk/engine-wire.test.ts
+  h_4b47e9e4a8b456 23,225-256
+tests/integration/providers/claude-sdk-subscription-real.test.ts
+  h_4b47e9e4a8b456 155
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/transcript.test.ts
+  h_4b47e9e4a8b456 62-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c6dd561ac5832e55eff20e03839483aa22de3cec",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
