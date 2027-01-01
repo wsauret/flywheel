@@ -199,7 +199,7 @@ describe("auth cli", () => {
         await runAuth(["login"], { ...DIRECTORIES, accountHome, userDataRoot }, dependencies).catch(() => undefined)
         const picker = lines.join("\n")
         expect(picker.indexOf("Custom providers (flywheel.toml):")).toBeGreaterThan(picker.indexOf("Exa web search (API key)"))
-        expect(picker).toMatch(/Custom providers \(flywheel\.toml\):\n {2}14\) fixture \(API key\)/)
+        expect(picker).toMatch(/Custom providers \(flywheel\.toml\):\n {2}15\) fixture \(API key\)/)
         expect(picker).not.toContain("ollama")
 
         // A local provider takes no key: no login or logout names it, and status says so.
@@ -248,8 +248,8 @@ describe("auth cli", () => {
       await auth(["login"])
       expect(promptCalls.map(({ question }) => question)).toEqual([
         "Enter number (or q to cancel): ",
-        "99 is not a choice. Enter a number from 1 to 13 (or q to cancel): ",
-        "two is not a choice. Enter a number from 1 to 13 (or q to cancel): ",
+        "99 is not a choice. Enter a number from 1 to 14 (or q to cancel): ",
+        "two is not a choice. Enter a number from 1 to 14 (or q to cancel): ",
         "Enter the OpenAI API key: ",
       ])
       expect(mockLoginWithApiKey).toHaveBeenCalledWith("openai_api", "[redacted secret]", CREDENTIALS, expect.any(Function), expect.anything(), mockSettleCatalog)
@@ -424,16 +424,17 @@ describe("auth cli", () => {
       expect(output).toContain("3) Anthropic Subscription (external login)")
       expect(output).toContain("4) OpenCode Go (API key)")
       expect(output).toContain("5) OMP Pass (API key)")
-      expect(output).toContain("6) OpenRouter (API key)")
-      expect(output).toContain("7) DeepSeek (API key)")
-      expect(output).toContain("8) Google (API key)")
-      expect(output).toContain("9) Google Vertex (API key)")
+      expect(output).toContain("6) Fireworks Nexus (API key)")
+      expect(output).toContain("7) OpenRouter (API key)")
+      expect(output).toContain("8) DeepSeek (API key)")
+      expect(output).toContain("9) Google (API key)")
+      expect(output).toContain("10) Google Vertex (API key)")
       // Google Antigravity is off by default, so it lists only once its module is on (PI-MODEL-096).
       expect(output).not.toContain("Google Antigravity")
-      expect(output).toContain("10) ChatGPT (browser OAuth)")
-      expect(output).toContain("11) GitHub Copilot (device code)")
-      expect(output).toContain("12) SuperGrok (device code)")
-      expect(output).toContain("13) Exa web search (API key)")
+      expect(output).toContain("11) ChatGPT (browser OAuth)")
+      expect(output).toContain("12) GitHub Copilot (device code)")
+      expect(output).toContain("13) SuperGrok (device code)")
+      expect(output).toContain("14) Exa web search (API key)")
     })
   })
 

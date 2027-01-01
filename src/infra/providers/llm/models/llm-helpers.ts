@@ -20,7 +20,7 @@ export type UsagePriceResult =
 /** The service that a provider billed a request at, when it is not the standard one. */
 export type ServedTier = "fast" | "flex";
 
-const MISSING_RATE_CARD: ModelPricing = Object.freeze({ status: "unavailable", reason: "missing-rate-card" });
+const MISSING_RATE_CARD = Object.freeze({ status: "unavailable", reason: "missing-rate-card" } as const);
 
 /** The rates of a request that the route billed at `tier`. A fast request has its own catalog rates, and a fast
  *  request that no catalog prices has no price: the standard rates would state too low a cost. OpenAI bills flex
@@ -59,7 +59,7 @@ export function computeUsagePrice(
   pricing: ModelPricing,
   fallbacks: CacheRateFallbacks = { cacheReadRatio: 0, cacheWriteRatio: 0 },
 ): UsagePriceResult {
-  if (pricing.status === "unavailable") return pricing;
+  if (pricing.status === "unavailable") return MISSING_RATE_CARD;
   const standard = normalizeTier(pricing.rateCard, fallbacks);
   const rateCard: NormalizedModelRateCard = Object.freeze({
     standard,

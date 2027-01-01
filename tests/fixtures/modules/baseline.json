@@ -1991,6 +1991,7 @@
       "provider-chatgpt",
       "provider-claude-agent-sdk",
       "provider-deepseek",
+      "provider-fireworks-nexus",
       "provider-github-copilot",
       "provider-google-antigravity",
       "provider-google-api",
@@ -2060,6 +2061,7 @@
       "chatgpt",
       "claude_agent_sdk",
       "deepseek",
+      "fireworks_nexus",
       "github_copilot",
       "google_antigravity",
       "google_api",
@@ -2098,6 +2100,13 @@
         "shortName": "DeepSeek",
         "billing": "metered",
         "catalogId": "deepseek"
+      },
+      {
+        "id": "fireworks_nexus",
+        "displayName": "Fireworks Nexus Subscription",
+        "shortName": "Fireworks Nexus",
+        "billing": "subscription",
+        "catalogId": "fireworks-ai"
       },
       {
         "id": "github_copilot",

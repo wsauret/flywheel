@@ -4,6 +4,7 @@ import { anthropicApiModule } from "./modules/provider-anthropic-api/module.js"
 import { chatgptModule } from "./modules/provider-chatgpt/module.js"
 import { claudeAgentSdkModule } from "./modules/provider-claude-agent-sdk/module.js"
 import { deepseekModule } from "./modules/provider-deepseek/module.js"
+import { fireworksNexusModule } from "./modules/provider-fireworks-nexus/module.js"
 import { githubCopilotModule } from "./modules/provider-github-copilot/module.js"
 import { googleAntigravityModule } from "./modules/provider-google-antigravity/module.js"
 import { googleApiModule } from "./modules/provider-google-api/module.js"
@@ -21,6 +22,6 @@ import { webExaModule } from "./modules/web-exa.js"
  *  registry alone, so it loads the provider definitions and never a tool or
  *  another module. Loading it also publishes how `[custom_providers]`
  *  entries become modules. */
-export const CREDENTIAL_PROVIDER_MODULES = [anthropicApiModule, chatgptModule, claudeAgentSdkModule, deepseekModule, githubCopilotModule, googleAntigravityModule, googleApiModule, googleVertexModule, ompPassModule, openaiApiModule, opencodeGoModule, openrouterModule, supergrokModule, webExaModule] as const satisfies readonly FirstPartyModule[]
+export const CREDENTIAL_PROVIDER_MODULES = [anthropicApiModule, chatgptModule, claudeAgentSdkModule, deepseekModule, fireworksNexusModule, githubCopilotModule, googleAntigravityModule, googleApiModule, googleVertexModule, ompPassModule, openaiApiModule, opencodeGoModule, openrouterModule, supergrokModule, webExaModule] as const satisfies readonly FirstPartyModule[]
 publishShippedCredentialProviders(CREDENTIAL_PROVIDER_MODULES)
 publishCustomProviderModules(customProviderModules)

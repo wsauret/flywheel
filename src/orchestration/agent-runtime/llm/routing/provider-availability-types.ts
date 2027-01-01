@@ -60,13 +60,15 @@ export type SubscriptionSpendAuthorizationResolver = (candidate: Extract<AccessP
 
 /** Secret-free request-local view of a provider's allowance for one
  *  candidate, as the provider's own admission decided it. `refused` stops the
- *  candidate before any adapter is built with the provider's reason; a finite
- *  or pooled view is left for affordability to price against; `unknown` says
- *  the provider states nothing and the kernel does not gate on allowance. */
+ *  candidate before any adapter is built with the provider's reason, and its
+ *  `resetsAtMs` states when a spent limit that caused it resets, so a request
+ *  that no other route serves can wait for it; a finite or pooled view is left
+ *  for affordability to price against; `unknown` says the provider states
+ *  nothing and the kernel does not gate on allowance. */
 export type SubscriptionAllowanceAdmission =
   | { readonly freshness: "fresh" | "stale"; readonly allowance: "finite"; readonly metric?: "premium_interactions" | "ai_credits"; readonly remaining?: number }
   | { readonly freshness: "fresh" | "stale"; readonly allowance: "pooled"; readonly usedCredits: number }
-  | { readonly allowance: "refused"; readonly detail: string }
+  | { readonly allowance: "refused"; readonly detail: string; readonly resetsAtMs?: number }
   | { readonly allowance: "unknown" };
 export type SubscriptionAllowanceResolver = (candidate: AccessProviderCandidate) => SubscriptionAllowanceAdmission;
 

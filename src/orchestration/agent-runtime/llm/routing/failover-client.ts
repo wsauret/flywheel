@@ -781,9 +781,11 @@ function spendModeState(
 ): QuotaState {
   if (candidate.spendMode === "included") {
     const allowance = subscriptionAllowanceFor?.(candidate);
-    return allowance?.allowance === "refused"
-      ? { available: false, kind: "terminal", reason: "ineligible", detail: allowance.detail, reset: undefined }
-      : UNMETERED;
+    if (allowance?.allowance !== "refused") return UNMETERED;
+    const { detail, resetsAtMs } = allowance;
+    return resetsAtMs === undefined
+      ? { available: false, kind: "terminal", reason: "ineligible", detail, reset: undefined }
+      : { available: false, kind: "terminal", reason: "quota", detail, reset: { atMs: resetsAtMs, hold: { kind: "usage_limit", stated: true } }, ownReset: true };
   }
   if (candidate.kind === "singleton" || candidate.spendMode === "direct_api") return UNMETERED;
   const authorized = (() => {

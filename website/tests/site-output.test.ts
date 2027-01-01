@@ -41,7 +41,7 @@ describe("built site output", () => {
     expect(header).toContain('href="#install"');
   });
 
-  test("lists all six subscription providers with inline monochrome SVG marks below the section copy", () => {
+  test("lists all seven subscription providers with inline monochrome SVG marks below the section copy", () => {
     const subscriptions = html.match(/<section\b[^>]*\bid="subscriptions"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "";
     const copyIndex = subscriptions.search(/<p\b[^>]*\bclass="body"[^>]*>/);
     const listMatch = subscriptions.match(/<ul\b[^>]*\bclass="provider-list"[^>]*>([\s\S]*?)<\/ul>/);
@@ -52,8 +52,8 @@ describe("built site output", () => {
     expect(list).not.toMatch(/<(?:img|image|use)\b/);
 
     const items = [...list.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map((match) => match[1]);
-    expect(items).toHaveLength(6);
-    const expectedNames = ["Claude", "ChatGPT", "GitHub Copilot", "SuperGrok", "OpenCode Go", "OMP Pass"];
+    expect(items).toHaveLength(7);
+    const expectedNames = ["Claude", "ChatGPT", "GitHub Copilot", "SuperGrok", "OpenCode Go", "OMP Pass", "Fireworks Nexus"];
     const sizes = new Set<string>();
     items.forEach((item, index) => {
       const svg = item.match(/<svg\b[^>]*>[\s\S]*?<\/svg>/)?.[0] ?? "";

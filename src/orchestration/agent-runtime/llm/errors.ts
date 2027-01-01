@@ -104,6 +104,12 @@ export function clientRestrictedRefusal(status: number | undefined, message: str
   return new ModelAccessRefusedError(message, { kind: "model" }, { cause });
 }
 
+/** Whether the `error` object of a 404 states that the service has no such model for the account, as Fireworks does. A
+ *  404 with other fields can have another cause: OpenRouter answers one when no allowed host can take the request. */
+export function statesMissingModel(error: { readonly code?: unknown; readonly param?: unknown }): boolean {
+  return error.code === "NOT_FOUND" && error.param === "model";
+}
+
 /** Terminal provider quota evidence whose durable routing effect is owned by
  * the caller after it saves the failed turn. The bound settlement targets the
  * exact candidate, including its spend mode. */

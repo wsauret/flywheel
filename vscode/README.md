@@ -37,7 +37,7 @@ Agents work in a background service, so you can reload or close VS Code in the m
 
 ### Keep going when an account hits its limit
 
-Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. It never touches paid overage until you allow it. If every account is spent, your session can wait for the reset and carry on.
+Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, OMP Pass, or Fireworks Nexus, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. It never touches paid overage until you allow it. If every account is spent, your session can wait for the reset and carry on.
 
 You can also add API keys for Anthropic, OpenAI, Google, DeepSeek, OpenRouter, or any OpenAI-compatible endpoint. An API key serves only when no subscription can.
 

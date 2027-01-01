@@ -23,7 +23,7 @@ import type { ModelInfo, ReasoningEffort } from "../../../../../infra/providers/
 import { coalesceRepeats } from "../../../../../infra/diagnostics/repeat-coalescer.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
 import { asRecord } from "../../../../../infra/guards/record.js";
-import { classifyQuotaError, ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, OutputLengthExceededError } from "../../errors.js";
+import { classifyQuotaError, ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, OutputLengthExceededError, statesMissingModel } from "../../errors.js";
 import type { CompletedStopReason } from "../../../../../infra/providers/llm/conversation/messages.js";
 import { parseToolArguments } from "../../../../../infra/providers/llm/json-parse.js";
 import { httpStatusOf, normalizeProviderAttemptFailure } from "../../stream/provider-failure.js";
@@ -128,6 +128,7 @@ function classifyChatCompletionsError(err: unknown, wire: readonly ChatCompletio
       return new ContextLengthExceededError(err.message, { cause: err });
     }
     if (status === undefined && err.code === "content_filter") return new ContentFilteredError(err.message, { cause: err });
+    if (status === 404 && statesMissingModel(err)) return new ModelAccessRefusedError(err.message, { kind: "model" }, { cause: err });
     const imageRefusal = chatCompletionsImageRefusal(err, status, wire);
     if (imageRefusal) return imageRefusal;
     if (status !== undefined && status >= 500) return new LlmStreamError(err.message, "overload", undefined, { cause: err });
@@ -215,7 +216,7 @@ function mapChatCompletionsStopReason(finishReason: string): CompletedStopReason
  *  explicit off because several mirrors (gemini, gpt) default reasoning on
  *  as the upstream adapter found; always-thinking models
  *  that reject off get the param omitted. Other endpoints take the flat
- *  OpenAI `reasoning_effort`, omitted when off. OMP Pass reasons when the param
+ *  OpenAI `reasoning_effort`, omitted when off. OMP Pass and Fireworks Nexus reason when the param
  *  is omitted, so off needs an explicit `none` on each model that declares it;
  *  a model that does not declare it always reasons. DeepSeek thinks by default, so off needs
  *  an explicit `thinking: disabled`; it also rejects a named or required
@@ -239,7 +240,7 @@ function chatCompletionsReasoningParams(
     return supportsThinkingDisable(modelId) ? { reasoning: { effort: "none" } } : {};
   }
   if (wireEffort) return { reasoning_effort: wireEffort };
-  return accessProvider === "omp_pass" && supportsReasoningOff(info) ? { reasoning_effort: "none" } : {};
+  return (accessProvider === "omp_pass" || accessProvider === "fireworks_nexus") && supportsReasoningOff(info) ? { reasoning_effort: "none" } : {};
 }
 
 /** Anthropic served through proxies requires the `tools` param whenever the

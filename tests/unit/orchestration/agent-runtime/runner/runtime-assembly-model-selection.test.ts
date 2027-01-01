@@ -287,6 +287,8 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
   const elsewhere: unknown = await assemble({ eligibility: refusing("deepseek"), saved: haikuRole }).catch((error: unknown) => error)
   expect(elsewhere).toMatchObject(waitsFor("claude-haiku-4.5"))
   expect(elsewhere).not.toHaveProperty("unserved.answer")
+  // Nexus models have no shared models.dev identity, so the provider's own names decide what it can serve.
+  await expect(assemble({ eligibility: refusing("fireworks_nexus"), saved: { model: "glm-5.3", effort: "low" } })).rejects.toMatchObject({ unserved: { answer: "Reconnect Fireworks Nexus Subscription with /auth." } })
   const refusedUnlisted = assemble({ eligibility: refusing("deepseek"), saved: { model: "no-such-model-x1", effort: "low" } })
   await expect(refusedUnlisted).rejects.toMatchObject({ _tag: "ModelUnavailable", missing: "login" })
   await expect(refusedUnlisted).rejects.toThrow('No provider catalog lists the model "no-such-model-x1". Reconnect DeepSeek API Key with /auth, or choose a model')

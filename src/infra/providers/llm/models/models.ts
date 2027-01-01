@@ -88,7 +88,8 @@ export type ModelPricingProvenance =
 
 export type ModelPricing =
   | { readonly status: "available"; readonly rateCard: ModelCost; readonly provenance: ModelPricingProvenance }
-  | { readonly status: "unavailable"; readonly reason: "missing-rate-card" };
+  /** `response-stated`: the route has no fixed price, and each response states its cost (PI-MODEL-048). */
+  | { readonly status: "unavailable"; readonly reason: "missing-rate-card" | "response-stated" };
 
 /** The Fast service that one exact route offers for a model (PI-MODEL-107). */
 export interface ModelFast {

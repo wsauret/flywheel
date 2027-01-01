@@ -44,7 +44,7 @@ Open **Review** or type `/review` to see the net Git changes from this chat and 
 
 <p align="center"><img src="https://flywl.sh/media/usage.webp" alt="Flywheel's usage screen: one ChatGPT account has used all of its quota and resets in 3 hours, and a second account has used 18%" width="75%"></p>
 
-Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, or OMP Pass, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. Where providers report reset times, it uses the quota that expires soonest first. It never touches paid overage until you allow it.
+Connect Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, OMP Pass, or Fireworks Nexus, with several accounts if you have them. When one runs out in the middle of a turn, Flywheel continues that turn on the next account that has the same model. Where providers report reset times, it uses the quota that expires soonest first. It never touches paid overage until you allow it.
 
 If every account is spent at 2 a.m., your session can wait for the reset and carry on by itself.
 

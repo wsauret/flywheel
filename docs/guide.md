@@ -6,7 +6,7 @@ This guide holds the details that the [README](../README.md) leaves out. For eve
 
 Use `/auth` in Flywheel, or `flywheel auth login` in a shell, to connect an account. Flywheel works with:
 
-- subscriptions: Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, and OMP Pass
+- subscriptions: Claude, ChatGPT, GitHub Copilot, SuperGrok, OpenCode Go, OMP Pass, and Fireworks Nexus
 - API keys: Anthropic, OpenAI, Google, Vertex AI express, DeepSeek, OpenRouter, or a [compatible endpoint](../src/workflows/docs/custom-providers.md)
 - a local OpenAI-compatible server that does not require a key
 

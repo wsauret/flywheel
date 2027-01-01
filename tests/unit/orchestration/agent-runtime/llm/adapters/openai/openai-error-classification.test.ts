@@ -3,7 +3,7 @@ import OpenAI from "openai";
 import { mapChatGptAdapterEvents } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/sse.js";
 import { ChatGptAdapterApiError, parseChatGptAdapterErrorResponse } from "../../../../../../../src/orchestration/agent-runtime/llm/chatgpt-adapter-error.js";
 import { classifyOpenAIStreamError, classifyResponseFailed, createOpenAIStream } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai-helpers.js";
-import { ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
+import { ContentFilteredError, ContentRefusedError, ContextLengthExceededError, LlmStreamError, ModelAccessRefusedError, ProviderRequestValidationError, QuotaCoordinationError, QuotaExhaustedError } from "../../../../../../../src/orchestration/agent-runtime/llm/errors.js";
 import { createChatCompletionsAdapter } from "../../../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
 import { classifyProviderFailure, isFailoverFailure, isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderAttemptFailure, providerAnswer } from "../../../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { ApiError, fromStreamError } from "../../../../../../../src/orchestration/agent-runtime/llm/routing/runtime-errors.js";
@@ -354,6 +354,16 @@ describe("chat-completions error classification", () => {
       expect(failure._tag).toBe(kind === "overload" ? "OverloadedFailure" : "RateLimitFailure");
       expect("status" in failure ? failure.status : undefined).toBe(status);
       expect(isProviderAttributedFailure(failure)).toBe(true);
+    }
+  });
+
+  test("a 404 that names the model parameter refuses the model, and any other 404 stays a provider error", async () => {
+    const missing = { code: "NOT_FOUND", param: "model", message: "Model not found, inaccessible, and/or not deployed" };
+    const refused = await chatCompletionsFailure(404, missing);
+    expect(refused).toBeInstanceOf(ModelAccessRefusedError);
+    expect(normalizeProviderAttemptFailure(refused).failure._tag).toBe("ModelAccessFailure");
+    for (const other of [{ ...missing, param: "tools" }, { ...missing, code: 404 }, { code: "NOT_FOUND", message: missing.message }]) {
+      expect(normalizeProviderAttemptFailure(await chatCompletionsFailure(404, other)).failure._tag).toBe("InvalidRequestFailure");
     }
   });
 

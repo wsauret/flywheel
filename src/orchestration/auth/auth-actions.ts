@@ -220,14 +220,15 @@ function apiKeyIdentity(entered: string, resolved: Redacted.Redacted<string>): s
 
 const namesVariable = (key: string): boolean => apiKeyReference(key)?.kind === "variable";
 
-/** The credential that an entered key stores: the key as entered and, for a provider that addresses every request to
- *  the key's project, the project that the provider finds from the resolved key (ARCH-PROVIDERS-082). A discovery that
- *  fails throws its cause, and the login stores nothing. */
+/** The credential that an entered key stores, after the provider's own check of the resolved key: the key as entered
+ *  and, for a provider that addresses every request to the key's project, the project that the provider finds from the
+ *  resolved key (ARCH-PROVIDERS-082). A check or a discovery that fails throws its cause, and nothing is stored. */
 async function apiKeyLoginCredential(providerId: CredentialProviderId, key: string, resolved: Redacted.Redacted<string>): Promise<Credential> {
   const definition = installedAccessProviderDefinitions().find((candidate) => candidate.auth.kind === "api_key" && credentialIdOf(candidate) === providerId);
-  const discoverProject = definition?.auth.kind === "api_key" ? definition.auth.discoverProject : undefined;
-  if (discoverProject === undefined) return { type: "api_key", key };
-  return { type: "api_key", key, project: await discoverProject(resolved) };
+  if (definition?.auth.kind !== "api_key") return { type: "api_key", key };
+  const { checkKey, discoverProject } = definition.auth;
+  await checkKey?.(resolved);
+  return { type: "api_key", key, ...(discoverProject === undefined ? {} : { project: await discoverProject(resolved) }) };
 }
 
 /** Re-authenticates one API-key account and replaces it only if the selected
@@ -241,7 +242,7 @@ export async function reconnectWithApiKey({ providerId, instanceId }: Subscripti
   const resolved = await requireKey(resolveKey, original, { again: true });
   // The account keeps its name, unless that name is a variable that the old or the new key names.
   const renamed = namesVariable(original) || (expected.type === "api_key" && namesVariable(expected.key));
-  const replacement = { type: "api_key", key: original } as const;
+  const replacement = await apiKeyLoginCredential(providerId, original, resolved);
   const receipt = await replaceCredentialInstanceWithReceipt(providerId, instanceId, expected, replacement, authDir, installedCredentialSlotClassifier(), undefined, renamed ? apiKeyIdentity(original, resolved) : undefined);
   if (receipt === undefined) return false;
   await settleOrRollback(

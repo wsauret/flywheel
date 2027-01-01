@@ -207,11 +207,12 @@ function providerListsModel(providerId: string, model: string, userDataRoot: str
 
 /** The models that the models.dev rows of `providers` list, in the current or the bundled document. */
 function modelsDevModels(providers: readonly AccessProviderDefinition[], userDataRoot: string): ReadonlySet<string> {
-  const namespaces = [...new Set(providers.flatMap((provider) =>
-    provider.catalogId === undefined ? provider.dynamicCatalog?.modelsDevCatalogIds ?? [] : [provider.catalogId]))];
   const client = getSharedModelsClient(userDataRoot);
-  return new Set((["current", "bundled"] as const).flatMap((document) => client.getProviderCatalog(namespaces, Number.MAX_SAFE_INTEGER - 1, document)
-    .map((row) => row.canonical?.modelId ?? canonicalCatalogModelId(row.wireModelId).modelId)));
+  return new Set(providers.flatMap(({ catalogId, dynamicCatalog }) => {
+    const namespaces = catalogId === undefined ? dynamicCatalog?.modelsDevCatalogIds ?? [] : [catalogId];
+    return (["current", "bundled"] as const).flatMap((document) => client.getProviderCatalog(namespaces, Number.MAX_SAFE_INTEGER - 1, document)
+      .map((row) => (dynamicCatalog?.canonicalizeWireId?.(row.wireModelId) ?? row.canonical ?? canonicalCatalogModelId(row.wireModelId)).modelId));
+  }));
 }
 
 /** Whether a saved account listing of the profile at `profileDirectory` names `model`. A live listing can name a model

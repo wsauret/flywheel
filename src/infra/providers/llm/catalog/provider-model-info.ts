@@ -97,11 +97,16 @@ export function callsToolsOnText(info: ModelInfo): boolean {
     && info.modalities.output.every((modality) => modality === "text");
 }
 
-/** A route is listed only when Flywheel can price it for tiering and use it for
- *  agentic coding. */
+/** Whether the cost of a request on the route is known: from a rate card, or from
+ *  each response of a router that picks its model per turn (PI-MODEL-048). */
+function statesCost({ pricing }: ModelInfo): boolean {
+  return pricing.status === "available" || pricing.reason === "response-stated";
+}
+
+/** A route is listed only when its cost is known and it can do agentic coding. */
 export function isListableRoute(offering: CatalogModelOffering): boolean {
   return offering.resolvedMetadata !== undefined
-    && offering.resolvedMetadata.pricing.status === "available"
+    && statesCost(offering.resolvedMetadata)
     && callsToolsOnText(offering.resolvedMetadata);
 }
 
@@ -115,7 +120,7 @@ const MODEL_INFO_FIELDS = [
 type FieldSource = 0 | 1 | 2;
 
 function fieldSource(info: ModelInfo, field: ProviderModelInfoField): FieldSource {
-  const present = field === "pricing" ? info.pricing.status === "available" : info[field] !== undefined;
+  const present = field === "pricing" ? statesCost(info) : info[field] !== undefined;
   if (!present) return 2;
   // Metadata without provider fields is a shared-catalog row, where every field belongs to that source.
   if (info.providerFields === undefined) return 1;

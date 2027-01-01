@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
+import type { AccessProviderCandidate, AccessProviderId } from "../../../../../../src/infra/providers/llm/access/access-provider.js";
 import { blockedFailureRecord, describeAgentFailure, formatAgentFailure } from "../../../../../../src/orchestration/agent-runtime/runner/failure-message.js";
 import { toFailureReason } from "../../../../../../src/orchestration/agent-runtime/runner/errors.js";
 import type { ProviderAvailability, RequestAdmission } from "../../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability-types.js";
@@ -551,6 +551,32 @@ describe("spend-mode admission", () => {
 
     expect(seen).toEqual(["pooled-account", "finite-account"]);
     expect(built).toEqual(["finite-account"]);
+  });
+
+  test("a plan limit refuses included use until its reset, moves the request on, and leaves accepted paid use alone", async () => {
+    const resetsAtMs = Date.now() + 3_600_000;
+    const included = subscription("fireworks_nexus", "included");
+    const automatic = subscription("fireworks_nexus", "automatic");
+    const run = async (candidates: readonly AccessProviderCandidate[], authorized: boolean) => {
+      const built: string[] = [];
+      const client = chain({
+        candidates, availability: fakeAvailability({}).availability,
+        subscriptionSpendAuthorizationFor: () => authorized ? authorizationFor(automatic) : undefined,
+        subscriptionAllowanceFor: () => ({ allowance: "refused", detail: "the plan limit is reached.", resetsAtMs }),
+        build: async (provider, { candidate }) => {
+          built.push(`${provider}/${candidate.spendMode}`);
+          return fakeClient(provider, textStream(provider));
+        },
+      });
+      const error = await requestEvents(client).then(() => undefined, (cause: unknown) => cause);
+      return { built, error };
+    };
+
+    expect(await run([included, automatic, singletonCandidate("openrouter")], false)).toEqual({ built: ["openrouter/direct_api"], error: undefined });
+    expect(await run([included, automatic], true)).toEqual({ built: ["fireworks_nexus/automatic"], error: undefined });
+    const stopped = await run([included, automatic], false);
+    expect(stopped.built).toEqual([]);
+    expect(stopped.error).toMatchObject({ recovery: { kind: "at", atMs: resetsAtMs, hold: { kind: "usage_limit", stated: true } }, unserved: { reason: "spent" } });
   });
 
   test("a provider quota refusal on prepaid falls through to automatic and preserves its reason", async () => {

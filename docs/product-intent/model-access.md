@@ -68,7 +68,7 @@ A model pinned in Flywheel's configuration file, or chosen in an account's model
 
 ## PI-MODEL-048: Model lists show only routes that can do coding work
 
-A provider route is listed only when it has a known price, calls tools, and takes and returns text. A batch-only route is never listed. A stable provider model stays listed when its own provider describes nothing about it, as long as another source prices it and states that it calls tools on text. Models of a custom or local provider, whether its entry lists them or its server reports them, are always listed.
+A provider route is listed only when it has a known price, calls tools, and takes and returns text. A router that picks the model for each turn, such as Nexus Auto, is listed without a fixed price when its responses state their cost. A batch-only route is never listed. A stable provider model stays listed when its own provider describes nothing about it, as long as another source prices it and states that it calls tools on text. Models of a custom or local provider, whether its entry lists them or its server reports them, are always listed.
 
 ## PI-MODEL-049: A provider's free wire is a free route of its model
 
@@ -134,9 +134,17 @@ A Google Vertex express key reaches every model that Vertex serves in its global
 
 An inconclusive access check never erases an earlier success. An explicit refusal hides the model, and every background discovery checks it again, so a model that an account gains appears after the next discovery. A manual recheck checks every model of the account at once. Every check result survives restart and token refresh.
 
-## PI-MODEL-109: OMP Pass lists only the models that the account can use
+## PI-MODEL-109: OMP Pass and Fireworks Nexus list only the models that the account can use
 
-OMP Pass keeps some models that it lists to its own client. Each discovery of an OMP Pass account checks every listed model without billing. A model that OMP Pass refuses to the account appears in no model list of that account and serves no request. A model that the account gains appears after the next discovery. A check without a clear answer leaves the model listed.
+OMP Pass and Fireworks Nexus list some models that they do not serve to the account. Each discovery of such an account checks every listed model without billing. A model that the service refuses to the account appears in no model list of that account and serves no request. A model that the account gains appears after the next discovery. A check without a clear answer leaves the model listed.
+
+## PI-MODEL-121: Fireworks Nexus serves the open models of a plan
+
+Fireworks Nexus serves the open models of a person's Nexus plan, and Fast where Nexus has a faster version of the model. Nexus Auto is listed as a model of its own. It picks an open model for each turn and never uses the person's own Anthropic or OpenAI account. A key without a Nexus plan is refused at login with the reason.
+
+## PI-MODEL-122: Fireworks Nexus stops at the plan limits while paid use is off
+
+When a Nexus account reaches its 5-hour or monthly limit, Flywheel sends it no more requests until the reset, also when extra usage is on at Fireworks, unless the person allowed paid use. Requests that start before Flywheel reads the new usage can pass the limit.
 
 ## PI-MODEL-066: A model refusal affects only that model and account
 

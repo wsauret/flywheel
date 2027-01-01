@@ -47,6 +47,7 @@ export const MODULE_IDS = [
   "provider-chatgpt",
   "provider-claude-agent-sdk",
   "provider-deepseek",
+  "provider-fireworks-nexus",
   "provider-github-copilot",
   "provider-google-antigravity",
   "provider-google-api",

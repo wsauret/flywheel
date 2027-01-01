@@ -260,6 +260,10 @@ type AccessProviderAuthStrategy =
      *  provider's prefix is refused before it is stored, because the store would
      *  report success and then serve no models. */
     readonly keyPrefix?: { readonly prefix: string; readonly description: string };
+    /** Checks a key that a login or a reconnect is about to store, for a provider whose keys can be valid and still
+     *  not belong to what Flywheel connects. It rejects with an error that names the cause for the person, and the
+     *  login then stores nothing. */
+    readonly checkKey?: (key: Redacted.Redacted<string>) => Promise<void>;
     /** Finds the provider project of a key that is being added, for a provider that addresses every request to the
      *  key's project. The login saves the project with the key. It throws an error that names the cause for the
      *  person, such as a key that the provider rejects, and the login then stores nothing. */

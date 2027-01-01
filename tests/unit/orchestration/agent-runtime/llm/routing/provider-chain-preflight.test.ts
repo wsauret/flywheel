@@ -98,6 +98,7 @@ test("every installed provider declares its place in the auto-routing order", ()
     { id: "github_copilot", billing: "subscription", rank: 20 },
     { id: "omp_pass", billing: "subscription", rank: 25 },
     { id: "opencode_go", billing: "subscription", rank: 30 },
+    { id: "fireworks_nexus", billing: "subscription", rank: 35 },
     { id: "supergrok", billing: "subscription", rank: 40 },
     { id: "anthropic_api", billing: "metered", rank: 50 },
     { id: "openai_api", billing: "metered", rank: 60 },

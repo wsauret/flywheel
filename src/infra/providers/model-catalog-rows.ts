@@ -129,7 +129,7 @@ function isModelFast(value: unknown): boolean {
 
 function isPricing(value: unknown): boolean {
   if (!isObject(value)) return false;
-  if (value.status === "unavailable") return value.reason === "missing-rate-card";
+  if (value.status === "unavailable") return value.reason === "missing-rate-card" || value.reason === "response-stated";
   return value.status === "available" && isCost(value.rateCard) && isObject(value.provenance)
     && (value.provenance.source === "models.dev" || value.provenance.source === "provider-api" || value.provenance.source === "provider-docs")
     && typeof value.provenance.provider === "string" && typeof value.provenance.model === "string";

@@ -102,6 +102,47 @@ describe("auth-actions", () => {
     expect(JSON.parse(fs.readFileSync(current, "utf8")).manualProviders).toEqual(["openai_api", "openrouter"]);
   });
 
+  it("refuses a Fireworks key without a Nexus plan at login and at reconnect, and never blames the plan for a failed check", async () => {
+    const originalFetch = globalThis.fetch;
+    let usage: () => Response = () => Response.json({ monthly: { startTime: "2026-12-20T00:00:00Z", endTime: "2027-01-20T00:00:00Z", usedPercent: 1 }, rollingWindow: null, overageStatus: "OVERAGE_STATUS_DISABLED" });
+    let plans = () => Response.json({ nexusPlans: [{ level: "MAX", tier: "PRO", state: "ACTIVE" }] });
+    globalThis.fetch = Object.assign(async (input: string | URL | Request) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/verifyApiKey") return new Response(null, { headers: { "x-fireworks-account-id": "acme", "x-fireworks-developer-email": "dev@example.test" } });
+      if (pathname === "/v1/accounts/acme/users") return Response.json({ users: [{ name: "accounts/acme/users/dev" }] });
+      if (pathname === "/v1/accounts/acme/nexusPlans") return plans();
+      return usage();
+    }, { preconnect: originalFetch.preconnect });
+    const login = (key: string) => loginWithApiKey("fireworks_nexus", key, AUTH_DIR, resolveKey, undefined, settleCatalog);
+    try {
+      await login("fw_first");
+      const [account] = subscriptionInstances("fireworks_nexus");
+      const reconnect = (key: string) => reconnectWithApiKey({ providerId: "fireworks_nexus", instanceId: account!.id }, key, AUTH_DIR, resolveKey, settleCatalog);
+      const unchanged = () => expect(subscriptionInstances("fireworks_nexus")).toEqual([account!]);
+
+      for (const status of [403, 404]) {
+        usage = () => Response.json({ error: "no plan" }, { status });
+        for (const attempt of [login, reconnect]) {
+          await expect(attempt("fw_platform")).rejects.toThrow(/has no Nexus plan.*https:\/\/nexus\.fireworks\.ai\/settings\/api-keys/);
+          unchanged();
+        }
+      }
+      usage = () => Response.json({});
+      plans = () => Response.json({ nexusPlans: [{ level: "MAX", state: "EXPIRED" }] });
+      await expect(login("fw_ended")).rejects.toThrow("has no Nexus plan");
+      unchanged();
+
+      usage = () => { throw new TypeError("network failed"); };
+      plans = () => Response.json({ nexusPlans: "unreadable" });
+      const failure = await login("fw_offline").then(() => undefined, (error: unknown) => error);
+      expect(String(failure)).toContain("Could not check");
+      expect(String(failure)).not.toContain("has no Nexus plan");
+      unchanged();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("stores a Google Vertex key with the project that Vertex names, and stores nothing when Vertex names none", async () => {
     const originalFetch = globalThis.fetch;
     const replies = [

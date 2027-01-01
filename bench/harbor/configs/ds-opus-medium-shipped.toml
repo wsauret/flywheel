@@ -36,6 +36,7 @@ disabled_modules = [
   "provider-anthropic-api",
   "provider-chatgpt",
   "provider-deepseek",
+  "provider-fireworks-nexus",
   "provider-github-copilot",
   "provider-google-antigravity",
   "provider-google-api",

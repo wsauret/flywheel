@@ -120,6 +120,16 @@ describe("dynamic tier catalog", () => {
       .toEqual({ family: "openai", model: "cheap" });
   });
 
+  test("a router that states its cost in each response is a tier default only when no priced model is reachable", async () => {
+    const client = makeModelsClient({
+      "router": modelInfo("openai", "router", "fixture", 0, 0, "2026-12-01", { pricing: { status: "unavailable", reason: "response-stated" } }),
+      "priced": modelInfo("openai", "priced", "fixture", 1, 5, "2026-05-01"),
+    });
+    const resolved = (models: readonly string[]) => resolveModelForTierAcrossFamilies("powerful", new Map([["openai", new Set(models)]] as const), { ...tierOptions, modelInfos: client.modelInfos, includedModels: new Set(["router"]) });
+    expect(await resolved(["router", "priced"])).toEqual({ family: "openai", model: "priced" });
+    expect(await resolved(["router"])).toEqual({ family: "openai", model: "router" });
+  });
+
   test("orders unranked models across families by known date then stable id", async () => {
     const client = makeModelsClient({
       "older-custom": modelInfo("anthropic", "older-custom", "fixture", 0, 0, "2026-05-01", { pricing: { status: "unavailable", reason: "missing-rate-card" } }),
