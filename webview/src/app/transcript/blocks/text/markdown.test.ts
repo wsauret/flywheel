@@ -53,7 +53,7 @@ describe("markdown links", () => {
     })
   }
 
-  for (const [destination, path] of [
+  for (const [destination, path, line] of [
     ["../docs/a b%20c", "../docs/a b c"],
     ["out/100%.csv", "out/100%.csv"],
     ["/Users/me/out/page.html", "/Users/me/out/page.html"],
@@ -62,23 +62,23 @@ describe("markdown links", () => {
     ["file://server/share/a.png", "//server/share/a.png"],
     ["C:\\out\\a.png", "C:\\out\\a.png"],
     ["C:/out/a.png", "C:/out/a.png"],
-    ["src/app.ts:12", "src/app.ts"],
-    ["src/app.ts:12:3", "src/app.ts"],
-    ["src/app.ts:12-20", "src/app.ts"],
-    ["src/app.ts#L12", "src/app.ts"],
-    ["src/app.ts#L12-L20", "src/app.ts"],
-    ["README.md:5", "README.md"],
-    ["C:/src/app.ts:12", "C:/src/app.ts"],
+    ["src/app.ts:12", "src/app.ts", 12],
+    ["src/app.ts:12:3", "src/app.ts", 12],
+    ["src/app.ts:12-20", "src/app.ts", 12],
+    ["src/app.ts#L12", "src/app.ts", 12],
+    ["src/app.ts#L12-L20", "src/app.ts", 12],
+    ["README.md:5", "README.md", 5],
+    ["C:/src/app.ts:12", "C:/src/app.ts", 12],
     ["page.html?tab=2#top", "page.html"],
     // oxlint-disable-next-line eslint/no-script-url -- boundary: a file can have this name, and its link must not run it.
     ["javascript%3Aalert(1)", "javascript:alert(1)"],
     ["./javascript:alert(1)", "./javascript:alert(1)"],
     ['a"onclick=x', "a&quot;onclick=x"],
-  ]) {
+  ] as const satisfies readonly (readonly [string, string, number?])[]) {
     test(`renders the file ${JSON.stringify(destination)} as a link that the browser cannot follow`, () => {
       assert.equal(
         createMarkdownStream("open").advance(`[**Open**](<${destination}> "Title")`).tailHtml,
-        `<p><a role="link" tabindex="0" data-file="${path}" title="Title"><strong>Open</strong></a></p>\n`,
+        `<p><a role="link" tabindex="0" data-file="${path}"${line === undefined ? "" : ` data-line="${line}"`} title="Title"><strong>Open</strong></a></p>\n`,
       )
     })
   }
@@ -106,6 +106,40 @@ describe("markdown links", () => {
     )
   })
 
+  const pull = (kind: string, number: number, title: string, label: string) =>
+    new RegExp(`<a class="${kind}" href="https://github\\.com/acme/flywheel/pull/${number}" target="_blank" rel="noopener noreferrer"${title}><svg class="pull-request-mark"[^>]* aria-label="Pull request">.*?</svg>${label}</a>`)
+
+  test("shows a bare pull request address as its name, and marks a link whose text the agent wrote", () => {
+    for (const mode of ["open", "label", "address"] as const) {
+      const html = createMarkdownStream(mode).advance("https://github.com/acme/flywheel/pull/1612. On [**#1598**](https://github.com/acme/flywheel/pull/1598), `https://github.com/acme/flywheel/pull/7`").tailHtml
+      assert.match(html, pull("pull-request whole", 1612, ' title="https://github\\.com/acme/flywheel/pull/1612"', "flywheel #1612"))
+      assert.match(html, pull("pull-request whole", 1598, "", "<strong>#1598</strong>"))
+      assert.match(html, /<code>https:\/\/github\.com\/acme\/flywheel\/pull\/7<\/code>/)
+    }
+  })
+
+  const reference = (path: string, place: string, name: string) => {
+    const line = place === "" ? "" : ` data-line="${/\d+/.exec(place)?.[0]}"`
+    return `<a class="file-reference whole" aria-label="${path}${place}" role="link" tabindex="0" data-file="${path}"${line} title="${path}${place}"><code>${name}${place}</code></a>`
+  }
+
+  for (const [source, html] of [
+    ["`src/client/connection.ts:218-230`", reference("src/client/connection.ts", ":218-230", "connection.ts")],
+    ["`tests/connection.test.ts`", reference("tests/connection.test.ts", "", "connection.test.ts")],
+    ["[socket.ts](src/socket.ts:64)", reference("src/socket.ts", ":64", "socket.ts")],
+    ["[`src/socket.ts:64`](src/socket.ts:64)", reference("src/socket.ts", ":64", "socket.ts")],
+    ["`RELAY_DEBUG` `a<b`", "<code>RELAY_DEBUG</code> <code>a&lt;b</code>"],
+    ["[see `src/a.ts`](https://example.com/)", '<a href="https://example.com/" target="_blank" rel="noopener noreferrer">see <code>src/a.ts</code></a>'],
+  ] as const) {
+    test(`renders ${JSON.stringify(source)} with the name and line of a file, and its path in the title and the accessible name`, () => {
+      assert.equal(createMarkdownStream("open").advance(source).tailHtml, `<p>${html}</p>\n`)
+    })
+  }
+
+  test("leaves a path in code plain where this client does not open it", () => {
+    for (const mode of ["label", "address"] as const) assert.equal(createMarkdownStream(mode).advance("`src/a.ts:2`").tailHtml, "<p><code>src/a.ts:2</code></p>\n")
+  })
+
   test("validates reference links and autolinks through the same renderer", () => {
     const source = "[**Reference**][target]\n\n[target]: javascript:alert(1)\n\n<javascript:alert(1)>"
     const step = createMarkdownStream("open").advance(source)
@@ -128,7 +162,7 @@ describe("markdown links", () => {
     )
     assert.equal(
       step.tailHtml,
-      '<p><img src="data:image/gif;base64,R0lGOD" alt="Dot"> <a role="link" tabindex="0" data-file="/icon.png" title="Icon">/icon.png</a> <a role="link" tabindex="0" data-file="out/chart.png">Chart</a> image <a href="https://tracker.example/c.png" target="_blank" rel="noopener noreferrer">https://tracker.example/c.png</a></p>\n',
+      '<p><img src="data:image/gif;base64,R0lGOD" alt="Dot"> <a class="file-reference whole" aria-label="/icon.png" role="link" tabindex="0" data-file="/icon.png" title="Icon"><code>icon.png</code></a> <a role="link" tabindex="0" data-file="out/chart.png" title="out/chart.png">Chart</a> image <a href="https://tracker.example/c.png" target="_blank" rel="noopener noreferrer">https://tracker.example/c.png</a></p>\n',
     )
   })
 

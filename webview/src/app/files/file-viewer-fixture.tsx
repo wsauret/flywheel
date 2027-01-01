@@ -16,7 +16,7 @@ const settle = async (): Promise<void> => {
 /** Mounts the real file viewer over a connection that answers each piece with
  *  `answer`, on a touch device, in a client that keeps the focus of its rows. The memory host has no page, so the fixture
  *  keeps the policies that the viewer adds to it and holds each share open. */
-export function mountFileViewer(path: string, answer: (query: LinkedFileQuery) => Promise<LinkedFileResult>, pageFrame?: string) {
+export function mountFileViewer(path: string, answer: (query: LinkedFileQuery) => Promise<LinkedFileResult>, pageFrame?: string, line?: number) {
   const policies: { httpEquiv: string; content: string }[] = []
   const shares: PromiseWithResolvers<void>[] = []
   const share = () => { const next = Promise.withResolvers<void>(); shares.push(next); return next.promise }
@@ -38,7 +38,7 @@ export function mountFileViewer(path: string, answer: (query: LinkedFileQuery) =
     let closes = 0
     insert(root, <ClientContext.Provider value={client}>
       <div ref={keepRowFocus}>
-        <FileViewer link={{ sessionId: "chat", blockId: "text:1", path }} onClose={() => { closes += 1; dispose() }} />
+        <FileViewer link={{ sessionId: "chat", blockId: "text:1", path, ...(line === undefined ? {} : { line }) }} onClose={() => { closes += 1; dispose() }} />
       </div>
     </ClientContext.Provider>)
     let disposed = false
@@ -62,6 +62,7 @@ export function mountFileViewer(path: string, answer: (query: LinkedFileQuery) =
         handler()
       },
       focused: () => root.ownerDocument.activeElement,
+      elementOf: (name: string) => nodes(root).find((node) => node.properties.class === name),
       element: (tag: string) => nodes(root).find((node) => node.tag === tag),
       dispose() {
         dispose()

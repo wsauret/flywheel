@@ -73,6 +73,7 @@ export function createShellNavigation(deps: ShellNavigationDeps) {
     readingsOf: deps.header.readingsOf,
     roleView: signals.roleView,
     childStatus: signals.childStatus,
+    linkDirectory: (id) => signals.sessionRow(id)?.executionCwd,
     ensureChildViews: signals.ensureChildViews,
     layoutSlot: deps.transcriptLayout(sessionId),
     createProcessControls: deps.processControls,

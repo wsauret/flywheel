@@ -1,8 +1,8 @@
 import { decodeHTMLAttribute, decodeHTMLStrict } from "entities/decode"
 import hljs from "highlight.js/lib/common"
-import { Marked, type Token } from "marked"
+import { Marked, type Token, type Tokens } from "marked"
 
-import { linkDestination, type FileLinkMode, type LinkDestination } from "./link-destination.js"
+import { codeFileReference, fullReference, linkDestination, pullRequestName, repeatsReference, shortReference, type FileLinkMode, type FileReference, type LinkDestination } from "../../../../../../src/protocol/client/reply-links.js"
 
 /** Renders model output.
  *
@@ -43,15 +43,51 @@ function titleAttribute(title: string | null | undefined): string {
 
 /** A link to `destination` around `label`, which is already markup, or `label`
  *  alone when the destination is not one the policy above allows. An address
- *  opens beside the client, so the page that shows the session stays. */
-function linkHtml(destination: LinkDestination, title: string | null | undefined, label: string): string {
+ *  opens beside the client, so the page that shows the session stays. `text`
+ *  is the label without markup: a label that only repeats a pull request
+ *  address or a file shows the short form, and the link keeps the whole one. */
+function linkHtml(destination: LinkDestination, title: string | null | undefined, label: string, text: string): string {
   switch (destination.kind) {
-    case "web":
-    case "page": return `<a href="${escapeHtml(destination.href)}" target="_blank" rel="noopener noreferrer"${titleAttribute(title)}>${label}</a>`
-    case "file": return `<a role="link" tabindex="0" data-file="${escapeHtml(destination.path)}"${titleAttribute(title)}>${label}</a>`
+    case "web": {
+      const pullRequest = pullRequestName(destination.href)
+      if (pullRequest !== undefined) {
+        const bare = text === destination.href
+        return webLink(destination.href, title ?? (bare ? destination.href : undefined), PULL_REQUEST_MARK + (bare ? escapeHtml(pullRequest) : label), `pull-request${wholeClass(bare ? pullRequest : text)}`)
+      }
+      return webLink(destination.href, title, label)
+    }
+    case "page": return webLink(destination.href, title, label)
+    case "file": return repeatsReference(text, destination) ? referenceHtml(destination, title)
+      : fileLink(destination, title, label)
     case "none": return label
   }
 }
+
+function webLink(href: string, title: string | null | undefined, label: string, kind?: string): string {
+  return `<a${kind === undefined ? "" : ` class="${kind}"`} href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer"${titleAttribute(title)}>${label}</a>`
+}
+
+function fileLink(file: FileReference, title: string | null | undefined, label: string, attributes = ""): string {
+  const line = file.line === undefined ? "" : ` data-line="${file.line}"`
+  // The path comes decoded, so it is no source of entities as an authored title is.
+  const shown = title ? titleAttribute(title) : ` title="${escapeHtml(fullReference(file))}"`
+  return `<a${attributes} role="link" tabindex="0" data-file="${escapeHtml(file.path)}"${line}${shown}>${label}</a>`
+}
+
+/** A file by its name and line. The whole path is its title and its accessible name. */
+function referenceHtml(file: FileReference, title?: string | null): string {
+  const name = shortReference(file)
+  return fileLink(file, title, `<code>${escapeHtml(name)}</code>`, ` class="file-reference${wholeClass(name)}" aria-label="${escapeHtml(fullReference(file))}"`)
+}
+
+/** A short label moves to the next line whole. A longer one could be wider than a phone, so it may break. */
+const wholeClass = (label: string): string => label.length <= 32 ? " whole" : ""
+
+/** Two branches and the arrow between them, in the line weight of the client's icons. */
+const PULL_REQUEST_MARK = '<svg class="pull-request-mark" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Pull request"><path d="M4 1.75a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5zM4 10.75a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5zM12 10.75a1.75 1.75 0 1 0 0 3.5a1.75 1.75 0 1 0 0-3.5zM4 5.25v5.5M12 10.75V6.5A2.5 2.5 0 0 0 9.5 4H7.5M9 2L7 4l2 2"/></svg>'
+
+/** Code inside a link's label. The label is the link, so the code names no second one. */
+interface LabelCode extends Tokens.Codespan { readonly label: true }
 
 /** The tokens of a link label or an image description, with every image
  *  replaced by its description and every link by its label at any depth, so
@@ -59,6 +95,7 @@ function linkHtml(destination: LinkDestination, title: string | null | undefined
 function labelTokens(tokens: readonly Token[]): Token[] {
   return tokens.flatMap((token): Token[] => {
     if (token.type === "image" || token.type === "link") return labelTokens(token.tokens ?? [])
+    if (token.type === "codespan") return [{ ...token, label: true }]
     return "tokens" in token && token.tokens ? [{ ...token, tokens: labelTokens(token.tokens) }] : [token]
   })
 }
@@ -76,8 +113,9 @@ function createRenderer(files: FileLinkMode): Marked {
       link({ href, title, tokens }) {
         const label = labelTokens(tokens)
         // A label with no visible text shows the address, so the link can be seen.
-        const visible = this.parser.parseInline(label, this.parser.textRenderer).trim().length > 0
-        return linkHtml(linkDestination(href, files), title, visible ? this.parser.parseInline(label) : escapeHtml(decodeHTMLAttribute(href)))
+        const address = decodeHTMLAttribute(href)
+        const text = decodeHTMLStrict(this.parser.parseInline(label, this.parser.textRenderer)).trim()
+        return linkHtml(linkDestination(address, files), title, text.length > 0 ? this.parser.parseInline(label) : escapeHtml(address), text || address)
       },
       image({ href, title, tokens }) {
         const description = labelTokens(tokens)
@@ -85,11 +123,16 @@ function createRenderer(files: FileLinkMode): Marked {
         const decoded = decodeHTMLAttribute(href)
         const image = (source: string) => `<img src="${escapeHtml(source)}" alt="${escapeHtml(text)}"${titleAttribute(title)}>`
         if (/^\s*(?:data|blob):/i.test(decoded)) return image(decoded)
-        const destination = linkDestination(href, files)
+        const destination = linkDestination(decoded, files)
         if (files === "address" && destination.kind === "page") return image(destination.href)
         const linked = destination.kind === "file" || (destination.kind === "web" && /^(?:https?:|[\\/]{2})/i.test(destination.href))
         const label = text.length > 0 ? this.parser.parseInline(description) : linked ? escapeHtml(decoded) : "image"
-        return linked ? linkHtml(destination, title, label) : label
+        return linked ? linkHtml(destination, title, label, text || decoded) : label
+      },
+      codespan(token: Tokens.Codespan | LabelCode) {
+        // Only the client that opens files knows the directory of a path in code.
+        const file = files === "open" && !("label" in token) ? codeFileReference(token.text) : undefined
+        return file ? referenceHtml(file) : `<code>${escapeHtml(token.text)}</code>`
       },
       br() {
         // The newline shows as nothing after the break, and keeps the text that

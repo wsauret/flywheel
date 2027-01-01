@@ -6,6 +6,7 @@ import { describeFailure } from "../../client/format/failure-message.js"
 import { useClient } from "../client-context.js"
 import { createImageZoom } from "./image-viewer.js"
 import { PageFrame } from "./page-frame.js"
+import { SourceView, textOf } from "./source-view.js"
 import { ViewerDialog } from "./viewer-dialog.js"
 
 const IMAGE_TYPES: ReadonlyMap<string, string> = new Map([
@@ -16,8 +17,9 @@ const nameOf = (path: string): string => path.split(/[\\/]/).findLast((part) => 
 const extensionOf = (name: string): string => name.slice(name.lastIndexOf(".") + 1).toLowerCase()
 
 /** A linked file over the chat (PI-REMOTE-059): its transfer, then the image,
- *  the isolated page, or the name and size, with Save for each. Closing stops a
- *  transfer that still runs. */
+ *  the isolated page, the text, or the name and size, with Save for each. A
+ *  link that names a line shows a page as text too. Closing stops a transfer
+ *  that still runs. */
 export function FileViewer(props: { readonly link: FileLink; readonly onClose: () => void }) {
   const client = useClient()
   const { link } = props
@@ -47,8 +49,10 @@ export function FileViewer(props: { readonly link: FileLink; readonly onClose: (
     const value = file()
     if (value === undefined) return undefined
     if (imageType(value) !== undefined) return "image"
-    return ["html", "htm"].includes(extensionOf(value.name)) ? "page" : "other"
+    return link.line === undefined && ["html", "htm"].includes(extensionOf(value.name)) ? "page" : "other"
   })
+  // An empty file has no line to show, so its size says more.
+  const text = createMemo(() => { const value = file(); return value !== undefined && kind() === "other" && value.bytes.byteLength > 0 ? textOf(value.bytes) : undefined })
   const zoom = createImageZoom()
   const Image = (view: { readonly file: LinkedFile }) => {
     const url = URL.createObjectURL(new Blob([view.file.bytes], { type: imageType(view.file) ?? "" }))
@@ -92,6 +96,7 @@ export function FileViewer(props: { readonly link: FileLink; readonly onClose: (
       </div></Match>
       <Match when={kind() === "image" && file()}>{(value) => <Image file={value()} />}</Match>
       <Match when={kind() === "page" && file()}>{(value) => <PageFrame html={new TextDecoder().decode(value().bytes)} label={value().name} source={client.host.capabilities.pageFrame} />}</Match>
+      <Match when={text()}>{(shown) => <SourceView text={shown()} line={link.line} />}</Match>
       <Match when={file()}>{(value) => <div class="viewer-body"><p>{formatBytes(value().bytes.byteLength)}</p></div>}</Match>
     </Switch>
   </ViewerDialog>

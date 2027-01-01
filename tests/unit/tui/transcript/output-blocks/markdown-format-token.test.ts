@@ -1,6 +1,7 @@
 import { RGBA } from "@opentui/core"
 import { describe, expect, it } from "bun:test"
 import { marked } from "marked"
+import { toFileUri } from "../../../../../src/infra/platform/files/paths.js"
 import { configureMarkdownLexer, renderMarkdownToken, plainOf } from "../../../../../src/tui/transcript/output-blocks/markdown/format-token.js"
 import type { MarkdownStyles } from "../../../../../src/tui/transcript/output-blocks/markdown/markdown-styles.js"
 
@@ -26,9 +27,9 @@ const styles: MarkdownStyles = {
   image: style,
 }
 
-function render(markdown: string) {
+function render(markdown: string, as: MarkdownStyles = styles) {
   configureMarkdownLexer()
-  return marked.lexer(markdown).flatMap((token) => renderMarkdownToken(token, styles))
+  return marked.lexer(markdown).flatMap((token) => renderMarkdownToken(token, as))
 }
 
 describe("markdown spacing", () => {
@@ -44,17 +45,39 @@ describe("markdown spacing", () => {
 })
 
 describe("markdown paths", () => {
+  const agent = { ...styles, references: { directory: "/repo" } }
+  const links = (markdown: string, as: MarkdownStyles) => render(markdown, as).filter((chunk) => chunk.link).map((chunk) => [chunk.text, chunk.link?.url])
+
   it("keeps plain paths unlinked", () => {
     const text = "see src/app.ts and src/app.ts:42 for details"
-    const chunks = render(text)
-    expect(plainOf(chunks)).toBe(text)
-    expect(chunks.some((chunk) => chunk.link)).toBe(false)
+    expect(plainOf(render(text, agent))).toBe(text)
+    expect(links(text, agent)).toEqual([])
   })
 
-  it("styles inline code without linking commands, paths or line references", () => {
-    const chunks = render("run `git status` then open `src/app.ts` at `src/app.ts:42:3`")
-    expect(chunks.some((chunk) => chunk.link)).toBe(false)
-    expect(chunks.filter((chunk) => chunk.fg?.equals(codeColor)).map((chunk) => chunk.text))
-      .toEqual(["git status", "src/app.ts", "src/app.ts:42:3"])
+  it("links a path in an agent's code to its file, whole, and leaves other code alone", () => {
+    const chunks = render("run `git status` then open `src/app.ts` at `src/app.ts:42:3` with `RELAY_DEBUG`", agent)
+    expect(plainOf(chunks)).toBe("run git status then open src/app.ts at src/app.ts:42:3 with RELAY_DEBUG")
+    expect(chunks.filter((chunk) => chunk.link).map((chunk) => [chunk.text, chunk.link?.url])).toEqual([
+      ["src/app.ts", toFileUri("src/app.ts", "/repo")], ["src/app.ts:42:3", toFileUri("src/app.ts", "/repo")],
+    ])
+    expect(chunks.filter((chunk) => chunk.fg?.equals(codeColor)).map((chunk) => chunk.text)).toEqual(["git status", "RELAY_DEBUG"])
+  })
+
+  it("links no relative path in code without a directory", () => {
+    expect(links("`src/app.ts:42`", { ...styles, references: { directory: undefined } })).toEqual([])
+  })
+
+  it("opens a linked file from the session's directory, and adds the line to a text that only names the file", () => {
+    const app = toFileUri("src/app.ts", "/repo")
+    expect(links("[app.ts](src/app.ts:64) [the app](src/app.ts:64) [`src/app.ts:64`](src/app.ts:64)", agent))
+      .toEqual([["app.ts", app], [":64", app], ["the app", app], ["src/app.ts:64", app]])
+  })
+
+  it("shows a bare pull request address as its name in an agent's prose, and as written in a person's", () => {
+    const address = "https://github.com/acme/flywheel/pull/1612"
+    const markdown = `${address} and [#1598](https://github.com/acme/flywheel/pull/1598)`
+    const other = ["#1598", "https://github.com/acme/flywheel/pull/1598"]
+    expect(links(markdown, agent)).toEqual([["flywheel #1612", address], other])
+    expect(links(markdown, styles)).toEqual([[address, address], other])
   })
 })

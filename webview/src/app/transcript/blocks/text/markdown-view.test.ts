@@ -13,6 +13,21 @@ test("a file link opens on a click or Enter for its own row, and rendering it as
     mounted.activate("onKeyDown", "out/chart.png", "Enter")
     const link = { sessionId: "render-ownership", blockId: "text:1", path: "out/chart.png" }
     assert.deepEqual(mounted.opened, [link, link])
+    mounted.activate("onClick", "src/a.ts", undefined, "218")
+    assert.deepEqual(mounted.opened.at(-1), { ...link, path: "src/a.ts", line: 218 })
+  } finally { mounted.dispose() }
+})
+
+test("a path that is partly there waits while the reply grows, keeps the text before it, and shows once nothing more can come", () => {
+  const mounted = mountMarkdown("The cap is in ", { live: true })
+  try {
+    const shown = mounted.text()
+    const paragraph = mounted.children()[0]
+    mounted.publish("The cap is in `src/conn")
+    assert.equal(mounted.text(), shown)
+    assert.equal(mounted.children()[0], paragraph)
+    mounted.settle()
+    assert.match(mounted.text(), /`src\/conn/)
   } finally { mounted.dispose() }
 })
 

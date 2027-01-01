@@ -578,6 +578,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   /** One block with its fetched body, live text, and fetched children. Runs
    *  render their calls through this too, so a call inside a run is the same
    *  row it would be on its own. */
+  const isLast = (block: FrontendOutputBlock) => { const last = blocks().at(-1); return last !== undefined && blockIdentity(last) === blockIdentity(block) }
   const blockProps = (block: Accessor<FrontendOutputBlock>, inlineTime = false): Omit<BlockProps, "block"> => {
     const body = createMemo(() => bodies()[blockBodyId(block())])
     const streaming = createMemo(() => streamingToolText()[blockBodyId(block())])
@@ -607,6 +608,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         statuses,
         nestedAgents,
         get streaming() { return streaming() },
+        get live() { return tailCanGrow() && isLast(block()) },
         get writeSyntaxTheme() { return state().settings?.writeSyntaxTheme ?? DEFAULT_WRITE_SYNTAX_THEME_ID },
     }
   }

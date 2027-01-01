@@ -1188,3 +1188,7 @@ A person comments on a line or span on either side of a diff. Drafts stay with t
 ## PI-INTERACTION-319: Review comments follow their lines
 
 A review comment follows its quoted lines when the code moves. When those lines are gone, the comment shows as outdated with its quote and never attaches to other code.
+
+## PI-INTERACTION-321: Links in an agent's text are short and keep their whole address
+
+In an agent's text, a bare GitHub pull request address shows the repository and the number. A link that the agent named keeps its words, and the web marks it as a pull request. A file path set as code is a link, also when no such file exists. The web shows the file name and line, with the whole path on hover and for screen readers. The terminal shows the whole path. Other code and code blocks stay as written. On the web, links show an underline only under the pointer or the keyboard.

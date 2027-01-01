@@ -3,8 +3,8 @@ import { explainedByConnection } from "../../../../src/protocol/client/runtime/c
 import { LINKED_FILE_LIMIT_BYTES, type LinkedFileQuery, type LinkedFileRefusal } from "../../../../src/protocol/transcript/linked-file-protocol-types.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 
-/** One file link, as the text that holds it names it. */
-export type FileLink = Pick<LinkedFileQuery, "sessionId" | "blockId" | "path">
+/** One file link, as the text that holds it names it. `line` is where the viewer opens a text file. */
+export type FileLink = Pick<LinkedFileQuery, "sessionId" | "blockId" | "path"> & { readonly line?: number }
 
 /** A file that arrived whole. `path` is its real location on its machine. */
 export interface LinkedFile {
@@ -36,7 +36,7 @@ const REFUSALS = {
  *  messages pass between two of them. `read` resolves to undefined after
  *  `signal` aborts, and asks for nothing more. A read after a lost connection
  *  continues from the pieces that arrived. */
-export function linkedFileTransfer(connection: Pick<RuntimeConnection, "query">, link: FileLink) {
+export function linkedFileTransfer(connection: Pick<RuntimeConnection, "query">, { sessionId, blockId, path }: FileLink) {
   let held: (LinkedFile & { readonly version: string }) | undefined
   let received = 0
   return {
@@ -44,7 +44,7 @@ export function linkedFileTransfer(connection: Pick<RuntimeConnection, "query">,
       try {
         while (!signal.aborted) {
           const answer = await connection.query({
-            type: "linkedFile", ...link, offset: received, ...(held === undefined ? {} : { version: held.version }),
+            type: "linkedFile", sessionId, blockId, path, offset: received, ...(held === undefined ? {} : { version: held.version }),
           }, { signal })
           if (signal.aborted) return undefined
           if (answer.kind === "refused") {

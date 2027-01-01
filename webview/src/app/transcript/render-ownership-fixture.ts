@@ -487,9 +487,10 @@ export function mountActivityStatus(initial: ActivityFrame = DEFAULT_ACTIVITY_FR
 }
 
 /** Mounts streaming Markdown using the host's opaque parsed-markup nodes. It is the text of one row, unless `within` states another place. */
-export function mountMarkdown(initial: string, options: { readonly canOpenFiles?: boolean; readonly within?: Omit<FileLink, "path"> | undefined } = {}) {
+export function mountMarkdown(initial: string, options: { readonly canOpenFiles?: boolean; readonly within?: Omit<FileLink, "path" | "line"> | undefined; readonly live?: boolean } = {}) {
   return createRoot((dispose) => {
     const [source, publish] = createSignal({ text: initial })
+    const [live, setLive] = createSignal(options.live === true)
     const root = createElement("root")
     const opened: FileLink[] = []
     const queries: string[] = []
@@ -497,22 +498,23 @@ export function mountMarkdown(initial: string, options: { readonly canOpenFiles?
     const client = fakeClient({ actions: fakeClientActions({ canOpenFiles: options.canOpenFiles ?? false }), openFileLink: (link) => { opened.push(link) }, connection: fakeRuntimeConnection({ onQuery: ({ type }) => { queries.push(type) } }) })
     insert(root, createComponent(ClientContext.Provider, {
       value: client,
-      get children() { return createComponent(Markdown, { class: "markdown", within, get source() { return source().text } }) },
+      get children() { return createComponent(Markdown, { class: "markdown", within, get live() { return live() }, get source() { return source().text } }) },
     }))
     const body = () => nodes(root).find(node => node.properties.class === "markdown")
     return {
       dispose,
       publish: (text: string) => publish({ text }),
+      settle: () => setLive(false),
       children: () => [...body()?.childNodes ?? []],
       text: () => textContent(root),
       opened,
       queries,
       /** Sends `type` to the document's one listener from inside the file link `path`, as an element that the browser parsed. */
-      activate(type: "onClick" | "onKeyDown", path: string, key?: string) {
+      activate(type: "onClick" | "onKeyDown", path: string, key?: string, line?: string) {
         const handler = body()?.properties[type]
         if (typeof handler !== "function") throw new TypeError(`The document has no ${type} listener`)
         const original = Object.getOwnPropertyDescriptor(globalThis, "Element")
-        class Link { closest(selector: string) { return selector === "[data-file]" ? { dataset: { file: path } } : null } }
+        class Link { closest(selector: string) { return selector === "[data-file]" ? { dataset: { file: path, ...(line === undefined ? {} : { line }) } } : null } }
         Object.defineProperty(globalThis, "Element", { configurable: true, writable: true, value: Link })
         try {
           handler({ target: new Link(), key, preventDefault() {} })

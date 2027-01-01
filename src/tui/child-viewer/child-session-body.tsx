@@ -104,7 +104,7 @@ export interface ChildSessionBodyProps extends ChildTranscriptOptions {
 
 /** What the client supplies to show one child session, whichever view shows it. */
 export type ChildSessionViewProps = Pick<ChildTranscriptSource, "layoutSlot" | "sessionIntro">
-  & Pick<ChildSessionBodyProps, "createProcessControls" | "showThinking" | "diffColors" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "hasModuleAgentRows" | "followBackground" | "backgroundIndex" | "roleView" | "childStatus" | "ensureChildViews">
+  & Pick<ChildSessionBodyProps, "createProcessControls" | "showThinking" | "diffColors" | "modelLabel" | "onOpenModel" | "transcriptInView" | "onOpenBackground" | "hasModuleAgentRows" | "followBackground" | "backgroundIndex" | "roleView" | "childStatus" | "linkDirectory" | "ensureChildViews">
 
 /** Ordinary child conversation, independent of modal or workflow chrome. It
  * stays mounted while its caller moves it to another session: the composer

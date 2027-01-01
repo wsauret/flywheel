@@ -20,6 +20,10 @@ export interface MarkdownStyles {
   link: StyleSpec; listMarker: StyleSpec
   blockquoteBody: StyleSpec; blockquoteBar: StyleSpec
   horizontalRule: StyleSpec; image: StyleSpec
+  /** Present for an agent's prose: a bare pull request address shows its short
+   *  name, and a file path in code is a link. Relative paths mean `directory`,
+   *  and without one they are no links. Absent, the text shows as written. */
+  references?: { readonly directory: string | undefined }
 }
 
 export function defaultMarkdownStyles(theme: Readonly<TuiTheme>): MarkdownStyles {

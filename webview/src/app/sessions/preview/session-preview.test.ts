@@ -62,7 +62,7 @@ test("a listed preview reads only its chat, keeps its scroll, targets controls a
     assert.ok(body)
     mounted.append(" streamed **result** `src/a.ts` <script>alert(1)</script>")
     assert.equal(reply.children[0], body)
-    assert.match(reply.textContent, /Last reply in away streamed <strong>result<\/strong> <code>src\/a.ts<\/code> &lt;script&gt;/)
+    assert.match(reply.textContent, /Last reply in away streamed <strong>result<\/strong> <a [^>]*data-file="src\/a.ts"[^>]*><code>a.ts<\/code><\/a> &lt;script&gt;/)
     assert.equal(viewport(), pane)
     assert.equal(pane.ownerDocument.activeElement, pane)
     assert.equal(pane.scrollTop, 17)

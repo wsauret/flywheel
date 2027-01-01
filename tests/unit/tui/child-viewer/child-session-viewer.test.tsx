@@ -63,7 +63,7 @@ async function renderViewer(surface: SessionSurface, input: ReturnType<typeof cr
         branchName: () => undefined, branchUpdating: () => false, modelLabel: () => "Child model", profileName: () => undefined,
         fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] }}
       showThinking={() => false} diffColors={() => "theme"} onClose={() => {}} showToast={() => {}}
-      roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} ensureChildViews={() => {}}
+      roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} linkDirectory={() => undefined} ensureChildViews={() => {}}
       modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={() => {}} followBackground={() => () => {}} backgroundIndex={() => ({ status: "loading" })} readingsOf={createRoot(() => headerDisplay({ signals: { display: { compactionThreshold: 40_000 } } })).readingsOf} {...props} />
   </TickPoolProvider></ThemeProvider>, size)
   renders.push(render)

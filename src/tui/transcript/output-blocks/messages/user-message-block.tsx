@@ -172,7 +172,7 @@ function UserMessageContent(props: UserMessageBlockProps) {
               flexShrink={0}
               flexDirection="column"
             >
-              <MarkdownBody cache>{props.block.content}</MarkdownBody>
+              <MarkdownBody cache asWritten>{props.block.content}</MarkdownBody>
             </box>
           </box>
         </Show>

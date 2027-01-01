@@ -100,6 +100,8 @@ export interface BlockProps {
   /** Live text for this block, when it is a tool that is still running. */
   streaming?: FrontendToolStreamingText | undefined
   processStatus?: ProcessStatus | undefined
+  /** The block is the last of a running turn, so its text can still grow. */
+  live?: boolean
   writeSyntaxTheme: WriteSyntaxThemeId
 }
 
@@ -135,7 +137,7 @@ function OrdinaryBlock(props: BlockProps) {
       </Match>
 
       <Match when={props.block.kind === "text" ? props.block : undefined}>
-        {(block) => <div class="message"><Markdown class="block assistant" source={block().content} within={{ sessionId: props.sessionId, blockId: blockIdentity(block()) }} /></div>}
+        {(block) => <div class="message"><Markdown class="block assistant" source={block().content} live={props.live === true} within={{ sessionId: props.sessionId, blockId: blockIdentity(block()) }} /></div>}
       </Match>
 
       {/* A thought reaches here only while Show thinking is on; the transcript
@@ -295,7 +297,7 @@ function Thought(props: { content: string; streaming: boolean; disclosure: Block
         </Show>
       </button>
       <Show when={open()}>
-        <Markdown class="thinking-body" source={props.content} within={{ sessionId: props.sessionId, blockId: props.id }} />
+        <Markdown class="thinking-body" source={props.content} live={props.streaming} within={{ sessionId: props.sessionId, blockId: props.id }} />
       </Show>
     </div>
   )

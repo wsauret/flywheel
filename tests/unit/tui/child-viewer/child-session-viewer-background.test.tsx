@@ -41,7 +41,7 @@ test("follows the subagent's index while open, opens it on Commands and Agents f
         branchName: () => undefined, branchUpdating: () => false, modelLabel: () => "Child model", profileName: () => undefined,
         fontTipDismissed: () => true, onOpenProfile: () => {}, moduleRows: () => [] }}
       showThinking={() => false} diffColors={() => "theme"} onClose={() => {}} showToast={() => {}}
-      roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} ensureChildViews={() => {}}
+      roleView={() => undefined} childStatus={() => ({ waitingOn: undefined })} linkDirectory={() => undefined} ensureChildViews={() => {}}
       modelLabel={() => "Child model"} onOpenModel={() => {}} transcriptInView={{ show: () => {} }} onOpenBackground={onOpenBackground} followBackground={followBackground} backgroundIndex={() => ({ status: "ready", rows: rows() })} readingsOf={() => []} />
   </TickPoolProvider></ThemeProvider>, { width: 100, height: 32 })
   try {

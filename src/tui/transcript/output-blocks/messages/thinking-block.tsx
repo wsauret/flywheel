@@ -88,7 +88,7 @@ export function ThinkingBlock(props: ThinkingBlockProps) {
           <text ref={bindStyledTextContent(headerContent)} />
         </box>
         <box ref={bodyToggle.body} {...bodyToggle.handlers} backgroundColor={bodyToggle.background()}>
-          <MarkdownBody dimColor textColor={theme.textMuted} unwrapFences>{expanded() ? trimmed() : tailLines()}</MarkdownBody>
+          <MarkdownBody dimColor textColor={theme.textMuted} unwrapFences live={props.block.status === "streaming"}>{expanded() ? trimmed() : tailLines()}</MarkdownBody>
         </box>
       </Show>
     </BlockFrame>

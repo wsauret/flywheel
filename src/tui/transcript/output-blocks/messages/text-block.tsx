@@ -13,6 +13,8 @@ interface TextBlockProps {
    *  tail block takes the incremental streaming path. A wrong `false` only
    *  costs the cache, never correctness. */
   settled?: boolean
+  /** The block is the last of a running turn, so its text can still grow. */
+  live?: boolean
 }
 
 function assistantDisplayContent(content: string): string {
@@ -24,7 +26,7 @@ export function TextBlock(props: TextBlockProps) {
   const landingBackground = useLandingBackground(() => blockEntryKeys(blockIdentity(props.block)))
   return (
     <BlockFrame background={landingBackground()}>
-      <MarkdownBody unwrapFences cache={props.settled === true}>{assistantDisplayContent(props.block.content)}</MarkdownBody>
+      <MarkdownBody unwrapFences cache={props.settled === true} live={props.live === true}>{assistantDisplayContent(props.block.content)}</MarkdownBody>
     </BlockFrame>
   )
 }

@@ -11,12 +11,16 @@
   letter-spacing: -0.01em;
   margin: var(--fw-s4) 0 var(--fw-s2);
 }
-.block.assistant a { color: var(--fw-link); text-underline-offset: 2px; }
-/* Some editor themes give both link colours one value, so the line thickens too. */
-.block.assistant a:hover { color: var(--fw-link-active); text-decoration-thickness: 2px; }
-/* A file link has no address, so it states what a browser gives only to an
-   address. Without the pointer cursor, iOS sends it no click. */
-a[data-file] { color: var(--fw-link); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+/* Link colour says that a press opens something. The line comes with the
+   pointer or the keyboard. A file link has no address, so it states what a
+   browser gives only to an address. Without the pointer cursor, iOS sends it
+   no click. */
+:is(.block.assistant, .thinking-body, .tool-title) a, a[data-file] { color: var(--fw-link); text-decoration: none; text-underline-offset: 2px; cursor: pointer; }
+:is(.block.assistant, .thinking-body, .tool-title) a:is(:hover, :focus-visible), a[data-file]:is(:hover, :focus-visible) { color: var(--fw-link-active); text-decoration: underline; }
+a.whole { white-space: nowrap; }
+/* The mark stands in the link's own padding, so no line ends between it and its words. */
+a.pull-request { position: relative; padding-left: calc(1em + 3px); }
+.pull-request-mark { position: absolute; left: 0; top: 0.1em; width: 1em; height: 1em; }
 .block.assistant blockquote {
   margin: 0 0 var(--fw-s2);
   padding-left: var(--fw-s3);

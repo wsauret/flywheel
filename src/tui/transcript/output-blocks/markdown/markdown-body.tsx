@@ -3,6 +3,8 @@
 import type { TextChunk } from "@opentui/core"
 import { StyledText } from "@opentui/core"
 import { useTheme } from "@tui/context/theme"
+import { useLinkDirectory } from "./link-directory.js"
+import { withoutUnfinishedReference } from "../../../../protocol/client/reply-links.js"
 import { SyntaxCode } from "@tui/components/syntax-code.js"
 import { VerticalBarBorder } from "@tui/transcript/output-blocks/border.js"
 import { bindSelectableStyledTextContent } from "@tui/context/find/reactive-text.js"
@@ -34,6 +36,11 @@ interface MarkdownBodyProps {
   unwrapFences?: boolean
   /** Enable the lexer cache for stable content. Leave off for streaming content. */
   cache?: boolean
+  /** More text can still arrive at the end, so an address or a path that is only
+   *  partly there waits until it is whole (PI-INTERACTION-062). */
+  live?: boolean
+  /** A person wrote the text: every address and path in it shows as written. */
+  asWritten?: boolean
 }
 
 export function MarkdownBody(props: MarkdownBodyProps): JSX.Element {
@@ -42,13 +49,18 @@ export function MarkdownBody(props: MarkdownBodyProps): JSX.Element {
     const base = props.dimColor ? themeCtx.subtleTheme : themeCtx.theme
     return props.textColor ? { ...base, text: props.textColor } : base
   })
-  const styles = createMemo(() => defaultMarkdownStyles(palette()))
+  const directory = useLinkDirectory()
+  const styles = createMemo((): MarkdownStyles => ({
+    ...defaultMarkdownStyles(palette()),
+    ...(props.asWritten ? {} : { references: { directory: directory() } }),
+  }))
+  const source = () => props.live ? withoutUnfinishedReference(props.children) : props.children
   // Growing content lexes incrementally (committed prefix + volatile tail);
   // stable content does one cached full lex so scroll remounts stay cheap.
   const streamingSegments = createStreamingSegments()
   const segments = createMemo(() => props.cache
-    ? renderToLineModel(props.children, styles(), props.unwrapFences, true)
-    : streamingSegments(props.children, styles(), props.unwrapFences))
+    ? renderToLineModel(source(), styles(), props.unwrapFences, true)
+    : streamingSegments(source(), styles(), props.unwrapFences))
 
   const inlineSuffixTarget = createMemo(() => {
     if (!props.inlineSuffix || props.inlineSuffix.length === 0) return -1

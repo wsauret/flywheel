@@ -38,3 +38,36 @@
 .viewer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--fw-s3); text-align: center; overflow-wrap: anywhere; }
 .viewer-body progress { width: min(100%, 20rem); accent-color: var(--fw-accent); }
 .page-frame { flex: 1; min-height: 0; width: 100%; border: 0; border-radius: var(--fw-radius); }
+/* The text of a file. Every line has one height, so a part that is not laid
+   out yet already has its own, and a file opens at its line at once. */
+.source-view {
+  --source-line-height: round(up, calc(var(--fw-text-sm) * 1.5), 1px);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--fw-font-mono);
+  font-size: var(--fw-text-sm);
+  line-height: var(--source-line-height);
+  background: var(--fw-code-bg);
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius);
+}
+.source-part {
+  position: relative;
+  display: flex;
+  width: max-content;
+  min-width: 100%;
+  height: calc(var(--source-lines) * var(--source-line-height));
+  content-visibility: auto;
+}
+.source-view pre { position: relative; margin: 0; font: inherit; }
+.source-view .source-numbers { flex: none; box-sizing: content-box; width: calc(var(--source-digits) * 1ch); padding-inline: var(--fw-s3); text-align: right; color: var(--fw-fg-muted); user-select: none; }
+.source-view .source-text { padding-right: var(--fw-s3); }
+.source-marked-line {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--source-row) * var(--source-line-height));
+  height: var(--source-line-height);
+  background: var(--fw-bg-raised-strong);
+  box-shadow: inset 3px 0 var(--fw-accent);
+}

@@ -86,11 +86,37 @@ test("a host that serves the frame gets the page once, by message", async () => 
   } finally { mounted.dispose() }
 })
 
-test("any other file shows its name, size, and Save", async () => {
-  const mounted = mountFileViewer("data.csv", serve("data.csv", "x".repeat(2048)))
+test("a text file shows its numbered lines, and opens at the line that the link names", async () => {
+  const content = Array.from({ length: 900 }, (_, index) => `row ${index + 1}`).join("\n") + "\n"
+  for (const [line, shown] of [[undefined, undefined], [1, 1], [650, 650], [5000, 900]] as const) {
+    const mounted = mountFileViewer("src/app.ts", serve("app.ts", content, 4096), undefined, line)
+    try {
+      await mounted.settle()
+      assert.match(mounted.text(), /899\n900row 801/)
+      const marked = mounted.elementOf("source-marked-line")
+      assert.equal(marked === undefined, shown === undefined)
+      assert.equal(mounted.elementOf("source-view")?.properties["aria-label"], shown === undefined ? "File text" : `File text, line ${shown} marked`)
+      if (marked) assert.deepEqual(marked.properties.scrolledIntoView, { block: "center", inline: "start", behavior: "instant" })
+      assert.equal("line" in mounted.queries[0]!, false, "the runtime reads files, not lines")
+      assert.ok(mounted.button("Save"))
+    } finally { mounted.dispose() }
+  }
+})
+
+test("a page that a link names by line shows as text at that line", async () => {
+  const mounted = mountFileViewer("page.html", serve("page.html", "<p>one</p>\n<p>two</p>"), undefined, 2)
   try {
     await mounted.settle()
-    assert.match(mounted.text(), /data\.csv/)
+    assert.equal(mounted.element("iframe"), undefined)
+    assert.match(mounted.text(), /<p>two<\/p>/)
+  } finally { mounted.dispose() }
+})
+
+test("any other file shows its name, size, and Save", async () => {
+  const mounted = mountFileViewer("data.bin", serve("data.bin", "\0".repeat(2048)))
+  try {
+    await mounted.settle()
+    assert.match(mounted.text(), /data\.bin/)
     assert.match(mounted.text(), /2 KB/)
     assert.ok(mounted.button("Save"))
     assert.equal(mounted.element("iframe"), undefined)

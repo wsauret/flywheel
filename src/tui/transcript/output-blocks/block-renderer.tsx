@@ -58,7 +58,7 @@ export function BlockRenderer(props: BlockRendererProps) {
         {/* Discriminated-union dispatch (Open/Closed in docs/elegance.md): new block kinds extend AnyBlock and add a Match here. */}
         <Switch>
           <Match when={props.block.kind === "text" ? props.block : undefined}>
-            {(block) => <TextBlock block={block()} settled={props.settled} />}
+            {(block) => <TextBlock block={block()} settled={props.settled} live={props.tailCanGrow === true && props.settled === false} />}
           </Match>
           <Match when={props.block.kind === "tool" ? props.block : undefined}>
             {(block) => <ToolEntry block={block()} streamingToolText={props.streamingToolText} diffColors={props.diffColors} onHydrateBody={props.onHydrateBody} rowControls={props.processControls} />}

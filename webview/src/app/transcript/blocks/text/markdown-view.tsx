@@ -2,6 +2,7 @@ import { createMemo, createRenderEffect, untrack, useContext } from "solid-js"
 
 import { copyFrom } from "../../../../client/input/copy.js"
 import type { FileLink } from "../../../files/linked-file.js"
+import { withoutUnfinishedReference } from "../../../../../../src/protocol/client/reply-links.js"
 import { ClientContext } from "../../../client-context.js"
 import { createMarkdownStream } from "./markdown.js"
 import { patchMarkdownChildren } from "../../../controls/markdown-dom.js"
@@ -19,17 +20,20 @@ export function Markdown(props: {
   /** The session that the text belongs to, and the row that gives its relative
    *  file links their directory. A text of no row opens no file, because the
    *  session can move to another directory after the text was written. */
-  within: Omit<FileLink, "path"> | undefined
+  within: Omit<FileLink, "path" | "line"> | undefined
+  /** More text can still arrive at the end, so an address or a path that is
+   *  only partly there waits until it is whole (PI-INTERACTION-062). */
+  live?: boolean
 }) {
   const client = useContext(ClientContext)
   // The host and the place of a text never change while it is mounted.
   const stream = createMarkdownStream(untrack(() => client?.actions.canOpenFiles ? "address" : client && props.within ? "open" : "label"))
-  const source = createMemo(() => props.source)
+  const source = createMemo(() => props.live ? withoutUnfinishedReference(props.source) : props.source)
   // The live tail can become settled without changing its DOM identity.
   let settledNodes = 0
   const openFile = (target: Element): boolean => {
-    const path = target.closest<HTMLElement>("[data-file]")?.dataset.file
-    if (path !== undefined && props.within !== undefined) client?.openFileLink({ ...props.within, path })
+    const { file: path, line } = target.closest<HTMLElement>("[data-file]")?.dataset ?? {}
+    if (path !== undefined && props.within !== undefined) client?.openFileLink({ ...props.within, path, ...(line === undefined ? {} : { line: Number(line) }) })
     return path !== undefined
   }
   // One listener for every code block's copy button and every file link,

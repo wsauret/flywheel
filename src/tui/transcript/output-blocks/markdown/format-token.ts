@@ -3,6 +3,9 @@
 import type { TextChunk } from "@opentui/core"
 import type { MarkdownStyles, StyleSpec } from "./markdown-styles.js"
 import { marked, type Lexer, type Token, type Tokens } from "marked"
+import { isAbsolute } from "node:path"
+import { toFileUri } from "@infra/platform/files/paths.js"
+import { codeFileReference, linkDestination, pullRequestName, repeatsReference, type FileReference } from "../../../../protocol/client/reply-links.js"
 import { escapePipesInCodespans } from "./codespan-pipes.js"
 
 const QUOTE_RULE = "\u2502"
@@ -201,15 +204,27 @@ function nestedQuote(token: Tokens.Blockquote | Tokens.Generic, styles: Markdown
     : [markdownTextChunk(`${QUOTE_RULE} `, styles.blockquoteBar.fg, styles.blockquoteBar.attr), ...applyStyle(line, styles.blockquoteBody)]))
 }
 
-/** A link shows its text, or its URL when the text is empty or only repeats the URL. A
- *  mailto link shows the bare address and is not clickable. */
+/** The address that a terminal opens for a file, or undefined when nothing states the
+ *  directory of its path. It names no line, because terminals do not agree on a form for one. */
+function fileUri({ path }: FileReference, { references }: MarkdownStyles): string | undefined {
+  if (references === undefined || (references.directory === undefined && !isAbsolute(path))) return undefined
+  return toFileUri(path, references.directory)
+}
+
+/** A link shows its text, or its URL when the text is empty or only repeats the URL. In
+ *  an agent's prose a pull request URL shows its short name, and a text that only repeats
+ *  a file also names the line. A mailto link shows the bare address and is not clickable. */
 function linkChunks(token: Tokens.Link | Tokens.Generic, styles: MarkdownStyles): TextChunk[] {
   const url: string = token.href
   if (url.startsWith("mailto:")) return [markdownTextChunk(url.slice("mailto:".length))]
   const label = renderAll(token.tokens, { ...blockPlace(styles), parent: token })
   const labelText = plainOf(label)
-  const shown = labelText !== "" && labelText !== url ? label : [markdownTextChunk(url)]
-  return applyStyle(shown, styles.link).map((c) => ({ ...c, link: { url } }))
+  const shown = labelText !== "" && labelText !== url ? label : [markdownTextChunk((styles.references && pullRequestName(url)) ?? url)]
+  const destination = linkDestination(url, "open")
+  const uri = destination.kind === "file" ? fileUri(destination, styles) : undefined
+  const place = destination.kind === "file" && uri !== undefined && destination.place !== "" && !labelText.endsWith(destination.place) && repeatsReference(labelText, destination)
+    ? [markdownTextChunk(destination.place)] : []
+  return applyStyle([...shown, ...place], styles.link).map((c) => ({ ...c, link: { url: uri ?? url } }))
 }
 
 /** One list item. The item owns its marker, so the marker shows whether marked made the
@@ -266,9 +281,13 @@ function renderAt(token: Token, place: Place): TextChunk[] {
       return textLeaf(token, place)
     case "escape":
       return [markdownTextChunk(token.text)]
-    case "codespan":
-      // Code keeps its code style only. A path in code is not made clickable.
-      return [markdownTextChunk(token.text, styles.code.fg, styles.code.attr)]
+    case "codespan": {
+      // The label of a link is that link already.
+      const file = place.parent?.type === "link" ? undefined : codeFileReference(token.text)
+      const url = file && fileUri(file, styles)
+      if (url === undefined) return [markdownTextChunk(token.text, styles.code.fg, styles.code.attr)]
+      return [{ ...markdownTextChunk(token.text, styles.link.fg, styles.link.attr), link: { url } }]
+    }
     case "em":
     case "strong": {
       // Emphasis keeps the enclosing parent and list-prose rule for its own text.
