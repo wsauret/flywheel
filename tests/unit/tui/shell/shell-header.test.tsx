@@ -90,7 +90,7 @@ async function renderHeader(options: {
     return <ShellStateProvider value={shell}><box width={width} flexDirection="column">
       <ShellHeader tabs={tabs} tabsColumns={() => shown.layout().tabsColumns} onActivate={(id) => { setFront(id); openChat(id) }} onNewTab={() => { newChats += 1 }} onReorder={(id, beforeId) => { reorders.push([id, beforeId]) }}>
         <ShellReadings header={shown} chat={{ compactConversation: async () => { compactions += 1; return true } }}
-          activate={(action) => { activated.push(action) }} openLink={(url) => { links.push(url) }} onOpenAgents={() => {}} />
+          activate={(action) => { activated.push(action) }} openLink={(url) => { links.push(url) }} />
       </ShellHeader>
     </box></ShellStateProvider>
   }

@@ -126,7 +126,7 @@ export function ShellComposer(props: {
   const { signals, services } = useShellState()
   const { keymap } = useKeymap()
   const dimensions = useTerminalSize()
-  const lineWidth = createMemo(() => Math.max(dimensions().width, 40))
+  const lineWidth = createMemo(() => dimensions().width)
   const reportAsync = createAsyncReporter(services.showToast)
   const inChat = createMemo(() => signals.sessionKind() === "chat")
   // eslint-disable-next-line solid/reactivity -- onceWhen evaluates this condition inside its createEffect scope
@@ -205,6 +205,7 @@ export function ShellComposer(props: {
         onNew={() => { reportAsync(navigation.newChatInFront) }}
         onClose={navigation.closeFront}
         onNextTab={navigation.next}
+        onOpenAgents={() => modals.openBackgroundModal({ tab: "agents" })}
         onOpenBackground={() => modals.openBackgroundModal({ tab: "commands" })}
         onRevealWatch={() => {
           const watch = signals.outputTranscript().unreadWatch?.()

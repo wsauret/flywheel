@@ -1,4 +1,6 @@
+import type { AgentsHeader } from "../../../../protocol/client/work/background-index.js"
 import type { ModuleComposerStatus } from "../../../../protocol/protocol-module.js"
+import { agentsCountText } from "../../chrome/agents-count.js"
 import { reservedStatusWidth } from "../../activity/spinner-status-animation.js"
 import { keyHintPlainText, PROMPT_LABEL_SEPARATOR, type KeyHintSpec } from "./key-hint-row-state.js"
 
@@ -23,6 +25,7 @@ export function needsYouCountLabel(count: number): string | undefined {
 
 export interface ComposerBorderLayoutInput {
   terminalWidth: number
+  agents?: AgentsHeader | undefined
   /** How many commands run, and how many lines of a watch are unread. The status names both. */
   runningCommands?: number
   unreadWatchLines?: number
@@ -47,6 +50,7 @@ export interface ComposerBorderLayoutInput {
 }
 
 export interface ComposerBorderLayout {
+  agents?: AgentsHeader | undefined
   modelLabel: string | undefined
   update: ComposerBorderUpdate | undefined
   composerStatus?: readonly ModuleComposerStatus[]
@@ -111,7 +115,8 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
 
   // The left and right labels need two corners, two rule cells and the
   // right label's two padding cells. The left width includes its padding.
-  const hintWidth = Math.max(0, input.terminalWidth - reservedStatusWidth(input.runningCommands ?? 0, input.unreadWatchLines ?? 0) - 6)
+  const statusWidth = reservedStatusWidth(input.runningCommands ?? 0, input.unreadWatchLines ?? 0, input.agents && agentsCountText(input.agents))
+  const hintWidth = Math.max(0, input.terminalWidth - statusWidth - 6)
   for (const level of levels) {
     const hints: KeyHintSpec[] = level.primary ? [...input.primaryHints] : []
     if (level.resume && resumeHint) hints.push(resumeHint)
@@ -120,6 +125,7 @@ export function computeComposerBorderLayout(input: ComposerBorderLayoutInput): C
     if (level.sessions && sessionsHint) hints.push(sessionsHint)
     if (keyHintPlainText(hints).length <= hintWidth) {
       return {
+        agents: input.agents,
         modelLabel,
         update,
         composerStatus,

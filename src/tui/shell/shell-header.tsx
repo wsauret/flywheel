@@ -2,7 +2,6 @@
 import { createEffect, on, Show, type Accessor, type ParentProps } from "solid-js"
 import { useTheme } from "@tui/context/theme"
 import type { HeaderReadingAction, ModuleRowAction } from "../../protocol/protocol-module.js"
-import { AgentsCount, agentsCountColumns } from "../components/chrome/agents-count.js"
 import { ContextExplanation, createReadingPopup, TotalValueBreakdown } from "../components/chrome/reading-popup.js"
 import { TabsBar } from "../components/chrome/tabs-bar.js"
 import type { TerminalTab } from "../hooks/create-tabs.js"
@@ -36,18 +35,14 @@ export function ShellHeader(props: ParentProps<{
   )
 }
 
-/** The right part of the header: the readings that the person chose for the
- *  chat in front, then the count of its working agents, which is no reading
- *  and always shows while the chat has agents (PI-INTERACTION-314). */
+/** The readings the person chose for the chat in front. */
 export function ShellReadings(props: {
   readonly header: HeaderDisplay
   readonly chat: Pick<ChatModeHook, "compactConversation">
   /** Runs a command or opens a surface that a reading names. */
   readonly activate: (action: ModuleRowAction) => void
   readonly openLink: (url: string) => void
-  readonly onOpenAgents: () => void
 }) {
-  const { theme } = useTheme()
   const { signals } = useShellState()
   const popup = createReadingPopup()
   createEffect(on(signals.foregroundId, popup.close, { defer: true }))
@@ -80,17 +75,7 @@ export function ShellReadings(props: {
       case "surface": props.activate(action)
     }
   }
-  return (
-    <>
-      <Show when={props.header.drawn().length > 0}>
-        <ReadingsBar header={props.header} onAct={act} />
-      </Show>
-      <Show when={signals.agentsHeader()}>{(agents) => (
-        <box flexDirection="column" flexShrink={0} paddingTop={1} width={agentsCountColumns(agents())}>
-          <AgentsCount header={agents()} onOpen={props.onOpenAgents} />
-          <text selectable={false} fg={theme.text} overflow="hidden" wrapMode="none">{"─".repeat(agentsCountColumns(agents()))}</text>
-        </box>
-      )}</Show>
-    </>
-  )
+  return <Show when={props.header.drawn().length > 0}>
+    <ReadingsBar header={props.header} onAct={act} />
+  </Show>
 }

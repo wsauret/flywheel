@@ -526,9 +526,9 @@ Each session has one list of its subagents, workflows and commands, including th
 
 The Agents tab groups its rows under Working, Failed, Unfinished and Finished, and hides an empty group. Working holds agents that run or wait on their parent. Unfinished holds interrupted and partial agents, which can resume. Finished holds completed and canceled agents, newest first, and a long Finished group shows its newest agents with a control that shows the rest. A child stays under its parent, and both stand in the first of these groups that either one belongs to.
 
-## PI-INTERACTION-314: The session header counts working agents
+## PI-INTERACTION-314: The open session counts working agents
 
-On every client, the header of the open session shows how many of its agents work, and choosing it opens the agents list on Agents. The count includes nested agents and agents that wait on their parent, and never commands. While no agent works, the control stays without a number for as long as the session has agents. It always shows, apart from the readings that the person chooses. The terminal's prompt bar counts running commands only, and choosing that count opens the list on Commands.
+The web header and the terminal prompt bar show how many agents work, including nested agents and those waiting on their parent, never commands. Choosing the count opens the list on Agents. The control stays visible while the session has agents, without a number when none work, regardless of the chosen readings or whether a prompt shows. In the terminal it sits beside the status, before the separate running command count that opens Commands. The terminal shows “Waiting” for the model and “Waiting on work” for background work. Reply waits keep their own labels.
 
 ## PI-INTERACTION-311: The agents list opens where the person left it
 
@@ -987,7 +987,7 @@ Automatic deletion of unused sessions is a setting of each project, off by defau
 
 ## PI-INTERACTION-066: An activity turns red only for a real stall
 
-In the terminal, the status line shows how long the current activity has gone without progress from the model. Each activity starts in its neutral color when it appears and turns red only after time spent in it with no new output or activity change. A wait on subagents or a reply, compaction, a notice, or a lost connection builds no stall time, and the activity that follows starts neutral. A foreground tool call shows Executing until it ends, and a wait on background work shows Waiting, both in the neutral color.
+In the terminal, the status line shows how long the current activity has gone without progress from the model. Each activity starts in its neutral color when it appears and turns red only after time spent in it with no new output or activity change. A wait on subagents or a reply, compaction, a notice, or a lost connection builds no stall time, and the activity that follows starts neutral. A foreground tool call shows Executing until it ends, and a generic wait on background work shows Waiting on work, both in the neutral color.
 
 ## PI-INTERACTION-067: Settings save as they change
 

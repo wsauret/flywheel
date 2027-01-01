@@ -39,13 +39,14 @@ export function sameColor(a: RGBA, b: RGBA): boolean {
 }
 
 const noAction = () => {}
-const noActions = {
+export const noActions = {
   update: noAction,
   model: noAction,
   sessions: noAction,
   new: noAction,
   close: noAction,
   switch: noAction,
+  agents: noAction,
   background: noAction,
   watch: noAction,
   resume: noAction,

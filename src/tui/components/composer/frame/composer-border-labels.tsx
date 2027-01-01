@@ -8,7 +8,8 @@ import { createMemo } from "solid-js"
 import { keyHintText, PROMPT_LABEL_SEPARATOR } from "./key-hint-row-state.js"
 import type { ModuleRowAction } from "../../../../protocol/protocol-module.js"
 import type { ComposerBorderLayout } from "./composer-border-layout.js"
-import { statusLineParts } from "../../activity/spinner-status-animation.js"
+import { agentsCountChunks, agentsCountText } from "../../chrome/agents-count.js"
+import { IDLE_STATUS, statusLineParts, statusLineWidth } from "../../activity/spinner-status-animation.js"
 import type { SpinnerStatus, StatusAction } from "../../activity/spinner-status-model.js"
 
 function lerpRgba(a: RGBA, b: RGBA, t: number): RGBA {
@@ -23,6 +24,7 @@ function lerpRgba(a: RGBA, b: RGBA, t: number): RGBA {
 interface PromptStatusChunksProps {
   theme: TuiTheme
   status: Accessor<SpinnerStatus | null>
+  agents: Accessor<ComposerBorderLayout["agents"]>
   maxWidth: Accessor<number>
 }
 
@@ -64,16 +66,25 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
   const display = createMemo(() => {
     const maxWidth = props.maxWidth()
     if (maxWidth <= 0) return { chunks: [], controls: [] }
-    const status = props.status()
+    const agents = props.agents()
+    const status = props.status() ?? (agents && IDLE_STATUS)
     if (!status) return { chunks: [], controls: [] }
 
-    let parts = statusLineParts(status)
+    let parts = statusLineParts(status, agents && agentsCountText(agents))
     // Drop each separator with its metadata, then the optional rule fill
     // after a short verb. A narrow prompt still shows the spinner.
     while (parts.length > 1) {
       const overflow = 2 + parts.reduce((sum, part) => sum + (part.truncate ? displayWidth(part.text) : part.text.length), 0) - maxWidth
       if (overflow <= 0) break
       const last = parts.at(-1)
+      if (last?.action === "agents") {
+        // Drop the rule and excess spaces before shortening the wait.
+        const count = last.text.trimEnd()
+        const room = maxWidth - count.length - 3
+        const verb = truncateToWidth(status.verb.trim(), room, "…")
+        parts = [{ text: ` ${verb}`, tone: "status" }, { ...last, text: count }]
+        break
+      }
       if (last?.truncate) {
         const room = displayWidth(last.text) - overflow - 2
         if (room > 1) {
@@ -91,6 +102,14 @@ function createPromptStatusDisplay(props: PromptStatusChunksProps) {
     const controls: ComposerBorderControl[] = []
     let offset = 2
     for (const part of parts) {
+      if (part.action === "agents" && agents) {
+        const count = agentsCountChunks(props.theme, agents)
+        controls.push({ action: "agents", label: "bottomLeft", offset: offset + 1, chunks: count })
+        textChunks.push(stFg(props.theme.border)(" "), ...count)
+        if (part.text.endsWith(" ")) textChunks.push(stFg(props.theme.border)(" "))
+        offset += part.text.length
+        continue
+      }
       const chunk = stFg(partColor(part))(part.text)
       textChunks.push(chunk)
       if (part.action) {
@@ -167,10 +186,20 @@ function promptHintsDisplay(theme: TuiTheme, layout: ComposerBorderLayout) {
 
 export function createPromptBorderChunks(deps: PromptBorderChunksDeps) {
   const topRight = createMemo(() => promptTopRightLabel(deps.theme, deps.layout()))
-  const bottomRight = createMemo(() => promptHintsDisplay(deps.theme, deps.layout()))
+  const verb = createMemo(() => deps.status()?.verb ?? IDLE_STATUS.verb)
+  const bottomRight = createMemo(() => {
+    const layout = deps.layout()
+    const hints = promptHintsDisplay(deps.theme, layout)
+    if (layout.agents && hints.chunks.length) {
+      // Named waits can exceed the ordinary verb reservation. Shell mode also supplies its own hints.
+      const needed = statusLineWidth({ ...IDLE_STATUS, verb: verb() }, agentsCountText(layout.agents))
+      if (needed + chunksLength(hints.chunks) > deps.lineWidth() - 4) return { chunks: [], controls: [] }
+    }
+    return hints
+  })
   const statusMaxWidth = createMemo(() => Math.max(0, deps.lineWidth() - chunksLength(bottomRight().chunks) - 4))
   const topRightChunks = () => topRight().chunks
-  const bottomLeft = createPromptStatusDisplay({ theme: deps.theme, status: deps.status, maxWidth: statusMaxWidth })
+  const bottomLeft = createPromptStatusDisplay({ theme: deps.theme, status: deps.status, agents: () => deps.layout().agents, maxWidth: statusMaxWidth })
   const bottomLeftChunks = () => bottomLeft().chunks
   const bottomRightChunks = () => bottomRight().chunks
   const controls = createMemo(() => [...topRight().controls, ...bottomLeft().controls, ...bottomRight().controls])

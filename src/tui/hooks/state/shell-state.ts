@@ -99,12 +99,12 @@ export interface ShellSignals {
   activeSubagentCount: Accessor<number>
   /** True while the foreground runner is parked waiting on background work
    *  (an explicit wait on a backgrounded command, or subagents at park time).
-   *  Drives the same prompt-bar "Waiting" status as active subagents. */
+   *  A working agent alone does not signal a park. */
   waitingOnBackgroundWork: Accessor<boolean>
   /** Active background commands projected for the foreground session. */
   /** How many commands of the foreground session's agents list run. */
   runningCommands: Accessor<number>
-  /** What the header says of the foreground session's agents, or undefined while it has none. */
+  /** What the prompt bar says of the foreground session's agents, or undefined while it has none. */
   agentsHeader: Accessor<AgentsHeader | undefined>
   /** The single foreground transcript read surface OutputWindow renders. Live
    *  deltas and derived-history range reads both write into this one transcript store. */

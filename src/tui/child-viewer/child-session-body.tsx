@@ -160,14 +160,15 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
   const { status: spinnerStatus } = createSpinnerStatus({ source: spinnerSource, terminalWidth: () => props.width, tick: spinnerTick })
   const outcomeNotice = () => subagentOutcomeNotice(surface.summary())
   const outcomeNoticeLines = () => { const notice = outcomeNotice(); return notice === undefined ? 0 : wrappedLineCount(notice, composerBodyGeometry(props.width, 1).width) }
+  const showFrame = () => props.agentKind !== "workflow-agent" || props.messaging.shown()
   const border = createPromptBorderChunks({
-    theme, layout: () => ({ modelLabel: props.modelLabel(), hints: [], update: undefined, sessionsClickHint: null }),
+    theme, layout: () => ({ agents: agents(), modelLabel: props.modelLabel(), hints: [], update: undefined, sessionsClickHint: null }),
     lineWidth: () => props.width, status: () => props.active() ? spinnerStatus() : null,
   })
   return <box flexDirection="column" width={props.width} height={props.height} gap={1}>
     <box flexDirection="row" flexShrink={0}>
       <box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">{props.header}</box>
-      <Show when={agents()}>{(header) => <AgentsCount header={header()} onOpen={() => openBackground("agents")} />}</Show>
+      <Show when={!showFrame() && agents()}>{(header) => <AgentsCount header={header()} onOpen={() => openBackground("agents")} />}</Show>
     </box>
     <box flexGrow={1} minHeight={0} flexShrink={1} flexDirection="column" gap={1}>
       <box flexGrow={1} minHeight={0} flexShrink={1} flexDirection="column">
@@ -178,7 +179,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
         }</ReadingView>
       </box>
       <CapacityWaitNotice notices={notices()} own={false} width={props.width} />
-      <Show when={props.agentKind !== "workflow-agent" || props.messaging.shown()}>
+      <Show when={showFrame()}>
         <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
           popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
           popupNote={editor.popupNote()}
@@ -191,6 +192,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
               const watch = surface.transcript.unreadWatch?.()
               if (watch) navigateToProcess(watch.toolUseId)
             },
+            agents: () => openBackground("agents"),
             background: () => openBackground("commands"),
           }}>
           <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>

@@ -13,8 +13,6 @@ import { childCardStatus, dispatchInterrupt, offeredSessionControls, resumeMutat
 import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
 import { MARKS, markColor } from "../components/activity/background-mark.js"
 import { subagentFacts } from "../../protocol/client/work/subagent-facts.js"
-import { agentsHeader } from "../../protocol/client/work/background-index.js"
-import { agentsCountColumns } from "../components/chrome/agents-count.js"
 import { readingsLine } from "../components/chrome/reading-text.js"
 import { displayWidth, fitChunks } from "../terminal/text.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
@@ -357,7 +355,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     const row = summary()
     if (row) void props.appService.dispatch(resumeMutation(row)).then(report)
   }
-  const readings = createMemo(() => readingsLine(props.readingsOf(surface), contentWidth() - agentsCountColumns(agentsHeader(props.backgroundIndex(props.sessionId))) - displayWidth(props.sessionId) - READINGS_GAP, theme))
+  const readings = createMemo(() => readingsLine(props.readingsOf(surface), contentWidth() - displayWidth(props.sessionId) - READINGS_GAP, theme))
   const facts = createMemo(() => {
     const said = subagentFacts(summary(), { interruptible: surface.interruptible(), waitingOn: childCardStatus(surface.status() ?? undefined, summary()?.parentSessionId).waitingOn }, props.modelLabel())
     if (said === undefined) return new StyledText([])

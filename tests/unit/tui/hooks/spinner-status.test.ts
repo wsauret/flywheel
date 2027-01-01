@@ -167,7 +167,7 @@ describe("spinner status", () => {
         setLines(0)
         expect(spinner.status()?.segments.some((segment) => segment.action === "watch") ?? false).toBe(false)
         if (state.waitingOnBackgroundWork) {
-          expect(spinner.status()).toEqual({ verb: "Waiting", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
+          expect(spinner.status()).toEqual({ verb: "Waiting on work", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
         }
       } finally { dispose() }
     }

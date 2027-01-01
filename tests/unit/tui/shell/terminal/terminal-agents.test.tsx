@@ -1,0 +1,102 @@
+import { describe, expect, it } from "bun:test"
+import { backgroundCursor, type BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
+import { question } from "../question/question-dock-fixture.js"
+import { resolvedTheme, sameColor, spanColor } from "../../components/composer/frame/prompt-border-fixtures.js"
+import { IDLE, click, terminals, waitUntil } from "./_terminal-shell-fixtures.js"
+
+const terminal = terminals()
+
+describe("the count of working agents", () => {
+  const agent = (id: string, status: BackgroundWorkRow["status"], fields: Partial<BackgroundWorkRow> = {}): BackgroundWorkRow =>
+    ({ id, kind: "subagent", title: `Agent ${id}`, status, startedAtMs: 1, cardToolUseId: id, target: { kind: "session", sessionId: id }, ...fields })
+  const command: BackgroundWorkRow = { id: "server", kind: "command", title: "Dev server", status: "running", startedAtMs: 2, cardToolUseId: "server" }
+  const border = (t: Awaited<ReturnType<typeof terminal>>) => t.screen().split("\n").find(line => line.startsWith("╰"))
+
+  it("sits beside status before commands, keeps its place at narrow widths and opens each tab separately", async () => {
+    const t = await terminal(({ alpha, beta }) => {
+      alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [agent("a", "running"), agent("b", "waiting_on_parent", { parentRowId: "a" }), command] })
+      beta.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [command] })
+    })
+    await waitUntil(t, "● 2 working")
+    expect(border(t)).toMatch(/Idle .*● 2 working .*1 command running/)
+    expect(t.screen().match(/● 2 working/g)).toHaveLength(1)
+    expect(sameColor(spanColor(t.captureSpans(), "●")!, resolvedTheme.primary)).toBe(true)
+    for (const width of [48, 34]) {
+      t.renderer.resize(width, 30)
+      await t.settle()
+      expect(border(t)).toMatch(/Idle .*● 2 working/)
+    }
+    t.renderer.resize(120, 30)
+    await t.settle()
+    await click(t, "1 command running")
+    await waitUntil(t, "Dev server")
+    expect(t.screen()).toContain("tab agents")
+    t.mockInput.pressEscape()
+    await t.settle()
+    await click(t, "2 working")
+    await waitUntil(t, "Agent b")
+    expect(t.screen()).toContain("tab commands")
+
+    // Without a working agent the control stays without a number, and it goes with the last agent.
+    t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.updated", row: agent("b", "completed", { parentRowId: "a" }) } })
+    t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.updated", row: agent("a", "failed") } })
+    await waitUntil(t, "Failed 1")
+    t.mockInput.pressEscape()
+    await waitUntil(t, "○ Agents")
+    expect(border(t)).toContain("○ Agents")
+    await click(t, "○ Agents")
+    await waitUntil(t, "Failed 1")
+    for (const rowId of ["a", "b"]) t.alpha.publish({ cursor: backgroundCursor("same"), payload: { kind: "background.row.removed", rowId } })
+    await waitUntil(t, "No agents in this session")
+    t.mockInput.pressEscape()
+    await t.settle()
+    expect(t.screen()).not.toContain("○ Agents")
+  })
+
+  it.each([false, true])("distinguishes model and background waits with the same three working agents (parked: %s)", async (waitingOnBackgroundWork) => {
+    const t = await terminal(({ alpha }) => {
+      alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [agent("a", "running"), agent("b", "running"), agent("c", "running"), command] })
+      const view = { ...IDLE, activity: waitingOnBackgroundWork ? IDLE.activity : "waiting" as const, activeSubagentCount: 3, waitingOnBackgroundWork }
+      alpha.queries.statusSnapshot = ({ sessionIds }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view })), snapshotPosition: 0 })
+    })
+    await waitUntil(t, "3 working")
+    const expected = waitingOnBackgroundWork ? /Waiting on work [─ ]*● 3 working/ : /Waiting [─ ]*● 3 working/
+    for (const width of [60, 34]) {
+      t.renderer.resize(width, 30)
+      await t.settle()
+      expect(border(t)).toMatch(expected)
+      if (width === 60) {
+        expect(border(t)).toContain("1 command running")
+        await click(t, "1 command running")
+        await waitUntil(t, "Dev server")
+        t.mockInput.pressEscape()
+        await t.settle()
+      }
+    }
+    await click(t, "3 working")
+    await waitUntil(t, "Agent a")
+  })
+
+  it("gives a named wait and the agent count priority over hints", async () => {
+    const t = await terminal(({ alpha }) => {
+      alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [agent("a", "running")] })
+      const view = { ...IDLE, waitingOnBackgroundWork: true, replyWaits: [{ sessionId: "a", name: "Agent a" }] }
+      alpha.queries.statusSnapshot = ({ sessionIds }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view })), snapshotPosition: 0 })
+    })
+    t.renderer.resize(60, 30)
+    await t.settle()
+    expect(border(t)).toMatch(/Waiting for message response .*● 1 working/)
+  })
+
+  it("keeps Agents reachable when a question replaces the prompt", async () => {
+    const t = await terminal(({ alpha }) => {
+      alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [agent("a", "running")] })
+      alpha.queries.questionSnapshot = ({ sessionIds }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view: question })), snapshotPosition: 0 })
+    })
+    await waitUntil(t, "Choose a color")
+    expect(t.screen().trimEnd().split("\n").at(-1)).toContain("● 1 working")
+    expect(t.screen().match(/● 1 working/g)).toHaveLength(1)
+    await click(t, "1 working")
+    await waitUntil(t, "Agent a")
+  })
+})

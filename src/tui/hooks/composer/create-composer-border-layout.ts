@@ -78,6 +78,7 @@ export function createComposerBorderLayout(deps: ComposerBorderLayoutDeps): Comp
   const updateStatus = createDismissibleUpdateStatus(signals.updateStatus)
   const layout = createMemo(() => computeComposerBorderLayout({
     terminalWidth: deps.terminalWidth(),
+    agents: signals.agentsHeader(),
     runningCommands: signals.runningCommands(),
     unreadWatchLines: signals.outputTranscript().unreadWatch?.()?.newLines ?? 0,
     modelLabel: signals.activeModelLabel(),
