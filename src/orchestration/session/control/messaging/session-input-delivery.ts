@@ -1,3 +1,5 @@
+import type { ChildAssignment, ChildControlAnswer } from "../../../module-contract/module-seams.js"
+import { installedChildSessionHistory } from "../module-session-operations.js"
 import { producerOrigin } from "../../../../infra/substrate/events/agent-loop-events.js"
 import { normalizeChatInput, type ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightPut, InFlightWrite } from "../../../../infra/substrate/store/event-store-types.js"
@@ -41,6 +43,13 @@ export interface SessionInputDeliveryDeps {
   readonly eventWriter: AsyncEventWriter
 }
 
+/** Pin a new assignment to the completion the sender saw before any delivery waits. */
+export async function completedRunForAssignment(reader: AsyncEventStateReadSurface, id: string, recipient: Session): Promise<string | undefined> {
+  if (recipient.kind !== "subagent" || recipient.lifecycleState !== "inactive") return undefined
+  const run = (await installedChildSessionHistory().readRuns(reader, id)).at(-1)
+  return run?.status === "completed" ? run.childRunId : undefined
+}
+
 /** Delivers one accepted message into a session: from a person, or from
  *  another session when the input names a session producer. The message is
  *  durable in its cell before any loop reads it, and a live session
@@ -52,6 +61,10 @@ export async function deliverSessionInput(
   deps: SessionInputDeliveryDeps,
   recipientSessionId: string,
   message: ChatInputLike,
+  assignment?: {
+    readonly afterRunId: string | undefined
+    readonly start: (assignment: ChildAssignment) => Promise<ChildControlAnswer>
+  },
 ): Promise<DeliveryOutcome> {
   const input = normalizeChatInput(message)
   const producer = input.producer?.kind === "session" ? input.producer : undefined
@@ -82,8 +95,9 @@ export async function deliverSessionInput(
   // since never refuses what it took, and it records nothing (ARCH-SESSIONS-030).
   const personKey = personMessageKey(input)
   const place = recipient ? { sessionId: recipientSessionId, conversationId: recipient.conversationId, kind: recipient.kind } : undefined
-  const recorded = personKey === undefined || place === undefined ? undefined : await conversationPersonMessage(deps.projectionReader, place, personKey)
-  const before = await recipientState(deps, recipientSessionId, recipient)
+  const readReceipt = () => personKey === undefined || place === undefined ? undefined : conversationPersonMessage(deps.projectionReader, place, personKey)
+  const recorded = await readReceipt()
+  const before = assignment?.afterRunId ? "settled" : await recipientState(deps, recipientSessionId, recipient)
   if (recorded !== undefined) {
     // A held cell in an interrupted recipient still waits for its reader,
     // so the receipt says so, and the owner starts the recipient again as
@@ -93,11 +107,21 @@ export async function deliverSessionInput(
     // receipt: early retirement would erase the sender's claim identity.
     return record(recorded === "cell" && before === "interrupted" ? { status: "held", reason: "interrupted", confirmedSubmissionIds } : { status: "delivered", startsTurn: false, confirmedSubmissionIds })
   }
+  if (assignment?.afterRunId && recipient?.kind === "subagent" && (!producer || producer.sessionId === recipient.launchedFrom.parentSessionId)) {
+    const started = await assignment.start({ afterRunId: assignment.afterRunId, message: input })
+    if (started.ok) return record({ status: "delivered", startsTurn: true })
+    // A simultaneous copy can win the guarded activation. Acknowledge
+    // that submission rather than restoring a draft that the child took.
+    const winner = await readReceipt()
+    return record(winner ? receipt(recipientSessionId, input, winner) : { status: "refused", reason: "settled", detail: started.error })
+  }
   // A live recipient decides from its own state, but no state of it admits
   // a sender that a running one refuses, such as the recipient itself. So
   // that refusal comes here, before anything is held.
   const admitted = decide(before === "live" ? "running" : before)
   if (admitted.status === "refused" || !recipient) return record(admitted)
+  // An explicit assignment must never become guidance for a different run.
+  if (assignment) return record({ status: "refused", reason: "settled", detail: "The subagent has unfinished work. Your new assignment was not sent." })
 
   const holdAndDeliver = async (): Promise<DeliveryOutcome> => {
     const destination = destinationOf(recipient)

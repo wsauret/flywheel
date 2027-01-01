@@ -78,7 +78,7 @@ export const EVIDENCE_RULE = "Be only as exact as your evidence. Where a run, an
  *  watches a child stream (PI-AGENT-121). */
 export const subagentDescription = (has: CapabilityCheck, unattendedChat: boolean): string => `Launch a subagent for a focused subtask in an isolated context.
 
-Each dispatch returns at once; the result comes to you, not to the user, in a later runtime notification.
+Each dispatch returns at once; the result comes to you, not to the user, in a later runtime notification. For another assignment in a completed subagent's conversation, use message_session instead of Resume. Dispatch a new subagent for a fresh start.${has("type:general") && has("workflow") ? " To reuse a completed workflow agent's conversation, find its workflow_agent_session_id with list_sessions and pass it here." : ""}
 
 Steer a running child with message_session; it replies only to a question. Check, interrupt, or resume it with process by its session_id. A child that you or the runtime interrupted never blocks your handoff: continue it, or do its work yourself and cancel it so that it settles.
 
@@ -207,7 +207,10 @@ Your assignment from the parent is below. Work only on this assignment; do not r
 
 `;
 
-export function forkAssignment(prompt: string): string {
+export function forkAssignment(prompt: string, workflowAgentSessionId?: string): string {
+  if (workflowAgentSessionId) return `The conversation above is a copy from completed workflow agent ${workflowAgentSessionId}. Its instructions, tool calls and handoff belong to that earlier assignment. Use them as background only. You are a separate subagent with your own tools. Your assignment is:
+
+${prompt}`;
   return `${FORK_ASSIGNMENT_PREFIX}${prompt}`;
 }
 
@@ -236,6 +239,7 @@ interface ValidatedDispatch {
   prompt: string;
   agent: AgentDefinition;
   fork: boolean;
+  workflowAgentSessionId?: string;
   /** The dispatch's `max_llm_calls`, else the persona's `maxTurns`. */
   maxTurns: TurnBudget;
 }
@@ -279,7 +283,12 @@ export function validateDispatchInput(
     return invalidDispatch(`No subagent registered as '${String(agentType)}'. Available persona values: ${dispatchable.join(", ") || "(none registered)"}. Pick one from the list, or omit subagent and do the work directly.`);
   }
 
-  const fork = input.fork === true;
+  const workflowAgentSessionId = input.workflow_agent_session_id;
+  if (workflowAgentSessionId !== undefined) {
+    if (typeof workflowAgentSessionId !== "string" || !workflowAgentSessionId.trim()) return invalidDispatch("workflow_agent_session_id must be a nonempty session id from list_sessions.");
+    if (input.fork === true) return invalidDispatch("Choose either fork: true or workflow_agent_session_id, not both.");
+  }
+  const fork = input.fork === true || workflowAgentSessionId !== undefined;
   if (fork && agent.kind === "persona" && agent.allowFork === false) {
     return invalidDispatch(`Subagent '${agentType}' does not accept forked conversation history. Send a self-contained prompt instead.`);
   }
@@ -287,5 +296,5 @@ export function validateDispatchInput(
   const budget = parseTurnBudgetInput(input.max_llm_calls);
   if (!budget.ok) return invalidDispatch(budget.error);
 
-  return { ok: true, dispatch: { agentType, prompt, agent, fork, maxTurns: budget.budget ?? agent.maxTurns } };
+  return { ok: true, dispatch: { agentType, prompt, agent, fork, workflowAgentSessionId, maxTurns: budget.budget ?? agent.maxTurns } };
 }

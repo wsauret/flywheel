@@ -24,7 +24,8 @@ interface WorkControlOwner {
 type SessionAction = ChatSessionAction | WorkflowSessionAction | SubagentSessionAction | WorkControlOwner["admittedActions"][number]
 
 /** The controls a row admits. A message reaches every chat, and a child
- *  while it has not ended; Interrupt is the one resumable cut of every
+ *  while it has not ended or for a new assignment after completion.
+ *  Interrupt is the one resumable cut of every
  *  agent-shaped session; Resume continues it; Cancel ends a child for good:
  *  a canceled child admits no Resume, Interrupt, or message. A client never
  *  decides finality itself: it reads what the runtime admits.
@@ -95,7 +96,7 @@ const CONTINUED_BY_PARENT = "To continue its work, message the session that star
 export function subagentOutcomeNotice(row: Pick<SessionRow, "kind"> & { readonly runOutcome?: string } | null | undefined): string | undefined {
   if (row?.kind !== "subagent") return undefined
   switch (row.runOutcome) {
-    case "completed": return `This subagent finished. ${CONTINUED_BY_PARENT} Messages that it did not read are kept there.`
+    case "completed": return "Assignment complete. Unread messages stay in the parent session."
     case "partial": return `${PARTIAL_LABEL}: this subagent stopped before its work was done. Resume continues it.`
     case "stopped": return `${CANCELED_LABEL}: this subagent is final and cannot resume. ${CONTINUED_BY_PARENT}`
     case "cancelled": return `${PARENT_CANCELED_LABEL}: this subagent is final and cannot resume. ${CONTINUED_BY_PARENT}`
@@ -240,9 +241,8 @@ function workflowPrimaryControl(admitted: SessionControls, parked: boolean): Wor
   return admitted.resume ? "resume" : undefined
 }
 
-/** Whether a child's status says that it is final: completed, or canceled by a
- *  person (`stopped`) or by its parent (`cancelled`). It reads no more input,
- *  and its parent session continues the work. A card's status is the runtime's
+/** Whether the assignment is final: completed, or canceled by a
+ *  person (`stopped`) or by its parent (`cancelled`). A card's status is the runtime's
  *  settled evidence, so a final card offers no control, whatever an older held
  *  row of its child still admits. */
 export function childCardFinal(status: AgentGroupBlock["status"] | Extract<SessionRow, { readonly kind: "subagent" }>["runOutcome"]): boolean {

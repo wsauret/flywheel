@@ -59,7 +59,7 @@ describe("subagent tool — execute validation", () => {
       expect(result.content).toContain("'rationale' string (minimum 30 characters)");
     });
 
-  it("rejects forked history for a persona that requires isolated dispatch", async () => {
+  it.each([{ fork: true }, { workflow_agent_session_id: "source" }])("rejects forked history for a persona that requires isolated dispatch: %j", async (source) => {
     const deps = makeDeps();
     const registry = new Map(deps.agentRegistry);
     const explorer = registry.get("explorer");
@@ -68,7 +68,7 @@ describe("subagent tool — execute validation", () => {
     const tool = createSubagentDispatch({ ...deps, agentRegistry: registry });
 
     const result = await tool.execute(
-      { persona: "ship", rationale: TEST_RATIONALE, prompt: "publish", fork: true },
+      { persona: "ship", rationale: TEST_RATIONALE, prompt: "publish", ...source },
       makeContext(),
     );
 

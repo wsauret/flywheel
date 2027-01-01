@@ -91,7 +91,8 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   let moveAgent: (direction: 1 | -1) => boolean = () => false
   let retry: (event: KeyEvent) => boolean = () => false
   let submitting = false
-  let finished = false
+  // A send or recall can settle after the same prompt takes a new assignment.
+  let assignment = 0
   // A rewrite of the whole draft passes through an empty buffer; its markers
   // are not deleted by the person, so their loading images stay claimed.
   let rewriting = false
@@ -124,7 +125,6 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     attachments.syncExtmarks()
   }
   function returnDraft(): void {
-    if (!finished || submitting) return
     const value = draftText()
     if (value.length > 0 && messaging.returnDraft) {
       messaging.returnDraft(attachments.toSubmission(value))
@@ -142,11 +142,11 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
   }
   /** Waits for the images this message names to load, as the chat composer
    *  does, and never sends a message whose image failed. */
-  async function sendMessage(raw: string, value: string): Promise<boolean> {
+  async function sendMessage(raw: string, value: string, started: number): Promise<boolean> {
     const to = messaging.sessionId?.()
     if (!attachments.hasPending(value, DRAFT_OWNER)) return messaging.send(attachments.toSubmission(value), to)
     const input = await attachments.prepareSubmission(value, DRAFT_OWNER)
-    if (!input) return false
+    if (!input || started !== assignment) return false
     if (draftText() !== raw) {
       deps.report("The message changed while an image was loading. Press Enter to send.")
       return false
@@ -171,20 +171,21 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
     const value = raw.trim()
     if (!value || submitting) return
     submitting = true
+    const started = assignment
     // A command keeps the attachment state: `/attach` captured this draft and
     // adds its files once the chooser closes.
     const command = value.startsWith("/")
-    const submission = command ? deps.dispatchCommand(value) : sendMessage(raw, value)
+    const submission = command ? deps.dispatchCommand(value) : sendMessage(raw, value, started)
     void submission.then((accepted) => {
       if (!accepted) return
       deps.history.add(raw)
       if (removeSubmitted(raw) && !command) attachments.restore(attachments.serialize(draftText()))
-    }).finally(() => { submitting = false; returnDraft() })
+    }).finally(() => { submitting = false; if (started !== assignment) returnDraft() })
   }
   return {
     text,
     lines,
-    finish() { finished = true; returnDraft() },
+    finish() { assignment++; if (!submitting) returnDraft() },
     mountEditor() {
       const slashCatalog = createMemo(deps.slashCatalog)
       const mounted = createComposerEditor({
@@ -224,7 +225,6 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
         return
       }
       if (!messaging.shown()) return
-      finished = false
       const shortcut = deps.keymap.resolve(event)
       if (shortcut && deps.slashCatalog().some(command => command.id === shortcut)) {
         if (!admitted()) return
@@ -244,13 +244,14 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
           const asked = editor
           const owner = messaging
           const sessionId = owner.sessionId?.()
+          const started = assignment
           void recall.then((recalled) => {
             if (recalled.kind !== "input") {
-              if (recalled.kind === "history" && !finished && asked === editor && messaging.shown() && !draftText()) asked?.historyPopup.open()
+              if (recalled.kind === "history" && started === assignment && asked === editor && messaging.shown() && !draftText()) asked?.historyPopup.open()
               return
             }
             const { input } = recalled
-            if (finished || sessionId !== messaging.sessionId?.()) {
+            if (started !== assignment || sessionId !== messaging.sessionId?.()) {
               owner.returnDraft?.(input)
               return
             }
@@ -261,7 +262,6 @@ export function createChildSessionViewerInput(deps: ViewerComposerHost & {
             )
             writeDraft(merged.text)
             attachments.restore(merged.attachments)
-            returnDraft()
           })
         },
       })) return
@@ -328,16 +328,19 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     return mutation === undefined || cancel === undefined ? {} : { stop: () => cancel(mutation.toolUseId, summary()?.title || "this subagent", { kind: "subagent", interruptible: offered().primary === "interrupt" }) }
   }
   const messageable = createMemo(() => controls().message)
-  createEffect(() => {
+  // Only the transition hands back a draft, not a refresh of the completed row.
+  const completed = createMemo<boolean>((last) => {
     const row = summary()
-    if (props.inputReady?.() !== false && row?.kind === "subagent" && row.runOutcome === "completed") untrack(() => props.input.finish())
-  })
+    if (row?.kind !== "subagent" || props.inputReady?.() === false) return last
+    return row.runOutcome === "completed"
+  }, false)
+  createEffect(() => { if (completed()) untrack(() => props.input.finish()) })
   // A message reads the same row as every other control, so a message the
   // row does not admit is never sent, and a refused one shows its reason.
   const send = async (input: ChatInput): Promise<boolean> => {
     if (!messageable()) return false
     try {
-      const outcome = await props.submissions.send(props.sessionId, input)
+      const outcome = await props.submissions.send(props.sessionId, input, completed() ? true : undefined)
       if (outcome.kind === "draft_kept") { props.showToast({ message: outcome.error, variant: "warning" }); return false }
       return outcome.kind === "failed" ? report({ ok: false, error: outcome.error }) : true
     } catch (error) {
@@ -391,7 +394,7 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
           props.showToast({ message: "This subagent finished. Your unsent draft is in the session's composer.", variant: "info" })
         } : undefined,
         recall }}
-      placeholder="Message this subagent"
+      placeholder={completed() ? "New assignment" : "Message this subagent"}
       controls={() => ({
         ...(offered().primary === "interrupt" ? { interrupt } : {}),
         ...(offered().primary === "resume" ? { resume } : {}),

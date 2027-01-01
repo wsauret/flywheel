@@ -177,7 +177,7 @@ export function navigationConnection(options: {
     completes(sessionId: string) {
       const child = children.get(sessionId)
       if (child?.kind !== "subagent") throw new Error(`${sessionId} is no subagent`)
-      const row = { ...child, admittedActions: [], runOutcome: "completed" as const }
+      const row = { ...child, admittedActions: ["session.send", "session.delete"] as const, runOutcome: "completed" as const }
       children.set(sessionId, row)
       for (const listener of listeners) listener({ type: "patch", patch: {
         cursor: { scope: "session", domain: "session_detail", sessionId }, position: 1, prevPosition: 0,

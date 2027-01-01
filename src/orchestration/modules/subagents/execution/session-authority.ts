@@ -1,3 +1,4 @@
+import { queuedUserInputKey, queuedUserInputPut } from "../../../session/conversation/queued-user-inputs.js"
 import { readCapturedFacts } from "../../../../infra/substrate/store/event-store-types.js"
 import type { SessionManager } from "../../../session/manager.js"
 import { prepareSessionFactAppend } from "../../../session/persistence/session-fact-writer.js"
@@ -162,7 +163,8 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       if (liveChildRun(input.reader, request.childSessionId)) {
         return { ok: false as const, error: "Subagent is still running" }
       }
-      const run = (await readSubagentRuns(input.projectionReader, request.childSessionId)).at(-1)
+      const runs = await readSubagentRuns(input.projectionReader, request.childSessionId)
+      const run = runs.at(-1)
       // Activation precedes projection attachment and live-control registration,
       // and an ended run settles before its session rests. The durable active
       // lifecycle owns both windows, except for a child at rest that the
@@ -172,17 +174,32 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
       }
       // Read under the guard that the activation appends against, so a
       // Cancel that lands after this read refuses the activation (PI-AGENT-072).
-      const final = subagentFinalRefusal(run?.status)
-      if (final !== undefined) return { ok: false as const, error: final }
+      if (request.assignment) {
+        if (run?.status !== "completed" || run.childRunId !== request.assignment.afterRunId) {
+          return { ok: false as const, error: "The subagent changed before the assignment could start." }
+        }
+      } else {
+        const final = subagentFinalRefusal(run?.status)
+        if (final !== undefined) return { ok: false as const, error: final }
+      }
       if (run && (run.parentSessionId !== request.parentSessionId || run.parentConversationId !== request.parentConversationId)) {
         return { ok: false as const, error: "Subagent recorded binding does not match this parent conversation" }
       }
       if (!run?.prompt || !run.task || !run.promptToolNames) return { ok: false as const, error: "Subagent recorded execution context is incomplete" }
+      const message = request.assignment?.message
+      const assignment = message && await queuedUserInputPut(input.writer, request.childSessionId,
+        queuedUserInputKey(message.producer, message.submissionIds), { target: "conversation", conversationId: child.conversationId }, message)
       const { toolUseId: parentToolUseId, ...childRun } = run
+      const assignmentAfter = runs.findLast((entry) => entry.status === "completed")?.completionPosition
+      // SAFETY: the validated latest run above proves that this history is nonempty.
+      const launch = runs[0]!
       return {
         ok: true as const,
+        ...(assignmentAfter === undefined ? {} : { assignmentAfter }),
+        ...(assignment ? { assignmentBudget: launch.initialMaxTurns ?? launch.maxTurns } : {}),
         run: {
           ...childRun,
+          ...(launch.fork ? { fork: true as const } : {}),
           parentToolUseId,
           prompt: run.prompt,
           task: run.task,
@@ -190,7 +207,7 @@ export function createSubagentSessionAuthority(input: SessionStorePorts & {
         },
         attempt: run.status === "created" || run.status === "paused" || run.status === "interrupted"
           ? { kind: "same_run" as const, expectedSeq }
-          : { kind: "new_attempt" as const, expectedSeq },
+          : { kind: "new_attempt" as const, expectedSeq, ...(assignment ? { assignment } : {}) },
       }
     },
     async publishNewAttempt(publication) {

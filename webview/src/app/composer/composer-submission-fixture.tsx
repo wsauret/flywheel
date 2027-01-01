@@ -348,7 +348,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       insertText: (text: string) => handle?.insertText(text),
       /** The open transcript shows these messages as sent, oldest first. */
       publishSent: (texts: readonly string[]) => setState((current) => ({ ...current, blocks: texts.map((content, index) => ({ kind: "userMessage" as const, id: `sent-${index}`, content, timestamp: index, pending: false, injected: false })) })),
-      completeSubagent: () => setState((current) => ({ ...current, children: [fakeSessionSummary({ id: "child", kind: "subagent", parentSessionId: "chat", title: "Finished child", admittedActions: [], runOutcome: "completed" })] })),
+      completeSubagent: () => setState((current) => ({ ...current, children: [fakeSessionSummary({ id: "child", kind: "subagent", parentSessionId: "chat", title: "Finished child", admittedActions: ["session.send", "session.delete"], runOutcome: "completed" })] })),
       capture: () => drafts.capture(state().sessionId),
       /** The line over the conversation that says what an opened agent is, and its words. */
       facts: () => { const line = nodes(root).find(node => node.properties.class === "agent-facts"); return line === undefined ? undefined : { line, text: textContent(line) } },

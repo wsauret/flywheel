@@ -468,7 +468,10 @@ test("a checkpoint keeps the messages that wait", async () => {
     getState: () => JSON.parse(bytes),
     setState: (value) => { bytes = JSON.stringify(value) },
   }, "project")
-  const outbox = [{ sessionId: "chat", id: "submission-1", input: { text: "words [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }], submissionIds: ["submission-1"] }, timestamp: 3 }]
+  const outbox = [
+    { sessionId: "chat", id: "submission-1", input: { text: "words [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }], submissionIds: ["submission-1"] }, timestamp: 3 },
+    { sessionId: "child", id: "submission-2", newAssignment: true, input: { text: "another task", submissionIds: ["submission-2"] }, timestamp: 4 },
+  ] as const
   await storage.save({ version: 1, scope: "project", outbox })
   assert.deepEqual((await storage.load())?.outbox, outbox)
 })

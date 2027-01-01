@@ -1,6 +1,6 @@
 import { Log } from "../../../../infra/diagnostics/log.js"
 import type { PausedBy } from "../../../../infra/substrate/events/output-blocks.js"
-import type { ChildControlAnswer, ChildStopAnswer, ChildSessionPorts, ChildSessionTarget, WorkflowWorkTarget } from "../../../module-contract/module-seams.js"
+import type { ChildAssignment, ChildControlAnswer, ChildStopAnswer, ChildSessionPorts, ChildSessionTarget, WorkflowWorkTarget } from "../../../module-contract/module-seams.js"
 import type { ChildCut } from "../child-continuation.js"
 import { cancelChild, installedChildSession } from "../module-session-operations.js"
 import { observeSessionChanged, waitsReach } from "./reply-waits.js"
@@ -77,6 +77,7 @@ export interface ChildSessionControl {
 }
 
 interface ChildResumeOptions {
+  readonly assignment?: ChildAssignment
   readonly targets?: readonly string[]
   readonly signal?: AbortSignal
   readonly turnBudget?: TurnBudget
@@ -221,7 +222,7 @@ export function createChildSessionControl(deps: ChildSessionControlDeps): ChildS
       return interrupted ? { ok: true } : { ok: false, error: "This child is not running, so there is nothing to interrupt." }
     },
 
-    resume(parentSessionId, childSessionId, { targets, signal, turnBudget } = {}) {
+    resume(parentSessionId, childSessionId, { targets, signal, turnBudget, assignment } = {}) {
       const budget = turnBudget === undefined ? {} : { turnBudget }
       return resumeWithinDeadline({ entry: "process.resume", ...(signal ? { signal } : {}) }, async (window) => {
         const workflow = await window.wait("the child's saved state", workflowOf(parentSessionId, childSessionId))
@@ -233,8 +234,8 @@ export function createChildSessionControl(deps: ChildSessionControlDeps): ChildS
         if (!session) return notChild(childSessionId)
         const resolved = await controlAddress(childSessionId, session, targets)
         if (!resolved.ok) return { ok: false, error: resolved.refusal }
-        const answer = await owner(session).resume({ ...target(childSessionId, session), address: resolved.address, window, ...budget })
-        log.info("parent agent resume of its child", { parentSessionId, childSessionId, kind: session.kind, resumed: answer.ok })
+        const answer = await owner(session).resume({ ...target(childSessionId, session), address: resolved.address, window, ...budget, ...(assignment ? { assignment } : {}) })
+        log.info("parent agent resume of its child", { parentSessionId, childSessionId, kind: session.kind, newAssignment: assignment !== undefined, resumed: answer.ok })
         return !answer.ok && targets?.length ? { ok: false, error: `${resolved.address.label}: ${answer.error}` } : answer
       })
     },

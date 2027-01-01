@@ -68,6 +68,8 @@ export function undeliveredNotice(delivery: ChatSubmissionDelivery): string | un
  *  renders it as a queued user message, marked as not delivered when its
  *  delivery failed. */
 export interface LocalChatSubmission {
+  /** Set only by a completed subagent's composer, never inferred on retry. */
+  readonly newAssignment?: true
   readonly id: string
   readonly input: ChatInput
   readonly timestamp: number
@@ -124,6 +126,7 @@ export type QueuedRecallAnswer = QueuedKept | Promise<QueuedRecall>
  *  each client stores as it is, so the input keeps only what a person
  *  typed and the identity it goes out under. */
 export interface UnsentChatSubmission {
+  readonly newAssignment?: true
   readonly sessionId: string
   readonly id: string
   readonly input: Pick<ChatInput, "text" | "attachments" | "invocation"> & { readonly submissionIds: readonly string[] }
@@ -170,12 +173,12 @@ export interface ChatSubmissionWindow {
 
 export interface ChatSubmissionsDeps {
   /** A message's first send, through the client's own admission. */
-  readonly dispatch: (sessionId: string, input: ChatInput) => Promise<ChatSubmissionResult>
+  readonly dispatch: (sessionId: string, input: ChatInput, newAssignment?: true) => Promise<ChatSubmissionResult>
   /** Sends a waiting message again straight to the runtime, with no
    *  client-side admission: its first send passed that admission, and a
    *  refusal now could fail a message the runtime already recorded. Without
    *  it, `dispatch` sends it again. */
-  readonly resend?: (sessionId: string, input: ChatInput) => Promise<ChatSubmissionResult>
+  readonly resend?: (sessionId: string, input: ChatInput, newAssignment?: true) => Promise<ChatSubmissionResult>
   /** Each new lane sends the waiting messages again. */
   readonly lanes: Pick<AttachedRuntimeClient, "onLane">
   /** The messages a predecessor client handed over unanswered. They show
@@ -203,7 +206,7 @@ export interface ChatSubmissions {
    *  earlier messages to the session wait for the connection, queues it
    *  behind them. A failure stays on the entry, unless its awaited receipt
    *  says `draft_kept`. An invocation with no visible words gets no entry. */
-  send(sessionId: string, input: ChatInput): Promise<ChatSendOutcome>
+  send(sessionId: string, input: ChatInput, newAssignment?: true): Promise<ChatSendOutcome>
   /** Moves every entry of `from` to the end of `to`. A client that shows
    *  messages for a destination with no session yet, such as a new chat the
    *  runtime still creates, moves them to the session once it exists. */
@@ -343,11 +346,11 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
   /** Sessions whose recall waits for the runtime. */
   const recalling = new Set<string>()
 
-  for (const handed of deps.unsent ?? []) {
+  for (const { sessionId, ...handed } of deps.unsent ?? []) {
     sent.add(handed.id)
-    queued.set(handed.id, handed.sessionId)
+    queued.set(handed.id, sessionId)
     attempted.add(handed.id)
-    sessions.set(handed.sessionId, [...(sessions.get(handed.sessionId) ?? NONE), { id: handed.id, input: handed.input, timestamp: handed.timestamp, delivery: WAITING }])
+    sessions.set(sessionId, [...(sessions.get(sessionId) ?? NONE), { ...handed, delivery: WAITING }])
   }
 
   function notify(sessionId: string): void {
@@ -519,7 +522,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
   /** Sends entry `id` once and records what its send answered. A send whose
    *  lane ended leaves the entry waiting. When a newer lane opened while the
    *  send ran, no lane is left to send it again, so it goes out at once. */
-  async function sendEntry(id: string, sessionId: string, input: ChatInput, sentAt: number | undefined, draftHeld: boolean): Promise<ChatSendOutcome> {
+  async function sendEntry(sessionId: string, { id, input, newAssignment }: LocalChatSubmission, sentAt: number | undefined, draftHeld: boolean): Promise<ChatSendOutcome> {
     const timing = timings.get(id)
     if (attempted.has(id) && timing) timing.resends += 1
     const via = attempted.has(id) ? resend : deps.dispatch
@@ -527,7 +530,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
     const sentOnLane = lane
     let result: ChatSubmissionResult
     try {
-      result = await via(sessionId, input)
+      result = await via(sessionId, input, newAssignment)
     } catch (error) {
       if (timing) timing.dispatchMs ??= now() - timing.startedAt
       if (lostWithLane(error)) {
@@ -582,7 +585,7 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
           const next = sessions.get(sessionId)?.find((entry) => entry.delivery.kind === "waiting")
           if (next === undefined) return
           deliver(next.id, () => SENDING)
-          if (await sendEntry(next.id, sessionId, next.input, deps.position?.(sessionId), false) === WAITS) return
+          if (await sendEntry(sessionId, next, deps.position?.(sessionId), false) === WAITS) return
         }
       } finally {
         flushing.delete(sessionId)
@@ -598,14 +601,14 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
   return {
     ownsSubmission: (id) => sent.has(id),
     settleReturned(ids) { for (const id of ids) sent.delete(id) },
-    async send(sessionId, input) {
+    async send(sessionId, input, newAssignment) {
       const id = crypto.randomUUID()
       const submitted: ChatInput = { ...input, submissionIds: [id] }
       if (input.invocation && !input.invocation.args) {
         // A divider shows no entry, so nothing sends it again: a lost lane
         // says that the command may not have arrived.
         try {
-          const result = await deps.dispatch(sessionId, submitted)
+          const result = await deps.dispatch(sessionId, submitted, newAssignment)
           return result.ok ? SENT : { kind: "failed", error: result.error }
         } catch (error) {
           return { kind: "failed", error: lostWithLane(error) ? UNCONFIRMED_COMMAND : UNCONFIRMED_SEND }
@@ -623,10 +626,11 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       const waits = behindWaiting(sessionId)
       sent.add(id)
       queued.set(id, sessionId)
-      write(sessionId, [...(sessions.get(sessionId) ?? NONE), { id, input: submitted, timestamp: Date.now(), delivery: waits ? WAITING : SENDING }])
+      const entry: LocalChatSubmission = { id, input: submitted, timestamp: Date.now(), delivery: waits ? WAITING : SENDING, ...(newAssignment ? { newAssignment } : {}) }
+      write(sessionId, [...(sessions.get(sessionId) ?? NONE), entry])
       // Waiting entries go out on the next lane, and a flush that runs now
       // takes this one after them.
-      return waits ? WAITS : sendEntry(id, sessionId, submitted, sentAt, true)
+      return waits ? WAITS : sendEntry(sessionId, entry, sentAt, true)
     },
     move(from, to) {
       const moving = sessions.get(from)
@@ -729,9 +733,9 @@ export function createChatSubmissions(deps: ChatSubmissionsDeps): ChatSubmission
       return () => { listeners.delete(listener) }
     },
     unsent() {
-      return [...sessions].flatMap(([sessionId, entries]) => entries.flatMap(({ id, input, timestamp, delivery }) =>
+      return [...sessions].flatMap(([sessionId, entries]) => entries.flatMap(({ id, input, timestamp, delivery, newAssignment }) =>
         onItsWay(delivery)
-          ? [{ sessionId, id, timestamp, input: {
+          ? [{ sessionId, id, timestamp, ...(newAssignment ? { newAssignment } : {}), input: {
             text: input.text,
             ...(input.attachments?.length ? { attachments: input.attachments } : {}),
             ...(input.invocation ? { invocation: input.invocation } : {}),

@@ -10,7 +10,7 @@ import { mergeAbortSignals } from "../../../../infra/timing/abort.js";
 import type { RetryState } from "../../../agent-runtime/llm/retry-budget.js";
 import { createAgentGeneration } from "../../../agent-runtime/runner/turn-host/host.js";
 import { AgentTurnAborted } from "../../../agent-runtime/runner/turn-host/agent-turn-types.js";
-import { commitHeldInput, createSubagentRunInputs } from "./run-inputs.js";
+import { commitHeldInput, createSubagentRunInputs, restoreAssignment } from "./run-inputs.js";
 import { childRunSummary, type BackgroundWorkResult, type EndedWorkResult } from "../../../session/control/background-work/background-work-types.js";
 import type { ModuleRuntimes } from "../../../../infra/definitions/modules/module-runtime.js";
 import { createChildBackgroundExecution } from "./child-background.js";
@@ -50,7 +50,7 @@ import { resolveChildRole } from "./dispatch/dispatch-configuration.js";
 import { canonicalModelId } from "../../../../infra/providers/model-id.js";
 import { AssistantPrefillSessionContextError } from "../../../session/conversation/tree/conversation-tree-context.js";
 import { launchWords } from "../../../session/history/person-words.js";
-import { launchAssignmentBrief, recordedEntryBrief } from "../../../session/conversation/tree/brief-entry.js";
+import { launchAssignmentBrief, reassignmentBrief, recordedEntryBrief } from "../../../session/conversation/tree/brief-entry.js";
 import { readRecordedInheritedIntent } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { readAuthorizedRestoredWait, readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js";
 import { restoreChildWork } from "../../../session/control/children/restored-child-work.js";
@@ -61,12 +61,6 @@ import { capacityWaitAuthority, settleFailedCapacityContinuation } from "../../.
 import { createRunEnd } from "./result/run-end.js";
 
 const log = Log.create({ service: "subagent-tool" });
-
-/** The entry id of a child's task in its conversation, so a retry or a
- *  continuation commits the task at most once. */
-function subagentTaskEntryId(conversationId: string): string {
-  return `subagent-task:${conversationId}`;
-}
 
 /** How long a child may make no progress before its generation restarts. */
 const STALL_TIMEOUT_MS = 600_000;
@@ -111,6 +105,8 @@ export function createChildExecution(options: {
     turnLog,
   });
   const childConversation = published.conversation;
+  let assignmentId: string | undefined;
+  let taskId = `subagent-task:${childConversationId}`;
 
   // Acquire before constructing the runner so concurrent dispatches cannot
   // race past the cap. At capacity the dispatch queues instead of failing:
@@ -231,7 +227,7 @@ export function createChildExecution(options: {
   // Subagent loop drains its own injection queue. The handoff observer
   // nudges on every text-only turn until the handoff lands; once written,
   // the loop exits through its completion path (canComplete).
-  const runInputs = createSubagentRunInputs((message) => published.projection?.queueUserMessage(message),
+  const runInputs = createSubagentRunInputs((message, state) => published.projection?.queueUserMessage(message, state),
     () => recallQueuedInput({ queue: runInputs.queue, retire: (keys) => published.conversation.dropQueuedUserInputs(keys), projection: published.projection }));
   const injectionQueue = runInputs.queue;
   const { commandHandover } = deps.inheritableRuntimeSurfaces;
@@ -435,7 +431,7 @@ export function createChildExecution(options: {
         // under one entry id, so a continuation commits nothing again. A
         // retry runs inside the turn that already holds the task, where the
         // entry id is not yet committed, so only the first run commits it.
-        if (!attempt.isRetry) await childConversation.commitSystemTurn(subagentTask, subagentTaskEntryId(childConversationId));
+        if (!attempt.isRetry) await childConversation.commitSystemTurn(subagentTask, taskId);
         if (!attempt.isRetry && continuation && continuation.statedMaxTurns !== maxTurns) {
           await childConversation.commitSystemTurn(continuedTurnBudgetNotice(maxTurns), `subagent-budget:${childConversationId}:${continuation.attempt.expectedSeq}`);
         }
@@ -445,7 +441,8 @@ export function createChildExecution(options: {
         const intent = await inheritedIntent;
         // A cut during the reads above found no runner to abort.
         if (dispatchAbort.signal.aborted) throw new AgentTurnAborted();
-        const run = runnerOptions(await launchWords(priorMessages, () => childConversation.getState()));
+        const assignment = assignmentId === undefined ? undefined : reassignmentBrief(await childConversation.getState(), assignmentId);
+        const run = runnerOptions(assignment ? assignment.words : await launchWords(priorMessages, () => childConversation.getState()));
         return {
           ...run,
           ...(intent === undefined ? {} : { purpose: { ...run.purpose, inheritedIntent: intent } }),
@@ -455,7 +452,8 @@ export function createChildExecution(options: {
           providerOptions: selectedModel?.providerOptions ?? providerOptionsForRunner,
           standingBrief: async () => {
             const tree = await childConversation.getState();
-            const brief = [launchAssignmentBrief(tree, deps.sessionId), recordedEntryBrief(tree, subagentTaskEntryId(childConversationId))].filter((part) => part !== undefined);
+            const launch = !assignment || publication ? launchAssignmentBrief(tree, deps.sessionId) : undefined;
+            const brief = [launch, assignment?.brief, recordedEntryBrief(tree, taskId)].filter((part) => part !== undefined);
             return brief.length > 0 ? { text: brief.map((part) => part.text).join("\n\n"), images: brief.flatMap((part) => part.images) } : undefined;
           },
           conversation: {
@@ -537,7 +535,11 @@ export function createChildExecution(options: {
 
   const started = Promise.resolve().then(async (): Promise<AgentRunResult> => {
     try {
-      if (continuation) runInputs.adopt(await readConversationQueuedUserInputs(published.projectionReader, childSessionId, childConversationId));
+      if (continuation) {
+        const cells = await readConversationQueuedUserInputs(published.projectionReader, childSessionId, childConversationId);
+        ({ assignmentId, taskId } = await restoreAssignment(childConversation, continuation, cells, subagentTask, taskId));
+        runInputs.adopt(cells, assignmentId);
+      }
       if (dispatchAbort.signal.aborted) return { durationMs: 0, servedRequests: 0, terminal: { kind: "aborted" } };
       acquisition = acquireSlot();
       if (acquisition.status === "acquired") slot.hold(acquisition.reservation);

@@ -17,7 +17,7 @@ const RUN_FACT_TYPES: ReadonlySet<string> = new Set(SUBAGENT_RUN_FACT_TYPES)
  *  holds. Change it with any change to which facts the owner keeps, such as
  *  a new run fact type, or to what a collection or the manifest holds.
  *  2: indexed pages replace the saved list of every run fact. */
-const PARENT_RUNS_PAGES_VERSION = 3
+const PARENT_RUNS_PAGES_VERSION = 4
 
 /** Every fact the owner keeps, of the parent and of any child. This scope
  *  proves the saved pages current. */
@@ -59,7 +59,7 @@ export interface SessionTotals {
 
 /** The runs of one child session that its parent's owner holds. */
 export interface ChildSessionRuns {
-  readonly runs: readonly SubagentRunEntry[]
+  readonly runs: readonly (SubagentRunEntry & { readonly isLaunchRun: boolean; readonly isScriptResult: boolean })[]
   /** The run the session began last. */
   readonly latestRunId: string | undefined
 }
@@ -185,8 +185,8 @@ class RunsGeneration {
     const current = this.#current
     const run = (childRunId: string | undefined) => childRunId === undefined ? undefined : this.#read(current.runs, childRunId)
     return {
-      call: (toolUseId) => run(this.#read(current.callRuns, toolUseId)?.at(-1)),
-      callRunIds: (toolUseId) => this.#read(current.callRuns, toolUseId) ?? [],
+      call: (toolUseId) => run(this.#read(current.callRuns, toolUseId)?.ids.at(-1)),
+      callRunIds: (toolUseId) => this.#read(current.callRuns, toolUseId)?.ids ?? [],
       run,
       sessionTotals: (childRunId) => this.#read(current.sessionTotals, childRunId),
       resumesOf: (childRunId) => (this.#read(current.runResumes, childRunId) ?? []).flatMap((toolUseId) => {
@@ -225,7 +225,7 @@ function collections(pages: ProjectionPages | undefined) {
   return {
     runFacts: map<readonly StoredFact[]>("run-facts"),
     runs: logged<SubagentRunEntry>("runs"),
-    callRuns: logged<readonly string[]>("call-runs"),
+    callRuns: logged<{ readonly ids: readonly string[]; readonly firstCompletion?: string }>("call-runs"),
     sessionRuns: logged<readonly string[]>("session-runs"),
     sessionLatest: logged<string>("session-latest"),
     sessionIndex: map<number>("session-index"),
@@ -325,17 +325,30 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
   }
 
   function childRuns(childSessionId: string, selection: ChildRunSelection | undefined): ChildSessionRuns {
-    const { unreadable, sessionRuns, runs, sessionLatest } = held()
+    const { unreadable, sessionRuns, sessionIndex, callRuns, runs, sessionLatest } = held()
     if (unreadable.has(childSessionId)) return { runs: [], latestRunId: undefined }
     const ids = selection === undefined ? sessionRuns.get(childSessionId) ?? [] : [...new Set([...selection.runIds, ...selection.facts.flatMap((event) => {
       if (!RUN_FACT_TYPES.has(event.type)) return []
       const fact = salvageDisplayFact(event, parseSubagentRunFact)
-      return fact ? [fact.payload.childRunId] : []
+      if (!fact) return []
+      const id = fact.payload.childRunId
+      // A retry takes over a script's wait. Release the unfinished attempt
+      // that the previous sweep withheld, even if its own facts did not change.
+      if (fact.type === "child_run.created") {
+        const index = sessionIndex.get(id)
+        const prior = index === undefined ? undefined : sessionRuns.get(childSessionId)?.[index - 1]
+        const previous = prior && runs.get(prior)
+        if (previous && (previous.status === "failed" || previous.status === "partial")) return [previous.childRunId, id]
+      }
+      return [id]
     })])]
     return {
       runs: ids.flatMap((id) => {
         const run = runs.get(id)
-        return run?.childSessionId === childSessionId ? [run] : []
+        if (run?.childSessionId !== childSessionId) return []
+        const call = callRuns.get(run.toolUseId)
+        const scriptAttempt = call?.firstCompletion ?? call?.ids.at(-1)
+        return [{ ...run, isLaunchRun: call?.ids[0] === id, isScriptResult: scriptAttempt === id }]
       }),
       latestRunId: sessionLatest.get(childSessionId),
     }
@@ -458,7 +471,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
     let newest: number | undefined
     const changedRunIdsByToolUseId = new Map<string, Set<string>>()
     const runChanged = (toolUseId: string | undefined, childRunId: string): void => {
-      if (toolUseId === undefined || !current.callRuns.get(toolUseId)?.includes(childRunId)) return
+      if (toolUseId === undefined || !current.callRuns.get(toolUseId)?.ids.includes(childRunId)) return
       const changed = changedRunIdsByToolUseId.get(toolUseId)
       if (changed) changed.add(childRunId)
       else changedRunIdsByToolUseId.set(toolUseId, new Set([childRunId]))
@@ -502,7 +515,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
       trackActive(current, run.childSessionId, run)
       totalsFrom.set(run.childSessionId, Math.min(totalsFrom.get(run.childSessionId) ?? index, index))
       for (const pending of unresolvedResumes.get(run.childSessionId) ?? []) affectedResumeToolUseIds.add(pending)
-      listCallRun(current, run.toolUseId, childRunId)
+      listCallRun(current, run)
       current.agentCalls(run.agentType).add(run.toolUseId)
       runChanged(previous?.toolUseId, childRunId)
       runChanged(run.toolUseId, childRunId)
@@ -636,7 +649,7 @@ export function createSubagentParentRuns(reader: AsyncEventStateReadSurface, ses
 }
 
 function latestOf(current: Collections, toolUseId: string): SubagentRunEntry | undefined {
-  const latest = current.callRuns.get(toolUseId)?.at(-1)
+  const latest = current.callRuns.get(toolUseId)?.ids.at(-1)
   return latest === undefined ? undefined : current.runs.get(latest)
 }
 
@@ -656,10 +669,15 @@ function listSessionRun(current: Collections, childSessionId: string, run: Subag
   return ids.length - 1
 }
 
-/** Lists `childRunId` among the runs of its call; a run listed last is the call's newest. */
-function listCallRun(current: Collections, toolUseId: string, childRunId: string): void {
-  const ids = current.callRuns.get(toolUseId)
-  if (!ids?.includes(childRunId)) current.callRuns.set(toolUseId, appended(ids, childRunId))
+/** The first completion ends the assignment a script can take. Later
+ *  assignments still join the same call for its history and notices. */
+function listCallRun(current: Collections, { toolUseId, childRunId, status }: SubagentRunEntry): void {
+  const call = current.callRuns.get(toolUseId)
+  const ids = call?.ids.includes(childRunId) ? call.ids : appended(call?.ids, childRunId)
+  const firstCompletion = call?.firstCompletion ?? (status === "completed" ? childRunId : undefined)
+  if (!call || ids !== call.ids || firstCompletion !== call.firstCompletion) {
+    current.callRuns.set(toolUseId, { ids, ...(firstCompletion ? { firstCompletion } : {}) })
+  }
 }
 
 /** A run's session totals change with its own figures and with those of

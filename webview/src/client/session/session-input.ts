@@ -77,7 +77,8 @@ export function createSessionInput(options: {
   /** A refusal rejects for the action boundary to report. A message that
    *  waits for the connection is no failure, so it reports nothing. */
   const submit = async (sessionId: string, input: ChatInput): Promise<void> => {
-    const outcome = await submissions.send(sessionId, input)
+    const row = sessionId === NEW_CHAT_ENTRIES ? undefined : options.row(sessionId)
+    const outcome = await submissions.send(sessionId, input, row?.kind === "subagent" && row.runOutcome === "completed" ? true : undefined)
     if (outcome.kind === "draft_kept") throw new DraftKeptRefusal(outcome.error)
     if (outcome.kind === "failed") throw new Error(outcome.error)
   }

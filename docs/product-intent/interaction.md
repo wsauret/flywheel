@@ -356,7 +356,7 @@ Clicking a terminal button, tab, or header control does not select its label.
 
 ## PI-INTERACTION-022: Workflows belong to their parent session
 
-Every workflow belongs to the session whose agent launches it, including a headless session, and clients offer no direct workflow launch. A workflow is not a session, but each agent attempt that starts has its own conversation directly under the session that launched the workflow. Earlier workflows stay reachable from the parent session with their history and statistics intact, and a completed or canceled workflow is read-only. Follow-up conversation happens in the parent, where unfinished follow-up input waits for the person to continue it explicitly.
+Every workflow belongs to the session whose agent launches it, including a headless session, and clients offer no direct workflow launch. A workflow is not a session, but each agent attempt that starts has its own conversation directly under the session that launched the workflow. Earlier workflows stay reachable from the parent session with their history and statistics intact, and a completed or canceled workflow is read-only. A new assignment may use a completed agent's conversation separately. It never changes the workflow or its results. Unfinished follow-up input waits in the parent for the person to continue it explicitly.
 
 ## PI-INTERACTION-087: A workflow's launch call waits for its result
 
@@ -734,7 +734,7 @@ A child knows its parent, and a parent can find its child sessions and the agent
 
 ## PI-INTERACTION-132: A message that no one can read is refused or returned
 
-A deleted or finished target refuses messages. The same message sent again from the same sender to the same target and address within 30 seconds is refused while the recipient has sent nothing back. A message that no intended reader read returns to its sender when its target finishes or is deleted.
+A deleted or canceled target refuses messages. Only the person or direct parent may give a completed subagent a new assignment. A finished workflow agent accepts no further input. The same message sent again from the same sender to the same target and address within 30 seconds is refused while the recipient has sent nothing back. A message that no intended reader read returns to its sender when its target finishes or is deleted.
 
 ## PI-INTERACTION-133: Session messages show as compact rows
 
@@ -760,9 +760,9 @@ A child can wait for its parent's reply without ending its turn, and its card an
 
 When the parent or the runtime interrupts a child, every reply wait on that child ends and no new one opens. A person's interrupt pauses those waits until the person resumes the child, and a new wait can open meanwhile. Interrupt cuts a session's own reply wait, Resume continues it, and a planned replacement keeps it open.
 
-## PI-INTERACTION-138: A child reads no input after its handoff starts
+## PI-INTERACTION-138: Each assignment ends at its handoff
 
-A subagent or workflow agent ends once its handoff is admitted and its changes are in its directory. It then reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The finished subagent viewer hides its composer and says where they are kept. A refused send keeps its draft. An unsent draft moves to the session that the view returns to, once a pending send settles.
+A child assignment ends once its handoff is admitted and its changes are in its directory. It then reads no input and makes no tool call or model request, except to rewrite an invalid handoff. Its unread words stay in the parent transcript. They return only to the sending window's open parent composer, after any draft and a blank line. The completed subagent viewer offers a new assignment. It says where unread words are kept. A refused send keeps its draft. An unsent draft moves to the session that the view returns to, once a pending send settles.
 
 ## PI-INTERACTION-052: Desktop notifications page the person when a session asks or stops
 

@@ -94,7 +94,8 @@ describe("process tool", () => {
       "Interrupt is the default way to stop a child.",
       "stop cancels a child for good: a canceled child is final and never resumes.",
       "Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker.",
-      "a completed or canceled child is final.",
+      "Completed and canceled assignments cannot resume.",
+      "Use message_session for a new assignment in a completed child conversation.",
     ]) expect(tool.description).toContain(text);
     const stop = () => tool.execute({ action: "stop", process_id: "child-1" }, { ...context, sessionId: "parent" });
     expect(await stop()).toEqual({ outcome: "ok", content: "Child 'child-1' is Canceled. This is final: it cannot resume. If any of its work is still needed, start new work for it." });

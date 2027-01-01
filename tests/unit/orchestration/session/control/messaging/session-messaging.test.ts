@@ -1,25 +1,17 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types"
-import type { ChatInput, SessionInputProducer } from "../../../../../../src/infra/substrate/events/chat-input"
+import { asAsyncEventWriter } from "../../../../../../src/infra/substrate/store/event-store-types"
+import type { ChatInput } from "../../../../../../src/infra/substrate/events/chat-input"
 import type { ConversationMessage } from "../../../../../../src/infra/providers/llm/conversation/conversation-message.js"
-import type { ConversationEntry } from "../../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
-import type { CommittedTree } from "../../../../../../src/orchestration/session/conversation/conversation-projection.js"
-import { createConversationMessageEntry } from "../../../../../../src/orchestration/session/conversation/tree/conversation-message-entry.js"
 import { createBackgroundWorkRegistry } from "../../../../../../src/orchestration/session/control/background-work/background-work"
-import { createListSessionsTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/list-sessions"
 import { createMessageSessionTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/message-session"
 import { processToolDefinition } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/process"
 import { prepareToolCall } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-dispatch"
-import type { DispatchedToolContext } from "../../../../../../src/orchestration/agent-runtime/tools/types"
 import { trackTurnHop } from "../../../../../../src/orchestration/agent-runtime/loop/turn-hop"
-import { decodeQueuedUserInputCell, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-user-inputs"
+import { QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../../src/orchestration/session/conversation/queued-user-inputs"
 import { registerLiveSessionControl, registerLiveWorkflowControl } from "../../../../../../src/orchestration/session/control/live-session-control"
-import { createSessionManager } from "../../../../../../src/orchestration/session/manager"
-import { createSessionMessaging } from "../../../../../../src/orchestration/session/control/messaging/session-messaging"
 import { workflowParentBinding } from "../../../../../helpers/workflow-parent"
 import { validateWorkflowBootstrap } from "../../../../../../src/workflows/vm/recovery/bootstrap-validation"
-import { cleanupTmpRoot, makeDepsWithStore, makeTmpDir, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures"
-import { unusedChildSessionControl } from "../../../../../helpers/child-session-control.js"
+import { cleanupTmpRoot, publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../_session-manager-fixtures"
 import { ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, readAddressedWorkflowMessages } from "../../../../../../src/orchestration/session/conversation/addressed-workflow-messages"
 import { addressReachesStartedAgent } from "../../../../../../src/orchestration/session/control/messaging/workflow-addressing"
 import { loadQueueSnapshotFromReader } from "../../../../../../src/workflows/vm/recovery/workflow-view"
@@ -28,61 +20,17 @@ import { flattenWorkflowView } from "../../../../../../src/workflows/vm/view/vie
 import { buildWorkflowControlInitializedFact } from "../../../../../../src/workflows/control-facts/family"
 import { workflowAggregateId } from "../../../../../../src/workflows/run/run-facts"
 import { fourLaneControl, wideBindings } from "../../../../workflows/vm/_tree-fixtures"
-import { countStateRequests, factsRead } from "../../../../../helpers/state-requests"
-import { dispatchedToolContext } from "../../../../../helpers/dispatched-tool-context.js";
 import { admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
-import { projectFolders } from "../../../../../helpers/directories.js";
+import { context, project } from "./_session-messaging-fixtures.js"
 
 afterEach(() => {
   cleanupTmpRoot()
 })
 
-function project() {
-  const root = makeTmpDir()
-  const { deps, store } = makeDepsWithStore(root)
-  const manager = createSessionManager(deps)
-  const counter = countStateRequests(asAsyncEventReadSurface(store))
-  const reader = counter.reader
-  const messaging = createSessionMessaging({ manager, projectionReader: reader, eventWriter: asAsyncEventWriter(store) }, unusedChildSessionControl())
-  const producers = (sessionId: string): SessionInputProducer[] => store.readInFlight(sessionId, QUEUED_USER_INPUT_IN_FLIGHT_KIND)
-    .flatMap((row) => {
-      const producer = decodeQueuedUserInputCell(row, sessionId)?.producer
-      return producer?.kind === "session" ? [producer] : []
-    })
-  return { root, store, manager, reader, messaging, producers, counter }
-}
-
 /** The hop of the turn that `input` starts in an idle chat, as the loop reads it from the history that the input begins. */
 function startedHop(input: ChatInput): number {
   const history: ConversationMessage[] = [{ kind: "user", content: input.text, ...(input.producer ? { producer: input.producer } : {}) }]
   return trackTurnHop(() => history).current()
-}
-
-/** The held tree of a sender that read `history`, where "reset" is a context reset. */
-function treeOf(history: readonly (ConversationMessage | "reset")[]): CommittedTree {
-  const timestamp = "2026-12-24T00:00:00.000Z"
-  const entries = history.map((item, index): ConversationEntry => {
-    const base = { id: `entry-${index}`, parentId: index === 0 ? null : `entry-${index - 1}`, timestamp }
-    return item === "reset"
-      ? { ...base, kind: "compaction", mode: "reset", sourceLeafId: `entry-${index - 1}`, tokensBefore: 10, tokensAfter: 1 }
-      : { ...createConversationMessageEntry(item, base.id, base.parentId, timestamp) }
-  })
-  return { leafId: entries.at(-1)?.id ?? null, entriesById: Object.fromEntries(entries.map((entry) => [entry.id, entry])) }
-}
-
-function context(sessionId: string, toolUseId: string, history: readonly (ConversationMessage | "reset")[] = [], hop = 0): DispatchedToolContext {
-  const toolContext = dispatchedToolContext({
-    executionCwd: "/scratch",
-    userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
-    artifactScopeId: sessionId,
-    retrievalSessionId: sessionId,
-    sessionId,
-    conversationId: `${sessionId}-conversation`,
-    toolUseId,
-    turnHop: () => hop,
-    committedTree: async () => treeOf(history),
-  })
-  return toolContext
 }
 
 function assistantCall(id: string, name: string, input: { readonly [key: string]: unknown }): ConversationMessage {
@@ -585,88 +533,6 @@ describe("addressed messages", () => {
       expect(addressed()).toHaveLength(2)
     } finally {
       unregister()
-    }
-  })
-})
-
-describe("list_sessions", () => {
-  test("workflow listing and repeated delivery advance without membership or history scans", async () => {
-    const { root, store, manager, reader, messaging, counter } = project()
-    const parent = await manager.createChat({ name: "Root" })
-    const caller = await publishTestSubagent(manager, root, "caller", parent)
-    const workflows: string[] = []
-    for (const size of [3, 30]) {
-      while (workflows.length < size) {
-        workflows.push(await publishTestWorkflow(manager, { name: `Build ${workflows.length}`, launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: "fixture-workflow", parentSessionId: parent }) }))
-      }
-      const workflow = workflows[0]!
-      for (let index = 0; index < size; index += 1) {
-        store.append({ aggregateId: workflowAggregateId(workflow), sessionId: workflow, timestamp: index, type: "workflow.run.cut.updated", version: 1, actor: "flywheel", payload: { cut: index % 2 === 0 ? { by: "person", timestamp: index } : null } })
-      }
-      await messaging.list(caller)
-      counter.take()
-      expect((await messaging.list(caller)).filter((row) => row.target === "workflow")).toHaveLength(size)
-      const listingRequests = counter.take()
-
-      const unregister = registerLiveWorkflowControl(reader, { kind: "workflow", workflowId: workflow, handBackMember: async (continueMember) => continueMember(), memberHost: async () => undefined, state: async () => "running", deliver: async (_input, decide) => decide("running"), notify: async () => false })
-      try {
-        const tool = createMessageSessionTool(messaging)
-        expect((await tool.execute({ target: "workflow", to: workflow, text: `Warm ${size}` }, context(parent, `warm-${size}`))).outcome).toBe("ok")
-        for (let index = 0; index < 2; index += 1) {
-          counter.take()
-          const result = await tool.execute({ target: "workflow", to: workflow, text: `Direction ${size} ${index}` }, context(parent, `delivery-${size}-${index}`))
-          expect(result.outcome).toBe("ok")
-          expect(factsRead(counter.take())).toBe(0)
-        }
-      } finally {
-        unregister()
-      }
-      expect(listingRequests.length).toBeLessThanOrEqual(8)
-    }
-  })
-
-  test("a subagent lists its parent and its siblings", async () => {
-    const { root, manager, messaging } = project()
-    const parent = await manager.createChat({ name: "Root" })
-    const child = await publishTestSubagent(manager, root, "child-a", parent)
-    const sibling = await publishTestSubagent(manager, root, "child-b", parent)
-    const result = await createListSessionsTool(messaging).execute({}, context(child, "list-1"))
-    expect(result.content).toContain(`- ${parent} | session | chat | parent | closed | Root`)
-    expect(result.content).toContain(`- ${sibling} | session | subagent | sibling |`)
-    expect(result.content).not.toContain(`- ${child} |`)
-  })
-
-  test("a workflow step lists the parent chat and its siblings", async () => {
-    const { root, store, manager, messaging } = project()
-    const parent = await manager.createChat({ name: "Root" })
-    const workflow = await publishTestWorkflow(manager, { name: "Build", launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: "fixture-workflow", parentSessionId: parent }) })
-    const member = await startTestWorkflowMember(manager, store, workflow)
-    const sibling = await publishTestSubagent(manager, root, "helper", parent)
-    const result = await createListSessionsTool(messaging).execute({}, context(member, "list-1"))
-    expect(result.content).toContain(`- ${parent} | session | chat | parent |`)
-    expect(result.content).toContain(`- ${sibling} | session | subagent | sibling |`)
-    expect(result.content).toContain(`- ${workflow} | workflow | workflow | chat ${parent}`)
-  })
-
-  test("a live chat of this project is listed as other; a live session of another project never is", async () => {
-    const here = project()
-    const elsewhere = project()
-    const caller = await here.manager.createChat({ name: "Here" })
-    const neighbour = await here.manager.createChat({ name: "Neighbour" })
-    const foreign = await elsewhere.manager.createChat({ name: "Elsewhere" })
-    const live = (reader: typeof here.reader, sessionId: string) => registerLiveSessionControl(reader, {
-      sessionId,
-      state: async () => "idle",
-      deliver: async (_input, decide) => decide("idle"),
-      notify: async () => false,
-    })
-    const unregister = [live(here.reader, neighbour), live(elsewhere.reader, foreign)]
-    try {
-      const result = await createListSessionsTool(here.messaging).execute({}, context(caller, "list-1"))
-      expect(result.content).toContain(`- ${neighbour} | session | chat | other | idle | Neighbour`)
-      expect(result.content).not.toContain(foreign)
-    } finally {
-      for (const off of unregister) off()
     }
   })
 })

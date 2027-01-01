@@ -62,7 +62,7 @@ const Modal = Schema.Union([
 ])
 /** One message the predecessor sent that the runtime had not answered, with
  *  the submission identity the successor sends it again under. */
-const Unsent = Schema.Struct({
+const Unsent3 = Schema.Struct({
   sessionId: Schema.String,
   id: Schema.String,
   input: Schema.Struct({
@@ -72,6 +72,12 @@ const Unsent = Schema.Struct({
     submissionIds: Schema.Array(Schema.String),
   }),
   timestamp: Schema.Number,
+})
+const Unsent = Schema.Struct({
+  ...Unsent3.fields,
+  /** Older messages are ordinary sends, never new assignments.
+   *  Compatibility: last written by v0.1.7. */
+  newAssignment: Schema.optionalKey(Schema.Literal(true)),
 })
 /** What one project restores beside its tabs. Every id in it is a chat of
  *  that project. */
@@ -116,6 +122,8 @@ const LaunchState3Schema = Schema.Struct({
   version: Schema.Literal(3),
   projectRoot: Schema.String,
   ...placeFields,
+  // The version 3 encoder must omit the marker or an older terminal refuses the file.
+  outbox: Schema.optionalKey(Schema.Array(Unsent3)),
   tabs: Schema.Array(Schema.String),
   modal: Modal,
 })

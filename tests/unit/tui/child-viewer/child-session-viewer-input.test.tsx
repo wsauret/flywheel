@@ -434,6 +434,16 @@ describe("child session viewer input owner", () => {
     expect(await sent.promise).toMatchObject({ text: "[Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", name: "photo.png" }] })
     await Bun.sleep(0)
     expect(input.text()).toBe("")
+    // A send started before the handoff must not become a new assignment.
+    const settled = Promise.withResolvers<{ to: string; draft: ChatInputLike }>()
+    input.bindMessaging({ admits: () => true, shown: () => true,
+      send: async draft => { settled.resolve({ to: "child", draft }); return true },
+      returnDraft: draft => settled.resolve({ to: "parent", draft }),
+    })
+    input.onPaste(file)
+    input.submit()
+    input.finish()
+    expect(await settled.promise).toMatchObject({ to: "parent", draft: { attachments: [{ name: "photo.png" }] } })
   })
   it("pastes a clipboard image on ctrl+v", async () => {
     const composer = viewerComposer({ clipboard: { copy: async () => "clipboard", readImage: async () => ({ mediaType: "image/png", data: "aW1n" }) } })

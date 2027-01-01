@@ -2,7 +2,7 @@ import type { PositionedEventProjection } from "../../infra/substrate/projection
 import type { ProjectDirectories, ProjectFolders, StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
-import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, StoredFact } from "../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventReadSurface, AsyncEventStateReadSurface, AsyncEventWriter, EventPayload, EventStoreAppend, GuardedEventStoreAppend, InFlightPut, StoredFact } from "../../infra/substrate/store/event-store-types.js"
 import type { CapabilityCheck } from "../../infra/definitions/capability-text.js"
 import type { ModuleRuntimes } from "../../infra/definitions/modules/module-runtime.js"
 import type { TurnBudget } from "../../infra/definitions/turn-budget.js"
@@ -172,9 +172,17 @@ export interface ChildSessionPorts extends SessionStorePorts {
   readonly deliverNotification: ParentNotificationDelivery
 }
 
+/** A message that starts a separate run after the specified completed assignment.
+ *  Its queued input commits with activation, never before it. */
+export interface ChildAssignment {
+  readonly afterRunId: string
+  readonly message: ChatInput
+}
+
 /** One child that a parent's call launched, resolved from its durable
  *  binding. */
 export interface ChildSessionTarget extends ChildSessionPorts {
+  readonly assignment?: ChildAssignment
   readonly sessionId: string
   readonly session: Session
 }
@@ -433,6 +441,8 @@ export type ModuleSessionFact = {
 }
 
 export interface ChildSessionRun {
+  /** The attempt a script can take, set by the parent's reconciliation fold. */
+  readonly isScriptResult?: boolean
   readonly childSessionId: string
   readonly childRunId: string
   readonly status: ChildRunStatus
@@ -541,11 +551,11 @@ interface ChildSessionProjection {
   onEvent(event: RuntimeEvent | FlywheelEvent): void
   /** Projects already committed output without publishing it to the event bus. */
   applyProjectionEvent(event: OutputProjectionEvent): void
-  /** Projects a durably accepted message until its canonical user echo
-   *  sends the queued batch. The row shows the raw arguments of an inline
+  /** Projects a durably accepted message as queued until its canonical user
+   *  echo, or as sent if already committed. The row shows the raw arguments of an inline
    *  invocation, the identities its sending client shows it under, and the
    *  session that sent it. */
-  queueUserMessage(input: ChatInput): void
+  queueUserMessage(input: ChatInput, state?: "queued" | "committed"): void
   /** Withdraws a queued row and flushes it; the returned operation restores it on storage failure. */
   withdrawQueuedMessage?(dispatchIds: readonly string[]): (() => void) | null
   lifecycle: Pick<AgentLifecycleCallbacks, "onTurnParked" | "onTurnResumed" | "onLoginWait" | "onLogicalTurnStarted" | "onConnectionState">
@@ -579,7 +589,7 @@ type RunnableChildSessionRun = ChildSessionRun & Required<Pick<ChildSessionRun, 
 
 export type ChildSessionResumeAttempt =
   | { readonly kind: "same_run"; readonly expectedSeq: number }
-  | { readonly kind: "new_attempt"; readonly expectedSeq: number }
+  | { readonly kind: "new_attempt"; readonly expectedSeq: number; readonly assignment?: InFlightPut }
 
 export interface ChildSessionAuthority {
   /** Reads the child's current saved selection; rejects a missing session or role snapshot. */
@@ -599,10 +609,10 @@ export interface ChildSessionAuthority {
   settleUnreadMessages(settlement: UnreadSettlement): Promise<boolean>
   /** Settles a paused child's lifecycle: its run keeps its binding, its session goes inactive. */
   deactivate(childSessionId: string): Promise<void>
-  /** Publishes a new attempt of a child whose run settled without
-   *  completing: a new run binding and prompt in the same child session. */
+  /** Publishes a new attempt of a child whose run settled: a new run binding and prompt in the same child session. */
   publishNewAttempt(input: Omit<PublishChildSessionExecution, "forkHistory" | "assignment"> & ResumeCommitPoint): Promise<PublishedChildSessionExecution>
   prepareResume(input: {
+    readonly assignment?: ChildAssignment
     readonly childSessionId: string
     readonly parentSessionId: string
     readonly parentConversationId: string
@@ -610,6 +620,10 @@ export interface ChildSessionAuthority {
     readonly ok: true
     readonly run: RunnableChildSessionRun
     readonly attempt: ChildSessionResumeAttempt
+    /** The previous completed assignment's store position, unchanged across retries and Resume. */
+    readonly assignmentAfter?: number
+    /** Only a new assignment returns to the original dispatch budget. */
+    readonly assignmentBudget?: TurnBudget
   } | { readonly ok: false; readonly error: string }>
   /** `maxTurns` is the budget that the continued run applies, which its
    *  `subagent.resumed` fact records. */
@@ -653,9 +667,10 @@ export interface ModuleChildSessionHistory {
   preparePaused(sessionId: string, childRunId: string, by: PausedBy): EventStoreAppend
   /** The runs of each named child of `parentSessionId`, from one held fold
    *  of the parent's children: every run of a child that maps to undefined,
-   *  and only the selected runs of the others. */
+   *  and the selected runs and attempts superseded by retries of the others. */
   readParentReconciliationRuns(reader: AsyncEventStateReadSurface, parentSessionId: string, children: ReadonlyMap<string, ChildRunSelection | undefined>): Promise<ReadonlyMap<string, {
-    readonly runs: readonly ChildSessionRun[]
+    /** Direct calls keep their launch result. A waiting script follows retries until the first completion. */
+    readonly runs: readonly (ChildSessionRun & { readonly isLaunchRun: boolean })[]
     readonly latestRunId: string | undefined
   }>>
   /** Keeps the fold that `readParentReconciliationRuns` advances for an open

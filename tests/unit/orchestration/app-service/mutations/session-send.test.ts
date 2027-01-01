@@ -15,6 +15,7 @@ import { createMemoryStore } from "../../../workflows/vm/host-test-support.js"
 type SessionKind = "chat" | "subagent" | "workflow-agent"
 
 interface Sent {
+  readonly newAssignment?: true
   readonly to: SessionKind
   readonly sessionId: string
   readonly input: ChatInputLike
@@ -35,8 +36,8 @@ function runtime(kinds: { readonly [sessionId: string]: SessionKind }, overrides
       }),
     },
     modules: {
-      send: overrides.child ?? (async (kind, sessionId, input) => {
-        sent.push({ to: kind, sessionId, input })
+      send: overrides.child ?? (async (kind, sessionId, input, newAssignment) => {
+        sent.push({ to: kind, sessionId, input, ...(newAssignment ? { newAssignment } : {}) })
         return { ok: true }
       }),
     },
@@ -57,12 +58,12 @@ describe("session.send", () => {
     const { deps, sent } = runtime({ chat: "chat", child: "subagent", flow: "workflow-agent" })
 
     expect(await handleSessionSend({ type: "session.send", sessionId: "chat", input: "hello" }, deps)).toEqual({ ok: true, sessionId: "chat" })
-    expect(await handleSessionSend({ type: "session.send", sessionId: "child", input: "check the boundary" }, deps)).toEqual({ ok: true, sessionId: "child" })
+    expect(await handleSessionSend({ type: "session.send", sessionId: "child", input: "check the boundary", newAssignment: true }, deps)).toEqual({ ok: true, sessionId: "child" })
     expect(await handleSessionSend({ type: "session.send", sessionId: "flow", input: { text: "next instruction", attachments: [{ marker: "[image:1]", mediaType: "image/png", data: "abc" }], submissionIds: ["local-1"] } }, deps)).toEqual({ ok: true, sessionId: "flow" })
 
     expect(sent).toEqual([
       { to: "chat", sessionId: "chat", input: "hello" },
-      { to: "subagent", sessionId: "child", input: "check the boundary" },
+      { to: "subagent", sessionId: "child", input: "check the boundary", newAssignment: true },
       { to: "workflow-agent", sessionId: "flow", input: { text: "next instruction", attachments: [{ marker: "[image:1]", mediaType: "image/png", data: "abc" }], submissionIds: ["local-1"] } },
     ])
   })
@@ -146,8 +147,8 @@ describe("session.send", () => {
   })
 
   test("a subagent's refusal reaches the person in its owner's words", async () => {
-    const { deps } = runtime({ child: "subagent" }, { child: async () => ({ ok: false, error: "This subagent completed and is final, so it reads no more messages." }) })
+    const { deps } = runtime({ child: "subagent" }, { child: async () => ({ ok: false, error: "This subagent was canceled and is final, so it reads no more messages." }) })
 
-    expect(await handleSessionSend({ type: "session.send", sessionId: "child", input: "one more thing" }, deps)).toEqual({ ok: false, error: "This subagent completed and is final, so it reads no more messages." })
+    expect(await handleSessionSend({ type: "session.send", sessionId: "child", input: "one more thing" }, deps)).toEqual({ ok: false, error: "This subagent was canceled and is final, so it reads no more messages." })
   })
 })

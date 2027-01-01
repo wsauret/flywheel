@@ -16,6 +16,8 @@ export function createComposerSessionDrafts(options: {
   readonly created: () => boolean
   /** Whether `sessionId`, the shown session or the one shown before it, takes no more input. */
   readonly finished: (sessionId: string | undefined) => boolean
+  /** Whether the shown subagent completed its assignment, or undefined without a current reading. */
+  readonly assignmentComplete?: Accessor<boolean | undefined>
   /** Whether `next` is a newer run of the agent of `left`, so the draft goes on with it. */
   readonly continues?: (left: string, next: string) => boolean
   /** The draft of the finished child `source` moved to `chat`. */
@@ -26,15 +28,15 @@ export function createComposerSessionDrafts(options: {
   const [shown, setShown] = createSignal(untrack(sessionId))
   /** The chat that the view of `shown` is over. */
   let over = untrack(options.chatSessionId)
+  const complete = createMemo(() => options.assignmentComplete?.())
   /** Hands the draft of `source`, once it finished, to `chat`. While `chat` is unknown the draft waits. */
   function finish(source: string | undefined, chat: string | undefined): void {
     if (source !== undefined && chat !== undefined && options.finished(source)) drafts.hand(source, chat, () => options.report(source, chat))
   }
-  /** Words can reach a child after it finished, such as those of a refused
-   *  send. The move that this starts empties the draft, so it runs once more
-   *  and finds nothing. */
-  const strands = createMemo(() => options.finished(sessionId()) && drafts.holds(sessionId()))
-  createComputed(on([sessionId, options.chatSessionId, strands], ([next, chat]) => batch(() => {
+  /** Track whether an unfinished assignment has a draft. For a read-only
+   *  child, also catch words that arrive after it finished, such as a refused send. */
+  const hasDraft = createMemo(() => (complete() === false || options.finished(sessionId())) && drafts.holds(sessionId()))
+  createComputed(on([sessionId, options.chatSessionId, hasDraft, complete], ([next, chat, , completed]) => batch(() => {
     const left = shown()
     if (next !== left) {
       if (next === undefined) drafts.openNewChat()
@@ -46,6 +48,7 @@ export function createComposerSessionDrafts(options: {
       finish(left, over)
     }
     over = chat
+    if (next !== undefined && completed !== undefined) drafts.observeAssignment(next, completed, chat, options.report)
     finish(next, over)
   })))
   return { /** The session whose draft the composer shows, or undefined for the new chat. */ shown }

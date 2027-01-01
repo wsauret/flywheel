@@ -24,6 +24,7 @@ import { resumeWithinDeadline } from "../../../../../src/orchestration/session/c
 import { maxLLMCallsOf } from "../../../../../src/infra/definitions/turn-budget.js"
 import { PersistenceWriteRefused } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { projectFolders } from "../../../../helpers/directories.js"
+
 const createHarness = subagentChildHarnesses()
 
 function localClient(model: string) {
@@ -122,6 +123,7 @@ describe("explicit child Resume", () => {
       expect(await harness.reader.readInFlight(parent, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toHaveLength(noticesBefore + (ending === "complete" ? 1 : 0))
     } finally { await host.close(); await rootHost.owner.close(); await harness.close() }
   })
+
   test("refuses a paused subagent parent and asks to resume the parent first", async () => {
     const runner = heldRunner()
     const harness = createHarness(runner.createAgent)
@@ -318,7 +320,7 @@ describe("explicit child Resume", () => {
       const root = await createRoot(harness.manager)
       const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, toolUseId: "original-tool" })
       const tool = harness.tool(root.sessionId)
-      await tool.execute({ persona: "delegator", description: "resume-child", rationale: TEST_RATIONALE, prompt: "continue this assignment" }, context)
+      await tool.execute({ persona: "delegator", description: "resume-child", rationale: TEST_RATIONALE, prompt: "continue this assignment", max_llm_calls: 7 }, context)
       const child = (await childIds(harness.manager, root.sessionId))[0]!
       const conversation = calls[0]!.conversation
       if (conversation.kind !== "durable-tree") throw new Error("expected durable child history")
@@ -399,6 +401,12 @@ describe("explicit child Resume", () => {
       expect(runs(harness.store, child)).toHaveLength(attemptCount)
       const summaries = await createSubagentToolSummaryReader(harness.reader, root.sessionId).replay()
       expect(summaries.summaries.get("original-tool")?.duration).toBe(18)
+      if (status === "partial") {
+        const assignment = { afterRunId: attempts[1]!.childRunId, message: { text: "Write the tests." } }
+        expect(await tool.resume(child, { ...context, assignment })).toMatchObject({ outcome: "ok" })
+        expect(calls.at(-1)?.maxLLMCalls).toBe(7)
+        await liveChildRun(harness.reader, child)!.child.interrupt("person")
+      }
     } finally {
       await harness.close()
     }

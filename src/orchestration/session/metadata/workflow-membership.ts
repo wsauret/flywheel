@@ -1,5 +1,7 @@
 import { createEventProjection } from "../../../infra/substrate/projection/event-projection.js"
-import type { AsyncEventReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import type { AsyncEventReadSurface, AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
+import { readWorkflowControls } from "../../../workflows/vm/recovery/recovery-fold.js"
+import { workflowRunReader } from "../../module-contract/module-catalog.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
 import { reduceSessionMetadataEvent } from "./session-metadata-projection.js"
 import type { WorkflowMembership } from "../../../infra/definitions/workflow/session-workflow-membership.js"
@@ -75,6 +77,28 @@ export function workflowMembershipReader(reader: AsyncEventReadSurface) {
       return members.find(({ membership }) => membership.attemptId === attemptId) ?? null
     },
   }
+}
+
+/** Lists the launching chat's completed agents, or checks just one session for a new assignment.
+ *  A reopen keeps the conversation but changes the attempt, so join on the conversation, not the original attempt. */
+export async function completedWorkflowAgents(reader: AsyncEventStateReadSurface, parentSessionId: string, sessionId?: string) {
+  const owned = await workflowRunReader(reader).listForParent(parentSessionId)
+  if (!owned.length) return []
+  const index = await workflowMembershipProjection(reader).replay()
+  const runs = sessionId === undefined ? owned : owned.filter(({ workflowId }) => index.workflows.get(sessionId) === workflowId)
+  const controls = await readWorkflowControls(reader, runs.map(({ workflowId }) => workflowId))
+  return runs.flatMap(({ workflowId, run }) => {
+    const control = controls.get(workflowId)?.control
+    if (!control) return []
+    const attempts = new Map(control.attempts.map((attempt) => [attempt.conversationId, attempt]))
+    return (index.members.get(workflowId) ?? NO_MEMBERS).flatMap((member) => {
+      if (sessionId !== undefined && member.sessionId !== sessionId) return []
+      const attempt = attempts.get(member.conversationId)
+      return attempt?.state._tag === "completed"
+        ? [{ sessionId: member.sessionId, conversationId: member.conversationId, workflowId, attemptId: attempt.id, name: `${run.label}: ${attempt.logicalNodeId}` }]
+        : []
+    })
+  })
 }
 
 function remove(state: MembershipIndex, sessionId: string): MembershipIndex {

@@ -45,7 +45,7 @@ import { projectFolders } from "../../../../../helpers/directories.js";
 const TEXT = { type: "string" };
 const TEXTS = { type: "array", items: TEXT };
 const SHORT_SCHEMAS = {
-  subagent: { type: "object", properties: { persona: TEXT, description: TEXT, rationale: TEXT, prompt: TEXT, user_messages: { type: "array", items: { type: "integer" } }, fork: { type: "boolean" }, cwd: TEXT, images: TEXTS, max_llm_calls: { anyOf: [{ type: "integer" }, TEXT] }, needs_this_computer: { type: "boolean" } }, additionalProperties: true },
+  subagent: { type: "object", properties: { persona: TEXT, description: TEXT, rationale: TEXT, prompt: TEXT, user_messages: { type: "array", items: { type: "integer" } }, fork: { type: "boolean" }, workflow_agent_session_id: TEXT, cwd: TEXT, images: TEXTS, max_llm_calls: { anyOf: [{ type: "integer" }, TEXT] }, needs_this_computer: { type: "boolean" } }, additionalProperties: true },
   message_session: { type: "object", properties: { target: TEXT, to: TEXT, text: TEXT, images: TEXTS, user_messages: { type: "array", items: { type: "integer" } }, targets: TEXTS, wait: { type: "boolean" } }, additionalProperties: true },
 };
 const STATIC_TOOL_NAMES = ["bash", "read", "write", "edit", "search", "list"];

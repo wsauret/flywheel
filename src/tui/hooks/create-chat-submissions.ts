@@ -3,7 +3,7 @@ import type { ChatInput, ChatInputLike } from "../../infra/substrate/events/chat
 import { DebugLog } from "../../infra/diagnostics/debug-log.js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { AttachedRuntimeClient } from "../../protocol/runtime/app-service-types.js"
-import { createChatSubmissions, type ChatSubmissionContext, type ChatSubmissionResult, type ChatSubmissionsDeps, type LocalChatSubmission, type LocalRecall, type QueuedRecall, type QueuedRecallAnswer, type UnsentChatSubmission } from "../../protocol/client/chat/chat-submissions.js"
+import { createChatSubmissions, type ChatSubmissionContext, type ChatSubmissionsDeps, type LocalChatSubmission, type LocalRecall, type QueuedRecall, type QueuedRecallAnswer, type UnsentChatSubmission } from "../../protocol/client/chat/chat-submissions.js"
 import { lostWithLane } from "../../protocol/client/runtime/connection-failures.js"
 
 // A lost call's own text names the transport (`SocketCloseError: 1000`),
@@ -20,7 +20,7 @@ const RECALL_LOST_WITH_LANE = "the connection to Flywheel dropped before it answ
  *  warning and resolves `kept`, so neither composer's settle site handles a
  *  rejection or a notice. */
 export function createTerminalChatSubmissions(deps: {
-  dispatch: (sessionId: string, input: ChatInput) => Promise<ChatSubmissionResult>
+  dispatch: ChatSubmissionsDeps["dispatch"]
   lanes: Pick<AttachedRuntimeClient, "onLane">
   report: (message: string, variant: "error" | "warning" | "info") => void
   /** The messages a predecessor terminal handed over unanswered. */

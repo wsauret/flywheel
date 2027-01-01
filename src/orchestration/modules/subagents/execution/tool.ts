@@ -113,7 +113,7 @@ async function prepareLaunch(
     budget: { maxTurns: tools.maxTurns, maxTokens: continuation ? continuation.maxTokens : budget.max_tokens ?? 0 },
     parentDepth: childDepth - 1,
     description: descriptionText,
-    ...(fork ? { fork: true as const } : {}),
+    ...(continuation?.fork || fork ? { fork: true as const } : {}),
     ...(schema === undefined ? {} : { answerSchema: schema }),
     ...(preparation.needsThisComputer ? { needsThisComputer: true as const } : {}),
   });
@@ -172,6 +172,7 @@ async function launchPrepared(prepared: PreparedLaunch, acquireSlot: SubagentDis
           runBinding: {
             ...prepareSessionFactAppend(childSessionId, created),
             expectedSeq: freshAttempt.expectedSeq,
+            ...(freshAttempt.assignment ? { inFlight: [freshAttempt.assignment] } : {}),
           },
           promptFact: {
             ...publication.promptFact,

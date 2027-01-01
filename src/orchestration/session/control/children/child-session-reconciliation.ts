@@ -87,7 +87,7 @@ export interface ChildSessionReconciliation {
 
 interface SubagentCompletionCandidate {
   readonly childSessionId: string
-  readonly run: ChildSessionRun
+  readonly run: ChildSessionRun & { readonly isLaunchRun: boolean }
   readonly settlesLifecycle: boolean
   readonly tool: ToolExecutionEntry
   readonly result: BackgroundWorkResult
@@ -362,7 +362,7 @@ async function reconcileSubagentCompletions(
     reconciledCount,
     durableTerminalChildSessionIds: [...durableTerminalChildSessionIds],
     seeded: [...histories.keys()].filter((id) => !context.index.seenChildren.has(id)),
-    withheld: new Map(candidates.flatMap(({ run, tool }) => awaitedByScript(tool) ? [[tool.toolUseId, run.childRunId]] : [])),
+    withheld: new Map(candidates.flatMap(({ run, tool }) => run.isScriptResult && awaitedByScript(tool) ? [[tool.toolUseId, run.childRunId]] : [])),
   }
 }
 
@@ -387,11 +387,11 @@ async function publishSubagentCompletions(
       return tool ? [{ ...candidate, tool }] : []
     })
     const held = await reader.readInFlight(input.parentSessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)
-    const published = currentCandidates.filter(({ tool }) => !awaitedByScript(tool) && !takenByScript(tool))
+    const published = currentCandidates.filter(({ run, tool }) => !run.isScriptResult || (!awaitedByScript(tool) && !takenByScript(tool)))
     const notices = published.flatMap((candidate) => subagentNotices(candidate)
       .filter(({ notice }) => !hasDurableSubagentNotificationEvidence(state.completedNotificationRunIds, held, notice.childRunId)))
-    const missingResults = published.filter((candidate) =>
-      candidate.tool.status === "called" || candidate.tool.status === "interrupted")
+    const missingResults = published.filter(({ run, tool }) =>
+      (isNestedToolCall(tool) ? run.isScriptResult : run.isLaunchRun) && (tool.status === "called" || tool.status === "interrupted"))
     // A child whose result a script reads settles here all the same.
     const settling = notices.length > 0 || missingResults.length > 0 ? candidates : currentCandidates.filter((candidate) => !published.includes(candidate))
     if (settling.length === 0) {

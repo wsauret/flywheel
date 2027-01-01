@@ -161,7 +161,7 @@ export function createExperimentsRuntime(services: ModuleRuntimeServices): Exper
         const metadata = await createSingleSessionMetadataProjection(projectionReader, sessionId).replay()
         const children = metadata.sessions[sessionId]?.childSessionIds ?? []
         const runs = await installedChildSessionHistory().readParentReconciliationRuns(projectionReader, sessionId, new Map(children.map((child) => [child, undefined])))
-        return [...runs.values()].flatMap((child) => child.runs.at(-1) ?? [])
+        return [...runs.values()].flatMap((child) => child.runs)
       },
     }),
     overrideAudit: () => overrideAudit(audits),

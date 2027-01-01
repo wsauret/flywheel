@@ -25,6 +25,9 @@ import { availableToolNames, isReadOnlyPersona } from "../../../../agent-runtime
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
 import type { ChatInput } from "../../../../../infra/substrate/events/chat-input.js"
 import { resolveForwardedImages } from "../../../../agent-runtime/tools/environment/forwarded-images.js"
+import { captureForkMessages } from "../../../../agent-runtime/loop/turn/agent-loop-history.js"
+import { completedWorkflowAgents } from "../../../../session/metadata/workflow-membership.js"
+import { tryOpenConversationTree } from "../../../../session/conversation/tree/conversation-tree-handle.js"
 
 interface PreparedDispatch {
   readonly ok: true
@@ -86,27 +89,15 @@ export async function prepareSubagentTools(input: {
   // A persona's declared tools are a ceiling that the live selection narrows (ARCH-STRUCTURE-031).
   const personaGrant = agent.kind === "persona" ? availableToolNames(personaToolNames(agent, dispatchable), deps.moduleSelection()) : []
   const atDepth = (names: string[]): string[] => allowNestedDispatch ? names : names.filter((name) => name !== "subagent" && name !== "process")
-  // A continuation reopens the recorded run: its tool surface and task are
-  // the durable ones, never re-derived from the parent's live surface.
-  if (continuation) {
-    return {
-      ok: true,
-      toolNames: [...continuation.toolNames],
-      ...(agent.kind === "persona" ? { currentToolNames: atDepth(personaGrant) } : {}),
-      withheldTools,
-      promptKind,
-      task: continuation.task,
-      maxTurns: continuation.maxTurns,
-      grantedTypes,
-    }
-  }
   // `toolNames` is the child's grant for both kinds: every agent of a chat
   // tree is advertised the same tools, so a general clone and a persona
   // differ only in which of them their calls may reach.
   let toolNames: string[]
   const registry = toolRegistryFromComposition(deps.moduleSelection())
   const unavailable = agent.kind === "general" ? cloneInheritedToolNames(context.unavailableTools ?? new Set(), registry) : []
-  if (agent.kind === "general") {
+  if (continuation) {
+    toolNames = [...continuation.toolNames]
+  } else if (agent.kind === "general") {
     if (!context.availableTools) {
       return { ok: false, error: { content: "The 'general' subagent derives its tools from your registry-approved tool surface, but this context does not expose that surface. Dispatch a persona subagent instead.", outcome: "error" } }
     }
@@ -115,34 +106,56 @@ export async function prepareSubagentTools(input: {
   } else {
     toolNames = personaGrant
   }
-  toolNames = atDepth(toolNames)
-  // The child's own first request plans its tools from this grant, so its
-  // text names what that plan lets it call, whatever the dispatcher's own
-  // grant: a tool whose module is enabled but that cannot run, such as web
-  // with no search backend, or a module turned off after its tree captured
-  // the composition, is left out of the text. Such a tool stays in the grant,
-  // so its refusal states the cause and not a missing grant.
-  const has = await deps.planChildCapabilities({
-    purpose: { kind: "subagent", renderAs: promptKind, parentToolUseId: context.toolUseId ?? "dispatch" },
-    toolGrant: toolNames,
-    ...(withheldTools.length > 0 ? { withheldTools } : {}),
-    allowedSubagentTypes: grantedTypes,
-    ...(isReadOnlyPersona(agent) ? { readOnly: true } : {}),
-  })
-  // A clone calls no tool that its parent cannot, also when only the parent is refused it.
-  toolNames = toolNames.filter((name) => !unavailable.includes(name) || !has(name))
-  // A general clone works from its assignment alone: the parent's prompt
-  // states what it needs. A persona's instructions render for the child's
-  // own check.
-  const instructions = agent.kind === "general" ? "" : personaInstructions(agent, deps.skills, has)
+  if (!continuation) toolNames = atDepth(toolNames)
+  const maxTurns = continuation?.maxTurns ?? input.maxTurns ?? agent.maxTurns
+  // Resume keeps the recorded task. A new assignment after a script answer
+  // uses the saved grant but needs the ordinary handoff contract.
+  let task = continuation?.task
+  if (task === undefined) {
+    // The child's own first request plans its tools from this grant, so its
+    // text names what that plan lets it call, whatever the dispatcher's own
+    // grant: a tool whose module is enabled but that cannot run, such as web
+    // with no search backend, or a module turned off after its tree captured
+    // the composition, is left out of the text. Such a tool stays in the grant,
+    // so its refusal states the cause and not a missing grant.
+    const has = await deps.planChildCapabilities({
+      purpose: { kind: "subagent", renderAs: promptKind, parentToolUseId: context.toolUseId ?? "dispatch" },
+      toolGrant: toolNames,
+      ...(withheldTools.length > 0 ? { withheldTools } : {}),
+      allowedSubagentTypes: grantedTypes,
+      ...(isReadOnlyPersona(agent) ? { readOnly: true } : {}),
+    })
+    // A clone calls no tool that its parent cannot, also when only the parent is refused it.
+    if (!continuation) toolNames = toolNames.filter((name) => !unavailable.includes(name) || !has(name))
+    // A general clone works from its assignment alone: the parent's prompt
+    // states what it needs. A persona's instructions render for the child's
+    // own check.
+    const instructions = agent.kind === "general" ? "" : personaInstructions(agent, deps.skills, has)
+    task = buildSubagentTask(instructions, has, maxTurns, input.answer)
+  }
   return {
     ok: true,
     toolNames,
+    ...(continuation && agent.kind === "persona" ? { currentToolNames: atDepth(personaGrant) } : {}),
     withheldTools,
     promptKind,
-    task: buildSubagentTask(instructions, has, input.maxTurns ?? agent.maxTurns, input.answer),
-    maxTurns: input.maxTurns ?? agent.maxTurns,
+    task,
+    maxTurns,
     grantedTypes,
+  }
+}
+
+async function workflowAgentHistory(deps: SubagentDispatchDeps, sessionId: string): Promise<ConversationMessage[]> {
+  const store = deps.sessionEventStore
+  if (!store) throw new Error("Workflow conversations are unavailable in this context.")
+  const [source] = await completedWorkflowAgents(store, deps.sessionId, sessionId)
+  if (!source) throw new Error("Select a completed workflow agent of this chat from list_sessions.")
+  const tree = await tryOpenConversationTree({ store, sessionId, conversationId: source.conversationId, workflowId: source.workflowId })
+  if (!tree) throw new Error("The workflow agent's conversation is unavailable.")
+  try {
+    return await captureForkMessages([], () => tree.captureCommittedForkMessages())
+  } finally {
+    tree.dispose()
   }
 }
 
@@ -154,9 +167,12 @@ export async function prepareSubagentDispatch(
 ): Promise<DispatchPreparation> {
   const validation = validateDispatchInput(input, deps.agentRegistry, [...dispatchableAgents(deps.agentRegistry, deps.definitionAvailability.availablePersonas).keys()])
   if (!validation.ok) return { ok: false, error: validation.error }
-  const { agentType, agent, fork, maxTurns } = validation.dispatch
+  const { agentType, agent, fork, workflowAgentSessionId, maxTurns } = validation.dispatch
   let { prompt } = validation.dispatch
   const publication = publishes(agentType, agent)
+  // A publishing persona's recorded brief carries the authorized scope.
+  // A message must never supply or replace that scope.
+  if (context.assignment && !publication) prompt = context.assignment.message.text || "See the attached assignment."
   const needsThisComputer = continuation ? continuation.needsThisComputer === true : input.needs_this_computer === true
   const { cwd } = input
   // The child's cwd is a per-agent value that never joins the tree's shared
@@ -221,11 +237,12 @@ export async function prepareSubagentDispatch(
 
   let forkHistory: ConversationMessage[] | undefined
   if (fork) {
-    if (!context.snapshotConversation) {
+    const capture = workflowAgentSessionId ? () => workflowAgentHistory(deps, workflowAgentSessionId) : context.snapshotConversation
+    if (!capture) {
       return { ok: false, error: { content: "fork: true needs the parent conversation snapshot, which is not wired in this context. Resubmit the same dispatch without fork and include the needed context in the prompt.", outcome: "error" } }
     }
     try {
-      forkHistory = await context.snapshotConversation()
+      forkHistory = await capture()
     } catch (cause) {
       return { ok: false, error: { content: `Fork source could not be captured: ${errorMessage(cause)}`, outcome: "error" } }
     }
@@ -274,7 +291,7 @@ export async function prepareSubagentDispatch(
     fork,
     maxTurns,
     ...(forkHistory ? { forkHistory } : {}),
-    assignment: { text: fork ? forkAssignment(prompt) : prompt, ...(images.attachments.length > 0 ? { attachments: images.attachments } : {}) },
+    assignment: { text: fork ? forkAssignment(prompt, workflowAgentSessionId) : prompt, ...(images.attachments.length > 0 ? { attachments: images.attachments } : {}) },
     access: admittedAccess,
     model: resolvedModel.model,
     ...(resolvedModel.effort ? { effort: resolvedModel.effort } : {}),

@@ -29,7 +29,7 @@ const REASON_TEXT = {
   deleted: "the session was deleted",
   // One reason covers every ended session, so the text separates a final
   // session from a failed attempt that a Resume can still continue.
-  settled: "the session has ended and reads no more messages. A completed or canceled session is final. A failed or partial attempt takes no message either; if it is your child, resume it with process(action='resume') when its work is still needed",
+  settled: "this assignment has ended. Only a direct parent can give a completed subagent a new assignment. Canceled work and finished workflow agents take no messages. A failed or partial attempt takes no message either; if it is your child, resume it with process(action='resume') when its work is still needed",
   handing_off: "the agent has started its handoff and reads no more messages",
   self: "a session cannot message itself",
   waits_on_you: "it already waits on you, so a wait with no message would never end. Send it what it needs instead",
@@ -74,7 +74,7 @@ function messageSessionResultText(result: MessageSessionResult, sentText: boolea
         : `Waiting on ${result.to} for a reply. It is interrupted, so it answers only after it resumes. ${WAITING_TEXT}`;
     case "refused":
       if (result.reason === "workflow_wait") return WORKFLOW_WAIT_REFUSAL;
-      if (result.reason === "address") return `Not delivered to ${result.to}: ${result.detail}`;
+      if (result.reason === "address" || result.detail !== undefined) return `Not delivered to ${result.to}: ${result.detail}`;
       // A refused wait with no text had no message, so its result never
       // asks for one: a sender told to send a message writes a check-in.
       if (!sentText && result.reason === "not_parent_or_child") return `Not waiting on ${result.to}: ${NOT_PARENT_OR_CHILD}. Do not wait for it or check on it. Continue your own work on your own judgment.`;
@@ -104,6 +104,7 @@ export function messageSessionToolDefinition(unattendedChat: boolean, has: Capab
     "ask a question that blocks your work and that your own tools cannot answer",
     "answer a question that a session asked you",
     ...(children ? ["revise the instructions of your own child"] : []),
+    ...(has("subagent") ? ["give your completed subagent a new assignment in the same conversation, with a separate handoff"] : []),
     ...(workflowTargets ? ["tell an agent of your own workflow run a specific fact that changes what it should do"] : []),
     ...(unattendedChat ? [] : ["deliver what your person asked you to send", "tell another root chat once that a check fails in a file that it owns"]),
   ];

@@ -479,8 +479,12 @@ describe("createFinalizeChildGrant", () => {
     expect((await plain.run(audit())).output).toMatchObject({ findings: [] })
   })
 
-  test("every auditor with the brief counts, so another clean auditor never hides a finding", async () => {
-    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded, reviewed(auditorRun("Hardcoded outputs: parse.ts:3 returns a stored result", { childSessionId: "strict" })))
+  test("a resumed auditor's finding survives reassignment and another clean review", async () => {
+    const grant = grantWith(finalize, auditRunner(8).run, new Map(), recorded, reviewed(
+      auditorRun("", { childSessionId: "strict", childRunId: "failed", status: "failed", result: undefined }),
+      auditorRun("Hardcoded outputs: parse.ts:3 returns a stored result", { childSessionId: "strict", childRunId: "resumed" }),
+      auditorRun("Unrelated result", { childSessionId: "strict", childRunId: "later", prompt: "Review another commit" }),
+    ))
     expect((await grant.run(audit())).output).toMatchObject({ findings: ["Review: Hardcoded outputs: parse.ts:3 returns a stored result"] })
   })
 

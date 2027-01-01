@@ -19,7 +19,7 @@ export type LiveRecipientState = "running" | TurnParkState | "between_steps" | "
 export type DeliveryOutcome =
   | { readonly status: "delivered"; readonly startsTurn: boolean; readonly confirmedSubmissionIds?: readonly string[]; readonly inTranscript?: boolean }
   | { readonly status: "held"; readonly reason: "interrupted" | "no_reader" | "wake_limit" | "awaiting_answer"; readonly confirmedSubmissionIds?: readonly string[] }
-  | { readonly status: "refused"; readonly reason: "settled" | "deleted" | "not_found" | "self" | "handing_off" }
+  | { readonly status: "refused"; readonly detail?: string; readonly reason: "settled" | "deleted" | "not_found" | "self" | "handing_off" }
 
 /** The state of a recipient as delivery reads it. An exit of the runtime cut
  *  an `exit_cut` recipient, and the runtime continues it. */

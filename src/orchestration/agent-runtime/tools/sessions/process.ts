@@ -238,7 +238,7 @@ function processId(input: RuntimeToolInput, action: string): string | ToolResult
 const CONTROL_ACTIONS: ReadonlySet<unknown> = new Set(["stop", "interrupt", "resume"]);
 
 const CHILD_ACTIONS = "interrupt pauses a running child, and its work stays where it stopped until a resume or a message continues it. Interrupt is the default way to stop a child. stop cancels a child for good: a canceled child is final and never resumes. Cancel a child only when nobody will continue its work, such as a child that you replaced with a new launch, work that you finished another way, or work that you were told to drop. Do not cancel to pause, to free capacity, or because a child failed or stalled: interrupt a stalled child, resume a failed one, or report the blocker.";
-const CHILD_RESUME = "resume continues your interrupted child, or starts a new attempt of a child whose run failed or ended partial, unless a person made its latest interrupt; a completed or canceled child is final.";
+const CHILD_RESUME = "resume continues your interrupted child, or starts a new attempt of a child whose run failed or ended partial, unless a person made its latest interrupt. Completed and canceled assignments cannot resume.";
 
 /** What the tool does for a tree whose check is `has`: the rules about children need a tool that starts one, and the
  *  rules about commands need the shell. */
@@ -253,6 +253,7 @@ function processDescription(unattendedChat: boolean, has: CapabilityCheck): stri
     ...(children ? [CHILD_ACTIONS] : []),
     ...(commands ? ["For a managed command, stop ends the command."] : []),
     ...(children ? [CHILD_RESUME] : []),
+    ...(has("subagent") ? ["Use message_session for a new assignment in a completed child conversation."] : []),
     commands ? "read_output reads a command's retained output." : "read_output reads retained output.",
     ...(children && !unattendedChat ? ["The person sees each interrupt, resume, and stop of a child."] : []),
   ].join(" ");

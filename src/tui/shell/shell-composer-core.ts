@@ -31,7 +31,7 @@ export function createShellComposer(deps: { readonly appService: AttachedRuntime
   // The drafts handed over are in place before the composer mounts.
   const draftCache = createDraftCache(deps.handed)
   const submissions = createTerminalChatSubmissions({
-    dispatch: (sessionId, input) => deps.appService.dispatch({ type: "session.send", sessionId, input }),
+    dispatch: (sessionId, input, newAssignment) => deps.appService.dispatch({ type: "session.send", sessionId, input, ...(newAssignment ? { newAssignment } : {}) }),
     lanes: deps.appService,
     unsent: deps.handed === undefined ? [] : launchOutbox(deps.handed),
     report: (message, variant) => services.showToast({ message, variant }),

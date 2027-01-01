@@ -78,7 +78,7 @@ test("a number answers the question in the center only while no other composer h
   } finally { pair.dispose() }
 })
 
-test("a page command and Find act on the view that had the keyboard last, and words go to the center once the agent beside it finished", async () => {
+test("page commands, Find and new assignments stay with the last focused subagent after completion", async () => {
   const pair = await mountComposerPair()
   try {
     pair.prompts.prompt()?.insertText("one")
@@ -96,6 +96,6 @@ test("a page command and Find act on the view that had the keyboard last, and wo
     assert.equal(pair.finds.at(-1), "beside", "the finished agent's transcript is still there to search")
     pair.press("h")
     pair.prompts.prompt()?.insertText("three")
-    assert.deepEqual([pair.center.hasFocus(), pair.center.text()], [true, "one\nthree"])
+    assert.deepEqual([pair.beside.hasFocus(), pair.beside.text(), pair.center.text()], [true, "three", "one"])
   } finally { pair.dispose() }
 })

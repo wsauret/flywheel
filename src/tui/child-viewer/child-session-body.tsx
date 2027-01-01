@@ -180,7 +180,7 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
       </box>
       <CapacityWaitNotice notices={notices()} own={false} width={props.width} />
       <Show when={showFrame()}>
-        <ComposerFrame theme={theme} width={props.width} bodyHeight={props.messaging.shown() ? geometry().height : outcomeNoticeLines()}
+        <ComposerFrame theme={theme} width={props.width} bodyHeight={outcomeNoticeLines() + (props.messaging.shown() ? geometry().height : 0)}
           popupHeight={props.messaging.shown() ? editor.popupHeight() : 0}
           popupNote={editor.popupNote()}
           popup={<editor.Popup width={geometry().width} />}
@@ -195,7 +195,8 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
             agents: () => openBackground("agents"),
             background: () => openBackground("commands"),
           }}>
-          <Show when={props.messaging.shown()} fallback={<Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>}>
+          <Show when={outcomeNotice()}>{(notice) => <text fg={theme.textMuted} wrapMode="word">{notice()}</text>}</Show>
+          <Show when={props.messaging.shown()}>
             <ComposerBody theme={theme} width={props.width} lines={props.input.lines()} text={props.input.text()}
               placeholder={props.placeholder} onSubmit={props.input.submit}
               attach={(prompt) => {

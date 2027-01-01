@@ -60,6 +60,7 @@ export const subagentChildSession: ModuleChildSession = {
     const continuation = input.modules.get(subagentContinuationService)
     if (!continuation) return { ok: false, error: "Subagent execution is unavailable" }
     const result = await continuation.resume(input.sessionId, {
+      ...(input.assignment ? { assignment: input.assignment } : {}),
       ...(input.turnBudget === undefined ? {} : { turnBudget: input.turnBudget }), ...(input.window ? { window: input.window } : {}),
     })
     return result.outcome === "ok" ? { ok: true } : { ok: false, error: result.content }

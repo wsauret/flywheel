@@ -7,7 +7,7 @@ import { errorMessage } from "../../../../../infra/diagnostics/error-message.js"
 import type { ModuleId } from "../../../../../protocol/runtime/module-ids.js"
 import type { SubagentDispatchDeps } from "./dispatch-deps.js"
 import type { BackgroundWorkResult } from "../../../../session/control/background-work/background-work-types.js"
-import type { ChildSessionResumeAttempt } from "../../../../module-contract/module-seams.js"
+import type { ChildAssignment, ChildSessionResumeAttempt } from "../../../../module-contract/module-seams.js"
 import { readSubagentRuns } from "../../history/subagent-run-projection.js"
 import type { TurnBudget } from "../../../../../infra/definitions/turn-budget.js"
 import { waitWithin, type ResumeWindow } from "../../../../session/control/resume-deadline.js"
@@ -40,6 +40,7 @@ export type SubagentLaunch = {
 } & ChildLaunch | { readonly ok: false; readonly error: SubagentResult }
 
 export interface SubagentContext {
+  readonly assignment?: ChildAssignment
   spawnOwned?: ToolContext["spawnOwned"]
   executionCwd: string
   projectRoot: string
@@ -74,7 +75,10 @@ export interface ContinuationTarget {
   readonly childRunId: string
   readonly attempt: ChildSessionResumeAttempt
   readonly interruptionReason?: "runtime_restarted"
-  readonly task: string
+  /** Undefined when a script's answer contract gives way to an ordinary handoff. */
+  readonly task?: string
+  readonly fork?: true
+  readonly assignmentAfter?: number
   readonly toolNames: readonly string[]
   readonly personaKind: "general" | "persona"
   readonly capabilityGrant: NonNullable<CapabilityAccess["grant"]>
@@ -97,7 +101,7 @@ type ContinueDispatch = (
   continuation: ContinuationTarget,
 ) => Promise<SubagentLaunch>
 
-/** Continues a non-completed direct child from its saved inputs and history.
+/** Continues a direct child from its saved inputs and history.
  *  The parent's `process` Resume and a person's Resume control both retain
  *  the original parent binding. A settled attempt, such as a run that
  *  failed, gets a new run without replacing its result. The continued run's
@@ -118,6 +122,7 @@ export async function resumeSubagentSession(
     childSessionId,
     parentSessionId: deps.sessionId,
     parentConversationId,
+    ...(context.assignment ? { assignment: context.assignment } : {}),
   }))
   if (!resume.ok) return { content: resume.error, outcome: "error" }
   try {
@@ -139,16 +144,20 @@ export async function resumeSubagentSession(
       childRunId: resume.run.childRunId,
       attempt: resume.attempt,
       ...(resume.run.interruptionReason ? { interruptionReason: resume.run.interruptionReason } : {}),
-      task: resume.run.task,
+      ...(context.assignment && resume.run.answerSchema !== undefined ? {} : {
+        task: resume.run.task,
+        ...(resume.run.answerSchema === undefined ? {} : { answerSchema: resume.run.answerSchema }),
+      }),
+      ...(resume.run.fork ? { fork: true } : {}),
+      ...(resume.assignmentAfter === undefined ? {} : { assignmentAfter: resume.assignmentAfter }),
       toolNames: resume.run.promptToolNames,
       personaKind: resume.run.personaKind,
       capabilityGrant: resume.run.capabilityGrant,
       admittedModuleIds: resume.run.admittedModuleIds,
       skillsRevision: resume.run.skillsRevision,
-      maxTurns: turnBudget ?? (resume.run.status === "partial" ? "none" : resume.run.maxTurns),
+      maxTurns: resume.assignmentBudget ?? turnBudget ?? (resume.run.status === "partial" ? "none" : resume.run.maxTurns),
       statedMaxTurns: resume.run.maxTurns,
       maxTokens: resume.run.maxTokens,
-      ...(resume.run.answerSchema === undefined ? {} : { answerSchema: resume.run.answerSchema }),
       ...(resume.run.needsThisComputer ? { needsThisComputer: true } : {}),
     })
     // A refused dispatch is the answer; reporting "resumed" over it would

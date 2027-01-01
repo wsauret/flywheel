@@ -16,7 +16,7 @@ import { sessionDisplayName, type Session } from "../../metadata/schemas.js"
 import type { WorkflowMembership } from "../../../../infra/definitions/workflow/session-workflow-membership.js"
 import { resolveWorkflowDeliveryAddress } from "./workflow-addressing.js"
 import type { WorkflowMessageAddress } from "../../../../workflows/context-bundle/context-facts.js"
-import { deliverSessionInput, deliverWorkflowInput, readRecipientState, readWorkflowRecipientState, readWorkflowRecipientStates, type SessionInputDeliveryDeps } from "./session-input-delivery.js"
+import { completedRunForAssignment, deliverSessionInput, deliverWorkflowInput, readRecipientState, readWorkflowRecipientState, readWorkflowRecipientStates, type SessionInputDeliveryDeps } from "./session-input-delivery.js"
 
 /** The recipient as a result names it. `name` is the recipient's display
  *  name, present when the session exists. */
@@ -28,7 +28,7 @@ type Addressed = { readonly to: string; readonly name?: string }
 export type MessageSessionResult = Addressed & (
   | { readonly status: "delivered"; readonly waiting: boolean }
   | { readonly status: "held"; readonly reason: "interrupted" | "no_reader" | "wake_limit" | "awaiting_answer"; readonly waiting: boolean }
-  | { readonly status: "refused"; readonly reason: "not_found" | "deleted" | "settled" | "handing_off" | "self" | "waits_on_you" | "not_parent_or_child" | "duplicate" }
+  | { readonly status: "refused"; readonly detail?: string; readonly reason: "not_found" | "deleted" | "settled" | "handing_off" | "self" | "waits_on_you" | "not_parent_or_child" | "duplicate" }
   /** The recipient or requested workflow address cannot receive this message. */
   | { readonly status: "refused"; readonly reason: "address"; readonly detail: string }
   | { readonly status: "refused"; readonly reason: "workflow_wait" }
@@ -411,6 +411,7 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
         if (!wait) throw new Error("message_session sends text, opens a wait, or both")
         return await waitWithoutText(sender, to, wait, recipient, addressed)
       }
+      const afterRunId = recipient && relation === "parent" ? await completedRunForAssignment(deps.projectionReader, to, recipient) : undefined
       const settle = await sent.claim({ sender: sender.sessionId, to: `session:${to}`, exchange, address: undefined, text, personWords, attachments })
       if (!settle) return { status: "refused", reason: "duplicate", ...addressed }
       // Every path settles the claim, also a throw, so a copy that waits on
@@ -434,7 +435,8 @@ export function createSessionMessaging(deps: SessionInputDeliveryDeps, children:
         const opened = wait && recipient
           ? await openReplyWait(waitDeps, { waiter: { sessionId: sender.sessionId, tasks: wait }, addressee: { sessionId: to, name: addressed.name ?? to }, toolUseId: sender.toolUseId, readKey: queuedUserInputKey(producer, undefined) })
           : undefined
-        const delivered = await deliverSessionInput(deps, to, { text, ...(attachments?.length ? { attachments } : {}), producer }).catch((error: unknown) => {
+        const delivered = await deliverSessionInput(deps, to, { text, ...(attachments?.length ? { attachments } : {}), producer },
+          afterRunId ? { afterRunId, start: (assignment) => children.resume(sender.sessionId, to, { assignment }) } : undefined).catch((error: unknown) => {
           opened?.withdraw()
           throw error
         })

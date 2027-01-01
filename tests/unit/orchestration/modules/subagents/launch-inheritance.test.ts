@@ -12,7 +12,7 @@ import type { CommittedTree } from "../../../../../src/orchestration/session/con
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { workflowParentBinding } from "../../../../helpers/workflow-parent.js"
 import { makeContext, makeDeps, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
-import { publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
+import { publishTestWorkflow, startTestWorkflowMember, succeedTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
 import { continuationParentHost, createRoot, createUnstartedChild, heldRunner, subagentChildHarnesses, type SubagentChildHarness } from "./_subagent-child-fixtures.js"
 import { projectFolders } from "../../../../helpers/directories.js"
 
@@ -33,17 +33,17 @@ function open() {
   cleanups.push(() => harness.close())
   /** Launches a child as the runner of an agent with `purpose` does, through the module runtime that the agent's
    *  subagent tool reads, and returns the options of the child's own runner. */
-  async function launch(parent: Dispatcher, purpose: AgentPurpose, user_messages: number[], committedTree?: () => Promise<CommittedTree>, fork?: () => Promise<ConversationMessage[]>, prompt = "Inspect the login form."): Promise<{ readonly child: Dispatcher; readonly options: AgentOptions }> {
+  async function launch(parent: Dispatcher, purpose: AgentPurpose, user_messages: number[], committedTree?: () => Promise<CommittedTree>, fork?: (() => Promise<ConversationMessage[]>) | string, prompt = "Inspect the login form."): Promise<{ readonly child: Dispatcher; readonly options: AgentOptions }> {
     const { runtime } = continuationParentHost(harness, parent.sessionId, parent.conversationId, runner.createAgent, undefined, undefined, undefined, purpose)
     const toolUseId = `call-${runner.options.length}`
-    const input = { persona: "general", prompt, rationale: TEST_RATIONALE, user_messages, ...(fork ? { fork: true } : {}) }
+    const input = { persona: "general", prompt, rationale: TEST_RATIONALE, user_messages, ...(typeof fork === "string" ? { workflow_agent_session_id: fork } : fork ? { fork: true } : {}) }
     const tree = await committedTree?.()
     const call = createConversationMessageEntry({ kind: "assistant", content: [{ type: "tool_use", id: toolUseId, name: "subagent", input }] }, toolUseId, tree?.leafId ?? null, new Date().toISOString())
     const result = await createSubagentDispatch(runtime.toolDeps({ model: "claude-opus-4-7", modelFamily: "anthropic" }, makeDeps().definitionAvailability)).execute(
       input,
       makeContext({
         ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: parent.conversationId, toolUseId,
-        availableTools: new Set(["read"]), committedTree: async () => ({ leafId: call.id, entriesById: { ...tree?.entriesById, [call.id]: call } }), ...(fork ? { snapshotConversation: fork } : {}),
+        availableTools: new Set(["read"]), committedTree: async () => ({ leafId: call.id, entriesById: { ...tree?.entriesById, [call.id]: call } }), ...(typeof fork === "function" ? { snapshotConversation: fork } : {}),
       }),
     )
     if (result.outcome !== "ok") throw new Error(result.content)
@@ -191,6 +191,42 @@ describe("the person's words at launch", () => {
     const root = await createRoot(harness.manager)
     const { options } = await launch(root, { kind: "interactive-chat" }, [], conversationOf(harness, root).getState)
     expect(assignmentText(options)).toBe("Inspect the login form.")
+  })
+})
+
+describe("a separate assignment from a completed workflow agent", () => {
+  test("only the launching chat can copy committed history without changing the workflow", async () => {
+    const { harness, launch } = open()
+    const { manager, store } = harness
+    const root = await createRoot(manager)
+    const workflowId = await publishTestWorkflow(manager, { id: "review", launchedFrom: await workflowParentBinding(manager, { workflowDefinitionId: "fixture-workflow", parentSessionId: root.sessionId }) })
+    const sessionId = await startTestWorkflowMember(manager, store, workflowId)
+    const conversationId = "review-conversation"
+    const conversation = conversationOf(harness, { sessionId, conversationId })
+    await conversation.commitUserTurn("Review the login.")
+    await conversation.recordCanonicalMessage({ kind: "user", origin: "system", framing: "tool-notice", content: "The previous agent's tools." })
+    const handoff = { type: "tool_use", id: "result", name: "handoff", input: { summary: "Done." } } as const
+    await conversation.recordCanonicalMessage({ kind: "assistant", content: [{ type: "thinking", thinking: "Private reasoning" }, handoff] })
+    await conversation.recordCanonicalMessage({ kind: "toolResult", toolUseId: handoff.id, content: [{ type: "text", text: "Accepted" }] })
+    await conversation.flushSavePoint()
+    const copy = (parent: Dispatcher) => launch(parent, { kind: "interactive-chat" }, [], undefined, sessionId)
+    await expect(copy(root)).rejects.toThrow("completed workflow agent")
+    await succeedTestWorkflowMember(manager, store, workflowId)
+    const other = { sessionId: await manager.createChat({ conversationId: "other" }), conversationId: "other" }
+    await expect(copy(other)).rejects.toThrow("completed workflow agent")
+
+    const original = () => [store.read({ aggregateId: `workflow:${workflowId}` }), store.read({ aggregateId: `conversation:${conversationId}` })]
+    const before = original()
+    const { child, options } = await copy(root)
+    expect(child.sessionId).not.toBe(sessionId)
+    expect((await manager.read(child.sessionId))?.kind).toBe("subagent")
+    if (options.conversation.kind !== "durable-tree") throw new Error("expected a durable child")
+    expect(options.conversation.priorMessages[1]).toMatchObject({ kind: "assistant", content: [handoff] })
+    expect(options.conversation.priorMessages[2]).toMatchObject({ kind: "toolResult", toolUseId: handoff.id })
+    expect(assignmentText(options)).toContain("completed workflow agent")
+    expect(assignmentText(options)).toEndWith("Inspect the login form.")
+    expect(options.toolGrant).toEqual((await launch(root, { kind: "interactive-chat" }, [])).options.toolGrant)
+    expect(original()).toEqual(before)
   })
 })
 

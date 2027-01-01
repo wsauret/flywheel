@@ -18,6 +18,9 @@ const ComposerCheckpointSchema = Schema.Struct({
   active: Draft,
   newChat: Schema.optional(Draft),
   drafts: Schema.Record(Schema.String, Draft),
+  /** Only drafts observed during an unfinished assignment return to the chat.
+   *  Compatibility: last written by v0.1.7. */
+  awaitingCompletion: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   questions: Schema.Record(Schema.String, Question),
 })
 export type ComposerCheckpoint = typeof ComposerCheckpointSchema.Type
@@ -33,6 +36,9 @@ const Focus = Schema.Struct({
 const Unsent = Schema.Struct({
   sessionId: Schema.String,
   id: Schema.String,
+  /** Older messages are ordinary sends, never new assignments.
+   *  Compatibility: last written by v0.1.7. */
+  newAssignment: Schema.optionalKey(Schema.Literal(true)),
   input: Schema.Struct({
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(Attachment)),

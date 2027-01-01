@@ -79,6 +79,10 @@ export function ChildPanelSurface(props: {
   const frame = () => back?.closest(".sheet")
   const register = (composer: ComposerHandle): void => {
     focusPrompt = composer.focus
+    composer.onFocusedDraftMoved = (chat) => {
+      const target = props.prompts.of(chat)
+      if (target?.takesInput() && !target.covered()) target.focus()
+    }
     untrack(() => props.prompts.register({ composer, openFind: client.openFind, root: frame }, props.takesInput()))
     // A prompt that ends under the person's typing hands the keyboard to the line that says how the run stands. That is
     // no button, because the next space of the typing would press it. This runs before the render, which takes the

@@ -122,10 +122,14 @@ const childName = (description: string, childSessionId: string): string => `suba
 /** Waits for the child of a call that an earlier build made, from the child's own records: the child can have ended while
  *  no script waited for it, and otherwise its saved run continues in this build under the same id. */
 async function waitAgain(store: AsyncEventStateReadSurface | undefined, childSessionId: string, { signal, toolUseId }: DispatchedToolContext, deliver: (childRunId: string) => void): Promise<ToolResult> {
-  const saved = store && (await readSubagentRuns(store, childSessionId)).at(-1)
-  if (!store || saved === undefined || saved.toolUseId !== toolUseId) return failed(cutCallText("agent"))
+  if (!store) return failed(cutCallText("agent"))
+  // A retry continues the launch assignment. Its first completion closes
+  // the wait even when later assignments reuse the same tool id.
+  const runs = await readSubagentRuns(store, childSessionId)
+  const saved = runs.find((run) => run.status === "completed") ?? runs.at(-1)
+  if (!saved || saved.toolUseId !== toolUseId) return failed(cutCallText("agent"))
   deliver(saved.childRunId)
-  const settlement = endOfRun(store, childSessionId, signal).then(async (run): Promise<Settlement> => {
+  const settlement = endOfRun(store, saved, signal).then(async (run): Promise<Settlement> => {
     const { status, result: content = "" } = run
     if (status === "completed") {
       const handoff = await acceptedHandoff(store, run)
@@ -138,7 +142,9 @@ async function waitAgain(store: AsyncEventStateReadSurface | undefined, childSes
 }
 
 /** The run of the child once it does not run any more, or once this build ended its owed turn without a start. */
-async function endOfRun(store: AsyncEventStateReadSurface, childSessionId: string, signal: AbortSignal | undefined): Promise<SubagentRunEntry> {
+async function endOfRun(store: AsyncEventStateReadSurface, saved: SubagentRunEntry, signal: AbortSignal | undefined): Promise<SubagentRunEntry> {
+  if (saved.status !== "created") return saved
+  const { childSessionId, childRunId } = saved
   while (true) {
     const left = Promise.withResolvers<void>()
     // Observed before the read, so an end between the two is not missed.
@@ -147,7 +153,7 @@ async function endOfRun(store: AsyncEventStateReadSurface, childSessionId: strin
     try {
       // Read first, because a run records its end before its session goes inactive.
       const session = await readSessionMetadata(store, childSessionId)
-      const run = (await readSubagentRuns(store, childSessionId)).at(-1)
+      const run = (await readSubagentRuns(store, childSessionId)).find((attempt) => attempt.childRunId === childRunId)
       if (run === undefined) throw new Error("the child's record is gone")
       if (run.status !== "created") return run
       // The runtime starts only a child whose session is active.

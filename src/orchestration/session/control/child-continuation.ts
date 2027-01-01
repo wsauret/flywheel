@@ -51,7 +51,7 @@ export function workflowStepCut(agents: readonly WorkflowAgentTurnEnd[], address
 
 /** Whether a subagent's latest run status makes the child final: it
  *  completed, or a person (`stopped`) or its parent agent (`cancelled`)
- *  canceled it. Final work admits no Resume, message, or Cancel; failed,
+ *  canceled it. Final work admits no Resume or Cancel; failed,
  *  partial, and interrupted runs are not final (PI-AGENT-072). */
 export function isFinalSubagentRun(status: ChildRunStatus): boolean {
   return status === "completed" || status === "stopped" || status === "cancelled"

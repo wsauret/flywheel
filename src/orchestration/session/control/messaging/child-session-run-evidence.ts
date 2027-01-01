@@ -59,16 +59,18 @@ export function workflowMemberActions(lifecycleState: SessionLifecycleState, evi
  *  not final. Every Resume reads it before it touches a host or a sign-in. */
 export function subagentFinalRefusal(status: ChildRunStatus | undefined): string | undefined {
   if (status === undefined || !isFinalSubagentRun(status)) return undefined
-  return status === "completed" ? "This subagent completed and is final. It cannot resume." : SUBAGENT_CANCELED_REFUSAL
+  return status === "completed" ? "This assignment is complete. Send a message to start a new assignment instead of resuming." : SUBAGENT_CANCELED_REFUSAL
 }
 
 export const SUBAGENT_CANCELED_REFUSAL = "This subagent was canceled and is final. It cannot resume."
 
 /** A running child or one that continues on its own admits Interrupt and
  *  Cancel, not Resume. A stopped child admits Resume and Cancel unless
- *  it is final (PI-AGENT-072, PI-INTERACTION-095, ARCH-SESSIONS-016). */
+ *  it is final. A message after completion starts a new assignment
+ *  (PI-AGENT-072, PI-INTERACTION-095, ARCH-SESSIONS-016). */
 export function subagentSessionActions(lifecycleState: SessionLifecycleState, evidence?: ChildSessionRunEvidence, continuationOwed = false): readonly SubagentSessionAction[] {
   const run = evidence?.run
+  if (run?.status === "completed") return ["session.send", "session.delete"]
   if (continuationOwed || (run?.status === "created" && lifecycleState === "active")) {
     return ["session.send", "subagent.interrupt", "background.terminate", "session.delete"]
   }

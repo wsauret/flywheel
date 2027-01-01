@@ -140,7 +140,7 @@ export interface FinalizeChildRunDeps {
   readonly finalizations: ExperimentFinalizations
   /** The session that runs the finalization, the auditor's parent. */
   readonly sessionId: string
-  /** The newest run of each child session that this session dispatched. */
+  /** All runs of each child session that this session dispatched, oldest first per child. */
   readonly readChildRuns: () => Promise<readonly ChildSessionRun[]>
 }
 
@@ -402,7 +402,12 @@ async function resolveCommit(deps: FinalizeChildRunDeps, commit: string): Promis
  *  exactly "No findings.", or one finding per line. A handoff result reads
  *  its summary. */
 async function reviewFindings(deps: FinalizeChildRunDeps, brief: string): Promise<readonly string[]> {
-  const briefed = (await deps.readChildRuns()).filter((run) => run.parentSessionId === deps.sessionId && run.prompt?.trimEnd() === brief)
+  const runs = await deps.readChildRuns()
+  // Resume supersedes an unfinished attempt. A completed review stands even
+  // when the same child has since received another assignment.
+  const latest = new Map(runs.map((run) => [run.childSessionId, run]))
+  const briefed = runs.filter((run) => (run.status === "completed" || latest.get(run.childSessionId) === run)
+    && run.parentSessionId === deps.sessionId && run.prompt?.trimEnd() === brief)
   const auditors = briefed.filter((run) => run.personaKind === "persona" && run.fork !== true && run.promptToolNames !== undefined && !run.promptToolNames.some((tool) => ["edit", "write"].includes(tool.toLowerCase())))
   if (auditors.length === 0) {
     const refused = briefed.map((run) => `"${run.agentType}"${run.fork === true ? " from a copy of this conversation" : ""}`)

@@ -52,7 +52,7 @@ export function createOutbox(options: {
   /** Delivers one input to `destination`, which the runtime routes by its
    *  session's kind. A refusal fails the local entry, which keeps the words
    *  on screen for the person to recall. */
-  const deliver = async (destination: string, input: ChatInput): Promise<ChatSubmissionResult> => {
+  const deliver = async (destination: string, input: ChatInput, newAssignment?: true): Promise<ChatSubmissionResult> => {
     const ahead = handoffs.get(destination)
     let handed = () => {}
     const handoff = new Promise<void>((resolve) => { handed = resolve })
@@ -73,11 +73,9 @@ export function createOutbox(options: {
       if (ahead !== undefined) await ahead
       const route = await routeOf(destination, created)
       if ("error" in route) return { ok: false, error: route.error }
-      const sent = connection.dispatch({ type: "session.send", sessionId: route.sessionId, input })
+      const sent = dispatch(route.sessionId, input, newAssignment)
       handed()
-      const result = await sent
-      if (result.ok) options.refreshStatus(route.sessionId)
-      return result
+      return await sent
     } finally {
       handed()
       if (handoffs.get(destination) === handoff) handoffs.delete(destination)
@@ -129,14 +127,13 @@ export function createOutbox(options: {
       return unreadable(cause)
     }
   }
-  /** A waiting message's next send: straight to the runtime, which routes
-   *  it by the session's kind, with none of the admission above. */
-  const resend = async (sessionId: string, input: ChatInput): Promise<ChatSubmissionResult> => {
-    const result = await connection.dispatch({ type: "session.send", sessionId, input })
+  /** Retries dispatch directly, with the original intent and no new admission. */
+  const dispatch = async (sessionId: string, input: ChatInput, newAssignment?: true): Promise<ChatSubmissionResult> => {
+    const result = await connection.dispatch({ type: "session.send", sessionId, input, ...(newAssignment ? { newAssignment } : {}) })
     if (result.ok) options.refreshStatus(sessionId)
     return result
   }
-  return createChatSubmissions({ dispatch: deliver, resend, lanes: connection, position: options.position, transcript: options.transcript, ...(options.unsent === undefined ? {} : { unsent: options.unsent }) })
+  return createChatSubmissions({ dispatch: deliver, resend: dispatch, lanes: connection, position: options.position, transcript: options.transcript, ...(options.unsent === undefined ? {} : { unsent: options.unsent }) })
 }
 
 const SESSION_MISSING = "Flywheel could not find where this message goes"

@@ -49,6 +49,13 @@ function subagentInputSchema(has: CapabilityCheck) {
           description: "Copy your conversation into the child, so 'prompt' is only a directive. It re-sends your full context as input tokens: fork only when the task needs that context.",
         },
       } : {},
+      ...has("type:general") && has("workflow") ? {
+        workflow_agent_session_id: {
+          type: "string",
+          minLength: 1,
+          description: "Copy the conversation of a completed agent from a workflow you launched. Use its session id from list_sessions, not the workflow id. This starts a separate assignment with the new persona's tools and leaves the workflow unchanged. Do not combine with fork: true.",
+        },
+      } : {},
       cwd: {
         type: "string",
         description: "Child working directory; a relative path resolves from yours.",

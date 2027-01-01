@@ -15,7 +15,7 @@ import { createScriptAgent } from "./subagents/script-agent.js"
 import { createSubagentDispatch } from "./subagents/execution/tool.js"
 import type { SubagentDispatchDeps } from "./subagents/execution/dispatch/dispatch-deps.js"
 import { savingChildInterrupt } from "../session/control/live-session-control.js"
-import { deliverSessionInput } from "../session/control/messaging/session-input-delivery.js"
+import { completedRunForAssignment, deliverSessionInput } from "../session/control/messaging/session-input-delivery.js"
 import { createSubagentContinuationService, subagentContinuationService } from "./subagents/execution/control/continuation-service.js"
 import { subagentsRuntime, type SubagentsRuntime } from "./subagents/execution/control/runtime-binding.js"
 // oxlint-disable-next-line import/no-cycle -- the descriptor constructs its own child-session authority.
@@ -29,7 +29,7 @@ import { buildSubagentCompleted, buildSubagentPaused } from "./subagents/history
 import { loadSubagentRunsFromEvents, readSubagentRuns, readSubagentWorkOfEach, SUBAGENT_RUN_FACT_TYPES } from "./subagents/history/subagent-run-projection.js"
 import { openChildRunCandidates } from "./subagents/history/open-run-candidates.js"
 import { prepareSessionFactAppend } from "../session/persistence/session-fact-writer.js"
-import type { ToolDeclaration } from "../module-contract/module-seams.js"
+import type { ChildAssignment, ToolDeclaration } from "../module-contract/module-seams.js"
 import type { RoleResolver } from "../config/roles.js"
 import type { ModuleId, FirstPartyModule } from "../module-contract/module-catalog.js"
 import { moduleProtocol, type ModuleProtocolRuntime, type ModuleProtocolServices } from "../app-service/module-protocol-host.js"
@@ -44,13 +44,13 @@ const EMPTY_ROLE_RESOLVER: RoleResolver = async () => new Map()
 
 function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtocolRuntime<typeof subagentsProtocol> {
   /** Explicit child continuation attaches the parent host without starting its turn. */
-  const resume = async (sessionId: string): Promise<ResumeAnswer> => {
+  const resume = async (sessionId: string, assignment?: ChildAssignment): Promise<ResumeAnswer> => {
     if (!services.enabled()) return { ok: false as const, error: "Subagents are disabled" }
     const continuation = services.modules.get(subagentContinuationService)
     if (!continuation) return { ok: false as const, error: "Subagent execution is unavailable" }
     return resumeWithinDeadline({ entry: "subagent.resume" }, async (window) => {
       await window.wait("the save of the interrupt", Promise.resolve(savingChildInterrupt(services.eventStore, sessionId)))
-      const result = await continuation.resume(sessionId, { window })
+      const result = await continuation.resume(sessionId, { window, ...(assignment ? { assignment } : {}) })
       return result.outcome === "ok" ? { ok: true as const } : { ok: false as const, error: result.content }
     })
   }
@@ -73,20 +73,21 @@ function createSubagentsProtocol(services: ModuleProtocolServices): ModuleProtoc
       // A person's message to a subagent. A child that an interrupt or an
       // unexpected exit left waiting holds the message and starts again with
       // it, as a message to an interrupted chat or workflow does (D19).
-      async send(sessionId, input) {
+      async send(sessionId, input, newAssignment) {
         if (!services.enabled()) return { ok: false as const, error: "Subagents are disabled" }
         if (!services.manager || !services.eventWriter) return { ok: false as const, error: "Subagent control is unavailable" }
         const child = await services.manager.read(sessionId)
         if (child?.kind !== "subagent") return { ok: false as const, error: "The subagent was not found" }
+        const afterRunId = newAssignment ? await completedRunForAssignment(services.eventStore, sessionId, child) : undefined
         await savingChildInterrupt(services.eventStore, sessionId)
         const outcome = await deliverSessionInput({
           manager: services.manager,
           projectionReader: services.eventStore,
           eventWriter: services.eventWriter,
-        }, sessionId, input)
+        }, sessionId, input, newAssignment ? { afterRunId, start: (assignment) => resume(sessionId, assignment) } : undefined)
         if (outcome.status === "refused") return { ok: false as const,
           ...(outcome.reason === "handing_off" ? { kind: "handing_off" as const } : {}),
-          error: outcome.reason === "handing_off" ? "This agent has started its handoff and cannot read another message. Your draft was kept." : outcome.reason === "settled" ? await settledSendRefusal(services.eventStore, sessionId) : "The subagent was not found" }
+          error: outcome.detail ?? (outcome.reason === "handing_off" ? "This agent has started its handoff and cannot read another message. Your draft was kept." : outcome.reason === "settled" ? await settledSendRefusal(services.eventStore, sessionId) : "The subagent was not found") }
         // A receipt confirms a message the child holds already, and the
         // child's transcript retires the sender's copy when it shows it.
         const receipt = outcome.confirmedSubmissionIds ? { confirmedSubmissionIds: outcome.confirmedSubmissionIds, inTranscript: outcome.status === "delivered" ? outcome.inTranscript ?? true : true } : {}
@@ -112,13 +113,12 @@ function childSessionRun({ toolUseId: parentToolUseId, ...run }: SubagentRunEntr
   }
 }
 
-/** Why a subagent whose run ended reads no message: a final one is
- *  completed or canceled for good, and a failed or partial attempt
- *  continues only by Resume (PI-AGENT-072). */
+/** A send that raced settlement is never a new assignment. */
 async function settledSendRefusal(reader: Parameters<typeof readSubagentRuns>[0], sessionId: string): Promise<string> {
   const status = (await readSubagentRuns(reader, sessionId)).at(-1)?.status
+  if (status === "completed") return "This assignment just ended. Send a new assignment when the subagent has finished saving."
   return status === undefined || isFinalSubagentRun(status)
-    ? `This subagent ${status === "completed" ? "completed" : "was canceled"} and is final, so it reads no more messages.`
+    ? "This subagent was canceled and is final, so it reads no more messages."
     : "This subagent's attempt ended, so it reads no message. Resume it to start a new attempt."
 }
 
@@ -204,7 +204,7 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
     // availability is read only to complete its dependencies.
     // The availability owner imports the module catalog, which installs this
     // descriptor, so a Resume loads it on demand.
-    resume: async (childSessionId, admission, { turnBudget, window } = {}) => {
+    resume: async (childSessionId, admission, { turnBudget, window, assignment } = {}) => {
       // Only a running host's runtime is reachable for a Resume, and a capability plan registers with no host.
       if (!services.servingModel) throw new Error("A capability plan has no serving model to resume a child on.")
       const { definitionAvailabilityOf } = await import("../config/policy/definition-availability.js")
@@ -212,7 +212,7 @@ function createSubagentsRuntime(services: ModuleRuntimeServices): SubagentsRunti
       return createSubagentDispatch({ ...toolDeps(services.servingModel, availability), ...admission }).resume(childSessionId, {
         executionCwd: services.executionCwd, projectRoot: services.projectRoot, stateDir: services.stateDir,
         artifactScopeId: services.conversation.artifactScopeId, conversationId, signal: owner.signal,
-        capabilityAccess: services.capabilityAccess, ...(window ? { resumeWindow: window } : {}),
+        capabilityAccess: services.capabilityAccess, ...(assignment ? { assignment } : {}), ...(window ? { resumeWindow: window } : {}),
       }, turnBudget)
     },
     toolDeps,
@@ -314,7 +314,7 @@ export const subagentsModule = {
     })),
     readParentReconciliationRuns: async (reader, parentSessionId, children) => new Map([...await readSubagentParentReconciliationRuns(reader, parentSessionId, children)].map(([childSessionId, { runs, latestRunId }]) => [childSessionId, {
       latestRunId,
-      runs: runs.map(childSessionRun),
+      runs: runs.map((run) => ({ ...childSessionRun(run), isLaunchRun: run.isLaunchRun })),
     }])),
     holdParentReconciliationRuns: holdSubagentParentRuns,
     prepareCompleted: (sessionId, input) => prepareSessionFactAppend(sessionId, buildSubagentCompleted(input)),

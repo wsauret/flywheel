@@ -2,6 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { composeModuleServices } from "../../../../../src/infra/definitions/modules/module-service.js"
+import { createMessageSessionTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/message-session.js"
+import { makeContext as toolContext } from "../../agent-runtime/tools/_fixtures.js"
+import { composeModuleHosts } from "../../../../../src/infra/definitions/modules/retained-operation-hosts.js"
+import { createChildSessionControl } from "../../../../../src/orchestration/session/control/messaging/child-session-control.js"
+import { QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-background-notifications.js"
 import { composeModuleProtocolRuntimes } from "../../../../../src/orchestration/app-service/module-protocol-host.js"
 import { createRuntimeUiBus } from "../../../../../src/orchestration/app-service/projections/runtime-ui-bus.js"
 import { subagentsModule } from "../../../../../src/orchestration/modules/subagents.js"
@@ -12,7 +17,7 @@ import { createSupervisorTestContext, disposeSupervisorTestContext, type Supervi
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
 import { publishTestSubagent, publishTestWorkflow, startTestWorkflowMember } from "../../session/_session-manager-fixtures.js"
 import { replaceWorkflowState } from "../../session/_child-session-reconciliation-fixtures.js"
-import { subagentChildHarnesses, continuationParentHost } from "./_subagent-child-fixtures.js"
+import { subagentChildHarnesses, continuationParentHost, continuationService, createRoot, heldRunner, waitForSettled } from "./_subagent-child-fixtures.js"
 import { makeContext, makeDeps, makeCapabilityAccess, TEST_RATIONALE } from "../../agent-runtime/subagent/_fixtures.js"
 import { createSubagentContinuationService } from "../../../../../src/orchestration/modules/subagents/execution/control/continuation-service.js"
 import { createSessionAuthAdmission } from "../../../../../src/orchestration/auth/session-auth-profile.js"
@@ -22,7 +27,6 @@ import { Schema } from "effect"
 import { runtimeDispatchResultSchema } from "../../../../../src/protocol/rpc/runtime-dispatch-result-schemas.js"
 import { readSubagentRuns } from "../../../../../src/orchestration/modules/subagents/history/subagent-run-projection.js"
 import type { WorkflowDeps } from "../../../../../src/orchestration/agent-runtime/runner/workflow-deps.js"
-import type { Agent, AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js"
 import { interruptLiveChild, registerTestChildRun } from "../../../../helpers/live-child-run"
 import { asModelClient } from "../../agent-runtime/_model-client.js"
 import { createConversationTreeWriterController } from "../../../../../src/orchestration/chat/tree-writer.js"
@@ -144,7 +148,6 @@ describe("a person's message to a subagent", () => {
     expect(here.resumed).toEqual([here.child, here.child])
     await here.record(buildSubagentCompleted({ childRunId: `${here.child}-run`, status: "completed", isError: false, content: "done", durationMs: 1 }))
     expect(await here.protocol.send("subagent", here.child, message)).toEqual(receipt)
-    expect(await here.protocol.send("subagent", here.child, "one more thing")).toEqual({ ok: false, error: "This subagent completed and is final, so it reads no more messages." })
     expect(here.resumed).toEqual([here.child, here.child])
     expect(await here.unread()).toEqual([message.text])
   })
@@ -152,16 +155,122 @@ describe("a person's message to a subagent", () => {
 
 const childHarness = subagentChildHarnesses()
 
+test("a person and the parent assign new work in one conversation, each with its own handoff", async () => {
+  const runner = heldRunner()
+  const observed = Promise.withResolvers<string>()
+  const release = Promise.withResolvers<void>()
+  let holdReadOf: string | undefined
+  const harness = childHarness(runner.createAgent, (sessions) => ({
+    ...sessions,
+    async read(id) {
+      const session = await sessions.read(id)
+      if (id === holdReadOf && session) {
+        holdReadOf = undefined
+        observed.resolve(session.lifecycleState)
+        await release.promise
+      }
+      return session
+    },
+  }))
+  const { manager, reader, writer } = harness
+  const root = await createRoot(manager)
+  const host = continuationService(harness, runner.createAgent, {}, async () => parent.runner)
+  const modules = composeModuleServices([["subagents", host.service]])
+  const children = createChildSessionControl({
+    manager, reader, projectionReader: reader, writer, ...projectFolders(harness.projectRoot), modules,
+    deliverNotification: async () => false, hosts: () => composeModuleHosts([]), interrupt: async () => false,
+  })
+  const parent = continuationParentHost(harness, root.sessionId, root.conversationId, runner.createAgent, undefined, undefined, children)
+  const bus = createRuntimeUiBus()
+  const protocol = composeModuleProtocolRuntimes([subagentsModule], {
+    eventStore: reader, projectionReader: reader, eventWriter: writer, manager, sessionStore: harness.sessionStore,
+    interruptSession: interruptLiveChild(reader), definitions: repoDefinitions(), modules,
+    onStored: harness.store.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
+    hasLiveSession: () => false, openChatRunner: async () => parent.runner,
+    backgroundQuery: async () => { throw new Error("Unexpected query") },
+    background: async () => { throw new Error("Unexpected background snapshot") },
+  }, () => ["subagents"])
+  try {
+    const context = makeContext({ ...projectFolders(harness.projectRoot), executionCwd: harness.projectRoot, conversationId: root.conversationId, availableTools: new Set(["read"]) })
+    const launch = await harness.tool(root.sessionId, { agentRegistry: repoDefinitions().personas() }).execute(
+      { persona: "general", prompt: "Inspect the parser.", max_llm_calls: 7, rationale: TEST_RATIONALE }, context)
+    const child: string = JSON.parse(launch.content).session_id
+    const finish = async (summary: string) => {
+      const agent = runner.options.at(-1)!
+      if (agent.conversation.kind !== "durable-tree") throw new Error("Missing history")
+      await agent.conversation.append({ kind: "assistant", content: summary })
+      await agent.conversation.flush?.()
+      agent.runtimeSurfaces?.handoff?.onContent({ summary })
+      runner.results.at(-1)!.resolve({ servedRequests: 1, durationMs: 1, terminal: { kind: "completed" } })
+      await waitForSettled(harness, root.sessionId)
+      await harness.authority.settleReconciliation()
+      expect(liveChildRun(reader, child)).toBeUndefined()
+    }
+    const tool = createMessageSessionTool(parent.surfaces.sessions!)
+    const send = async (sender: typeof root, text: string) => (await tool.execute(
+      { target: "session", to: child, text }, toolContext({ ...sender, toolUseId: manager.allocateId() }),
+    )).outcome
+    holdReadOf = child
+    const clarification = send(root, "Clarify the current task.")
+    try {
+      expect(await observed.promise).toBe("active")
+      await finish("Found the parser")
+    } finally { release.resolve() }
+    expect(await clarification).toBe("error")
+    expect(runner.options).toHaveLength(1)
+    const original = (await readSubagentRuns(reader, child))[0]!
+    expect(await send({ sessionId: await manager.createChat({ name: "Peer", conversationId: "peer" }), conversationId: "peer" }, "Not your parent")).toBe("error")
+    expect(await children.resume(root.sessionId, child)).toMatchObject({ ok: false })
+    const message = { text: "Check the grammar.", submissionIds: ["new-assignment"] }
+    // This clarification first reached the runtime on reconnect, after handoff.
+    expect(await protocol.send("subagent", child, { text: "Late guidance", submissionIds: ["delayed"] })).toMatchObject({
+      ok: false, error: expect.stringContaining("assignment just ended"),
+    })
+    expect(runner.options).toHaveLength(1)
+    harness.rejectNextActivation()
+    expect(await protocol.send("subagent", child, message, true)).toMatchObject({ ok: false })
+    expect(await readUnreadMessages(reader, child)).toEqual([])
+    const copies = await Promise.all([protocol.send("subagent", child, message, true), protocol.send("subagent", child, message, true)])
+    expect(copies.map((answer) => answer.ok)).toEqual([true, true])
+    expect(runner.options).toHaveLength(2)
+    expect(runner.options[1]?.maxLLMCalls).toBe(7)
+    expect(await protocol.send("subagent", child, message, true)).toMatchObject({ ok: true, confirmedSubmissionIds: message.submissionIds })
+    const competing = { text: "A different task.", submissionIds: ["second-window"] }
+    expect(await protocol.send("subagent", child, competing, true)).toMatchObject({ ok: false })
+    expect(await readUnreadMessages(reader, child)).toEqual([])
+    expect(await protocol.send("subagent", child, "Current guidance")).toMatchObject({ ok: true })
+    await finish("Checked the grammar")
+    expect(await protocol.send("subagent", child, message, true)).toMatchObject({ ok: true, confirmedSubmissionIds: message.submissionIds })
+    expect(await send(root, "Write the tests.")).toBe("ok")
+    expect(runner.options).toHaveLength(3)
+    const history = runner.options[2]!.conversation
+    if (history.kind !== "durable-tree") throw new Error("Missing history")
+    const messages = JSON.stringify(history.priorMessages)
+    expect(messages).toContain("Found the parser")
+    expect(messages.split(message.text)).toHaveLength(2)
+    expect(messages).toContain("Checked the grammar")
+    expect(messages).toContain("Write the tests.")
+    await finish("Wrote tests")
+    const runs = await readSubagentRuns(reader, child)
+    expect(runs[0]).toEqual(original)
+    expect(runs.map((run) => run.prompt)).toEqual([original.prompt, message.text, "Write the tests."])
+    expect(new Set(runs.map((run) => run.childRunId)).size).toBe(3)
+    expect(runs.map((run) => run.conversationId)).toEqual(Array.from({ length: 3 }, () => original.conversationId))
+    expect(runs.map((run) => run.status)).toEqual(["completed", "completed", "completed"])
+    expect(await reader.readInFlight(root.sessionId, QUEUED_BACKGROUND_NOTIFICATION_IN_FLIGHT_KIND)).toHaveLength(3)
+    expect(await protocol.send("subagent", child, "Another task", true)).toMatchObject({ ok: true })
+    expect(await children.stop(root.sessionId, child)).toMatchObject({ ok: true })
+    expect(await send(root, "Cannot restart")).toBe("error")
+    expect(await protocol.send("subagent", child, "Cannot restart", true)).toMatchObject({ ok: false })
+    expect(runner.options).toHaveLength(4)
+  } finally { await host.close(); await parent.owner.close(); await harness.close() }
+})
+
 describe("the registered Resume route", () => {
   for (const parentKind of ["inactive chat", "running workflow", "assembling workflow", "completed subagent", "completed workflow", "stopped workflow", "workflow without a current step", "advanced workflow"] as const) {
     test(`continues only the child of a ${parentKind} with its saved profile and binding`, async () => {
-      const options: AgentOptions[] = []
-      const heldRunner = (opts: AgentOptions): Agent => {
-        options.push(opts)
-        const done = Promise.withResolvers<AgentRunResult>()
-        return { send() {}, abort() { done.resolve({ servedRequests: 0, durationMs: 1, terminal: { kind: "aborted" } }) }, done: done.promise }
-      }
-      const harness = childHarness(heldRunner)
+      const { options, createAgent } = heldRunner()
+      const harness = childHarness(createAgent)
       const root = await harness.manager.createChat({ name: "Root", authProfileId: "parent-profile" })
       let parent = root
       let workflowId: string | undefined
@@ -213,7 +322,7 @@ describe("the registered Resume route", () => {
             auth: { providers: new Map(), credentialLineages: {}, droppedCredentials: [] },
             availableModels: new Map(), modelInfos: new Map(), definitions: repoDefinitions(),
             moduleSelection: base.moduleSelection, captureRuntimeConfig: childCapture,
-            createAgent: (input) => { runnerProfiles.push(profileId); return heldRunner(input) },
+            createAgent: (input) => { runnerProfiles.push(profileId); return createAgent(input) },
             prepareRequest: () => { throw new Error("This fixture prepares no pre-start") },
             planCapabilities: planEveryCapability, previewPromptSections: async () => [],
             createLLMClient: async () => asModelClient({

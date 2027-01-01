@@ -68,9 +68,14 @@ describe("launch state", () => {
     const waiting = placing({ ...place, outbox: [
       { sessionId: "session-b", id: "submission-1", input: { text: "first [Image #1]", attachments: [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }], submissionIds: ["submission-1"] }, timestamp: 10 },
       { sessionId: "session-b", id: "submission-2", input: { text: "second", invocation: { label: "Review", args: "second" }, submissionIds: ["submission-2"] }, timestamp: 11 },
+      { sessionId: "child-1", id: "submission-3", newAssignment: true, input: { text: "another task", submissionIds: ["submission-3"] }, timestamp: 12 },
     ] })
     const dir = scratch()
     const path = write(dir, waiting)
+    expect(JSON.parse(readFileSync(path, "utf8")).outbox).toEqual([
+      ...launchOutbox(waiting.places[0]!).slice(0, 2),
+      { sessionId: "child-1", id: "submission-3", input: { text: "another task", submissionIds: ["submission-3"] }, timestamp: 12 },
+    ])
     expect(path.startsWith(dir)).toBe(true)
     if (process.platform !== "win32") for (const file of readdirSync(dir)) expect(statSync(join(dir, file)).mode & 0o777).toBe(0o600)
     expect(takeLaunchState(path, OPENS)).toEqual({ kind: "restore", state: waiting })

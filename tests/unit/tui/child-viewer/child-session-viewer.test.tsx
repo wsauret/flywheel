@@ -94,17 +94,55 @@ describe("child session viewer", () => {
   it.each([40, 60, 140])("keeps the finished notice inside a full-width frame at width %i", async (width) => {
     const original = viewerSurface("subagent").summary()!
     const surface = viewerSurface("subagent", { summary: () => ({ ...original, kind: "subagent", inputMode: { kind: "message" },
-      runOutcome: "completed", admittedActions: [], lifecycleState: "inactive" }) })
+      runOutcome: "completed", admittedActions: ["session.send"], lifecycleState: "inactive" }) })
     const render = await renderViewer(surface, createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() }), { width, height: 32 })
     await render.flush()
     const rows = render.captureCharFrame().split("\n")
-    const first = rows.findIndex(row => row.includes("This subagent finished."))
+    const first = rows.findIndex(row => row.includes("Assignment complete."))
     expect(first).toBeGreaterThan(0)
     const bottom = rows.findIndex((row, index) => index > first && row.includes("╰"))
     expect(bottom).toBeGreaterThan(first)
     expect(rows.findLast(row => row.includes("╰"))).toBe(`╰${"─".repeat(width - 2)}╯`)
     expect(rows.slice(first, bottom).map(row => row.replace(/[│]/g, "").trim()).join(" ")).toContain(
-      "This subagent finished. To continue its work, message the session that started it. Messages that it did not read are kept there.")
+      "Assignment complete. Unread messages stay in the parent session.")
+    expect(rows.some(row => row.includes("New assignment"))).toBe(true)
+    expect(render.captureCharFrame()).not.toContain("Resume")
+  })
+  it("returns the old draft once and keeps a refused new assignment in the same viewer", async () => {
+    const row = viewerSurface("subagent").summary()!
+    if (row.kind !== "subagent") throw new Error("expected a subagent row")
+    const [completed, setCompleted] = createSignal(false, { equals: false })
+    const surface = viewerSurface("subagent", { summary: () => ({ ...row, runOutcome: completed() ? "completed" : undefined }) })
+    const moved: string[] = []
+    const sent: string[] = []
+    const submissions = createChatSubmissions({ lanes: { onLane: () => () => {} }, dispatch: async (id, input, newAssignment) => {
+      sent.push(`${id}: ${newAssignment ? "assignment" : "message"}: ${input.text}`)
+      return sent.length === 1 ? { ok: false, error: "Not ready" } : { ok: true }
+    } })
+    const input = createInput({ onClose: () => {}, dispatchCommand: async () => false, ...viewerComposer() })
+    const render = await renderViewer(surface, input, { width: 90, height: 32 }, {
+      submissions, returnDraft: draft => moved.push(typeof draft === "string" ? draft : draft.text),
+    })
+    input.onPaste("old draft")
+    setCompleted(true)
+    await render.flush()
+    input.onPaste("new task")
+    setCompleted(true)
+    await render.flush()
+    input.submit()
+    await render.flush()
+    expect(input.text()).toBe("new task")
+    input.submit()
+    await render.flush()
+    expect(sent).toEqual(["child: assignment: new task", "child: assignment: new task"])
+    expect(input.text()).toBe("")
+    setCompleted(false)
+    await render.flush()
+    input.onPaste("second draft")
+    setCompleted(true)
+    await render.flush()
+    expect(moved).toEqual(["old draft", "second draft"])
+    submissions.dispose()
   })
   it("says why the child waits for model capacity and when it tries again", async () => {
     const original = viewerSurface("subagent").summary()!

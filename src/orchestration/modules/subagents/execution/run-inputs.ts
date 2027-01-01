@@ -1,3 +1,5 @@
+import type { ContinuationTarget } from "./dispatch/control-actions.js";
+import { reassignmentEntry, recordedEntryBrief } from "../../../session/conversation/tree/brief-entry.js";
 import type { TurnParkState } from "../../../../infra/substrate/events/agent-loop-events.js";
 import type { ChatInput } from "../../../../infra/substrate/events/chat-input.js";
 import type { ConversationTreeWriterController } from "../../../chat/tree-writer.js";
@@ -6,6 +8,27 @@ import { createHeldCellClaims, type QueuedUserInputCell } from "../../../session
 import type { LiveSessionControl } from "../../../session/control/live-session-control.js";
 import { heldAtWakeLimit, type DeliveryOutcome } from "../../../session/message-disposition.js";
 import { WorkflowInjectionQueue } from "../../../workflow-host/execution/injection-queue.js";
+
+/** Recover the current assignment before delivering later guidance. */
+export async function restoreAssignment(childConversation: ConversationTreeWriterController, continuation: ContinuationTarget, cells: readonly QueuedUserInputCell[], subagentTask: string, initialTaskId: string) {
+  let taskId = initialTaskId;
+  let assignmentId: string | undefined;
+  if (continuation.assignmentAfter !== undefined) {
+    const tree = await childConversation.getState();
+    // A script's answer contract changes once, to an ordinary handoff.
+    if (recordedEntryBrief(tree, taskId)?.text !== subagentTask) taskId += ":summary";
+    assignmentId = reassignmentEntry(tree, continuation.assignmentAfter);
+    if (!assignmentId) {
+      // A crash after activation can leave the assignment as the first
+      // held cell. It precedes all later input, also on recovery.
+      const assignment = continuation.attempt.kind === "new_attempt" ? continuation.attempt.assignment : undefined;
+      const initial = assignment ? cells.find((cell) => cell.key === assignment.key) : cells[0];
+      if (!initial || await childConversation.commitQueuedUserInput(initial) === "contended") throw new Error("The new assignment could not be read.");
+      assignmentId = initial.key;
+    }
+  }
+  return { assignmentId, taskId };
+}
 
 /** The one consumer of the messages a subagent run accepts. Every
  *  message is durable in its cell before it arrives here. A resumed run
@@ -21,7 +44,7 @@ import { WorkflowInjectionQueue } from "../../../workflow-host/execution/injecti
 export interface SubagentRunInputs {
   /** The loop's input source. */
   readonly queue: WorkflowInjectionQueue;
-  adopt(cells: readonly QueuedUserInputCell[]): void;
+  adopt(cells: readonly QueuedUserInputCell[], committedAssignmentId?: string): void;
   /** The run's loop parked as its `TurnParkedContext.park` states. */
   parked(state: TurnParkState): void;
   /** The run's loop left its park. */
@@ -49,7 +72,7 @@ export async function commitHeldInput(conversation: Pick<ConversationTreeWriterC
   for (const notice of notices) await conversation.commitBackgroundNotification(notice);
 }
 
-export function createSubagentRunInputs(onDelivered: (message: ChatInput) => void, recall?: () => Promise<ChatInput | null>): SubagentRunInputs {
+export function createSubagentRunInputs(onDelivered: (message: ChatInput, state: "queued" | "committed") => void, recall?: () => Promise<ChatInput | null>): SubagentRunInputs {
   const queue = new WorkflowInjectionQueue();
   const claims = createHeldCellClaims();
   let reading = true;
@@ -59,7 +82,7 @@ export function createSubagentRunInputs(onDelivered: (message: ChatInput) => voi
   let park: TurnParkState | undefined;
   return {
     queue,
-    adopt(cells) {
+    adopt(cells, committedAssignmentId) {
       if (queue.isHandingOff || !reading) return;
       for (const cell of cells) {
         if (!claims.claim(cell.key)) continue;
@@ -71,8 +94,11 @@ export function createSubagentRunInputs(onDelivered: (message: ChatInput) => voi
           ...(cell.producer ? { producer: cell.producer } : {}),
           dispatchIds: [cell.key],
         };
-        queue.enqueueMessage(message);
-        onDelivered(message);
+        // The assignment committed after the live transcript opened. It
+        // needs a visible echo, but the model already has it in history.
+        const committed = cell.key === committedAssignmentId;
+        if (!committed) queue.enqueueMessage(message);
+        onDelivered(message, committed ? "committed" : "queued");
       }
     },
     parked(state) { park = state; },
@@ -99,7 +125,7 @@ export function createSubagentRunInputs(onDelivered: (message: ChatInput) => voi
       if (outcome.status === "refused") return outcome;
       if (!claims.claimMessage(message)) return outcome;
       queue.enqueueMessage(message, { held: heldAtWakeLimit(outcome) });
-      onDelivered(message);
+      onDelivered(message, "queued");
       return outcome;
     },
     async notify({ key, text }) {

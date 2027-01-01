@@ -523,15 +523,22 @@ describe("messages lost with the connection", () => {
     const predecessor = submissionsOf({ dispatch: async (_sessionId, input) => input.text === "on its way" ? pending.promise : lostWithItsLane() })
     void predecessor.send("s", { text: "on its way" })
     await predecessor.send("s", { text: "waiting" })
-    await predecessor.send("t", { text: "also waiting" })
+    await predecessor.send("child", { text: "also waiting" }, true)
+    predecessor.move("child", "t")
     const handed = predecessor.unsent()
     expect(handed.map((entry) => [entry.sessionId, entry.input.text])).toEqual([["s", "on its way"], ["s", "waiting"], ["t", "also waiting"]])
     const lanes = testLanes()
     const resent: { sessionId: string; ids: readonly string[] | undefined }[] = []
-    const successor = createChatSubmissions({ lanes, unsent: handed, dispatch: lostWithItsLane, resend: async (sessionId, input) => { resent.push({ sessionId, ids: input.submissionIds }); return { ok: true } } })
+    const assignments: string[] = []
+    const successor = createChatSubmissions({ lanes, unsent: handed, dispatch: lostWithItsLane, resend: async (sessionId, input, newAssignment) => {
+      if (newAssignment) assignments.push(sessionId)
+      resent.push({ sessionId, ids: input.submissionIds })
+      return { ok: true }
+    } })
     expect(successor.pending("s").map((entry) => [entry.id, entry.delivery.kind])).toEqual(handed.slice(0, 2).map((entry) => [entry.id, "waiting"]))
     lanes.open()
     await drainMicrotasks()
+    expect(assignments).toEqual(["t"])
     // Each session's messages go out in the order they were sent.
     for (const sessionId of ["s", "t"]) {
       expect(resent.filter((sent) => sent.sessionId === sessionId)).toEqual(handed.filter((entry) => entry.sessionId === sessionId).map((entry) => ({ sessionId, ids: [entry.id] })))

@@ -25,8 +25,9 @@ describe("child session admission from run evidence", () => {
     expect(subagentSessionActions("inactive", { run: { status: "created" } })).toEqual(["subagent.resume", "background.terminate", "session.delete"])
   })
 
-  test("a final child, completed or canceled, and a row without evidence admit deletion only", () => {
-    for (const status of ["completed", "stopped", "cancelled"] as const) {
+  test("a completed child admits a new assignment but not Resume, while cancellation stays final", () => {
+    expect(subagentSessionActions("inactive", { run: { status: "completed" } })).toEqual(["session.send", "session.delete"])
+    for (const status of ["stopped", "cancelled"] as const) {
       expect(subagentSessionActions("inactive", { run: { status } })).toEqual(["session.delete"])
     }
     expect(subagentSessionActions("active")).toEqual(["session.delete"])

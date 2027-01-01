@@ -24,17 +24,16 @@ afterEach(() => {
 })
 
 describe("stale subagent run recovery", () => {
-  test("a durable child run becomes crash-paused without rewriting its conversation", async () => {
+  test.each(["first", "after handoff"])("a durable child run becomes crash-paused without rewriting its conversation: %s", async (when) => {
     const sessionId = "durable-child"
     const conversationId = "conv-durable-child"
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = asAsyncEventWriter(store)
     const tree = await createConversationTree({ conversationId, sessionId, store: asAsyncEventReadSurface(store), writer })
     await tree.appendMessage({ kind: "user", content: "delegated task" })
-    await tree.dispose()
-    await writer.append(prepareSessionFactAppend(sessionId, buildDurableSubagentCreated({
+    const start = (childRunId: string) => writer.append(prepareSessionFactAppend(sessionId, buildDurableSubagentCreated({
       childSessionId: sessionId,
-      childRunId: "run-durable-child",
+      childRunId,
       conversationId,
       parentSessionId: "parent",
       parentConversationId: "parent-conversation",
@@ -60,8 +59,20 @@ describe("stale subagent run recovery", () => {
     })))
 
     const projectionReader = asAsyncEventReadSurface(store)
+    const recover = () => recoverStaleSubagentRuns({ sessionId, reader: projectionReader, projectionReader, writer, ...projectFolders(tmpDir) })
+    if (when === "after handoff") {
+      await start("previous")
+      await tree.appendMessage({ kind: "assistant", content: [{ type: "tool_use", id: "report", name: "handoff", input: { summary: "done" } }] })
+      await tree.appendMessage({ kind: "toolResult", toolUseId: "report", content: [{ type: "text", text: "Accepted" }] })
+      await recover()
+      expect(loadSubagentRunsFromEvents(store.read({ aggregateId: `session:${sessionId}` }))[0]).toMatchObject({
+        status: "completed", result: JSON.stringify({ summary: "done" }),
+      })
+    }
+    await tree.dispose()
+    await start("run-durable-child")
     const before = await readReconciledBranch({ conversationId, sessionId, store: projectionReader, writer, stateDir: projectStateDir(tmpDir) })
-    await recoverStaleSubagentRuns({ sessionId, reader: projectionReader, projectionReader, writer, ...projectFolders(tmpDir) })
+    await recover()
     const after = await readReconciledBranch({ conversationId, sessionId, store: projectionReader, writer, stateDir: projectStateDir(tmpDir) })
 
     expect(after).toEqual(before)

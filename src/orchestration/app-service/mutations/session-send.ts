@@ -28,7 +28,7 @@ export async function handleSessionSend(mutation: Extract<FrontendMutation, { ty
   }
 }
 
-async function sendByKind({ sessionId, input, targets }: Extract<FrontendMutation, { type: "session.send" }>, deps: SessionSendDeps): Promise<MutationResult> {
+async function sendByKind({ sessionId, input, targets, newAssignment }: Extract<FrontendMutation, { type: "session.send" }>, deps: SessionSendDeps): Promise<MutationResult> {
   const kind = await deps.supervisor.sessionKind(sessionId)
   if (targets !== undefined) return { ok: false, error: "A session message has one recipient. Workflow direction uses workflow.send." }
   switch (kind) {
@@ -45,7 +45,7 @@ async function sendByKind({ sessionId, input, targets }: Extract<FrontendMutatio
     case "subagent": {
       const { text, attachments } = normalizeChatInput(input)
       if (text.trim().length === 0 && !attachments?.length) return { ok: false, error: "A message to a subagent needs text or an image" }
-      const sent = await deps.modules.send(kind, sessionId, input)
+      const sent = await deps.modules.send(kind, sessionId, input, newAssignment)
       return sent.ok ? { ...sent, sessionId } : sent
     }
   }

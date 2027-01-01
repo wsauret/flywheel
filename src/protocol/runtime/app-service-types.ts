@@ -457,7 +457,7 @@ export type FrontendMutation =
    *  `targets` names items or agents of a workflow, as an agent view's
    *  composer addresses them; without it a message reaches the whole
    *  session. */
-  | { type: "session.send"; sessionId: string; input: ProtocolChatInput; targets?: readonly string[] }
+  | { type: "session.send"; sessionId: string; input: ProtocolChatInput; newAssignment?: true; targets?: readonly string[] }
   | { type: "chat.compact"; sessionId: string }
   | { type: "background.terminate"; sessionId: string; toolUseId: string }
   /** Cuts the running turn and any running tool call, keeps what it

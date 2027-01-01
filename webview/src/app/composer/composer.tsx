@@ -13,7 +13,7 @@ import { offCommandRefusal } from "../../../../src/protocol/client/commands/off-
 import { parseSlashCommand } from "../../../../src/protocol/commands/slash-command.js"
 import { UNKNOWN_COMMAND_NOTICE, type SettledSlashRoute } from "../../../../src/protocol/client/commands/slash-route.js"
 import type { SlashOwner } from "../../client/actions.js"
-import { childCardFinal, subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
+import { subagentOutcomeNotice } from "../../../../src/protocol/client/work/session-controls.js"
 import type { ConversationInput } from "../../web-module-client.js"
 import { createRunControls } from "../../client/reading/run-controls.js"
 import { createMentionPanel } from "./menus/mention-panel.js"
@@ -46,10 +46,12 @@ export interface ComposerHandle {
   /** Whether it belongs to the center view. */
   readonly center: boolean
   sessionId(): string | undefined
-  /** Whether the person can write or answer here. A finished or stopped agent takes nothing. */
+  /** Whether the person can write or answer here. */
   takesInput(): boolean
   /** Whether a question stands in the place of the message box, and takes the keys. */
   covered(): boolean
+  /** Called when a completed assignment moves the draft under the keyboard to another session. */
+  onFocusedDraftMoved?: (sessionId: string) => void
   /** Takes a key that no control or dialog has. */
   takeKey(event: KeyboardEvent): void
   focus(): void
@@ -103,15 +105,21 @@ export function Composer(props: {
   /** Whether a command the composer took waits for the command catalog. */
   const [awaitingCatalog, setAwaitingCatalog] = createSignal(false)
   const selectedRow = () => summaryOf(state(), state().sessionId)
-  /** The agent is final, so it takes no more words, and its parent session continues the work. */
-  const subagentFinished = () => {
-    const row = selectedRow(); return row?.kind === "subagent" && childCardFinal(row.runOutcome)
+  /** A canceled agent is read-only. Completion ends only the assignment. */
+  const canceled = () => {
+    const row = selectedRow()
+    return row?.kind === "subagent" && (row.runOutcome === "stopped" || row.runOutcome === "cancelled")
   }
   /** The page's one draft owner, which holds the words and files of the shown session. */
   const drafts = client.session.workspace.drafts
+  let composer: HTMLTextAreaElement | undefined
   const { shown } = createComposerSessionDrafts({
     drafts, sessionId: () => state().sessionId, chatSessionId: () => state().chatSessionId, created: () => client.session.destination.created === true,
-    finished: (id) => (id === state().sessionId && state().windowCurrent && subagentFinished()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
+    assignmentComplete: () => {
+      const row = selectedRow()
+      return state().windowCurrent && row?.kind === "subagent" ? row.runOutcome === "completed" : undefined
+    },
+    finished: (id) => (id === state().sessionId && state().windowCurrent && canceled()) || (id !== undefined && props.input?.()?.finished?.(id) === true),
     continues: (left, next) => props.input?.()?.continues?.(left, next) === true,
     report: (source, chat) => {
       const ended = summaryOf(state(), source)?.runOutcome
@@ -119,6 +127,9 @@ export function Composer(props: {
       // The box that holds the words now stands behind the card of a question that waits there.
       const asked = client.session.workspace.pendingQuestions.get(chat)
       const covered = asked !== undefined && !drafts.questions.folded(chat, asked)
+      if (ended === "completed" && source === state().sessionId && composer && composer.ownerDocument.activeElement === composer) {
+        handle.onFocusedDraftMoved?.(chat)
+      }
       client.report("info", `${what} ${covered ? "Answer the question in its session first. Your unsent draft is in the composer behind it." : "Your unsent draft is in the session's composer."}`)
     },
   })
@@ -152,7 +163,6 @@ export function Composer(props: {
   // Where the caret is, kept beside the draft: the `@` picker reads the token
   // the caret is in, which the text alone cannot say.
   const [caret, setCaret] = createSignal(0)
-  let composer: HTMLTextAreaElement | undefined
   const syncCaret = (): void => { if (composer) setCaret(composer.selectionStart) }
 
   /** Files waiting to ride with the next message, from the chooser, a paste,
@@ -220,6 +230,7 @@ export function Composer(props: {
     if (running !== undefined) return running
     const input = props.input?.()
     if (input !== undefined) return input.placeholder
+    if (controls().message && selectedRow()?.runOutcome === "completed") return "New assignment"
     if (child()) return controls().message ? `Message this ${sessionNoun(selectedRow()?.kind)}` : `This ${sessionNoun(selectedRow()?.kind)} is read-only`
     return "Send a message"
   }
@@ -513,7 +524,7 @@ export function Composer(props: {
   const handle: ComposerHandle = {
     center: client.session.name === undefined,
     sessionId: shown,
-    takesInput: () => editable() && !subagentFinished(),
+    takesInput: editable,
     covered: () => question.covered(),
     takeKey: (event) => {
       if (!composer || composer.closest("[inert]")) return
@@ -573,7 +584,7 @@ export function Composer(props: {
   })
 
   return (
-    <footer class="composer" classList={{ "composer-final": subagentFinished() }} ref={(el) => (footer = el)}>
+    <footer class="composer" classList={{ "composer-final": canceled() }} ref={(el) => (footer = el)}>
       {attachMenu.view()}
       <Show when={!question.covered()}>{mention.view()}</Show>
       {panel.view()}
@@ -587,7 +598,7 @@ export function Composer(props: {
 
       <div
         class="composer-field"
-        style={{ display: subagentFinished() || question.covered() ? "none" : undefined }}
+        style={{ display: canceled() || question.covered() ? "none" : undefined }}
         classList={{ dropping: dropping(), "shell-input": shell.active() }}
         // Keep the textarea's focus and keyboard while tapping its actions.
         onPointerDown={(event) => { if (event.target.closest("button")) event.preventDefault() }}

@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { mountComposerPair, mountComposerSubmission } from "../composer-submission-loader-fixture.js"
 import { textContent } from "../../../test-support/render-ownership-host-fixture.js"
 import type { FrontendQuestionBlock } from "../../../client/questions/question-answer.js"
+import { decodeInputReloadCheckpoint } from "../../../client/input/input-reload-checkpoint.js"
 import { createSessionDrafts } from "../../../client/session/workspace/session-drafts.js"
 
 test("an inactive nonresident draft settles and transfers once through its owner", async () => {
@@ -199,6 +200,35 @@ test("a handoff refusal keeps the edited draft and returns it once when the suba
   } finally { mounted.dispose() }
 })
 
+for (const timing of ["before", "after"] as const) {
+  test(`replacement remembers whether a child draft was written ${timing} completion`, () => {
+    const original = mountComposerSubmission()
+    let checkpoint: ReturnType<typeof original.capture>
+    try {
+      original.type("parent draft")
+      original.openSubagent()
+      if (timing === "after") original.completeSubagent()
+      original.type("child draft")
+      original.openChat("chat")
+      const bytes = JSON.stringify({ version: 1, scope: "project", composer: original.capture() })
+      const saved = decodeInputReloadCheckpoint(JSON.parse(bytes), "project")
+      assert.ok(saved?.composer)
+      checkpoint = saved.composer
+    } finally { original.dispose() }
+
+    const successor = mountComposerSubmission({ checkpoint })
+    try {
+      successor.completeSubagent()
+      successor.openChat("child")
+      assert.equal(successor.placeholder(), "New assignment")
+      assert.equal(successor.text(), timing === "before" ? "" : "child draft")
+      successor.completeSubagent()
+      successor.openChat("chat")
+      assert.equal(successor.text(), timing === "before" ? "parent draft\n\nchild draft" : "parent draft")
+    } finally { successor.dispose() }
+  })
+}
+
 for (const inactive of [false, true]) {
   test(`an accepted child send clears only its source draft before finish (inactive=${inactive})`, async () => {
     const mounted = mountComposerSubmission()
@@ -215,12 +245,33 @@ for (const inactive of [false, true]) {
         mounted.openSubagent()
       }
       assert.equal(mounted.text(), " edits")
+      const box = mounted.field()
+      if (inactive) mounted.openChat("chat")
       mounted.completeSubagent()
+      if (inactive) mounted.openChat("child")
+      assert.equal(mounted.text(), "")
       const notice = mounted.elements().find(node => node.properties.class === "composer-finished-notice")
       assert.ok(notice)
+      assert.match(textContent(notice), /Unread messages stay in the parent session/)
       assert.notEqual(notice.parent?.properties.class, "composer-field")
-      const field = mounted.elements().find(node => node.properties.class === "composer-field")
-      assert.deepEqual(field?.properties.style, { display: "none" }, "a finished viewer shows its notice, not composer controls")
+      assert.equal(mounted.field(), box)
+      assert.deepEqual(box.parent?.properties.style, { display: undefined })
+      assert.equal(mounted.placeholder(), "New assignment")
+      assert.equal(mounted.resumeOffered(), false)
+      mounted.type("next task")
+      mounted.completeSubagent()
+      if (inactive) {
+        mounted.openChat("chat")
+        mounted.openChat("child")
+        assert.equal(mounted.text(), "next task")
+      }
+      mounted.send()
+      await mounted.refuse("handoff")
+      assert.equal(mounted.text(), "next task")
+      mounted.send()
+      await mounted.accept()
+      assert.equal(mounted.sent.at(-1)?.text, "next task")
+      assert.equal(mounted.text(), "")
       mounted.openChat("chat")
       assert.equal(mounted.text(), "parent draft\n\n edits")
     } finally { mounted.dispose() }
@@ -327,6 +378,27 @@ for (const accepted of [false, true]) {
     } finally { mounted.dispose() }
   })
 }
+
+test("opening a child that finished while away returns only the previous assignment's draft, even after closing its composer", async () => {
+  const pair = await mountComposerPair()
+  try {
+    pair.center.type("parent draft")
+    pair.beside.type("old clarification")
+    pair.closeBeside()
+    await pair.completeChild()
+    const field = pair.center.field()
+    await pair.center.view.select("child")
+    await pair.settle()
+    assert.equal(pair.center.field(), field)
+    assert.equal(pair.center.text(), "")
+    pair.center.type("next assignment")
+    await pair.center.view.select("chat")
+    assert.equal(pair.center.text(), "parent draft\n\nold clarification")
+    await pair.center.view.select("child")
+    assert.equal(pair.center.text(), "next assignment")
+    assert.deepEqual(pair.reports, ["The agent finished. Your unsent draft is in the session's composer."])
+  } finally { pair.dispose() }
+})
 
 test("the words of a finished child join the draft of its chat at once in the composer beside it, and stay through the next switch", async () => {
   const pair = await mountComposerPair()

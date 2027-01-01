@@ -54,7 +54,7 @@ export function childSessionProjectionAttachment(store: Pick<SessionStore, "open
         // Parent correlation routes the parent's compact card, not the child's own transcript.
         emit(event.type, { sessionId: input.sessionId, data: { ...event.data, parent_tool_use_id: undefined } })
       },
-      queueUserMessage(message) {
+      queueUserMessage(message, state = "queued") {
         const from = messageSenderOf(message.producer)
         const images = message.invocation ? [] : chatInputImages(message)
         emit("agent.message.injected", {
@@ -62,7 +62,7 @@ export function childSessionProjectionAttachment(store: Pick<SessionStore, "open
           data: {
             message: message.invocation?.args ?? message.text,
             origin: "user",
-            pending: true,
+            pending: state === "queued",
             ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}),
             ...(message.dispatchIds?.length ? { dispatchIds: message.dispatchIds } : {}),
             ...(from ? { from } : {}),

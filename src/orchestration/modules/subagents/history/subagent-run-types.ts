@@ -102,6 +102,8 @@ export interface SubagentResumeInput {
 }
 
 export interface SubagentRunEntry {
+  /** The attempt a script can take, set by the parent's reconciliation fold. */
+  readonly isScriptResult?: boolean
   childSessionId: string
   childRunId: string
   status: SubagentRunStatus
@@ -125,6 +127,8 @@ export interface SubagentRunEntry {
   needsThisComputer?: true
   /** The budget of the run's latest start: its dispatch, or the explicit Resume that continued it. */
   maxTurns: TurnBudget
+  /** The creation budget when a Resume has replaced it. */
+  initialMaxTurns?: TurnBudget
   maxTokens: number
   tools: string[]
   executionCwd: string
@@ -134,6 +138,9 @@ export interface SubagentRunEntry {
   createdAt?: number
   promptedAt?: number
   completedAt?: number
+  /** Store positions delimit the run's entries in the shared conversation, even with equal timestamps. */
+  createPosition?: number
+  completionPosition?: number
   createEventId?: string
   promptEventId?: string
   completionEventId?: string

@@ -101,9 +101,9 @@ Every subagent run, including a Resume, a parent's message, and recovery after a
 Because: The session actor, runner host, and durable run binding already own continuation and recovery.
 Not: A private host, adoption path, child-specific coordinator, or child process for a subagent.
 
-## ARCH-SESSIONS-021: A new child run needs explicit Resume
+## ARCH-SESSIONS-021: A new child run requires explicit direction
 
-A new child run needs explicit Resume. Recovery continues the same unfinished run only when an exit cut its work. Deliberate interruptions stay interrupted. Provider recovery remains inside the run.
+Only a new assignment from the person or direct parent starts a run after completion. The subagent keeps its conversation and binding. Each run owns its handoff and completion notice. Earlier results stay immutable. A workflow agent's conversation can seed a separate assignment without extending the workflow. Resume continues unfinished work only. Recovery continues the same unfinished run only when an exit cut its work. Deliberate interruptions stay interrupted. Provider recovery remains inside the run.
 
 ## ARCH-SESSIONS-022: Child completion is reconciled from durable authorities
 
@@ -112,7 +112,7 @@ Not: A parallel deduplication table or delivery receipt for completions.
 
 ## ARCH-SESSIONS-056: A script reads the result of a subagent that it started
 
-A subagent that a script starts binds to the nested call, whose input commits before the launch. It runs on the session's lifetime, and only the wait follows the script. A successful result is delivered when the script took it. After that, or while a live script owns the call, reconciliation settles the child without a notification. When the call failed or was cut, or no live script owns it, it publishes the result and the notification (ARCH-SESSIONS-022). A script's call waits for a free child slot before it publishes the child, so no script fills the queue with sessions.
+A subagent that a script starts binds to the nested call, whose input commits before the launch. It runs on the session's lifetime, and only the wait follows the script. Taking the result confirms delivery. Only that assignment settles without notification while the script owns the call or after it takes the result. When the call failed or was cut, or no live script owns it, it publishes the result and the notification (ARCH-SESSIONS-022). A script's call waits for a free child slot before it publishes the child, so no script fills the queue with sessions.
 
 ## ARCH-SESSIONS-023: One outstanding-work set governs waits and handoff
 

@@ -105,7 +105,7 @@ interface ModuleSessionOwner {
   /** A person's message (`session.send`). The module delivers through the
    *  kernel delivery operation and starts the work of an interrupted session
    *  again (PI-INTERACTION-050). */
-  send(sessionId: string, input: ChatInputLike): Promise<SessionSendAnswer>
+  send(sessionId: string, input: ChatInputLike, newAssignment?: true): Promise<SessionSendAnswer>
   /** A person's Resume (`chat.resume`), for a kind whose rows admit that
    *  action. It continues the session's interrupted work without a new
    *  message (PI-INTERACTION-044). */
@@ -178,7 +178,7 @@ export interface ModuleProtocolRoutes {
   serve<Q extends ProtocolModuleQuery>(query: Q): Promise<ProtocolModuleQueryResult<Q["type"]>>
   mutate<C extends ProtocolModuleMutation>(mutation: C, connection?: SessionHolder): Promise<ProtocolModuleMutationResult<C["type"]>>
   /** A person's message to a session whose kind a module owns. */
-  send(kind: ModuleSessionKind, sessionId: string, input: ChatInputLike): Promise<SessionSendAnswer>
+  send(kind: ModuleSessionKind, sessionId: string, input: ChatInputLike, newAssignment?: true): Promise<SessionSendAnswer>
   /** A person's Resume of a session whose kind a module owns. */
   resume(kind: ModuleSessionKind, sessionId: string): Promise<ResumeAnswer>
   dispose(): void
@@ -257,8 +257,8 @@ function protocolRoutes(runtimes: readonly ReturnType<ModuleProtocolContribution
       // oxlint-disable-next-line typescript/consistent-type-assertions -- boundary: registry lookup by mutation type
       return handle(mutation as never, connection && lifeOf(connection).signal) as Promise<ProtocolModuleMutationResult<(typeof mutation)["type"]>>
     },
-    async send(kind, sessionId, input) {
-      return owners.get(kind)?.send(sessionId, input) ?? { ok: false, error: `No installed module takes messages for a ${kind}` }
+    async send(kind, sessionId, input, newAssignment) {
+      return owners.get(kind)?.send(sessionId, input, newAssignment) ?? { ok: false, error: `No installed module takes messages for a ${kind}` }
     },
     async resume(kind, sessionId) {
       return owners.get(kind)?.resume?.(sessionId) ?? { ok: false, error: `No installed module resumes a ${kind}` }

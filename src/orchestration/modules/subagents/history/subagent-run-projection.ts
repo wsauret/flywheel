@@ -134,7 +134,8 @@ function reduceSubagentRunEvent(state: SubagentRunState, event: StoredFact): Sub
         ...existing,
         status: "created",
         continuationCount: fact.payload.continuation,
-        ...(fact.payload.maxTurns !== undefined ? { maxTurns: fact.payload.maxTurns } : {}),
+        ...(fact.payload.maxTurns !== undefined && fact.payload.maxTurns !== existing.maxTurns
+          ? { initialMaxTurns: existing.initialMaxTurns ?? existing.maxTurns, maxTurns: fact.payload.maxTurns } : {}),
         interruptedAt: undefined,
         interruptionEventId: undefined,
         interruptionReason: undefined,
@@ -189,6 +190,7 @@ function createdRunEntry(
     maxTurns: payload.budget.maxTurns,
     maxTokens: payload.budget.maxTokens,
     createdAt: event.timestamp,
+    createPosition: event.position,
     createEventId: event.id,
     executionCwd: payload.executionCwd,
     ...(payload.modelRequestId ? { modelRequestId: payload.modelRequestId } : {}),
@@ -247,6 +249,7 @@ function completedRunEntry(
     result: payload.result,
     publications: payload.publications,
     completedAt: event.timestamp,
+    completionPosition: event.position,
     completionEventId: event.id,
   }
 }

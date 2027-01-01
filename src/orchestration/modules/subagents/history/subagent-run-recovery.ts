@@ -7,6 +7,7 @@ import { createSessionFactWriter, prepareSessionFactAppend } from "../../../sess
 import { recordSubagentInterrupted, buildSubagentCompleted } from "./subagent-run-fact-writers.js"
 import { readSubagentRuns } from "./subagent-run-projection.js"
 import { tryOpenConversationTree } from "../../../session/conversation/tree/conversation-tree-handle.js"
+import { currentBranchNewestFirst } from "../../../session/conversation/conversation-projection.js"
 import { readOwesContinuation } from "../../../session/control/chat-session-run-evidence.js"
 import { readCapacityWait } from "../../../session/control/capacity-wait-cell.js"
 import { returnUnreadHumanInput } from "../../../session/control/messaging/composer-returns.js"
@@ -14,20 +15,31 @@ import { readUnreadMessages } from "../../../session/conversation/queued-user-in
 
 /** The input of the handoff that ended a run, as the run's own conversation holds it. Undefined when the run submitted none
  *  that was accepted. */
-export async function acceptedHandoff(store: AsyncEventStateReadSurface, { childSessionId, conversationId }: Pick<SubagentRunEntry, "childSessionId" | "conversationId">): Promise<{ readonly [key: string]: unknown } | undefined> {
+export async function acceptedHandoff(
+  store: AsyncEventStateReadSurface,
+  { childSessionId, conversationId, createPosition, completionPosition }: Pick<SubagentRunEntry, "childSessionId" | "conversationId" | "createPosition" | "completionPosition">,
+): Promise<{ readonly [key: string]: unknown } | undefined> {
   const tree = await tryOpenConversationTree({ sessionId: childSessionId, conversationId, store })
   if (!tree) return undefined
   try {
-    // The walk below stops at the newest user message, and each result it
-    // reads follows its call, so the tail up to that message holds the call.
-    const branch = await tree.getBranchTail((chunk) => chunk.some((entry) => entry.kind === "message" && !entry.displayOnly && entry.message.kind === "user"))
-    const calls = new Map(branch.flatMap((entry) => entry.kind === "message" && entry.message.kind === "assistant" && Array.isArray(entry.message.content) ? entry.message.content.flatMap((part) => part.type === "tool_use" && part.name === "handoff" ? [[part.id, part.input] as const] : []) : []))
-    for (const entry of branch.toReversed()) {
+    // A crash can precede the new assignment's first message. A script can also
+    // reconnect to the first run after another assignment has handed off.
+    const state = await tree.getState()
+    const accepted = new Set<string>()
+    for (const entry of currentBranchNewestFirst(state)) {
+      // SAFETY: the projection commits each accepted entry and its source together.
+      const position = state.entrySourcesById[entry.id]!.position
+      if (completionPosition !== undefined && position >= completionPosition) continue
+      if (createPosition !== undefined && position <= createPosition) break
       if (entry.kind !== "message" || entry.displayOnly) continue
-      if (entry.message.kind === "user") return undefined
-      if (entry.message.kind !== "toolResult" || entry.message.isError || entry.message.interrupted || entry.message.blocked) continue
-      const handoff = calls.get(entry.message.toolUseId)
-      if (handoff !== undefined) return handoff
+      const { message } = entry
+      if (message.kind === "user") break
+      if (message.kind === "toolResult" && !message.isError && !message.interrupted && !message.blocked) accepted.add(message.toolUseId)
+      if (message.kind === "assistant" && Array.isArray(message.content)) {
+        for (const part of message.content) {
+          if (part.type === "tool_use" && part.name === "handoff" && accepted.has(part.id)) return part.input
+        }
+      }
     }
     return undefined
   } finally { tree.dispose() }

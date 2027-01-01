@@ -152,6 +152,20 @@ test("a message to a session the pane has left reads its admission once and keep
   assert.deepEqual(dispatched.map((command) => ({ type: command.type, sessionId: sessionIdOf(command) })), [{ type: "session.send", sessionId: "child" }])
 })
 
+test("only a send from the completed child row requests another assignment", async () => {
+  const { connection, dispatched } = deliveryConnection()
+  let row = CHILD
+  const input = viewInput({
+    connection, selected: () => "child", row: () => row, refreshStatus: () => {},
+    hold: async () => ({ kind: "held" }),
+  })
+  const pending = input.send("guidance")
+  row = { ...CHILD, runOutcome: "completed", lifecycleState: "inactive" }
+  await pending
+  await input.send("new task")
+  assert.deepEqual(dispatched.map(command => command.type === "session.send" && command.newAssignment), [undefined, true])
+})
+
 test("handoff refusal returns false with one warning and no failed-delivery row", async () => {
   const warning = "This agent has started its handoff and cannot read another message. Your draft was kept."
   const delivery = deliveryConnection([CONNECTED_PROVIDER])

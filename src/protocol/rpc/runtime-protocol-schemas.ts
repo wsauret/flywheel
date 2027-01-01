@@ -351,7 +351,7 @@ export const FrontendMutationSchema: Schema.Codec<FrontendMutation, FrontendMuta
   // A named chat's id becomes a directory name on the machine, so it must
   // have the shape every session id has.
   Schema.Struct({ type: Schema.Literal("chat.open"), initialMessage: Schema.optional(ProtocolChatInputSchema), sessionId: Schema.optional(Schema.String.check(Schema.makeFilter((value) => isSessionId(value) || "Expected a session id"))) }),
-  Schema.Struct({ type: Schema.Literal("session.send"), sessionId: Schema.String, input: ProtocolChatInputSchema, targets: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)) }),
+  Schema.Struct({ type: Schema.Literal("session.send"), sessionId: Schema.String, input: ProtocolChatInputSchema, newAssignment: Schema.optionalKey(Schema.Literal(true)), targets: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)) }),
   Schema.Struct({ type: Schema.Literal("chat.compact"), sessionId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("chat.interrupt"), sessionId: Schema.String }),
   Schema.Struct({ type: Schema.Literal("chat.resume"), sessionId: Schema.String }),

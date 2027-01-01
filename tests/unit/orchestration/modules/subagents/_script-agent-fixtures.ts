@@ -10,7 +10,7 @@ import { createNestedToolDispatchBatch, createNestedToolFactPublisher } from "..
 import { createToolConcurrencyGate } from "../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-concurrency-gate.js"
 import type { ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import type { Agent, AgentOptions } from "../../../../../src/orchestration/agent-runtime/types.js"
-import type { CodeModeService, CodeModeServiceOptions } from "../../../../../src/orchestration/modules/code-mode/service.js"
+import type { CodeModeServiceOptions } from "../../../../../src/orchestration/modules/code-mode/service.js"
 import type { SubagentDispatchDeps } from "../../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-deps.js"
 import { createScriptAgent } from "../../../../../src/orchestration/modules/subagents/script-agent.js"
 import { createSubagentDispatch } from "../../../../../src/orchestration/modules/subagents/execution/tool.js"
@@ -21,7 +21,7 @@ import { createBackgroundWorkRegistry } from "../../../../../src/orchestration/s
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
 import { noAccountRequests } from "../../../../helpers/account-requests.js"
 import { newTestRunner } from "../../../../helpers/agent-runner.js"
-import { codeModeRuntimeOver } from "../../../../helpers/code-mode-worker.js"
+import { codeModeRuntimeOver, codeModeServices } from "../../../../helpers/code-mode-worker.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { attemptHistoryTarget } from "../../agent-runtime/_model-client.js"
@@ -35,6 +35,22 @@ import { projectFolders } from "../../../../helpers/directories.js"
 export type Answer = { readonly tool: string; readonly input: { readonly [key: string]: unknown }; readonly drops?: true } | { readonly text: string }
 
 export const handoff = (input: { readonly [key: string]: unknown }): Answer => ({ tool: "handoff", input })
+
+/** A model whose answer the test gives, which an abort of the request ends. */
+export function heldAnswer() {
+  const given = Promise.withResolvers<Answer>()
+  const asked = Promise.withResolvers<void>()
+  return {
+    asked: asked.promise,
+    give: given.resolve,
+    answer: (_request: string, signal: AbortSignal | undefined): Promise<Answer> => {
+      asked.resolve()
+      const aborted = Promise.withResolvers<Answer>()
+      signal?.addEventListener("abort", () => aborted.reject(new DOMException("aborted", "AbortError")), { once: true })
+      return Promise.race([given.promise, aborted.promise])
+    },
+  }
+}
 
 const worker: AgentDefinition = { kind: "persona", name: "worker", description: "Does one part.", role: "implementer", tools: ["read"], maxTurns: 10, systemPrompt: "Do the part." }
 /** A child that can run scripts and start workers. */
@@ -53,10 +69,12 @@ interface ScriptAgentHarnessOptions {
 
 /** Real scripts over real subagents: the real guest, nested dispatcher, fact writer, subagent dispatch, child runner and
  *  store, and the real provider walk without its backoff, over a fake model. `answer` reads the text of a request and the signal that ends it. */
-export function scriptAgentHarnesses(codeModeService: (options: CodeModeServiceOptions) => CodeModeService) {
+export function scriptAgentHarnesses() {
+  const services = codeModeServices()
   const createHarness = subagentChildHarnesses()
   return async ({ answer, slots = 10, codeMode = {}, dispatch = {} }: ScriptAgentHarnessOptions) => {
-    const service = codeModeService(codeMode)
+    // One nested call at most: agent() does not count toward the limit.
+    const service = services({ ...codeMode, limits: { maxToolCalls: 1, ...codeMode.limits } })
     let calls = 0
     const requests: string[] = []
     const adapter = (model: string): LLMClient => ({

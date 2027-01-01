@@ -49,6 +49,9 @@ export interface SessionDrafts {
    *  its draft and a blank line. A send of `source` on its way settles first,
    *  so only what remains moves. `moved` hears of a move that had something to take. */
   hand(source: string, target: string, moved?: () => void): void
+  /** Remember drafts seen during an assignment across views. Hand only those
+   *  drafts back once both completion and the destination are known. */
+  observeAssignment(source: string, completed: boolean, chat: DraftOwner, moved: (source: string, chat: string) => void): void
   /** A view shows the new chat. An empty one takes the draft of a session that is gone. */
   openNewChat(): void
   /** A view follows the new chat to the session that the runtime created for it. */
@@ -95,6 +98,7 @@ export function createSessionDrafts(deps: {
   readonly saved?: ComposerCheckpoint | undefined
 }): SessionDrafts {
   const drafts = new Map<DraftOwner, Draft>()
+  const awaitingCompletion = new Set(deps.saved?.awaitingCompletion)
   const files = new Map<{ sessionId: DraftOwner }, Promise<void>>()
   const sends = new Map<DraftOwner, { handed?: { readonly target: string; readonly moved: (() => void) | undefined } }>()
   const questions = createQuestionInteractions()
@@ -142,6 +146,12 @@ export function createSessionDrafts(deps: {
 
   return {
     questions, preparing, hand, openNewChat, sessions,
+    observeAssignment(source, completed, chat, moved) {
+      if (!completed) {
+        if (drafts.has(source) || preparing(source)) awaitingCompletion.add(source)
+        else awaitingCompletion.delete(source)
+      } else if (chat !== undefined && awaitingCompletion.delete(source)) hand(source, chat, () => moved(source, chat))
+    },
     read(id) {
       changes()
       return held(id)
@@ -190,15 +200,17 @@ export function createSessionDrafts(deps: {
     },
     refuseFile(id) { if (drafts.has(id)) put(id, { ...held(id), fileRefused: true }) },
     async settled() { while (files.size > 0) await Promise.allSettled(files.values()) },
-    delete(id) { put(id, EMPTY) },
+    delete(id) { awaitingCompletion.delete(id); put(id, EMPTY) },
     capture: (shown, first = []) => untrack(() => {
       const saved = ({ text, attachments }: Draft): ComposerCheckpoint["active"] => ({ text, attachments })
+      const pending = [...awaitingCompletion].filter((id) => drafts.has(id))
       const newChat = first.length === 0 ? held(undefined) : [...first, held(undefined)].reduce((draft: Draft, message) => joined(draft, message, "\n"), EMPTY)
       return {
         ...(shown === undefined ? {} : { sessionId: shown }),
         active: saved(shown === undefined ? newChat : held(shown)),
         ...(shown === undefined || !filled(newChat) ? {} : { newChat: saved(newChat) }),
         drafts: Object.fromEntries(sessions().filter((id) => id !== shown).map((id) => [id, saved(held(id))])),
+        ...(pending.length === 0 ? {} : { awaitingCompletion: pending }),
         questions: questions.capture(),
       }
     }),

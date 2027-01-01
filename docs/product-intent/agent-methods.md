@@ -364,7 +364,7 @@ When a model response stalls while composing an oversized operation, Flywheel re
 
 ## PI-AGENT-019: Subagent budget caps are reported honestly
 
-When a subagent stops at its turn budget, the parent agent and every client see a partial result, distinct from a completed or failed run, so unfinished work is never read as done. The budget counts every model request of the dispatch, also in runs that recovery started again. A model call that the subagent's script makes counts before it is sent, with each repair of its answer, each provider retry, and each repeat after a restart. Only an explicit Resume starts a new budget. A run that ended at its budget resumes without one, unless the Resume sets one.
+At its turn budget, a subagent shows the parent and every client a partial result, distinct from completion or failure. The budget counts every model request of the dispatch, also in runs that recovery started again. A model call that the subagent's script makes counts before it is sent, with each repair of its answer, each provider retry, and each repeat after a restart. Only Resume or a new assignment resets the budget. A run that ended at its budget resumes without one, unless the Resume sets one.
 
 ## PI-AGENT-138: A turn budget asks an agent to wrap up
 
@@ -392,7 +392,7 @@ Interrupting a subagent or a workflow agent also ends its background commands an
 
 ## PI-AGENT-072: Any non-final subagent can resume under its running parent
 
-Every interrupted, partial, or failed subagent admits explicit Resume from a person or its parent agent. A completed or canceled subagent is final and admits no Resume. A failed agent of a non-final workflow admits Resume whatever its error, also while its siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle parent session without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
+The person or parent may resume interrupted, partial, or failed subagents. Completed and canceled assignments admit no Resume. Only the person or parent can message a completed subagent for another assignment in the same conversation. Cancel remains final. Failed agents in unfinished workflows admit Resume for any error, even while siblings run. Resume continues the saved conversation, and the agents that wait for it run after it completes. A child resumes only while its parent runs; resuming opens an idle parent session without starting its turn. Otherwise Resume says what prevents it, such as a parent to resume first.
 
 ## PI-AGENT-073: A person's interrupt binds the parent agent
 
@@ -424,7 +424,7 @@ The main agent asks the person a blocking question only when it cannot continue 
 
 ## PI-AGENT-082: A child never stops as blocked
 
-A child never stops as blocked. A child run ends only as completed, as partial at its turn budget, as canceled, or as failed; completed and canceled children are final, and partial and failed ones can resume. It fails only on a fault that only a person can clear or a fault that repeats on fresh attempts with no progress between them. Interrupted work has not ended and can resume.
+A child never stops as blocked. A child run ends only as completed, as partial at its turn budget, as canceled, or as failed; completed and canceled runs are final, and partial and failed ones can resume. It fails only on a fault that only a person can clear or a fault that repeats on fresh attempts with no progress between them. Interrupted work has not ended and can resume.
 
 ## PI-AGENT-083: Agents message other sessions only with a purpose
 
