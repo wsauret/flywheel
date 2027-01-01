@@ -263,7 +263,7 @@ function applyCodexLedger(template: string, spans: readonly LineSpan[], edits: C
 }
 
 /** The sections of the base that every chat body holds in this order, whatever the model. */
-const BASE_SECTIONS = ["# This session", "# Acting", "# Finishing the work", "# Initiative", "# Ambiguity", "# Working in Flywheel"] as const;
+const BASE_SECTIONS = ["# This session", "# Acting", "# Finishing the work", "# Initiative", "# Ambiguity", "# Working in Flywheel", "# Replies to the user"] as const;
 
 /** One phrase that marks each base rule, which every chat body states once. */
 const BASE_MARKERS = [
@@ -515,6 +515,8 @@ describe("chat body", () => {
         const text = parts.map((part) => part.text).join("\n\n");
         expect(blocksOf(text)).toEqual(agent ? [...blocks] : []);
         expect(occurrences(text, "# Finishing the work")).toBe(agent ? 1 : 0);
+        // The reply rules are for a person; only the chat body states them (PI-AGENT-216).
+        expect(text).not.toContain("# Replies to the user");
         expect(parts.filter((part) => part.label !== "agent guidance")).toEqual(withoutGuidance.filter((part) => part.label !== "agent guidance"));
         if (agent) {
           expectSharedFinishingRule(text);
