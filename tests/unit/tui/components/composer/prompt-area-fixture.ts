@@ -118,6 +118,7 @@ export async function mountPrompt(options: MountOptions) {
                   onNew: () => {},
                   onClose: () => {},
                   onNextTab: () => {},
+                  onOpenAgents: () => {},
                   onOpenBackground: () => {},
                   onResume: () => {},
                   captureFocus: options.captureFocus ?? (() => true),

@@ -272,8 +272,8 @@ describe("buildStatus — background processes", () => {
     const processes = [{ text: "2 commands running", colored: false, action: "background" as const }]
     expect(buildStatus(active, live)?.segments).toEqual(processes)
     expect(buildStatus(idle, live)).toMatchObject({ verb: expect.stringContaining("Idle"), indicator: "circle", segments: processes })
-    expect(buildStatus(parked, baseLive)).toEqual({ verb: "Waiting", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
-    expect(buildStatus(parked, live)).toMatchObject({ verb: "Waiting", indicator: "spinner", segments: processes })
+    expect(buildStatus(parked, baseLive)).toEqual({ verb: "Waiting on work", segments: [], colorMode: "normal", intensity: 0, indicator: "spinner" })
+    expect(buildStatus(parked, live)).toMatchObject({ verb: "Waiting on work", indicator: "spinner", segments: processes })
   })
 
   it("names the session a parked wait is for in place of Waiting, and keeps its processes", () => {

@@ -9,6 +9,7 @@ import { personShellCommand } from "../../../protocol/client/chat/person-shell.j
 import { personShellProblem } from "../../../protocol/session/person-shell-command.js"
 import { createComposerFocus } from "./create-composer-focus.js"
 import { createComposerQuestionHandoff } from "./create-composer-question-handoff.js"
+import { AgentsCount } from "../chrome/agents-count.js"
 import { createSpinnerStatus, spinnerAnimates } from "../activity/create-spinner-status.js"
 import { createComposerEditor } from "./suggestions/composer-editor.js"
 import { createPasteBurstController } from "./paste-burst.js"
@@ -488,9 +489,11 @@ export function Composer(props: ComposerProps) {
   // The prompt stays until the dock has measured itself, so the prompt area
   // swaps from the prompt to the dock in one frame and is never empty.
   const [dockMeasured, setDockMeasured] = createSignal(false)
+  const docked = () => pendingQuestionOwner() && dockMeasured()
+  const dockAgents = () => docked() && props.promptBorderLayout().agents
   return (
-    <box flexDirection="column" flexShrink={1} minHeight={0} paddingBottom={1}>
-      <Show when={!(pendingQuestionOwner() && dockMeasured())}>
+    <box flexDirection="column" flexShrink={1} minHeight={0} paddingBottom={dockAgents() ? 0 : 1}>
+      <Show when={!docked()}>
         <box flexDirection="column" selectable={false}>
           <ComposerFrame
             theme={theme}
@@ -509,6 +512,7 @@ export function Composer(props: ComposerProps) {
               new: props.onNew,
               close: props.onClose,
               switch: props.onNextTab,
+              agents: props.onOpenAgents,
               background: props.onOpenBackground,
               watch: () => props.onRevealWatch?.(),
               resume: props.onResume,
@@ -567,6 +571,11 @@ export function Composer(props: ComposerProps) {
           />
         )}
       </Show>
+      <Show when={dockAgents()}>{(agents) => (
+        <box flexDirection="row" flexShrink={0} paddingLeft={2}>
+          <AgentsCount header={agents()} onOpen={props.onOpenAgents} />
+        </box>
+      )}</Show>
     </box>
   )
 }

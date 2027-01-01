@@ -13,7 +13,7 @@ import { transcriptOf } from "../transcript/output-window/_output-window-transcr
 import { viewerSurface, viewerComposer } from "./_child-session-viewer-fixtures.js"
 import { createChatSubmissions } from "../../../../src/protocol/client/chat/chat-submissions.js"
 
-test("follows the subagent's index while open, opens it on Commands from the prompt bar and on Agents from the header, and lands in its viewer's transcript", async () => {
+test("follows the subagent's index while open, opens it on Commands and Agents from the prompt bar, and lands in its viewer's transcript", async () => {
   const command: BackgroundWorkRow = { id: "bash-bg", kind: "command", title: "Background proof", startedAtMs: 1, cardToolUseId: "bash-bg", status: "running" }
   const [rows, setRows] = createSignal<readonly BackgroundWorkRow[]>([command])
   const status: StatusView = {
@@ -54,20 +54,22 @@ test("follows the subagent's index while open, opens it on Commands from the pro
     expect(onOpenBackground).toHaveBeenCalledWith({
       sessionId: "child", streamingToolText: surface.streamingToolText, navigateToProcess: expect.any(Function),
     }, "commands")
-    // No agent, no count in the header.
+    // No agent, no count.
     expect(render.captureCharFrame()).not.toMatch(/working|Agents/)
     setRows([command, { ...command, id: "nested", kind: "subagent" }])
     await render.renderOnce()
-    const header = render.captureCharFrame().split("\n")
-    const top = header.findIndex((row) => row.includes("● 1 working"))
-    expect(header[top]).toContain("child")
-    await render.mockMouse.click(header[top]!.indexOf("1 working"), top)
+    const statusLine = render.captureCharFrame().split("\n")[y]!
+    expect(statusLine).toMatch(/Waiting on work .*● 1 working .*1 command running/)
+    await render.mockMouse.click(statusLine.indexOf("1 working"), y)
     expect(onOpenBackground.mock.calls.at(-1)?.[1]).toBe("agents")
     onOpenBackground.mock.calls[0]![0].navigateToProcess("background-entry")
     await render.renderOnce()
     expect(loadAround).toHaveBeenCalledTimes(1)
     expect(loadAround).toHaveBeenCalledWith("background-entry")
     expect(render.captureCharFrame()).toContain("Background command output")
+    render.renderer.resize(34, 32)
+    await render.renderOnce()
+    expect(render.captureCharFrame()).toMatch(/Waiting .*● 1 working/)
     expect(unfollow).not.toHaveBeenCalled()
   } finally { render.renderer.destroy() }
   // The viewer's close ends its follow.

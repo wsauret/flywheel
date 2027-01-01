@@ -7,7 +7,7 @@ import { createComponent } from "solid-js/web"
 
 import flywheelTheme from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js"
-import type { ComposerControlAction } from "../../../../../../src/tui/components/composer/frame/composer-border-labels.js"
+import { noActions } from "./prompt-border-fixtures.js"
 
 const color = RGBA.fromInts(200, 200, 200)
 const theme = {
@@ -20,20 +20,6 @@ const theme = {
   error: color,
   border: color,
 }
-const noAction = () => {}
-const noActions = {
-  update: noAction,
-  model: noAction,
-  sessions: noAction,
-  new: noAction,
-  close: noAction,
-  switch: noAction,
-  background: noAction,
-  watch: noAction,
-  resume: noAction,
-  run: noAction,
-  chat: noAction,
-} satisfies { [Action in ComposerControlAction]: () => void }
 
 async function renderPopupFrame(input: {
   popupHeight: number

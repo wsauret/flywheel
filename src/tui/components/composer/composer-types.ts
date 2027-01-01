@@ -110,6 +110,7 @@ export interface ComposerProps {
   onNew: () => void
   onClose: () => void
   onNextTab: () => void
+  onOpenAgents: () => void
   onOpenBackground: () => void
   onRevealWatch?: () => void
   /** The border's `ctrl+r resume` hint, shown while the session admits Resume and no turn runs. */
