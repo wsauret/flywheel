@@ -252,7 +252,7 @@ The explanation stays in history. The question takes the place of the message bo
 
 ## PI-INTERACTION-312: Folding a question keeps everything in reach
 
-A question folds to one line and opens again with its picks and typed answers as they were. On the web client, folding brings the message box back with its draft, attachments, commands and model, and Interrupt while work runs, and a message sent there waits behind the question. A question that arrives while the person writes a message starts folded. The draft and attachments also stay as they were while the question covers the message box.
+A question folds to one line and reopens with its picks and text intact. On the web client, folding brings the message box back with its draft, attachments, commands and model, and Interrupt while work runs, and a message sent there waits behind the question. A question that arrives while the person writes a message starts folded. In the terminal, Enter unfolds it before another Enter can answer. Terminal questions open unfolded on an empty prompt or when reopening a session. The draft and attachments survive while the question covers the message box.
 
 ## PI-INTERACTION-313: One pick answers a simple question
 

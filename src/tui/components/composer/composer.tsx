@@ -42,6 +42,9 @@ export function Composer(props: ComposerProps) {
   // load, so an asynchronous recall can tell whether it still owns the buffer
   // it read from.
   let promptRevision = 0
+  // A waiting question can load after its chat's draft. Only a change
+  // since that load means the person is writing (PI-INTERACTION-312).
+  let editedSinceLoad = false
   let pendingSubmit = 0
   // The tab whose draft the prompt buffer currently displays. The foreground
   // switch effect may run before or after handleSubmit resumes, so submit
@@ -106,7 +109,7 @@ export function Composer(props: ComposerProps) {
   })
   onCleanup(() => {
     pasteBurst.flushBeforeModifiedInput()
-    if (promptRef.current()) props.draftCache.set(bufferOwnerId, currentDraft())
+    persistCurrentDraft()
     pasteBurst.dispose()
   })
   let programmaticEdit = false
@@ -156,6 +159,7 @@ export function Composer(props: ComposerProps) {
   function syncComposerText(): void {
     // Native marker replacement sends more than one content event.
     const text = promptRef.current()?.plainText ?? ""
+    if (text !== untrack(inputText)) editedSinceLoad = true
     if (refusedShellDrafts.get(bufferOwnerId) !== text) refusedShellDrafts.delete(bufferOwnerId)
     promptAttachments.reconcilePendingMarkers()
     // Ordinary editing dismisses the history browser; it never edits back.
@@ -197,7 +201,7 @@ export function Composer(props: ComposerProps) {
   }
 
   function persistCurrentDraft(): void {
-    if (!programmaticEdit) props.draftCache.set(draftOwnerId(), currentDraft())
+    if (!programmaticEdit && promptRef.current()) props.draftCache.set(bufferOwnerId, currentDraft())
   }
   function currentDraftPastes(): readonly ComposerDraftPaste[] { return pasteCollapse?.serialize() ?? [] }
 
@@ -220,6 +224,7 @@ export function Composer(props: ComposerProps) {
     const prompt = promptRef.current()
     if (!prompt) return
     promptRevision += 1
+    editedSinceLoad = false
     const draft = props.draftCache.get(fgId)
     runProgrammaticEdit(() => {
       pasteBurst.clear()
@@ -547,7 +552,10 @@ export function Composer(props: ComposerProps) {
                     syncComposerText()
                   }
                   r.onKeyDown = handleKeyDown
-                  loadDraftIntoPrompt(draftOwnerId())
+                  // The prompt can remount in another chat before the switch
+                  // effect saves the buffer. This buffer already belongs there.
+                  bufferOwnerId = draftOwnerId()
+                  loadDraftIntoPrompt(bufferOwnerId)
                   attachComposerFocus(r)
                 }}
               >
@@ -561,6 +569,8 @@ export function Composer(props: ComposerProps) {
           <props.questionDock
             sessionId={pq().sessionId}
             question={pq().question}
+            startFolded={props.captureFocus() && bufferOwnerId === pq().sessionId
+              && (pasteBurst.snapshot() !== "" || (editedSinceLoad && inputText() !== ""))}
             draftCache={props.draftCache}
             width={props.lineWidth()}
             onAnswer={(answers) => props.onAnswerQuestion(pq().question.toolUseId, answers)}

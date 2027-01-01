@@ -34,6 +34,7 @@ interface QuestionAnswers {
 export interface QuestionDockProps {
   sessionId: string
   question: QuestionBlock
+  startFolded?: boolean
   draftCache: DraftCache
   width: number
   /** False while an overlay covers the dock, so the dock leaves the terminal cursor alone. */
@@ -105,6 +106,7 @@ export function QuestionDock(props: QuestionDockProps) {
   const form = createQuestionForm({
     question: () => props.question,
     ownerId: () => props.sessionId,
+    startFolded: () => props.startFolded === true,
     // eslint-disable-next-line solid/reactivity -- the draft cache is one object for the dock's lifetime
     drafts: props.draftCache.questions,
     onAnswer: (answers) => props.onAnswer(answers),

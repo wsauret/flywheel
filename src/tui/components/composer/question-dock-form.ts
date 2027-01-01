@@ -30,6 +30,7 @@ interface QuestionAnswers { [question: string]: AgentInputAnswer }
 interface QuestionFormOptions {
   question: Accessor<QuestionBlock>
   ownerId?: Accessor<string>
+  startFolded?: Accessor<boolean>
   /** Holds the input the person has not sent yet. The form clears its draft
    *  when it sends an answer or a cancel, and writes it again when the send
    *  is refused, so a question that leaves holds a draft only when this
@@ -108,7 +109,7 @@ export function createQuestionForm(opts: QuestionFormOptions): QuestionForm {
   const [answers, setAnswers] = createSignal<Answer[]>(untrack(() => answersFromDraft(initialDraft)))
   const [cursor, setCursor] = createSignal(initialDraft?.cursor ?? 0)
   const [editorError, setEditorError] = createSignal<QuestionFormError>()
-  const [collapsed, setCollapsed] = createSignal(initialDraft?.collapsed === true)
+  const [collapsed, setCollapsed] = createSignal(initialDraft ? initialDraft.collapsed === true : untrack(() => opts.startFolded?.() === true))
   let editorVisualLines = untrack(createVisualLines)
   let editorValues = untrack(() => createEditorValues(initialDraft))
   let editors = untrack(createEditors)
