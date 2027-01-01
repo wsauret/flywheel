@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { JsonValue } from "../../../../infra/providers/auth/bounded-json.js";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { asRecord } from "../../../../infra/guards/record.js";
+import { modelAttachmentText, type ModelStatement } from "../engine/model-statement.js";
 import { servePluginGate, type PluginGateServer } from "../engine/step-gate.js";
 import pluginManifest from "./host-plugin/plugin.json" with { type: "json" };
 import pluginHooks from "./host-plugin/hooks/hooks.json" with { type: "json" };
@@ -90,8 +91,10 @@ export interface HostGate {
   denied(nonce: string): void;
   /** The frame of `nonce` ended: the gate forgets its turn and steps, and refuses every later step of that turn. */
   retire(nonce: string): void;
-  /** Admits the next step of `agentId` once with `values`. A newer admission of the agent replaces this one. */
-  admit(agentId: string, values: StepValues, sink: AgentStepSink): AgentAdmission;
+  /** Admits the next step of `agentId` once with `values`. A newer admission of the agent replaces this one. While the
+   *  admission is open, `model` decides the text of the agent's model attachments (`/model`), which the engine reads
+   *  before it asks for the step. */
+  admit(agentId: string, values: StepValues, sink: AgentStepSink, model?: ModelStatement): AgentAdmission;
   /** Refuses every later step and drops every admission. */
   close(): void;
   /** Answers one plugin request: `path` names the hook's call, `body` is its parsed JSON. A step that the gate can
@@ -99,7 +102,7 @@ export interface HostGate {
   serve(path: string, body: JsonValue | undefined): GateAnswer | Promise<GateAnswer> | undefined;
 }
 
-type GateAnswer = { readonly admit?: boolean } & StepValues;
+type GateAnswer = { readonly admit?: boolean; readonly text?: string | null } & StepValues;
 
 /** What the gate asks of its host. Each callback returns at once, except `settled`. */
 export interface HostGateHooks {
@@ -134,6 +137,7 @@ interface DispatchTurn {
 interface OpenAdmission {
   readonly values: StepValues;
   readonly sink: AgentStepSink;
+  readonly model: ModelStatement | undefined;
   used: boolean;
   closed: boolean;
 }
@@ -180,10 +184,10 @@ export function createHostGate(hooks: HostGateHooks): HostGate {
     retire(nonce) {
       turns.delete(nonce);
     },
-    admit(agentId, values, sink) {
+    admit(agentId, values, sink, model) {
       const previous = admissions.get(agentId);
       if (previous !== undefined) previous.closed = true;
-      const open: OpenAdmission = { values, sink, used: false, closed };
+      const open: OpenAdmission = { values, sink, model, used: false, closed };
       if (!closed) admissions.set(agentId, open);
       return {
         close: () => {
@@ -243,6 +247,12 @@ export function createHostGate(hooks: HostGateHooks): HostGate {
             hooks.agentAdmitted(agentId);
             return { admit: true, ...open.values };
           });
+        }
+        case "/model": {
+          const agentId = body?.["agentId"];
+          const text = body?.["text"];
+          if (typeof agentId !== "string" || typeof text !== "string") return undefined;
+          return { text: modelAttachmentText(admissions.get(agentId)?.model, text) };
         }
         case "/item": {
           const item = hostStepItem(body?.["item"]);

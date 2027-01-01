@@ -23,12 +23,13 @@ import { cliAssistantMessage, cliKeyOrder } from "../engine/transcript.js";
 // for the conversation's first request and as a rotation transcript writes them, and the step gate refuses the turn's
 // model step (`replayed-turn-start`), so the turn sends nothing and ends with a result that names the row.
 //
-// The CLI states those opening reminders from its own process, where a rotation transcript states them from canonical
-// history. A transcript states the canonical environment with the engine's shell (`engineShell`), and the engine reads
-// the same facts and names the same shell, so equal canonical facts give equal engine statements on every platform. A
-// reload therefore replays an opening row only when the date is today's, the model is the bridge's one model, and the
-// canonical environment of the directory now (`environmentFacts`) equals the row's. A git state that changed during
-// the step, or a shell that differs, starts a new process instead, whose transcript states the canonical reminders.
+// The CLI states the environment and the date of those opening reminders from its own process, where a rotation
+// transcript states them from canonical history. Both state the model in Flywheel's words (`StepGate.modelText`). A
+// transcript states the canonical environment with the engine's shell (`engineShell`), and the engine reads the same
+// facts and names the same shell, so equal canonical facts give equal engine statements on every platform. A reload
+// therefore replays an opening row only when the date is today's, the model is the bridge's one model, and the
+// canonical environment of the directory now (`environmentFacts`) equals the row's. A git state that changed during the
+// step, or a shell that differs, starts a new process instead, whose transcript states the canonical reminders.
 
 /** The rotation triggers that a reload can serve. Every other trigger has no live CLI, a turn in flight, or a launch
  *  value that the CLI fixes at start. */
@@ -209,9 +210,9 @@ export class ReloadFailure extends Error {
 /**
  * Runs a reload on a CLI that runs no turn of Flywheel's: the prompt change, the cut, then the replay. A cut waits
  * while the CLI still ends the turn that the bridge already ended. The step gate refuses the model step of a replayed
- * opening turn. The caller pushes the request's tail afterwards.
+ * opening turn. `reminders` are the request's. The caller pushes the request's tail afterwards.
  */
-export function runReload(launched: LaunchedQuery, acks: ReplayAcks, stepGate: Pick<StepGate, "arm">, write: (frame: CliFrame) => void, decision: Extract<ReloadDecision, { kind: "reload" }>, frames: readonly CliFrame[]) {
+export function runReload(launched: LaunchedQuery, acks: ReplayAcks, stepGate: Pick<StepGate, "arm">, write: (frame: CliFrame) => void, decision: Extract<ReloadDecision, { kind: "reload" }>, frames: readonly CliFrame[], reminders: readonly PlacedReminder[]) {
   return Effect.gen(function* () {
     if (decision.systemPrompt !== undefined) {
       yield* launched.setSystemPrompt(decision.systemPrompt).pipe(Effect.mapError((error) => new ReloadFailure("system-prompt", error.name)));
@@ -226,7 +227,8 @@ export function runReload(launched: LaunchedQuery, acks: ReplayAcks, stepGate: P
         continue;
       }
       const answered = acks.expect(frame.uuid);
-      if (frame.shouldQuery !== false) stepGate.arm("replayed-turn-start");
+      // The cut removed every row of a transcript, so the CLI states the model itself at the replayed opening row.
+      if (frame.shouldQuery !== false) stepGate.arm("replayed-turn-start", { reminders, written: [] });
       write(frame);
       yield* answered.pipe(Effect.mapError((error) => new ReloadFailure("replay", error.name)));
     }

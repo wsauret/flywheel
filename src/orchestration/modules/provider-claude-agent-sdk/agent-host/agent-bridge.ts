@@ -22,6 +22,7 @@ import { loginFailure, type RequestOutcome } from "../login-observations.js";
 import type { UsageWindows } from "../account-usage.js";
 import { CLAUDE_AGENT_SDK_LABEL } from "../names.js";
 import { engineValues } from "../query/query-engine.js";
+import { modelStatement } from "../engine/model-statement.js";
 import type { HostLaunch, LaunchedHost } from "../engine/query-launcher.js";
 import { planRequest, type CliCopy, type HandlerDelivery, type QueryState } from "../query/request-plan.js";
 import { queueIterable } from "../engine/queue-iterable.js";
@@ -323,7 +324,7 @@ export function createHostedAgent(config: HostedAgentConfig): HostedAgent {
      *  and fails the request; a later end does nothing. Events that the step already streamed come before the
      *  failure. */
     const openStep = async (target: Agent) => {
-      const admission = await host.admit(target.id, effort, sink);
+      const admission = await host.admit(target.id, effort, sink, modelStatement(hosted.reminders, hosted.reminders));
       if (signal.aborted) {
         admission.close();
         throw signal.reason;

@@ -152,7 +152,7 @@ describe(`the bundled Claude engine on the ${LIVE_AUTH_PROFILE} profile`, () => 
     const steps: (StepAsk & { readonly sessionId: string })[] = [];
     const observed = <Launch extends EngineLaunch>(launch: Launch, sessionId: string): Launch => ({
       ...launch,
-      stepGate: { ask: (step) => {
+      stepGate: { ...launch.stepGate, ask: (step) => {
         const admitted = launch.stepGate.ask(step);
         if (admitted) steps.push({ ...step, sessionId });
         return admitted;

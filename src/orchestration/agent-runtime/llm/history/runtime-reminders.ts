@@ -81,8 +81,8 @@ function modelIdentity(key: string, catalog: ModelCatalogFacts | undefined) {
   return { name: catalog?.name.replace(/^Claude /, ""), cutoff: cutoff ? catalogCutoff(cutoff) : undefined, labelsExtended: false };
 }
 
-// The Agent SDK route writes only the facts of this reminder into the engine's rotation transcript, and the engine
-// words its own reminder from them (transcript.ts), so this text is free of the engine's wording. The engine's facts
+// The Agent SDK route reads only the facts of this reminder and states them in the engine's wording
+// (model-statement.ts), so this text is free of that wording. The engine's facts
 // hold no window, so on that route only the engine's "(1M context)" label and model ID state it.
 function modelText(modelId: string, catalog: ModelCatalogFacts | undefined, contextWindow: number): string {
   const { name, cutoff, labelsExtended } = modelIdentity(displayKey(modelId), catalog);

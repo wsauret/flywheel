@@ -20,7 +20,7 @@ import { describeCliLogin, readCliUsage } from "../../../../../src/orchestration
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { assistantMessage, captureDiagnostics, onFakeHost, ownInPlaceGate, removeEngineProbes, streamedText, streamedToolCalls, until } from "./_claude-sdk-client.js";
 import { CREDENTIAL_BETAS, declaredTools, nativeBetasOnFakeHost, startFakeHost, type RecordedRequest } from "./_fake-host.js";
-import { madeUpTokenFailures } from "./_agent-host.js";
+import { cachedBlocks, madeUpTokenFailures, modelLines } from "./_agent-host.js";
 import { SHELL_CAPABILITIES } from "../../../../helpers/prompt-capabilities.js";
 
 const temporary = temporaryDirectories();
@@ -220,6 +220,38 @@ describe("the bundled Claude engine on a fake host", () => {
 
     expect(inPlace).toHaveLength(3);
     expect(inPlace).toEqual(cold);
+  }, 60_000);
+
+  const KNOWN = "You are powered by the model named Opus 5.5 (1M context). The exact model ID is claude-opus-5-5[1m]. Assistant knowledge cutoff is June 2026.";
+  const NEWER = "You are powered by the model named Opus 99. The exact model ID is claude-opus-99[1m]. Assistant knowledge cutoff is October 2030.";
+  test.each([
+    ["a model that the engine knows", "claude-opus-5-5", undefined, KNOWN],
+    ["a model that is newer than the engine", "claude-opus-99", { name: "Claude Opus 99", knowledgeCutoff: "2030-10" }, NEWER],
+  ] as const)("cold and in-place rotations of %s state the model once and extend the messages of the request before them", async (_, model, catalog, line) => {
+    const contextLimit = 1_000_000;
+    const reminders = createClaudeReminders(model, contextLimit, catalog);
+    // The engine starts from no transcript, then from one, then states its opening again in place, then starts cold again.
+    const gates = ["unlisted", "ready", "unlisted"] as const;
+    let rotation = 0;
+    const seams: ClaudeAgentSdkSeams = { inPlaceGate: () => ({ status: () => Effect.sync(() => gates[rotation] ?? "unlisted") }) };
+    await onFakeHost(temporary, () => ({ blocks: [{ tool: "read", input: { path: "note.txt" } }] }), async ({ host, open, projectRoot }) => {
+      const chat = await open();
+      const history: ConversationMessage[] = [U1, ...reminders([U1], environmentFacts(projectRoot), SHELL_CAPABILITIES)];
+      for (let step = 0; step <= gates.length; step += 1) {
+        rotation = step - 1;
+        const answer = await chat.stream({ tools: [READ_TOOL], systemPrompt: SYSTEM, reasoningEffort: "medium", messages: history });
+        expect(answer.error).toBeUndefined();
+        // An error result cannot pass through the parked handler, so each later request rotates.
+        history.push(assistantMessage(answer), { kind: "toolResult", toolUseId: streamedToolCalls(answer)[0]?.id ?? "", content: [{ type: "text", text: `failure ${step}` }], isError: true });
+      }
+      expect(payloads("provider.claude_sdk.query.started")).toHaveLength(3);
+      expect(payloads("provider.claude_sdk.query.reloaded")).toEqual([expect.objectContaining({ opening: true })]);
+      expect(host.requests.map(modelLines)).toEqual(host.requests.map(() => [line]));
+      for (const [index, request] of host.requests.entries()) {
+        const before = index === 0 ? [] : cachedBlocks(host.requests[index - 1]!);
+        expect(cachedBlocks(request).slice(0, before.length)).toEqual(before);
+      }
+    }, { seams, model, contextLimit });
   }, 60_000);
 
   test("a conversation whose last answer holds only thinking resumes on a new engine and answers", async () => {

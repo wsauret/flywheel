@@ -8,6 +8,7 @@ import { RouteUnavailableError } from "../../../agent-runtime/llm/errors.js";
 import { canonicalShell, hostSystem } from "../../../agent-runtime/llm/history/runtime-reminders.js";
 import type { RuntimeReminder } from "../../../../infra/providers/llm/runtime-reminder-format.js";
 import type { CliBlock, CliMessage, PlacedReminder } from "../cli-view.js";
+import { modelStatementText } from "./model-statement.js";
 import { isBridgeSessionId } from "./session-id.js";
 
 // A rotation transcript is a disposable cache in the format that the engine resumes from. The CLI reads it only
@@ -35,10 +36,9 @@ interface EnvironmentSnapshot {
 /** One turn-start attachment as the CLI stores it. The CLI renders its reminder from these values. */
 type Attachment =
   | { readonly type: "environment"; readonly snapshot: EnvironmentSnapshot; readonly changes?: readonly { readonly field: string; readonly from?: string }[] }
-  /** The model's identity with no text: the engine then renders the reminder in its own wording from the identity, the
-   *  wording that a new engine query sends, so a rotation keeps the cached prefix. Not verified for a model whose new
-   *  query the engine states in a second wording, which it chooses by a per-model flag. */
-  | { readonly type: "model"; readonly identity: { readonly modelId: string; readonly marketingName: string | null; readonly knowledgeCutoff: string | null } }
+  /** The model's identity, and the text that the engine sends for it: the words that a new query sends too
+   *  (model-statement.ts), so a rotation keeps the cached prefix. */
+  | { readonly type: "model"; readonly identity: { readonly modelId: string; readonly marketingName: string | null; readonly knowledgeCutoff: string | null }; readonly text: string }
   | { readonly type: "session_context"; readonly context: { readonly userEmail: string } }
   /** A changed date is the engine's own `date` attachment with `changed`, not its older `date_change` type: the engine
    *  reads the last `date` attachment as the date it last stated, so a `date_change` row would make it state the new
@@ -234,7 +234,7 @@ function attachmentFor(reminder: RuntimeReminder, previous: EnvironmentSnapshot 
       return { type: "environment", snapshot, changes };
     }
     case "model":
-      return { type: "model", identity: { modelId: reminder.modelId, marketingName: reminder.displayName ?? null, knowledgeCutoff: reminder.knowledgeCutoff ?? null } };
+      return { type: "model", identity: { modelId: reminder.modelId, marketingName: reminder.displayName ?? null, knowledgeCutoff: reminder.knowledgeCutoff ?? null }, text: modelStatementText(reminder) };
     case "date":
       return reminder.changed ? { type: "date", date: reminder.date, changed: true } : { type: "date", date: reminder.date };
   }

@@ -6,7 +6,9 @@ import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { asRecord } from "../../../../infra/guards/record.js";
 import { LlmStreamError, ProviderRequestValidationError } from "../../../agent-runtime/llm/errors.js";
 import { ProviderAuthenticationError } from "../../../agent-runtime/llm/stream/provider-failure.js";
+import type { PlacedReminder } from "../cli-view.js";
 import { CLAUDE_AGENT_SDK_LABEL, CLAUDE_AGENT_SDK_LOGIN_COMMAND } from "../names.js";
+import { modelAttachmentText, modelStatement, type ModelStatement } from "./model-statement.js";
 import type { signInTrace } from "./stderr-signals.js";
 import pluginManifest from "./step-gate-plugin/plugin.json" with { type: "json" };
 import pluginHooks from "./step-gate-plugin/hooks/hooks.json" with { type: "json" };
@@ -56,8 +58,9 @@ type StepAdmission = "turn-start" | "continuation" | "replayed-turn-start";
  * call) finds no admission and is never sent, also when it asks while Flywheel's next request waits.
  */
 export interface StepGate {
-  /** Admits the CLI's next step of the given kind once. */
-  arm(admission: StepAdmission): void;
+  /** Admits the CLI's next step of the given kind once. `model` also replaces how the query's conversation states its
+   *  model (`modelStatement`): the request's reminders, and those that the conversation's transcript wrote. */
+  arm(admission: StepAdmission, model?: { readonly reminders: readonly PlacedReminder[]; readonly written: readonly PlacedReminder[] }): void;
   /** Whether the armed admission is still unused. A request that streams while it is unused never passed the gate. */
   armed(): boolean;
   /** Answers one ask of the hook: true for the step that the armed admission is for, which uses it up, and false
@@ -67,6 +70,8 @@ export interface StepGate {
    *  that came after the engine's fetch timeout. A report of the last admitted step reaches `onUnsent`; any other report
    *  changes nothing. */
   unsent(step: StepAsk): void;
+  /** The text that a model attachment sends (`modelAttachmentText`). */
+  modelText(text: string): string | null;
   /** Refuses every later ask. */
   close(): void;
 }
@@ -77,12 +82,14 @@ export function createStepGate(onRefused: (step: StepAsk) => void, onUnsent: (st
   let admission: StepAdmission | undefined;
   let closed = false;
   let admitted: StepAsk | undefined;
+  let statement: ModelStatement | undefined;
   const isAdmitted = (step: StepAsk): boolean => {
     if (admission === "turn-start") return step.index === 0 && step.turnId !== admitted?.turnId;
     return admission === "continuation" && admitted !== undefined && step.turnId === admitted.turnId && step.index === admitted.index + 1;
   };
   return {
-    arm(kind) {
+    arm(kind, model) {
+      if (model !== undefined) statement = modelStatement(model.reminders, model.written);
       admission = closed ? undefined : kind;
     },
     armed: () => admission !== undefined,
@@ -102,6 +109,7 @@ export function createStepGate(onRefused: (step: StepAsk) => void, onUnsent: (st
     unsent(step) {
       if (admitted !== undefined && step.turnId === admitted.turnId && step.index === admitted.index) onUnsent(step);
     },
+    modelText: (text) => modelAttachmentText(statement, text),
     close() {
       closed = true;
       admission = undefined;
@@ -195,13 +203,18 @@ export function servePluginGate(gate: PluginGate): PluginGateServer {
 /**
  * Serves the step gate of one query (`servePluginGate`). The hook's request is a JSON object with a string `turnId`
  * and a numeric `index` and `messageCount`: at `/step` it asks for the step's admission, and at `/unsent` it reports
- * that the step sent nothing (`StepGate.unsent`).
+ * that the step sent nothing (`StepGate.unsent`). At `/model` it sends the `text` of a model attachment and gets the
+ * text to send (`StepGate.modelText`).
  */
-export function serveStepGate(gate: Pick<StepGate, "ask" | "unsent">): PluginGateServer {
+export function serveStepGate(gate: Pick<StepGate, "ask" | "unsent" | "modelText">): PluginGateServer {
   return servePluginGate({
     prefix: "step-gate-", files: STEP_GATE_PLUGIN_FILES,
     onRejected: (bytes) => { DebugLog.record({ type: "provider.claude_sdk.step_gate.rejected", payload: { bytes } }); },
     answer: (path, body) => {
+      if (path === "/model") {
+        const text = asRecord(body)?.["text"];
+        return typeof text === "string" ? { text: gate.modelText(text) } : undefined;
+      }
       const step = stepAsk(body);
       if (step === undefined) return undefined;
       switch (path) {

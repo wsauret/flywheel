@@ -20,7 +20,7 @@ import { canonicalShell } from "../../../../../src/orchestration/agent-runtime/l
 import { parseRuntimeReminder } from "../../../../../src/infra/providers/llm/runtime-reminder-format.js";
 import type { ConversationMessage } from "../../../../../src/infra/providers/llm/conversation/conversation-message.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
-import { agentLoop, dispatchedIds, effortOf, hiddenRequests, hostScript, isDispatcher, lastUserTexts, LOOKUP, lookupThenAnswer, SYSTEM, systemTexts, textOf, TREE, wireMessages, type WireBlock } from "./_agent-host.js";
+import { agentLoop, cachedBlocks, dispatchedIds, effortOf, hiddenRequests, hostScript, isDispatcher, lastUserTexts, LOOKUP, lookupThenAnswer, modelLines, SYSTEM, systemTexts, textOf, TREE, wireMessages, type WireBlock } from "./_agent-host.js";
 import { captureDiagnostics, onFakeHost, removeEngineProbes, streamedText, streamedToolCalls, until, type StagedSdkClient, type StreamResult } from "./_claude-sdk-client.js";
 import { declaredTools, ENGINE_NATIVE_1M_MODELS, type FakeReply, type RecordedRequest } from "./_fake-host.js";
 
@@ -377,10 +377,10 @@ describe("the shared agent host's history and records", () => {
       expect(launches).toBe(1);
       expect(new Set(host.requests.map((request) => request.sessionId)).size).toBe(1);
       const agentRequests = host.requests.filter((request) => !isDispatcher(request));
-      // The engine words each model reminder itself from the identity that the agent file holds, so the wire is read
+      // The wire states each model reminder in the engine's wording (model-statement.ts), not in history's, so it is read
       // by the model ID that each of its model lines names.
-      const modelLines = (texts: readonly string[]) => texts.flatMap((text) => [...text.matchAll(/^You are powered by the model\b.*?\bID is (\S+?)\.(?: |$)/gmu)].map((match) => match[1] ?? ""));
-      const wireLines = (request: RecordedRequest) => modelLines([...systemTexts(request), ...wireMessages(request).flatMap((message) => typeof message.content === "string" ? [message.content] : message.content.flatMap((block) => block.text === undefined ? [] : [block.text]))]);
+      const modelIds = (texts: readonly string[]) => texts.flatMap((text) => [...text.matchAll(/^You are powered by the model\b.*?\bID is (\S+?)\.(?: |$)/gmu)].map((match) => match[1] ?? ""));
+      const wireLines = (request: RecordedRequest) => modelIds([...systemTexts(request), ...wireMessages(request).flatMap((message) => typeof message.content === "string" ? [message.content] : message.content.flatMap((block) => block.text === undefined ? [] : [block.text]))]);
       const line = (model: string) => model === "claude-haiku-5-5" ? "claude-haiku-5-5" : "claude-opus-5-5[1m]";
       const historyLines = (history: readonly ConversationMessage[]) => history.flatMap((message) => {
         const reminder = parseRuntimeReminder(textOf(message) ?? "");
@@ -411,6 +411,30 @@ describe("the shared agent host's history and records", () => {
       // The dispatcher runs on the host's launch model, with no rewrite.
       expect(host.requests.filter(isDispatcher).map((request) => request.body["model"])).toEqual(host.requests.filter(isDispatcher).map(() => "claude-haiku-5-5"));
     }, { seams: { createHostLauncher: (config) => { const launch = createHostLauncher(config); return (input) => { launches += 1; return launch(input); }; } } });
+  }, 120_000);
+
+  test.each([
+    ["a model that the engine knows", "claude-opus-5-5", "You are powered by the model named Opus 5.5 (1M context). The exact model ID is claude-opus-5-5[1m]. Assistant knowledge cutoff is June 2026."],
+    ["a model that is newer than the engine", "claude-opus-99", "You are powered by the model named claude-opus-99. The exact model ID is claude-opus-99[1m]."],
+  ] as const)("each dispatch of %s states the model once and extends the messages of the request before it", async (_, wireModelId, line) => {
+    const model = { wireModelId, contextLimit: 1_000_000 };
+    await onFakeHost(temporary, hostScript((_request, index) => ({ blocks: [{ thinking: `Step ${index}.` }, { tool: "lookup", input: { key: `k${index}` } }] })), async ({ host, stage, projectRoot }) => {
+      const agent = agentLoop(await stage({ sharedHost: TREE, model }), projectRoot, "Find the value.");
+      for (let step = 0; step < 6; step += 1) {
+        const result = await agent.request();
+        expect(result.error).toBeUndefined();
+        agent.result(streamedToolCalls(result)[0]?.id ?? "", `VALUE ${step}`);
+        // A person's message beside the results dispatches the agent again.
+        if (step % 2 === 1) agent.history.push({ kind: "user", origin: "human", content: `Steer ${step}` });
+      }
+      expect(new Set(dispatchedIds(host.requests)).size).toBe(3);
+      const requests = host.requests.filter((request) => !isDispatcher(request));
+      expect(requests.map(modelLines)).toEqual(requests.map(() => [line]));
+      for (const [index, request] of requests.entries()) {
+        const before = index === 0 ? [] : cachedBlocks(requests[index - 1]!);
+        expect(cachedBlocks(request).slice(0, before.length)).toEqual(before);
+      }
+    }, { model: wireModelId });
   }, 120_000);
 
   // The engine (CLI 2.1.321) places no effort message after a user message that holds only tool results, so the effort
@@ -636,7 +660,7 @@ describe("the engine text that Flywheel records for a hosted agent", () => {
         expect({ model, prompt: system[2] }).toEqual({ model, prompt: `${SYSTEM.stable}${SYSTEM_PROMPT_SEPARATOR}${SYSTEM.session}${AGENT_APPENDIX}` });
         expect({ model, wrapper: lastUserTexts(sent).at(-1) }).toEqual({ model, wrapper: DISPATCH_TEXT });
         // Each reminder that history records reaches the model, in the user blocks or the system message of the model's
-        // layout. The engine words each reminder itself from the facts of the agent file, so the wire is read by its facts.
+        // layout. The wire words each reminder otherwise than history does, so it is read by its facts.
         // The environment states the shell that the engine names, which on Windows with Git Bash is bash (PI-MODEL-081).
         const shell = engineShell({ platform: process.platform, hostEnvironment: process.env });
         const texts = wireMessages(sent).flatMap((message) => typeof message.content === "string" ? [message.content] : message.content.flatMap((block) => block.text === undefined ? [] : [block.text]));

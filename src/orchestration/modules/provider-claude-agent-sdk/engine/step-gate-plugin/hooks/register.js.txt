@@ -8,15 +8,20 @@ function refused(e) {
   return { turnId: e.turnId, index: e.index, answer: "", toolUses: [], stopReason: null, usage: null };
 }
 
-/** Posts the step to the bridge's gate at `path` and returns its JSON answer, or undefined when the gate did not
+/** Posts `body` to the bridge's gate at `path` and returns its JSON answer, or undefined when the gate did not
  *  answer. The bridge names its socket in the CLI's environment. */
-async function ask($, path, e) {
+async function ask($, path, body) {
   const socketPath = await $.env.get("STEP_GATE_SOCKET");
   if (socketPath === undefined) return undefined;
   const response = await $.http.fetch("http://localhost/" + path, {
-    method: "POST", socketPath, body: JSON.stringify({ turnId: e.turnId, index: e.index, messageCount: e.messageCount }),
+    method: "POST", socketPath, body: JSON.stringify(body),
   });
   return response.ok ? JSON.parse(response.text) : undefined;
+}
+
+/** What the gate reads of a step. */
+function stepOf(e) {
+  return { turnId: e.turnId, index: e.index, messageCount: e.messageCount };
 }
 
 /** Tells the bridge that the step sent nothing after the hook asked for it, such as when the gate's answer came after
@@ -24,7 +29,7 @@ async function ask($, path, e) {
  *  reach the gate, the CLI's turn result ends the request. */
 async function reportUnsent($, e) {
   try {
-    await ask($, "unsent", e);
+    await ask($, "unsent", stepOf(e));
   } catch {
     // The CLI's turn result ends the request.
   }
@@ -32,8 +37,14 @@ async function reportUnsent($, e) {
 
 // Each hook names the engine's `next` as `send`: calling it sends the step's model request.
 export const register = (on) => {
+  // Flywheel decides the text of each model attachment (engine/model-statement.ts). Without an answer, the engine's text stays.
+  on("prompt.attachment", async ($, e, next) => {
+    if (e.type !== "model") return next(e);
+    const answer = await ask($, "model", { text: e.text });
+    return answer === undefined ? next(e) : { text: answer.text };
+  }).catch(($, e, next) => next(e));
   on("turn.step", async function* ($, e, send) {
-    const decision = await ask($, "step", e);
+    const decision = await ask($, "step", stepOf(e));
     if (decision?.admit !== true) {
       // A gate that answered refused the step itself; an answer that the hook could not read may hide an admission.
       if (decision === undefined) await reportUnsent($, e);

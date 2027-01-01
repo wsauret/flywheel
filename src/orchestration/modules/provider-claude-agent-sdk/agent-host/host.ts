@@ -19,6 +19,7 @@ import type { CliUserFrame, HostLaunch, LaunchedHost } from "../engine/query-lau
 import { classifySdkMessage, cliFailure, quotaFailure, reportsSpentUsage, type CliErrorReport, type CliTurnResult, type QuotaMark } from "../query/sdk-events.js";
 import { wireFailure, type WireFailure } from "../engine/service-requests.js";
 import { bridgeSessionId } from "../engine/session-id.js";
+import type { ModelStatement } from "../engine/model-statement.js";
 import { policyReadFault, stepGateFailure, type PluginGateServer } from "../engine/step-gate.js";
 import { createToolGate, type ToolGate } from "../query/tool-gate.js";
 import { silentDebugOutputFailure, type SilentVersions } from "../engine/stderr-signals.js";
@@ -81,7 +82,7 @@ export interface AgentHost {
    *  response of its engine owes (`UsageReports.settle`). It rejects instead, and closes the host, when the extra-usage
    *  guard stops the account, with the stop's error, or when Flywheel cannot read the debug output of the engine's
    *  version, with `silentDebugOutputFailure`. */
-  admit(agentId: string, values: StepValues, sink: AgentStepSink): Promise<AgentAdmission>;
+  admit(agentId: string, values: StepValues, sink: AgentStepSink, model?: ModelStatement): Promise<AgentAdmission>;
   /** Starts or resumes the agent from its file through the next dispatch frame. Resolves when the engine started the
    *  agent's task; rejects when the dispatcher's request failed, the dispatch was withdrawn, or the agent missed
    *  `DELIVERY_TRIES` frames. `wireModelId` is the model of the agent's request. */
@@ -680,13 +681,13 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
       }
       return `${AGENT_HOST_PLUGIN}:${name}`;
     },
-    async admit(agentId, values, sink) {
+    async admit(agentId, values, sink, model) {
       const usageStop = await settleUsage();
       if (usageStop !== undefined) throw usageStop.error;
       const silent = refusesSilent();
       if (silent !== undefined) throw silent;
       // The stop chunk ends a complete response, whose usage report the engine then owes.
-      return gate.admit(agentId, values, { item: (item) => { if (item.kind === "stop") reports.served(); sink.item(item); }, done: () => { sink.done(); }, unsent: () => { sink.unsent(); } });
+      return gate.admit(agentId, values, { item: (item) => { if (item.kind === "stop") reports.served(); sink.item(item); }, done: () => { sink.done(); }, unsent: () => { sink.unsent(); } }, model);
     },
     dispatch(agentId, listener, wireModelId) {
       const pending: Pending = { agentId, wireModelId, listener, started: Promise.withResolvers(), tries: 0 };

@@ -59,7 +59,8 @@ describe("the rotation transcript", () => {
       row(2, { type: "attachment", attachment: { type: "environment", snapshot: {
         workingDirectory: "/work/a", isWorktree: false, isGitRepo: true, additionalWorkingDirectories: [], platform: "darwin", shell: "zsh", osVersion: "Darwin 25.3.0",
       } }, rendered: [] }),
-      row(3, { type: "attachment", attachment: { type: "model", identity: { modelId: "claude-sonnet-5-5", marketingName: "Sonnet 5.5", knowledgeCutoff: "June 2026" } }, rendered: [] }),
+      row(3, { type: "attachment", attachment: { type: "model", identity: { modelId: "claude-sonnet-5-5", marketingName: "Sonnet 5.5", knowledgeCutoff: "June 2026" },
+        text: "You are powered by the model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5. Assistant knowledge cutoff is June 2026." }, rendered: [] }),
       row(4, { type: "attachment", attachment: { type: "date", date: "2026-10-06" }, rendered: [] }),
       row(5, { type: "assistant", message: { id: "msg_rotation_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", content: HISTORY[1]!.content, stop_reason: "tool_use", stop_sequence: null, usage } }),
       row(6, { type: "user", message: { role: "user", content: HISTORY[2]!.content }, sourceToolAssistantUUID: "row-5", toolUseResult: [{ type: "text", text: "R1" }] }),

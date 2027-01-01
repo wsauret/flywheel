@@ -27,6 +27,20 @@ export function wireMessages(request: RecordedRequest): readonly WireMessage[] {
   return Array.isArray(messages) ? messages : [];
 }
 
+/** Each block of a request's messages with its role, without cache marks, as a prompt cache compares them. The engine
+ *  writes a message of one text as a string once its cache mark moved on. */
+export function cachedBlocks(request: RecordedRequest): string[] {
+  return wireMessages(request).flatMap(({ role, content }) => (typeof content === "string" ? [{ type: "text", text: content }] : content)
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: each JSON value that JSON.stringify visits
+    .map((block) => JSON.stringify([role, block], (key, value: unknown) => key === "cache_control" ? undefined : value)));
+}
+
+/** Each line of a request that states a model in the engine's words. */
+export function modelLines(request: RecordedRequest): string[] {
+  return wireMessages(request).flatMap(({ content }) => typeof content === "string" ? [content] : content.flatMap(({ text }) => text ?? []))
+    .flatMap((text) => text.match(/^You are powered by the model .*$/gmu) ?? []);
+}
+
 /** The text blocks of the newest user message of a request. */
 export function lastUserTexts(request: RecordedRequest): readonly string[] {
   const last = wireMessages(request).findLast((message) => message.role === "user");

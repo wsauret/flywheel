@@ -37,6 +37,12 @@ export const register = (on) => {
     if (e.origin?.kind === "task-notification") return { drop: "Flywheel delivers agent completions itself." };
     return next(e);
   });
+  // Flywheel decides the text of each model attachment (engine/model-statement.ts). Without an answer, the engine's text stays.
+  on("prompt.attachment", async ($, e, next) => {
+    if (e.type !== "model" || e.agentId === undefined) return next(e);
+    const answer = await ask($, "model", { agentId: e.agentId, text: e.text });
+    return answer === undefined ? next(e) : { text: answer.text };
+  }).catch(($, e, next) => next(e));
   on("turn.start", async ($, e, next) => {
     if (e.agentId === undefined) await ask($, "turn", { turnId: e.turnId, text: e.text });
     return next(e);

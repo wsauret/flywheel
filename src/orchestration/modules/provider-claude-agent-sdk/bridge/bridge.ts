@@ -458,7 +458,7 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
           live.turnEnded = true;
           live.owedTurnResults += 1;
         }
-        yield* runReload(live.launched, live.acks, live.stepGate, (frame) => { Queue.offerUnsafe(live.prompt, frame); }, decision, frames);
+        yield* runReload(live.launched, live.acks, live.stepGate, (frame) => { Queue.offerUnsafe(live.prompt, frame); }, decision, frames, view.reminders);
       }).pipe(Effect.timeoutOrElse({ duration: RELOAD_BOUND_MS, orElse: () => Effect.fail(new ReloadFailure("replay", "timeout")) }))).pipe(Effect.timed);
       if (Exit.isFailure(exit)) {
         const failure = Cause.squash(exit.cause);
@@ -583,7 +583,7 @@ export function makeBridge(config: BridgeConfig): Effect.Effect<(window: Admitte
       };
       // The query reads what its engine said while reserved before anything that the engine says later.
       for (const input of reserved?.inputs ?? []) yield* onEngine(input);
-      stepGate.arm("turn-start");
+      stepGate.arm("turn-start", { reminders: view.reminders, written: plan.reminders });
       Queue.offerUnsafe(prompt, frame);
       DebugLog.record({ type: "provider.claude_sdk.query.started", payload: {
         sessionId, trigger: plan.trigger.kind, ...(plan.trigger.kind === "identity" ? { field: plan.trigger.field } : {}), historyMessages: plan.history.length, delivery: plan.delivery,
