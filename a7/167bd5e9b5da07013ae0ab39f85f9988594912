@@ -1,0 +1,82 @@
+src/tui/transcript/output-blocks/block-renderer.tsx
+  h_4b47e9e4a8b456 61
+webview/src/styles/markdown.css
+  h_4b47e9e4a8b456 14-23
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 8,384,413
+webview/src/app/files/linked-file.ts
+  h_4b47e9e4a8b456 6-7,39,47
+webview/src/app/files/file-viewer.tsx
+  h_4b47e9e4a8b456 9,20-22,52,54-55,99
+webview/src/app/transcript/blocks/text/markdown.ts
+  h_4b47e9e4a8b456 3,5,46-49,51-61,66-91,98,116-118,126,130-135
+src/tui/shell/shell-navigation.ts
+  h_4b47e9e4a8b456 76
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 239
+webview/src/app/transcript/blocks/text/markdown-view.test.ts
+  h_4b47e9e4a8b456 16-30
+webview/src/styles/viewer.css
+  h_4b47e9e4a8b456 41-73
+webview/src/app/files/file-viewer.test.ts
+  h_4b47e9e4a8b456 89-114,116,119
+webview/src/app/transcript/blocks/text/markdown.test.ts
+  h_4b47e9e4a8b456 56,65-71,77,81,109-142,165
+webview/src/app/transcript/blocks/text/markdown-view.tsx
+  h_4b47e9e4a8b456 5,23-26,31,35-36
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 66
+src/tui/transcript/output-blocks/markdown/markdown-styles.ts
+  h_4b47e9e4a8b456 23-26
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 490,493,501,507,513,517
+src/tui/transcript/output-blocks/messages/thinking-block.tsx
+  h_4b47e9e4a8b456 91
+src/tui/transcript/output-blocks/markdown/format-token.ts
+  h_4b47e9e4a8b456 6-8,207-216,222-227,284-290
+src/tui/child-viewer/child-transcript.tsx
+  h_4b47e9e4a8b456 10,36-37,58,65,80
+src/tui/transcript/output-blocks/messages/text-block.tsx
+  h_4b47e9e4a8b456 16-17,29
+webview/src/app/files/file-viewer-fixture.tsx
+  h_4b47e9e4a8b456 19,41,65
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 44
+src/tui/transcript/output-blocks/markdown/markdown-body.tsx
+  h_4b47e9e4a8b456 6-7,39-43,52-57,62-63
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 103-104,140,300
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 1191-1194
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 581,611
+src/tui/transcript/output-blocks/messages/user-message-block.tsx
+  h_4b47e9e4a8b456 175
+tests/unit/tui/transcript/output-blocks/markdown-format-token.test.ts
+  h_4b47e9e4a8b456 4,30,32,48-50,53-73,76-81
+webview/src/app/files/source-view.tsx
+  h_4b47e9e4a8b456 1-40
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 51
+src/tui/child-viewer/child-session-body.tsx
+  h_4b47e9e4a8b456 107
+src/protocol/client/reply-links.ts
+  h_4b47e9e4a8b456 1-3,11-20,29-30,37-38,42-43,55,60,70-72,83-158
+src/tui/transcript/output-blocks/markdown/link-directory.ts
+  h_4b47e9e4a8b456 1-11
+tests/unit/protocol/client/reply-links.test.ts
+  h_4b47e9e4a8b456 1-67
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a7167bd5e9b5da07013ae0ab39f85f9988594912",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
