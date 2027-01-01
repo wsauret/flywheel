@@ -318,6 +318,21 @@ test("both model sheets name providers up to the one that serves now and patch t
   }
 })
 
+test("an open Models sheet reads its roles again when the configuration or the modules change elsewhere", async () => {
+  const mounted = mountModelsSheet()
+  try {
+    await mounted.ready()
+    const reads = () => mounted.queries.filter(({ type }) => type === "modelRoles").length
+    const before = reads()
+    const row = mounted.row("Main agent")
+    await mounted.changeSettings("2")
+    assert.equal(reads(), before + 1)
+    assert.equal(mounted.row("Main agent"), row)
+  } finally {
+    mounted.dispose()
+  }
+})
+
 test("model options follow scoped eligibility without losing row identity or pending effort", async () => {
   const mounted = mountModelsSheet()
   try {

@@ -81,7 +81,7 @@ const nordSettings: PanelSettings = {
   allowTrainingRoutes: false,
   problems: [],
   profile: { displayName: "Default", count: 1 },
-  configProblems: [],
+  configProblems: [], revision: "1",
 }
 
 /** What a write takes once the shown chat has answered. */

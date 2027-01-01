@@ -39,6 +39,8 @@ interface ModelModalDeps {
   appService: Pick<AttachedRuntimeClient, "query" | "dispatch" | "subscribe" | "onLane">
   foregroundSessionId?: Accessor<string | undefined>
   workflowAgent?: Accessor<boolean>
+  /** Changes when the configuration or the enabled modules change, on which the roles and their saved models depend. */
+  settingsRevision: Accessor<string>
   openAvailableModels?: (defaults?: HeldReading<RuntimeAuthView>) => void
   /** The title of the foreground chat, which Effort names when
    *  the chat is the transcript in view (PI-INTERACTION-019). */
@@ -112,6 +114,7 @@ export function useModelModal(deps: ModelModalDeps): ModelModalHook {
     listed: () => state.listed,
     slot: () => state.slot,
     workflowAgent: () => deps.workflowAgent?.() === true,
+    settingsRevision: deps.settingsRevision,
   }))
   const list = () => readings().list.held()
   const choices = () => readings().choices.held()

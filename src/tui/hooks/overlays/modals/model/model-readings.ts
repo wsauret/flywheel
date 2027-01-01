@@ -45,7 +45,7 @@ interface ContentOwner {
 }
 
 /** The readings of one chat, one agent or one run. They outlive a close, so a reopened list shows its rows at once.
- *  Each list waits for the auth of its scope, whose revision reads it again. */
+ *  Each list waits for the auth of its scope. A new revision of that auth or of the settings reads it again. */
 export function createModelReadings(client: Pick<AttachedRuntimeClient, "query" | "subscribe" | "onLane">, input: {
   readonly sessionId: string | undefined
   readonly workflow: WorkflowModelsTarget | undefined
@@ -59,6 +59,8 @@ export function createModelReadings(client: Pick<AttachedRuntimeClient, "query" 
   /** The seat whose picker is open. */
   readonly slot: Accessor<ModelSelectionSlot | undefined>
   readonly workflowAgent: Accessor<boolean>
+  /** Changes when the configuration or the enabled modules change. */
+  readonly settingsRevision: Accessor<string>
 }) {
   const { sessionId, workflow } = input
   const session = createLiveReading(() => sessionId === undefined ? undefined : authSource(client, { kind: "session", sessionId }, input.open()))
@@ -80,6 +82,7 @@ export function createModelReadings(client: Pick<AttachedRuntimeClient, "query" 
     if (view !== undefined) return catalogRevision(view)
     return workflow || (input.scope() === "defaults" ? defaults : session).held().kind === "failed" ? "unknown" : undefined
   })
+  const revision = () => `${catalog()}/${input.settingsRevision()}`
   const profileKeys = { session: createProfileKey(() => auth("session")), defaults: createProfileKey(() => auth("defaults")) }
   /** Names whose rows the readings want. Another profile is another scope, because its rows are other entries. */
   const scopeKey = createMemo(() => {
@@ -100,12 +103,12 @@ export function createModelReadings(client: Pick<AttachedRuntimeClient, "query" 
     return { scope, slot, options, seat: seats.find((row) => sameSlot(row.slot, slot)) }
   }
   const list = createReading<ModelList>(client, () => {
-    return { key: scopeKey(), revision: catalog(), read: input.open() && input.listed() && catalog() !== undefined ? () => readList(readScope()) : undefined }
+    return { key: scopeKey(), revision: revision(), read: input.open() && input.listed() && catalog() !== undefined ? () => readList(readScope()) : undefined }
   })
   const choices = createReading<ModelChoices>(client, () => {
     const slot = input.slot()
     if (slot === undefined) return undefined
-    return { key: `${scopeKey()}/${slot.roleId}`, revision: catalog(), read: input.open() && catalog() !== undefined ? () => readChoices(readScope(), slot) : undefined }
+    return { key: `${scopeKey()}/${slot.roleId}`, revision: revision(), read: input.open() && catalog() !== undefined ? () => readChoices(readScope(), slot) : undefined }
   })
   /** What names the content of `held`: the chosen scope and its auth, or the last ones while their rows stand in. */
   const ownerOf = (held: Accessor<Held<unknown>>) => createMemo<ContentOwner | undefined>((previous) =>

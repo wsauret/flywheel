@@ -122,6 +122,10 @@ export function mountModelsSheet(kind: "models" | "model" = "models", held: { au
         })
         await tick()
       },
+      async changeSettings(revision: string): Promise<void> {
+        setState((current) => ({ ...current, panelSettings: currentHeld(fakePanelSettings({ revision })) }))
+        await tick()
+      },
       refreshes: () => mutations.filter((mutation) => mutation.type === "auth.catalog.refresh"),
       click(label: string): void {
         const button = nodes(root).find((node) => node.tag === "button" && textContent(node).includes(label))

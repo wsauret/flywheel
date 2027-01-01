@@ -1,5 +1,6 @@
 import type { ModuleProtocolRow, ModulePreset, RuntimeModulesView, WorkflowsMode } from "../runtime/module-protocol-types.js"
 import { MODULE_PRESETS } from "../runtime/module-ids.js"
+import type { RuntimeConfigView } from "../settings/runtime-config-protocol-types.js"
 
 /** How every client reads and names the runtime's capability view, so the
  *  terminal and the web client show one vocabulary for one selection. */
@@ -60,4 +61,11 @@ export function moduleUnavailableReason(view: Pick<RuntimeModulesView, "moduleId
     return `Enable ${labels.join(", ")} first`
   }
   return module.dependencyError
+}
+
+/** Changes when the configuration or the enabled modules change. The model roles that the settings offer and the
+ *  models saved for them depend on both, so an open list of them reads again on a new revision. The two views arrive
+ *  separately, and the runtime can publish the configuration before the modules that it turns on or off. */
+export function settingsRevision(config: Pick<RuntimeConfigView, "revision"> | undefined, modules: Pick<RuntimeModulesView, "descriptorIdentity"> | undefined): string {
+  return `${config?.revision}/${modules?.descriptorIdentity}`
 }

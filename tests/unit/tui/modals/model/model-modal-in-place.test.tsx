@@ -31,7 +31,7 @@ const ROLES = ["chat", "workflow-agent", "explorer", "reviewer", "implementer"] 
 type Held = "auth" | "defaults" | "rows" | "options" | "save" | "reset"
 
 /** The real controller and view over a runtime whose answers of the types in `held` wait for `answer`. */
-async function mountModels(options: { readonly height?: number; readonly records?: () => readonly string[]; readonly models?: () => number; readonly fast?: boolean; readonly profiles?: readonly string[]; readonly defaultsProfile?: string; readonly savedIn?: string } = {}) {
+async function mountModels(options: { readonly height?: number; readonly records?: () => readonly string[]; readonly roles?: () => readonly string[]; readonly models?: () => number; readonly fast?: boolean; readonly profiles?: readonly string[]; readonly defaultsProfile?: string; readonly savedIn?: string } = {}) {
   const held = new Set<Held>()
   let parked: { readonly type: Held; readonly run: () => void; readonly fail: () => void }[] = []
   const later = <T,>(type: Held, value: () => T): Promise<T> => held.has(type)
@@ -58,6 +58,7 @@ async function mountModels(options: { readonly height?: number; readonly records
     "model.reset_assignments": (command) => { writes.push(command); return later("reset", () => ({ rows: ROLES.map((id) => row("reset", id)) })) },
   })
   const overlay = createOverlayLayers()
+  const [settings, setSettings] = createSignal("1")
   const [front] = createSignal<string | undefined>("session-1")
   let hook!: ReturnType<typeof useModelModal>
   function App() {
@@ -66,6 +67,7 @@ async function mountModels(options: { readonly height?: number; readonly records
       renderModal: () => <ModelModal state={hook.modelModalState()} onClose={() => {}} onSelect={hook.selectModelItem} onToggleFast={hook.toggleFast} onRetry={hook.retryRead} />,
       showToast: ({ message }) => { toasts.push(message) },
       foregroundSessionId: front,
+      settingsRevision: settings,
       foregroundTitle: () => "Fix the login",
       openAvailableModels: () => {},
       appService: {
@@ -77,7 +79,7 @@ async function mountModels(options: { readonly height?: number; readonly records
           "workflow.modelRecords": () => ({ records: ["alpha", "bravo", "charlie", "delta"].map((id) => ({ phaseId: "work", definitionId: id, roleId: `brief.${id}` })) }),
           modelAssignments: ({ scope, slots }) => {
             reads.push(`rows ${scope.kind}`)
-            const wanted = options.records ? options.records().map((id) => `brief.${id}`) : ROLES
+            const wanted = options.records ? options.records().map((id) => `brief.${id}`) : options.roles?.() ?? ROLES
             return later("rows", () => slots.filter(({ roleId }) => wanted.some((id) => id === roleId)).map(({ roleId }) => row(source(scope.kind), roleId)))
           },
           modelOptions: ({ scope, slot }) => {
@@ -116,6 +118,8 @@ async function mountModels(options: { readonly height?: number; readonly records
     scroll: () => descendants(result.renderer.root).find((node) => node instanceof ScrollBoxRenderable)!,
     /** The text of the highlighted row. */
     highlighted: () => texts().find((node) => /^\s*> \S/.test(node.plainText))?.plainText.trim() ?? "",
+    /** Publishes a change of the configuration or of the enabled modules. */
+    changeSettings: async (revision: string) => { setSettings(revision); await settle() },
     /** Publishes a new catalog revision of `scope`, also under another profile. */
     publish: async (scope: RuntimeAuthStatusScope, revision: number, id = profile) => {
       profile = id
@@ -220,6 +224,22 @@ describe("the Models modal updates in place", () => {
     expect(view.node("Role chat")).toBe(node!)
     expect(view.highlighted()).toContain(chosen!)
     expect(view.toasts).toEqual(["Reset model assignments: This session"])
+  })
+
+  test("an open list drops and gains the roles of a module that is turned off and on elsewhere, and keeps the highlight", async () => {
+    let roles: readonly string[] = ROLES
+    const view = await mountModels({ roles: () => roles })
+    view.hook().openModelsModal()
+    await view.settle()
+    const top = view.places("This session", "Role chat")
+    roles = ROLES.filter((id) => id !== "reviewer")
+    await view.changeSettings("2")
+    expect(view.frame()).not.toContain("Role reviewer")
+    roles = ROLES
+    await view.changeSettings("3")
+    expect(view.frame()).toContain("Role reviewer")
+    expect(view.places("This session", "Role chat")).toEqual(top)
+    expect(view.frame()).toContain(">Role chat")
   })
 
   test("a new catalog keeps the highlight on its workflow record while records arrive and leave", async () => {

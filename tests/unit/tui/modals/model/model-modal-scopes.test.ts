@@ -119,6 +119,7 @@ async function withModal(foreground: string | undefined, run: (harness: ModalHar
         showToast: (toast) => { toasts.push(toast.message) },
         appService: { query, dispatch, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } }, onLane: fakeLanes().onLane } satisfies Pick<AttachedRuntimeClient, "query" | "dispatch" | "subscribe" | "onLane">,
         foregroundSessionId,
+        settingsRevision: () => "1",
         workflowAgent: () => opts.workflowAgent === true,
         openAvailableModels: opts.openAvailableModels,
         foregroundTitle: () => opts.title,

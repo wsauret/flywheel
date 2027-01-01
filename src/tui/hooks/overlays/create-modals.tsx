@@ -23,6 +23,7 @@ import type { RuntimeConfigCache } from "../state/runtime/create-runtime-config-
 import type { AuthModalHook } from "./modals/auth/auth-modal-types.js"
 import { paidModeAwaitsAnswer, subscriptionSpendConsentNeedsReview } from "../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import { PAID_USE_SETTINGS_LOAD_FAILURE } from "../../../protocol/client/auth/provider-account-copy.js"
+import { settingsRevision } from "../../../protocol/client/capabilities.js"
 import type { BackgroundModalHook, useBackgroundModal } from "./modals/use-background-modal.js"
 import type { ModelModalHook } from "./modals/model/use-model-modal.js"
 import type { WorkflowModelsTarget } from "./modals/model/model-readings.js"
@@ -259,6 +260,7 @@ export function createModalModals(deps: ModalsDeps) {
     const modelModal = useModelModal({
       modal: treeModal,
       workflowAgent: () => signals.sessionKind() === "workflow-agent",
+      settingsRevision: () => settingsRevision(deps.runtimeConfig.view(), signals.moduleSelection()),
       openAvailableModels: defaults => { void auth.open((controller) => controller.openAvailableModels(true, defaults), stillOnParent()) },
       renderModal: () => <LazyModelModal state={modelModal.modelModalState()} onClose={modelModal.closeModelModal} onSelect={modelModal.selectModelItem} onToggleFast={modelModal.toggleFast} onRetry={modelModal.retryRead} />,
       showToast: services.showToast,

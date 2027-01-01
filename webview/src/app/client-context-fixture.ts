@@ -75,7 +75,7 @@ export function fakePanelSettings(fields: Partial<PanelSettings> = {}): PanelSet
     header: [], headerTabs: 1, disabledPromptSections: [], showThinking: true, showBuild: false, writeSyntaxTheme: "nord", diffColors: "theme",
     compatibleRendering: "auto", sessionListPreview: 5, sessionListSide: "right", reduceMotion: false, fontTipDismissed: false,
     profileId: "default", providerSettings: [], gitAiAttribution: false, allowTrainingRoutes: false, problems: [],
-    profile: { displayName: "Default", count: 1 }, configProblems: [],
+    profile: { displayName: "Default", count: 1 }, configProblems: [], revision: "1",
     ...fields,
   }
 }

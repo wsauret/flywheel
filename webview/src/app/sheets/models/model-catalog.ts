@@ -1,4 +1,4 @@
-import { currentOf } from "../../../../../src/protocol/runtime/reading.js"
+import { currentOf, shownOf } from "../../../../../src/protocol/runtime/reading.js"
 import { createEffect, createMemo, on, onCleanup, type Accessor } from "solid-js"
 import type { RuntimeAuthStatusScope } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { describeFailure } from "../../../client/format/failure-message.js"
@@ -14,7 +14,8 @@ export function createModelCatalog(scope: Accessor<RuntimeAuthStatusScope>) {
     return defaultAuthStatus.kind === "ready" ? defaultAuthStatus.value.auth : undefined
   })
   const profile = () => auth()?.profile
-  const revision = createMemo(() => auth()?.eligibilityRevision)
+  // The roles and their saved models also depend on the configuration and on the enabled modules.
+  const revision = createMemo(() => `${auth()?.eligibilityRevision}/${shownOf(client.state().panelSettings)?.revision}`)
   const profileId = createMemo(() => profile()?.id)
   const sessionId = createMemo(() => {
     const current = scope()

@@ -104,6 +104,7 @@ export async function withHarness(run: (harness: Harness) => Promise<void>): Pro
           dispatch,
         } satisfies Pick<AttachedRuntimeClient, "query" | "dispatch" | "subscribe" | "onLane">,
         foregroundSessionId,
+        settingsRevision: () => "1",
       })
       void Promise.resolve(run({ overlay, modal, modelModal, assignmentCalls, optionCalls, optionSlots, saveCalls, toasts, scopes, slots, commands, publishCatalog }))
         .then(resolve, reject)

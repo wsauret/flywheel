@@ -42,6 +42,7 @@ function harness(roleId: string) {
     showToast: (toast) => toasts.push(toast.message),
     appService: service,
     foregroundSessionId: () => "session-a",
+    settingsRevision: () => "1",
   })
   return { hook, queries, saves, modals, toasts }
 }

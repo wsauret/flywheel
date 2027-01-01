@@ -5,7 +5,7 @@ import { currentOf, type Current, type Held } from "../../../src/protocol/runtim
 import type { RuntimeConnection } from "../../../src/protocol/client/runtime/connection.js"
 import type { ModelSelectionSlot } from "../../../src/protocol/auth/model-assignment-protocol-types.js"
 import type { ModuleConfigBooleanControl, ModuleConfigNumberListControl, ModuleProtocolRow, RuntimeModulesView } from "../../../src/protocol/runtime/module-protocol-types.js"
-import { capabilityPreset, type CapabilityPresetReading } from "../../../src/protocol/client/capabilities.js"
+import { capabilityPreset, settingsRevision, type CapabilityPresetReading } from "../../../src/protocol/client/capabilities.js"
 import type { WriteSyntaxThemeId } from "../../../src/protocol/settings/write-syntax-theme.js"
 import type { RuntimeRoleAssignmentEntry } from "../../../src/protocol/auth/role-protocol-types.js"
 import type { RuntimeAuthProfileView } from "../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -58,6 +58,8 @@ export type PanelModuleSetting =
 
 /** The panel's settings rows that belong to the workspace, not to a session. */
 export interface WorkspaceSettings {
+  /** The `settingsRevision` of these settings. */
+  readonly revision: string
   /** The runtime's capability view, as its last module patch or read published it. */
   readonly capabilities: RuntimeModulesView
   readonly moduleIds: readonly ModuleId[]
@@ -204,6 +206,7 @@ export async function readWorkspaceSettings(connection: Pick<RuntimeConnection, 
     }
   }
   return {
+    revision: settingsRevision(config.config, view),
     capabilities: view,
     moduleIds: view.modules.filter((module) => module.effective).map((module) => module.id),
     capabilitiesOn: switchable.filter((module) => module.effective).length,
