@@ -75,10 +75,10 @@ it("offers Cancel on the line of a running subagent under the pointer in a trans
     const lines = () => result.captureCharFrame().split("\n")
     const finished = lines().findIndex((line) => line.includes("Review the change"))
     const running = lines().findIndex((line) => line.includes("Trace recovery"))
-    const pointAt = async (row: number) => { await result.mockMouse.moveTo(6, row); await result.flush(); return lines()[row + 1]! }
+    const pointAt = async (row: number) => { await result.mockMouse.moveTo(6, row); await result.flush(); return lines()[row]! }
     expect(running).toBe(finished + 2)
     expect(await pointAt(finished)).not.toContain("Cancel")
-    await result.mockMouse.click((await pointAt(running)).indexOf("Cancel") + 1, running + 1)
+    await result.mockMouse.click((await pointAt(running)).indexOf("Cancel") + 1, running)
     expect(stopChild.mock.calls).toEqual([["running-call", "Trace recovery", { kind: "subagent", interruptible: false }]])
   } finally {
     result.renderer.destroy()

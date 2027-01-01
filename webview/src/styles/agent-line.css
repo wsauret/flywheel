@@ -45,6 +45,15 @@
 @media (hover: hover) {
   :is(.agent-line-own, .agent-line.nested):hover:has(.agent-line-open:not([aria-disabled="true"], [aria-current])) { background: var(--fw-list-hover); border-radius: var(--fw-radius); }
   @container pane (min-width: 40rem) {
+    /* The controls follow the header (PI-INTERACTION-151). Each call changes the line below, so that line lends the
+       button no width and cannot move them. It still paints across the row, and a press anywhere in the row opens the agent. */
+    .agent-line-own .agent-line { position: relative; container-type: inline-size; }
+    .agent-line-own .agent-line-open { flex: 0 1 auto; }
+    .agent-line-own .agent-line-open::after { content: ""; position: absolute; inset: 0; border-radius: var(--fw-radius); }
+    .agent-line-own .agent-line-open:focus-visible { outline: none; }
+    .agent-line-own .agent-line-open:focus-visible::after { outline: 1px solid var(--fw-focus); outline-offset: -2px; }
+    .agent-line-own .agent-line-status { --agent-status-width: calc(100cqi - var(--fw-gutter) - var(--fw-s2)); width: var(--agent-status-width); margin-inline-end: calc(-1 * var(--agent-status-width)); }
+    .agent-line-own .agent-line-controls { position: relative; align-self: flex-start; }
     /* Keep actions in the tab order while focus moves off Open. */
     .agent-line-controls:not(:empty) { display: flex; opacity: 0; pointer-events: none; }
     .agent-line:not([data-menu]):is(:hover:not([data-acted]), :has(:focus-visible)) > .agent-line-controls:not(:empty) { opacity: 1; pointer-events: auto; }

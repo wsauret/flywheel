@@ -77,7 +77,7 @@ it.each([
   expect(spanWith(render, mark)?.fg.equals(resolvedTheme[color])).toBe(true)
   if (state.status === "active") {
     expect(spanWith(render, "Read")?.fg.equals(resolvedTheme.chatCodeType)).toBe(true)
-    expect(spanWith(render, "src/file.ts")?.fg.equals(resolvedTheme.text)).toBe(true)
+    expect(spanWith(render, "src/file.ts")?.fg.equals(resolvedTheme.textSubtle)).toBe(true)
   }
 })
 
@@ -107,17 +107,29 @@ it.each([48, 80])("wraps the stored model, effort and completed or partial resul
   }
 })
 
-it("puts the controls beside the state under the pointer without moving the row", async () => {
+it("puts the controls right after the identity under the pointer without moving the row", async () => {
   const render = await renderBlock(() => ({ ...base, status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "" }, linkUri: "flywheel://session/child" }), 100, heldChild(["subagent.resume", "background.terminate"]))
   const rest = rowsOf(render)
   expect(rest).toEqual(["• Explorer · Trace rendering · model high · 7s", "  └ ✗ Failed", "  Rate limited"])
   await render.mockMouse.moveTo(5, 0)
   await render.renderOnce()
-  expect(rowsOf(render)).toEqual([rest[0], expect.stringMatching(/^  └ ✗ Failed\s+Resume\s+Cancel/), "  Rate limited"])
+  expect(rowsOf(render)).toEqual([expect.stringMatching(/ · 7s\s{2,3}Resume\s{2,4}Cancel$/), rest[1], rest[2]])
   expect(spanWith(render, "Trace rendering")?.fg.equals(resolvedTheme.textBright)).toBe(true)
   await render.mockMouse.moveTo(5, 5)
   await render.renderOnce()
   expect(rowsOf(render)).toEqual(rest)
+})
+
+it("puts the controls on the identity line also where it is full, without moving the row", async () => {
+  const opened: string[] = []
+  const render = await renderBlock(() => base, 50, heldChild(["subagent.interrupt", "background.terminate"]), undefined, (uri) => opened.push(uri))
+  const rest = rowsOf(render)
+  await render.mockMouse.moveTo(5, 0)
+  await render.renderOnce()
+  const rows = rowsOf(render)
+  expect(rows).toEqual([expect.stringMatching(/^• Explorer · Trace.*Interrupt\s+Cancel$/), rest[1]])
+  await render.mockMouse.click(rows[0]!.indexOf("Cancel"), 0)
+  expect(opened).toEqual([])
 })
 
 it("hangs the agents of a subagent under it at every depth, also when they arrive late, and opens them", async () => {
@@ -201,7 +213,7 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
     report: (message) => { throw new Error(message) },
   })
   const click = async (label: string) => {
-    const y = 1
+    const y = 0
     await render.mockMouse.moveTo(3, y)
     await render.renderOnce()
     const rows = render.captureCharFrame().split("\n")

@@ -23,10 +23,10 @@ import { bindStyledTextContent } from "../../../context/find/reactive-text.js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
 import { childProcessControl, primaryProcessControl, processControlChunks, useProcessToggle, type RowProcessControl, rowProcessControl, type RowProcessControls } from "../stop-affordance.js"
 import { useHeaderToggle } from "../use-body-toggle.js"
-import { fitChunks, textChunksEqual } from "../../../terminal/text.js"
+import { chunksWidth, fitChunks, textChunksEqual } from "../../../terminal/text.js"
 import { useTickPool } from "../../../context/tick-pool-context.js"
 import { wrapToolRowChunks } from "../tools/tool-row-wrap.js"
-import { agentLineChunks, detailChunks, spread } from "./agent-line.js"
+import { agentLineChunks, detailChunks } from "./agent-line.js"
 
 export interface AgentGroupBlockProps {
   readonly block: AgentGroupBlockModel
@@ -91,8 +91,9 @@ function SubagentBlock(props: AgentGroupBlockProps) {
   })
   const [pointed, setPointed] = createSignal(false)
   const shownControls = createMemo(() => pointed() ? lineControls() : [])
+  const controlChunks = () => shownControls().flatMap(({ label }) => processControlChunks(theme, label, action.controlHovered(label)))
   const clock = useTickPool().createSharedTick(1000, () => agentGroupClockRuns(props.block))
-  const header = createMemo(() => {
+  const identity = createMemo(() => {
     clock()
     const id = sessionId()
     const roles = id !== undefined && ownsSubagent(props.block) ? controls?.roleView?.(id) : undefined
@@ -106,16 +107,21 @@ function SubagentBlock(props: AgentGroupBlockProps) {
         chunks.push(stFg(color)(part.text))
       }
     }
-    return new StyledText(wrapToolRowChunks([], chunks, measured.width()))
+    return wrapToolRowChunks([], chunks, measured.width())
+  })
+  /** The controls follow the identity on its last line, which gives up its end to them when it is full, so the row keeps its height. */
+  const header = createMemo(() => {
+    const chunks = identity()
+    const end = controlChunks()
+    const last = chunks.findLastIndex(({ text }) => text === "\n") + 1
+    return new StyledText([...chunks.slice(0, last), ...fitChunks(chunks.slice(last), Math.max(0, measured.width() - chunksWidth(end))), ...end])
   })
   const content = createMemo(() => {
     const { mark, fact } = line()
     const prefix = [stFg(theme.borderSubtle)("└ "), stFg(markColor(mark, theme))(`${MARKS[mark]} `)]
-    const detail = detailChunks(fact, theme)
+    const detail = detailChunks(fact, theme, theme.textSubtle)
     if (mark === "done") return new StyledText(wrapToolRowChunks(prefix, detail, measured.width()))
-    const end = shownControls().flatMap(({ label }) => processControlChunks(theme, label, action.controlHovered(label)))
-    const chunks = [...prefix, ...detail]
-    return new StyledText(end.length ? spread(chunks, end, measured.width(), theme) : fitChunks(chunks, measured.width()))
+    return new StyledText(fitChunks([...prefix, ...detail], measured.width()))
   })
   const quiet = createMemo(() => {
     const said = line().quiet
@@ -136,18 +142,18 @@ function SubagentBlock(props: AgentGroupBlockProps) {
   }, undefined, { equals: (a, b) => a !== undefined && b !== undefined && textChunksEqual(a.chunks, b.chunks) })
   const landingBackground = useLandingBackground(() => [props.block.id, props.block.toolUseId])
   function controlAt(event: MouseEvent): RowProcessControl | undefined {
-    const text = content().chunks.map((chunk) => chunk.text).join("")
-    return shownControls().find((control) => hitsLabel(event, lineText, text, control.label))
+    const text = header().chunks.map((chunk) => chunk.text).join("")
+    return shownControls().find((control) => hitsLabel(event, headerText, text, control.label))
   }
-  let lineText: TextRenderable | undefined
+  let headerText: TextRenderable | undefined
   return <BlockFrame gutter={gutter}><box flexDirection="column">
     <box flexDirection="column" backgroundColor={landingBackground() ?? action.background()} {...action.handlers}
       onMouseOver={(event) => { setPointed(true); action.handlers.onMouseOver(event) }}
       onMouseMove={(event) => { setPointed(true); action.handlers.onMouseMove(event) }}
       onMouseOut={(event) => { setPointed(false); action.handlers.onMouseOut(event) }}>
       <box ref={measured.ref} selectable={false} width="100%" flexDirection="column">
-        <text ref={bindStyledTextContent(header)} width="100%" overflow="hidden" wrapMode="none" />
-        <text ref={(el) => { lineText = el; bindStyledTextContent(content)(el) }} width="100%" overflow="hidden" wrapMode="none" />
+        <text ref={(el) => { headerText = el; bindStyledTextContent(header)(el) }} width="100%" overflow="hidden" wrapMode="none" />
+        <text ref={bindStyledTextContent(content)} width="100%" overflow="hidden" wrapMode="none" />
       </box>
       <Show when={quiet() !== undefined}><text ref={bindStyledTextContent(() => quiet() ?? new StyledText([]))} overflow="hidden" wrapMode="none" /></Show>
     </box>

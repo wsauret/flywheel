@@ -132,7 +132,7 @@ A subagent in the parent transcript shows its type in bold accent color, its goa
 
 ## PI-INTERACTION-151: A subagent line fits a narrow width
 
-A narrow subagent row keeps its state mark and wraps its header and completion preview rather than hiding the model or cutting the result. The persona, model and effort show in the opened agent and in the agents list. Choosing the line opens the agent, also after it settled, and the line never shows an expand or collapse control. Interrupt, Resume and Cancel show as the agent's state admits: on hover or focus on a wide web pane and in the terminal, else in a menu at the end of the line.
+A narrow subagent row keeps its state mark and wraps its header and completion preview rather than hiding the model or cutting the result. The opened agent and the agents list also show its type, model and effort. Choosing the line opens the agent, also after it settled, and the line never expands or collapses. Interrupt, Resume and Cancel show as the agent's state admits. On a wide web pane and in the terminal, hover or focus shows them on the header line after the elapsed time. Elsewhere a menu ends the line.
 
 ## PI-INTERACTION-152: A subagent row follows its start and each resume
 
@@ -196,7 +196,7 @@ When narration resumes after tool work, every client uses ordinary message spaci
 
 ## PI-INTERACTION-159: Running work never looks disabled
 
-Messages take priority over routine tool headers. Completed counts, tool failure counts, tool error messages and exit codes use muted, regular text. Tool names use regular weight. Running work uses normal contrast. A running call in a terminal tool group has a bold green tree branch instead of a dot, with or without hover. Other running rows and the group heading keep their animated markers. System errors, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
+Messages take priority over routine tool headers. Completed counts, tool failure counts, tool error messages and exit codes use muted, regular text. Tool names use regular weight. Running work uses normal contrast, but a subagent's newest call is dimmer. A running call in a terminal tool group has a bold green tree branch instead of a dot, with or without hover. Other running rows and the group heading keep their animated markers. System errors, warnings and requests for input retain their emphasis. A row with nothing to open reads as a plain row, not a disabled one.
 
 ## PI-INTERACTION-160: A launched workflow appears in its session as a named row
 

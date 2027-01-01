@@ -25,8 +25,8 @@ export function spread(left: readonly TextChunk[], right: readonly TextChunk[], 
   return [...shown, stFg(theme.text)(" ".repeat(Math.max(0, width - chunksWidth(shown) - rightWidth))), ...right]
 }
 
-export function activityChunks(activity: ToolPresentation, theme: AgentLineTheme): TextChunk[] {
-  return [stFg(theme.chatCodeType)(activity.name), stFg(theme.text)(activity.detail === "" ? "" : ` ${activity.detail}`)]
+export function activityChunks(activity: ToolPresentation, theme: AgentLineTheme, text = theme.text): TextChunk[] {
+  return [stFg(theme.chatCodeType)(activity.name), stFg(text)(activity.detail === "" ? "" : ` ${activity.detail}`)]
 }
 
 /** The word for where an agent's tools run, before what the agent does. */
@@ -34,11 +34,11 @@ export function environmentChunks(environment: string | undefined, theme: Pick<A
   return environment === undefined ? [] : [stFg(theme.textMuted)(`${environment} · `)]
 }
 
-export function detailChunks(detail: WorkflowAgentDetail | undefined, theme: AgentLineTheme): TextChunk[] {
+export function detailChunks(detail: WorkflowAgentDetail | undefined, theme: AgentLineTheme, activityText = theme.text): TextChunk[] {
   if (detail === undefined) return []
   return [
     ...environmentChunks(detail.environment, theme),
-    ...(detail.kind === "activity" ? activityChunks({ name: detail.tool, detail: detail.text }, theme) : [stFg(detail.kind === "reason" ? theme.error : theme.textMuted)(detail.text)]),
+    ...(detail.kind === "activity" ? activityChunks({ name: detail.tool, detail: detail.text }, theme, activityText) : [stFg(detail.kind === "reason" ? theme.error : theme.textMuted)(detail.text)]),
   ]
 }
 
