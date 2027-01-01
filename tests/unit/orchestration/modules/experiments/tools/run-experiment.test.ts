@@ -336,6 +336,36 @@ test("a stop during the reference screening runs no command in the worktree and 
   expect(commands.some((line) => line.endsWith("measure"))).toBe(false)
 })
 
+test.each([
+  { name: "an untouched worktree", after: "tree", status: "idle" },
+  { name: "a worktree that the cut command changed", after: "changed", status: "interrupted" },
+] as const)("an interrupt ends the running command, records nothing, and leaves $name $status", async ({ after, status }) => {
+  const operation = testExperimentOperation()
+  const interrupt = new AbortController()
+  const trees = ["tree", after, after]
+  let ended = false
+  const tool = createRunExperimentTool({
+    replay: async () => snapshot, operation, platform: "linux", scratchDir: "/scratch", prepareScratch: async () => {}, record: async () => {},
+    // The owned command reports the ended container; it settles only through its signal.
+    run: async (_command, options) => {
+      const cut = Promise.withResolvers<void>()
+      options?.signal?.addEventListener("abort", () => { cut.resolve() })
+      if (options?.signal === undefined) cut.resolve()
+      queueMicrotask(() => { interrupt.abort() })
+      await cut.promise
+      ended = options?.signal !== undefined
+      return { exitCode: null, stdout: "", stderr: "", stdoutBytes: new Uint8Array(), timedOut: false }
+    },
+    captureTree: async () => trees.shift() ?? after,
+  })
+
+  const response = await tool.execute({}, { ...context, signal: interrupt.signal })
+
+  expect(ended).toBe(true)
+  expect(response).toEqual({ outcome: "error", content: "The measurement was interrupted. Nothing was recorded." })
+  expect(operation.snapshot()).toEqual({ status })
+})
+
 test("refuses a proxy file inside the measured tree, through any spelling of its path, before anything runs", async () => {
   const { workDir, scratchDir } = await proxySetup()
   await Bun.write(join(workDir, "..proxy.sh"), "echo")

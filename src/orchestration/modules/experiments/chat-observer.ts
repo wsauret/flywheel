@@ -24,6 +24,8 @@ const RESUME_NOTIFICATION = formatRuntimeNotification({
 const AUTO_RESUME_TURN_LIMIT = 200
 
 export interface ExperimentChatObserverContext {
+  /** The loop mode already read for the model request, without a store read. */
+  readonly active: () => boolean
   readonly replay: () => Promise<ExperimentSnapshot | undefined>
   /** The measured result that log_experiment has not settled yet. */
   readonly pendingResult: () => Promise<PendingExperimentResult | undefined>
@@ -41,13 +43,15 @@ export interface ExperimentChatObserver {
 }
 
 /** Continues an active experiment from durable state when a turn that ran one
- *  ends, tells the person why the loop stopped, and gives a context reset the
- *  run record. */
+ *  ends, tells the person why the loop stopped or waits, and gives a context
+ *  reset the run record. */
 export function createExperimentChatObserver(
   context: ExperimentChatObserverContext,
 ): ExperimentChatObserver {
   /** When this turn first called run_experiment. */
   let experimentStartedAt: number | undefined
+  /** The person was told of the interrupted operation that still stands. */
+  let interruptionShown = false
 
   return {
     onToolInput(toolUse): void {
@@ -56,9 +60,23 @@ export function createExperimentChatObserver(
     async onTurnComplete(reason): Promise<void> {
       const startedAt = experimentStartedAt
       experimentStartedAt = undefined
-      if (startedAt === undefined) return
+      // A run can have stopped the loop in this turn. Replay it even if the
+      // request's shared projection already shows the stop.
+      if (startedAt === undefined && !context.active()) {
+        interruptionShown = false
+        return
+      }
       const snapshot = await context.replay()
-      if (!snapshot || snapshot.configuration === null) return
+      if (!snapshot) return
+      // Every operation is refused until the person discards the interrupted
+      // one (PI-AGENT-122). The loop waits for that and is not ended, because
+      // an interruption is no end of a loop (PI-AGENT-013). The turn that
+      // continues after a crash can end without run_experiment, so every turn
+      // of an active loop reads the durable hold.
+      const interruption = snapshot.mode.active ? await context.interruption() : undefined
+      if (interruption !== undefined && !interruptionShown) context.showSystemMessage(interruption)
+      interruptionShown = interruption !== undefined
+      if (interruptionShown || startedAt === undefined || snapshot.configuration === null) return
       const stopReason = experimentStopReason(snapshot.configuration, snapshot.runs)
       if (!snapshot.mode.active) {
         // log_experiment stopped the loop with the run that it settled. Only
@@ -66,14 +84,6 @@ export function createExperimentChatObserver(
         // run_experiment the stopped loop refused.
         const lastRun = snapshot.runs.at(-1)
         if (stopReason !== null && lastRun !== undefined && lastRun.timestamp > startedAt) context.showSystemMessage(stopReason)
-        return
-      }
-      // Every operation is refused until the person discards the interrupted
-      // one (PI-AGENT-122). The loop waits for that and is not ended, because
-      // an interruption is no end of a loop (PI-AGENT-013).
-      const interruption = await context.interruption()
-      if (interruption !== undefined) {
-        context.showSystemMessage(interruption)
         return
       }
       // A loop is active past its stop rule when the person started it again

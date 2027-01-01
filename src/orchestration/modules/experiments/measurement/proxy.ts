@@ -55,6 +55,8 @@ export async function measureExperimentProxy(input: {
   readonly command: string
   readonly metricName: string
   readonly run: OwnedCommandRunner
+  /** Ends the running command when it aborts. */
+  readonly signal?: AbortSignal | undefined
 }): Promise<ProxyMeasurement> {
   const result = await runExperimentCommands({
     platform: input.platform,
@@ -63,6 +65,7 @@ export async function measureExperimentProxy(input: {
     checksCommand: null,
     timeoutSeconds: PROXY_TIMEOUT_SECONDS,
     run: input.run,
+    ...(input.signal ? { signal: input.signal } : {}),
   })
   const value = result.metrics[input.metricName]
   if (result.status === "passed" && value !== undefined) return { value }

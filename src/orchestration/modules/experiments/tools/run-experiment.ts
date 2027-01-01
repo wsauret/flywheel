@@ -34,6 +34,8 @@ interface ScreeningProxy extends ExperimentProxy {
 
 const STOPPED = "Experiment mode stopped before the measurement ran. Nothing was measured or recorded."
 
+const INTERRUPTED = "The measurement was interrupted. Nothing was recorded."
+
 /** The loop measures, captures, and settles in one tree: the experiment's
  *  worktree, which must be the chat's current directory (PI-AGENT-150). */
 export function outsideWorktree(workDir: string): string {
@@ -86,17 +88,19 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
         return failure(error instanceof Error ? error.message : String(error))
       }
 
+      const { signal } = context
+      let measuredTree: string | undefined
       try {
         const notes: string[] = []
         let analysis = snapshot.analysis
-        if (proxy) analysis = await screenReference(deps, configuration, analysis, proxy, notes)
+        if (proxy) analysis = await screenReference(deps, configuration, analysis, proxy, notes, signal)
         // A stop during the reference screening abandoned this run: no
         // command may start in the worktree and nothing more is recorded.
         if (deps.operation.snapshot().status !== "running") {
           deps.operation.failed()
           return failure(STOPPED)
         }
-        const measuredTree = await captureTree(configuration.workDir)
+        measuredTree = await captureTree(configuration.workDir)
         const result = await runExperimentCommands({
           platform: deps.platform,
           cwd: configuration.workDir,
@@ -105,6 +109,7 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
           timeoutSeconds: optionalNumber(input, "timeout_seconds"),
           checksTimeoutSeconds: optionalNumber(input, "checks_timeout_seconds"),
           run: deps.run,
+          ...(signal ? { signal } : {}),
         })
         const primary = result.metrics[configuration.metricName]
         if (result.status !== "measurement_failed" && primary === undefined) {
@@ -118,7 +123,7 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
           if (resultTree !== measuredTree) {
             notes.push("The measurement or checks changed the candidate, so the proxy did not run on it.")
           } else {
-            const measured = await measureExperimentProxy({ platform: deps.platform, cwd: configuration.workDir, command: proxy.command, metricName: configuration.metricName, run: deps.run })
+            const measured = await measureExperimentProxy({ platform: deps.platform, cwd: configuration.workDir, command: proxy.command, metricName: configuration.metricName, run: deps.run, signal })
             const afterProxy = await captureTree(configuration.workDir)
             if (afterProxy !== resultTree) {
               notes.push("The proxy changed the candidate, so its value is not recorded and the result cannot be kept.")
@@ -130,6 +135,7 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
             }
           }
         }
+        signal?.throwIfAborted()
         await deps.operation.measured({
           status: result.status,
           metrics: result.metrics,
@@ -141,8 +147,12 @@ export function createRunExperimentTool(deps: RunExperimentDependencies): Runtim
         const assessment = assess(configuration, analysis, result, candidateProxy)
         return { outcome: "ok", content: [result.modelOutput, ...assessment, ...notes].join("\n") }
       } catch (error) {
-        deps.operation.failed()
-        return failure(error instanceof Error ? error.message : String(error))
+        // An interrupt cut the command, so nothing was measured. Only a command that changed the worktree leaves work
+        // for the person to inspect.
+        const untouched = signal?.aborted === true && (measuredTree === undefined || measuredTree === await captureTree(configuration.workDir).catch(() => undefined))
+        if (untouched) await deps.operation.released().catch(() => deps.operation.failed())
+        else deps.operation.failed()
+        return failure(signal?.aborted ? INTERRUPTED : error instanceof Error ? error.message : String(error))
       }
     },
   }
@@ -157,6 +167,7 @@ async function screenReference(
   analysis: ExperimentSegmentAnalysis,
   proxy: ScreeningProxy,
   notes: string[],
+  signal: AbortSignal | undefined,
 ): Promise<ExperimentSegmentAnalysis> {
   const commit = analysis.reference?.commit
   if (commit == null) {
@@ -166,8 +177,9 @@ async function screenReference(
   if (referenceProxyValue(analysis, proxy.identity) !== undefined) return analysis
   const measured = await withCleanCheckout(
     { cwd: configuration.workDir, commit, scratchDir: deps.scratchDir, run: deps.run },
-    (dir) => measureExperimentProxy({ platform: deps.platform, cwd: dir, command: proxy.command, metricName: configuration.metricName, run: deps.run }),
+    (dir) => measureExperimentProxy({ platform: deps.platform, cwd: dir, command: proxy.command, metricName: configuration.metricName, run: deps.run, signal }),
   )
+  signal?.throwIfAborted()
   if (!("value" in measured)) {
     notes.push(`The proxy failed on the reference tree ${commit}, so this run has no proxy comparison: ${measured.failure}`)
     return analysis

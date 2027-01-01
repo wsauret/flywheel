@@ -13,7 +13,8 @@ import { createSqliteEventStore } from "../../../../../src/infra/substrate/store
 import { resolveEventStoreDbFile } from "../../../../../src/infra/platform/files/paths.ts"
 import { temporaryDirectories } from "../../../../helpers/directories.ts"
 import { createExperimentChatObserver } from "../../../../../src/orchestration/modules/experiments/chat-observer.ts"
-import type { ExperimentSnapshot } from "../../../../../src/orchestration/modules/experiments/state/projection.js"
+import { experimentsModule } from "../../../../../src/orchestration/modules/experiments.ts"
+import { createExperimentProjection, type ExperimentSnapshot } from "../../../../../src/orchestration/modules/experiments/state/projection.js"
 import type { ExperimentFact } from "../../../../../src/orchestration/modules/experiments/state/facts.js"
 import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
@@ -62,6 +63,7 @@ function harness(initial = snapshot()) {
   const silent: string[] = []
   const visible: string[] = []
   const observer = createExperimentChatObserver({
+    active: () => state.snapshot.mode.active,
     replay: async () => state.snapshot,
     pendingResult: async () => undefined,
     interruption: async () => state.interruption,
@@ -159,6 +161,29 @@ describe("experiment chat observer", () => {
     expect(h.visible).toHaveLength(1)
   })
 
+  // After a crash the agent can settle for log_experiment, which the interrupted operation refuses, or call no tool.
+  it("says once that an operation was interrupted when the turn did not call run_experiment", async () => {
+    const h = harness()
+    h.state.interruption = "Experiment work was interrupted."
+    h.observer.onToolInput({ id: "log-1", name: "log_experiment", input: {} })
+    await h.observer.onTurnComplete("turn_end")
+    expect([h.facts, h.silent, h.visible]).toEqual([[], [], ["Experiment work was interrupted."]])
+
+    h.observer.onToolInput(runToolUse)
+    await h.observer.onTurnComplete("turn_end")
+    await h.observer.onTurnComplete("turn_end")
+    expect([h.facts, h.silent, h.visible]).toEqual([[], [], ["Experiment work was interrupted."]])
+
+    // The person discards it, which stops the loop, and a later loop is interrupted again.
+    h.state.interruption = undefined
+    h.state.snapshot = snapshot({ mode: { active: false, workDir: null } })
+    await h.observer.onTurnComplete("turn_end")
+    h.state.interruption = "Experiment work was interrupted."
+    h.state.snapshot = snapshot()
+    await h.observer.onTurnComplete("turn_end")
+    expect(h.visible).toEqual(["Experiment work was interrupted.", "Experiment work was interrupted."])
+  })
+
   it("shows once why log_experiment stopped the loop in this turn, and starts no work", async () => {
     using clock = spyOn(Date, "now").mockReturnValue(1_000)
     const h = harness()
@@ -219,6 +244,36 @@ function chatSeam(options: { readonly experiments: boolean }) {
 
 describe("experiment chat observer seam", () => {
   const temporary = temporaryDirectories()
+
+  it("checks a restored hold only once the request has opened an active loop, even without tool input", async () => {
+    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(temporary("experiment-recovery-"))))
+    try {
+      const sessionId = "experiment-recovery"
+      const reader = asAsyncEventReadSurface(store)
+      const visible: string[] = []
+      const deps = createTestChatSessionDeps({ sessionId, createAgent: () => { throw new Error("no runner") } })
+      const observer = experimentsModule.observers[0].observer({
+        sessionId, eventStore: reader, projectionReader: reader, writer: deps.infra.sessionEventWriter,
+        enqueueSilentSystem: () => { throw new Error("no continuation") },
+        showSystemMessage: (message) => visible.push(message),
+      })
+      using holds = spyOn(reader, "readInFlight")
+      using pages = spyOn(reader, "readPage")
+      await observer.onTurnComplete("turn_end")
+      expect(pages).not.toHaveBeenCalled()
+      expect(holds).not.toHaveBeenCalled()
+
+      store.append({ aggregateId: `session:${sessionId}`, sessionId, timestamp: 1, type: "experiment.mode.changed", version: 1, actor: "flywheel", payload: { active: true, workDir: "/repo" } })
+      store.putInFlight(sessionId, "experiment.operation", "run", { state: "running" })
+      await createExperimentProjection(reader, sessionId).replay()
+      await observer.onTurnComplete("turn_end")
+      expect(visible).toEqual([expect.stringContaining("Experiment work was interrupted")])
+      await observer.onTurnComplete("turn_end")
+      expect(visible).toHaveLength(1)
+    } finally {
+      store.close()
+    }
+  })
 
   it("A compaction of a waiting chat opens its fresh context with the run record and leaves the chat waiting", async () => {
     const projectRoot = temporary("experiment-reset-")

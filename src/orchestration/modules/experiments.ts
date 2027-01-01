@@ -165,6 +165,7 @@ export const experimentsModule = {
       const projection = createExperimentProjection(context.projectionReader, context.sessionId)
       const readInFlight = (kinds: readonly string[]) => context.eventStore.readInFlight(context.sessionId, kinds)
       return createExperimentChatObserver({
+        active: () => projection.snapshot()?.mode.active === true,
         replay: () => projection.replay(),
         pendingResult: () => findPendingResult(readInFlight),
         interruption: () => findExperimentInterruption(readInFlight),
