@@ -1,0 +1,32 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 183-187
+webview/src/modules/side-question/sheet.css
+  h_4b47e9e4a8b456 5
+webview/src/modules/workflows/screen/agent-header.tsx
+  h_4b47e9e4a8b456 47
+webview/src/styles/agent-line.css
+  h_4b47e9e4a8b456 3-5,7,19-20,75
+webview/src/styles/blocks.css
+  h_4b47e9e4a8b456 23,73-78,82-83,86,186-192,227,229,240-243,250-251,383,388,446-457,615-619,621-622,632-633
+webview/src/styles/session-list.css
+  h_4b47e9e4a8b456 665
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 31-32,43-46
+webview/src/styles/transcript.css
+  h_4b47e9e4a8b456 38-44,47-48,60-62,80,97
+webview/src/styles/workflow-agent-header.css
+  h_4b47e9e4a8b456 14-15,146-147
+webview/src/styles/workflow-card.css
+  h_4b47e9e4a8b456 285-287
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e6cb7d71d2589434bec8fa668f47aa5a8a3b2ffe",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
