@@ -48,7 +48,7 @@ export const skillsModule = {
     { domain: "promptSections", id: "skill-catalog", value: { name: "Skill list", description: "The installed skills, each with when to use it.", because: "It goes away with the Skills switch in Agents & workflows." } },
     { domain: "promptRosters", id: "skills", value: { definition: "skills", visibility: "model-invocable" } },
     { domain: "definitions", id: "skills", value: { kind: "skill", retainInstalled: true } },
-    { domain: "settings", id: "skills", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 160, label: "Skills", description: "Let agents use skills, which are saved instructions for one kind of work." } },
+    { domain: "settings", id: "skills", value: { control: "binary", topic: "Agents & workflows", heading: "Memory and skills", shortcutRank: 160, label: "Skills", description: "Let agents use skills, which are saved instructions for one kind of work." } },
     { domain: "health", id: "skills", value: {
       title: "Skill library",
       check: async (host) => {

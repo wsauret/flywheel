@@ -485,8 +485,10 @@
  *  default PR stopping condition. Older peers lack those requests and values.
  *  Version 144: Review adds a session cursor, Git reads, comment and checkpoint
  *  mutations, and grouped review comments on chat input. Older peers lack these routes.
+ *  Version 145: a module setting in a long topic names its heading, and can carry a
+ *  heading rank and search keywords. An older peer sends no heading.
  */
-export const RUNTIME_PROTOCOL_VERSION = 144
+export const RUNTIME_PROTOCOL_VERSION = 145
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

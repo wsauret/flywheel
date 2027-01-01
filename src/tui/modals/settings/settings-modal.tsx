@@ -106,8 +106,17 @@ export function SettingsModal(props: SettingsModalProps) {
   const viewport = createMemo(() => Math.max(1, Math.floor(listHeight() / rowHeight())))
   // The headings take a line each, but are not cursor or mouse targets.
   const firstTopic = createMemo(() => visibleItems().findIndex(row => row.kind === "group"))
-  const heading = (index: number) => firstTopic() <= 0 ? undefined
-    : index === 0 ? SETTINGS_INDEX.quick : index === firstTopic() ? SETTINGS_INDEX.all : undefined
+  const headingOf = (row: SettingsVisibleRow | undefined) => {
+    if (row === undefined) return undefined
+    if (props.view.label !== undefined) return row.heading
+    if (firstTopic() <= 0) return undefined
+    return row.kind === "group" ? SETTINGS_INDEX.all : SETTINGS_INDEX.quick
+  }
+  /** The heading above this row, when it is the first row under one. Search results show their topics instead. */
+  const heading = (index: number) => {
+    const own = headingOf(visibleItems()[index])
+    return own === headingOf(visibleItems()[index - 1]) ? undefined : own
+  }
   /** The key of each line that the list draws: a heading, a row, and the topic under a search result. */
   const lineKeys = createMemo(() => visibleItems().flatMap((row, index) => {
     const label = heading(index)

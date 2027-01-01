@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { MODULE_IDS, type ModuleId } from "./module-ids.js"
 import type { RuntimePosition } from "./runtime-ui-protocol-types.js"
-import type { SettingHost, SettingTopic } from "../settings/setting-catalog.js"
+import type { SettingHost, SettingPlacement } from "../settings/setting-catalog.js"
 
 /** How the workflows capability answers a launch: refused, gated behind a
  *  confirmation, or immediate. Derived from the selection, never stored, so
@@ -13,10 +13,11 @@ export type WorkflowsMode = "off" | "ask" | "on"
  *  client renders is the declaration itself rather than a projection that
  *  could drift from it. */
 export type ModuleSettingControl =
-  /** `turnOnWarning`: what every client shows before the module turns on. Turning it on writes only after the person
+  /** `keywords`: task words that a search accepts and the name and description miss.
+   * `turnOnWarning`: what every client shows before the module turns on. Turning it on writes only after the person
    *  confirms; turning it off asks nothing. */
-  | { readonly control: "binary"; readonly label: string; readonly description: string; readonly topic: SettingTopic; readonly shortcutRank: number; readonly turnOnWarning?: string }
-  | { readonly control: "workflow-mode"; readonly label: string; readonly description: string; readonly topic: SettingTopic }
+  | SettingPlacement & { readonly control: "binary"; readonly label: string; readonly description: string; readonly keywords?: string; readonly shortcutRank: number; readonly turnOnWarning?: string }
+  | SettingPlacement & { readonly control: "workflow-mode"; readonly label: string; readonly description: string }
   | ModuleNumberSettingControl
   | ModuleConfigSettingControl
 
@@ -24,22 +25,22 @@ export type ModuleSettingControl =
  *  under the provider's table in each auth profile, so the TOML key is
  *  `profiles.<profile>.providers.<providerId>.<key>`. `off` is the value
  *  that means the setting is not in force; clients render it as such. */
-interface ModuleNumberSettingControl {
+type ModuleNumberSettingControl = SettingPlacement & {
   readonly control: "number"
   readonly key: string
   readonly label: string
   readonly description: string
+  readonly keywords?: string
   readonly min: number
   readonly max: number
   readonly off: number
   readonly defaultValue: number
-  readonly topic: SettingTopic
 }
 
 /** A boolean configuration setting a module owns the row for. The value lives
  *  under the named key of the runtime config view, so the row reads and
  *  writes it through the ordinary config mutation and vanishes with the module. */
-interface KernelConfigBooleanControl extends HostRestriction {
+type KernelConfigBooleanControl = HostRestriction & {
   readonly control: "config-boolean"
   readonly setting: ModuleConfigBooleanSettingId
   readonly label: string
@@ -48,13 +49,12 @@ interface KernelConfigBooleanControl extends HostRestriction {
 
 /** A device permission such as browser notifications belongs to its host
  *  (ARCH-PROTOCOL-066). */
-interface HostRestriction {
-  readonly topic: SettingTopic
+type HostRestriction = SettingPlacement & {
   /** The only host that shows this row. Absent means every host. */
   readonly host?: SettingHost
 }
 
-export interface ModuleConfigSectionBooleanControl extends HostRestriction {
+export type ModuleConfigSectionBooleanControl = HostRestriction & {
   readonly control: "config-boolean"
   readonly section: string
   readonly key: string
@@ -68,7 +68,7 @@ export type ModuleConfigBooleanControl = KernelConfigBooleanControl | ModuleConf
 export type ModuleConfigBooleanSettingId = "notificationsDesktop"
 
 /** An increasing integer list. Account-wide unless the module declares profile scope. */
-export interface ModuleConfigNumberListControl extends HostRestriction {
+export type ModuleConfigNumberListControl = HostRestriction & {
   readonly control: "config-number-list"
   readonly scope?: "profile"
   readonly section: string

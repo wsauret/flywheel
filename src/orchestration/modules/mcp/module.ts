@@ -54,7 +54,7 @@ export const mcpModule = {
       menu: { group: "top", rank: 90 },
       opens: MCP_SURFACE,
     } },
-    { domain: "settings", id: "mcp", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "MCP servers", description: "Connect MCP servers and let agents use their tools." } },
+    { domain: "settings", id: "mcp", value: { control: "binary", topic: "Tools & permissions", heading: "Apps, images and MCP", shortcutRank: 190, label: "MCP servers", description: "Connect MCP servers and let agents use their tools." } },
     { domain: "cli", id: "mcp", value: {
       usage: MCP_USAGE,
       leadingOptions: ["--local"],

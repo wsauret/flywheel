@@ -100,7 +100,7 @@ export async function mountChildCommandPanel(options: {
   const mixed = mixedPanelSettings()
   const discovery = {
     id: "discovery", installed: true, effective: false, dependencies: [],
-    setting: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "File search", description: "Let agents search files and list folders." },
+    setting: { control: "binary", topic: "Tools & permissions", heading: "Files", shortcutRank: 190, label: "File search", description: "Let agents search files and list folders." },
   } as const
   const settings = {
     ...mixed, capabilitiesTotal: mixed.capabilitiesTotal + 1,

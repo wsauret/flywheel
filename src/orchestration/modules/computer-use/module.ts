@@ -36,8 +36,8 @@ export const computerUseModule = {
   contributions: [
     { domain: "tools", id: "computer", value: { kind: "tool", name: "computer", declaration: computer } },
     { domain: "settings", id: "computer-use", value: {
-      control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Computer use",
-      description: "Let agents control apps across projects. App content and\nunmasked screenshots go to model providers and can\nstay in session history.",
+      control: "binary", topic: "Tools & permissions", heading: "Apps, images and MCP", shortcutRank: 190, label: "Computer use",
+      description: "Let agents control apps across projects. App content and unmasked screenshots go to model providers and can stay in session history.",
     } },
   ],
 } as const satisfies FirstPartyModule

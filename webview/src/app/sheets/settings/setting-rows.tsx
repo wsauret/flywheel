@@ -14,7 +14,7 @@ import { describeUpdateStatus } from "../../../../../src/protocol/client/runtime
 import type { ModuleProtocolRow, RuntimeModulesView } from "../../../../../src/protocol/runtime/module-protocol-types.js"
 import type { ModuleSettingsRow } from "../../../../../src/protocol/protocol-module.js"
 import { RESET_POLICIES_PENDING, prepareSettingsReset, resetSettingsDetail } from "../../../../../src/protocol/settings/settings-reset.js"
-import { COMPATIBLE_RENDERING_MODES, PR_WATCH_DEFAULTS, PR_WATCH_LABELS, renderSettingEntries, searchSettings, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
+import { COMPATIBLE_RENDERING_MODES, inHeadingOrder, PR_WATCH_DEFAULTS, PR_WATCH_LABELS, renderSettingEntries, searchSettings, SESSION_LIST_PREVIEWS, SESSION_LIST_SIDES, settingCatalogRow, settingSections, settingShortcuts, SETTINGS_INDEX, type InPlaceSettingRowId, type SettingCatalogEntry, type SettingRenderers, type SettingRowId, type SettingScope, type SettingTopic } from "../../../../../src/protocol/settings/setting-catalog.js"
 import { WRITE_SYNTAX_THEME_OPTIONS } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 import { namedTheme } from "../../../../../src/protocol/settings/themes.js"
 import { moduleRows, PROTOCOL_MODULE_DOMAINS, settingQuickAccess } from "../../../../../src/protocol/modules.js"
@@ -580,12 +580,18 @@ export function SettingTopics(props: {
   const ranked = createMemo(() => !props.capabilitiesOnly && props.query !== "" && props.query !== "/")
   const rows = createMemo((): readonly SettingResult[] => {
     if (props.capabilitiesOnly) return sections().flatMap(section => section.entries)
-    if (!props.query) return sections().find(section => section.title === props.topic)?.entries ?? []
+    if (!props.query) return inHeadingOrder(sections().find(section => section.title === props.topic)?.entries ?? [])
     const searchable = sections().flatMap(section => section.entries.map(entry => ({
       ...entry, scopeMark: parts.mark(entry.scope),
     })))
     return searchSettings(ranked() ? [...searchable, ...PROMPT_SECTION_RESULTS] : searchable, props.query)
   })
+  /** What a row stands under: its heading on a topic's page, its topic in a list of every topic, and nothing in ranked results. */
+  const sectionOf = (item: SettingResult | undefined) => {
+    if (item === undefined || ranked()) return undefined
+    if (props.capabilitiesOnly || props.query) return item.topic
+    return "heading" in item ? item.heading : undefined
+  }
   return (
     <>
       <Show when={current().capabilities.error}>{(problem) => <div class="sheet-problem">{problem()}</div>}</Show>
@@ -612,13 +618,14 @@ export function SettingTopics(props: {
       </Show>
       <Key each={rows()} by={(item) => item.kind === "provider" ? JSON.stringify([item.profileId, item.id]) : item.id}>
         {(item, position) => {
-          const warning = () => hasWarning(sections().find(section => section.title === item().topic)?.entries ?? [])
+          const section = () => { const own = sectionOf(item()); return own === sectionOf(rows()[position() - 1]) ? undefined : own }
+          const warning = () => hasWarning(rows().filter(row => sectionOf(row) === sectionOf(item())))
           const topic = () => <Show when={ranked()}>
             <span class={hasWarning([item()]) ? "sheet-row-topic tone-warn" : "sheet-row-topic"}>{item().topic}</span>
           </Show>
           return <>
-            <Show when={!ranked() && item().topic !== rows()[position() - 1]?.topic}>
-              <div class={warning() ? "sheet-section tone-warn" : "sheet-section"}>{item().topic}</div>
+            <Show when={section()}>
+              {name => <div class={warning() ? "sheet-section tone-warn" : "sheet-section"}>{name()}</div>}
             </Show>
             <ResultTopic.Provider value={topic}>{untrack(() => render(item))}</ResultTopic.Provider>
           </>

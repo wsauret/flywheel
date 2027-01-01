@@ -42,8 +42,8 @@ export const projectNotificationsModule = {
       menu: { group: "top", rank: 60 },
       opens: NOTIFICATIONS_SURFACE,
     } },
-    { domain: "settings", id: "project-notifications", value: { control: "binary", topic: "Appearance & notifications", shortcutRank: 240, label: "Notifications", description: "Show notices about this project and keep them after a restart." } },
-    { domain: "settings", id: "project-notifications-desktop", value: { control: "config-boolean", setting: "notificationsDesktop", topic: "Appearance & notifications", label: "Desktop notifications", description: "Notify you on the desktop when a session asks a question or stops.", host: "browser" } },
+    { domain: "settings", id: "project-notifications", value: { control: "binary", topic: "Appearance & notifications", heading: "Notifications", shortcutRank: 240, label: "Notifications", description: "Show notices about this project and keep them after a restart." } },
+    { domain: "settings", id: "project-notifications-desktop", value: { control: "config-boolean", setting: "notificationsDesktop", topic: "Appearance & notifications", heading: "Notifications", label: "Desktop notifications", description: "Notify you on the desktop when a session asks a question or stops.", host: "browser" } },
   ],
   observers: [{
     seam: "notify",

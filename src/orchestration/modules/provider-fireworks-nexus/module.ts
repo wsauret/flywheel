@@ -84,6 +84,6 @@ export const fireworksNexusModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "fireworks_nexus", value: { definition, createClient, usageReader: createNexusUsageReader(), allowance: captureNexusAllowance } },
-    { domain: "settings", id: "provider-fireworks-nexus", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Use open models with a Fireworks Nexus plan." } },
+    { domain: "settings", id: "provider-fireworks-nexus", value: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label: definition.displayName, description: "Use open models with a Fireworks Nexus plan." } },
   ],
 } as const satisfies FirstPartyModule;

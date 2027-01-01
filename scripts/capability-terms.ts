@@ -574,8 +574,8 @@ function typescriptGuards(root: Node, vocabulary: CapabilityVocabulary) {
 
 const LOGGERS = new Set(["log", "logger", "console", "Log"]);
 
-/** How a literal reaches a reader. `silent`: no model reads it (a log record, a settings label that a person
- *  reads, or a configuration schema annotation, which describes a key to the person who edits flywheel.toml). `refusal`: a thrown error, a constructed refusal, the `error` of a result, a tool result whose outcome is
+/** How a literal reaches a reader. `silent`: no model reads it (a log record, a settings label or heading that a
+ *  person reads, or a configuration schema annotation, which describes a key to the person who edits flywheel.toml). `refusal`: a thrown error, a constructed refusal, the `error` of a result, a tool result whose outcome is
  *  an error, or the text of a function named for a refusal, which may also name a capability that a guard on its
  *  path found off. */
 function literalRole(node: Node): "silent" | "refusal" | "text" {
@@ -588,6 +588,8 @@ function literalRole(node: Node): "silent" | "refusal" | "text" {
       if (callee?.text === "Schema.annotate") return "silent";
     }
     if (parent.type === "pair" && parent.childForFieldName("key")?.text === "label" && within(node, parent.childForFieldName("value"))) return "silent";
+    // A heading beside a settings topic. Other headings open sections that a model reads.
+    if (parent.type === "pair" && parent.childForFieldName("key")?.text === "heading" && parent.parent?.namedChildren.some((pair) => pair?.childForFieldName("key")?.text === "topic")) return "silent";
     if (parent.type === "throw_statement") role = "refusal";
     if (parent.type === "new_expression" && /(?:Error|Refusal)$/.test(parent.childForFieldName("constructor")?.text ?? "")) role = "refusal";
     if (parent.type === "pair" && parent.childForFieldName("key")?.text === "error" && within(node, parent.childForFieldName("value"))) role = "refusal";

@@ -51,7 +51,7 @@ export const bugReportsModule = {
     },
     { domain: "config", id: bugReportsConfigSection.key, value: bugReportsConfigSection },
     { domain: "commands", id: BUG_REPORT_COMMAND, value: { id: BUG_REPORT_COMMAND, title: BUG_REPORT_COMMAND_NAME, description: "Send a bug report", aliases: [], opens: BUG_REPORT_SURFACE } },
-    { domain: "settings", id: "bug-reports", value: { control: "binary", topic: "Privacy & reporting", shortcutRank: 240, label: "Bug reports", description: "Allow /report and crash reports." } },
+    { domain: "settings", id: "bug-reports", value: { control: "binary", topic: "Privacy & reporting", shortcutRank: 240, label: "Bug reports", description: "Send a bug report with /report, and allow crash reports." } },
     { domain: "settings", id: "bug-reports-automatic", value: AUTOMATIC_REPORTS_CONTROL },
   ],
 } as const satisfies FirstPartyModule

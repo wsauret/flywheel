@@ -284,7 +284,8 @@
 .sheet-search-row > .sheet-search { margin: 0; background: var(--fw-bg-raised); }
 /* The sessions sheet has the rail's filled field: no outline until it has the focus. */
 .sheet-search-row > .sheet-search:not(:focus) { border-color: transparent; }
-.sheet-search-row > .sheet-search::placeholder { color: var(--fw-fg-muted); opacity: 1; }
+/* The browser's own placeholder grey is too faint on a named theme. The session rail's field takes the same color. */
+.sheet-search::placeholder, .rail-search input::placeholder { color: var(--fw-fg-muted); opacity: 1; }
 .sheet-search:focus, .sheet-input:focus { outline: none; border-color: var(--fw-focus); }
 
 @keyframes sheet-rise { from { transform: translateY(var(--sheet-rise)); opacity: 0; } to { transform: none; opacity: 1; } }

@@ -71,6 +71,6 @@ export const codeModeModule = {
   contributions: [
     { domain: "tools", id: "code", value: { kind: "tool", name: "code", declaration: code } },
     { domain: "promptSections", id: "code-catalog", value: { name: "Code mode services", description: "The external services that a script can call.", because: "It goes away with the Code mode switch in Tools & permissions." } },
-    { domain: "settings", id: "code-mode", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 190, label: "Code mode", description: "Let agents run several tools in one step." } },
+    { domain: "settings", id: "code-mode", value: { control: "binary", topic: "Tools & permissions", heading: "Commands", headingRank: 3, shortcutRank: 190, label: "Code mode", description: "Let agents run several tools in one step." } },
   ],
 } as const satisfies FirstPartyModule

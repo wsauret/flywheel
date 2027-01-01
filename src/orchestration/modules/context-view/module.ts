@@ -21,6 +21,6 @@ export const contextViewModule = {
       aliases: [],
       opens: CONTEXT_VIEW_SURFACE,
     } },
-    { domain: "settings", id: "context-view", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 235, label: "Context view", description: "Show each part of what a session sends to the model." } },
+    { domain: "settings", id: "context-view", value: { control: "binary", topic: "Sessions & storage", heading: "Work in a session", shortcutRank: 235, label: "Context view", description: "Show each part of what a session sends to the model." } },
   ],
 } as const satisfies FirstPartyModule

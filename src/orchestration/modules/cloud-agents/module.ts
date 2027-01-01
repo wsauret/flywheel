@@ -79,7 +79,7 @@ export const cloudAgentsModule = {
       render: ({ modules, capabilities }) => modules.get(cloudAgentsRuntime)?.placesOnMachines() ? placementGuidance(capabilities) : undefined,
     } },
     { domain: "config", id: cloudAgentsConfigSection.key, value: cloudAgentsConfigSection },
-    { domain: "settings", id: "cloud-agents", value: { control: "binary", topic: "Agents & workflows", shortcutRank: 195, label: CLOUD_AGENTS_COMMAND_NAME, description: "Run agents on machines in your AWS account. Off runs new ones here." } },
+    { domain: "settings", id: "cloud-agents", value: { control: "binary", topic: "Agents & workflows", heading: "Delegation", headingRank: 1, shortcutRank: 195, label: CLOUD_AGENTS_COMMAND_NAME, description: "Run agents on machines in your AWS account. Off runs new ones here." } },
     { domain: "commands", id: CLOUD_AGENTS_COMMAND, value: {
       id: CLOUD_AGENTS_COMMAND,
       title: CLOUD_AGENTS_COMMAND_NAME,

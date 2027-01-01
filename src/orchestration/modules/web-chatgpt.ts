@@ -11,6 +11,6 @@ export const webChatgptModule = {
   dependencies: ["web"],
   contributions: [
     { domain: "webBackends", id: "chatgpt", value: backend },
-    { domain: "settings", id: "web-chatgpt", value: { control: "binary", topic: "Tools & permissions", shortcutRank: 210, label: "ChatGPT web search", description: "Let agents search the web through ChatGPT." } },
+    { domain: "settings", id: "web-chatgpt", value: { control: "binary", topic: "Tools & permissions", heading: "Web search", shortcutRank: 210, label: "ChatGPT web search", description: "Let agents search the web through ChatGPT." } },
   ],
 } as const satisfies FirstPartyModule;

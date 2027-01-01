@@ -24,6 +24,6 @@ export const sideQuestionModule = {
         return { kind: "open", surface: SIDE_QUESTION_SURFACE, sessionId: session.id }
       },
     } },
-    { domain: "settings", id: "side-question", value: { control: "binary", topic: "Sessions & storage", shortcutRank: 190, label: "Side questions", description: "Ask on the side with /btw without interrupting." } },
+    { domain: "settings", id: "side-question", value: { control: "binary", topic: "Sessions & storage", heading: "Work in a session", shortcutRank: 190, label: "Side questions", keywords: "without interrupting", description: "Ask a question with /btw while the session keeps working." } },
   ],
 } as const satisfies FirstPartyModule

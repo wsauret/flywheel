@@ -52,7 +52,7 @@ describe("validCompactionThreshold", () => {
 
 const nordSettings: PanelSettings = {
   capabilities: {
-    capabilities: ["web"], moduleIds: ["web"], descriptorIdentity: "one", modules: [{ id: "workflows", installed: true, effective: false, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", label: "Workflows", description: "Run workflows" } }], warnings: [], requireWorkflowConfirmation: false, workflowsMode: "ask",
+    capabilities: ["web"], moduleIds: ["web"], descriptorIdentity: "one", modules: [{ id: "workflows", installed: true, effective: false, dependencies: [], setting: { control: "workflow-mode", topic: "Agents & workflows", heading: "Delegation", label: "Workflows", description: "Run workflows" } }], warnings: [], requireWorkflowConfirmation: false, workflowsMode: "ask",
     persistentProcesses: { effective: false, persisted: false, forcedByCli: false },
   },
   moduleIds: [], capabilitiesOn: 0,
@@ -427,14 +427,14 @@ describe("Write syntax settings actions", () => {
 describe("module configuration settings", () => {
   test("writes a section boolean with the displayed expectation", async () => {
     const fixture = settingsActionsFixture({ kind: "committed", revision: 2 })
-    const setting = { control: "config-boolean" as const, topic: "Tools & permissions" as const, section: "synthetic", key: "enabled", defaultValue: true, value: true, label: "Synthetic switch", description: "An independently registered setting" }
+    const setting = { control: "config-boolean" as const, topic: "Tools & permissions" as const, heading: "Commands" as const, section: "synthetic", key: "enabled", defaultValue: true, value: true, label: "Synthetic switch", description: "An independently registered setting" }
     await fixture.actions.applySetting({ kind: "set-module-setting", setting, on: false })
     assert.deepEqual(fixture.mutations, [{ type: "config.mutate", setting: { id: "module", section: "synthetic", key: "enabled", expected: { kind: "value", value: true }, desired: false } }])
   })
 
   test("preserves the kernel boolean row contract", async () => {
     const fixture = settingsActionsFixture({ kind: "committed", revision: 2 })
-    const setting = { control: "config-boolean" as const, topic: "Appearance & notifications" as const, setting: "notificationsDesktop" as const, value: true, label: "Desktop notifications", description: "Notify on this machine" }
+    const setting = { control: "config-boolean" as const, topic: "Appearance & notifications" as const, heading: "Notifications" as const, setting: "notificationsDesktop" as const, value: true, label: "Desktop notifications", description: "Notify on this machine" }
     await fixture.actions.applySetting({ kind: "set-module-setting", setting, on: false })
     assert.deepEqual(fixture.mutations, [{ type: "config.mutate", setting: { id: "notificationsDesktop", expected: { kind: "value", value: true }, desired: false } }])
   })
@@ -444,8 +444,8 @@ describe("a queued write states the value in force when it runs", () => {
   // A write that waited behind another one for the same setting must state
   // what that write left, not what the row showed at the tap, or the runtime
   // refuses it as stale and the latest choice is lost.
-  const numberList: Extract<PanelModuleSetting, { readonly control: "config-number-list" }> = { control: "config-number-list", topic: "Tools & permissions", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], value: [1, 2], label: "Steps", description: "A list" }
-  const toggle = { control: "config-boolean" as const, topic: "Tools & permissions" as const, section: "synthetic", key: "enabled", defaultValue: true, value: true, label: "Synthetic switch", description: "A switch" }
+  const numberList: Extract<PanelModuleSetting, { readonly control: "config-number-list" }> = { control: "config-number-list", topic: "Tools & permissions", heading: "Commands", section: "synthetic", key: "steps", min: 1, max: 9, defaultValue: [1], value: [1, 2], label: "Steps", description: "A list" }
+  const toggle = { control: "config-boolean" as const, topic: "Tools & permissions" as const, heading: "Commands" as const, section: "synthetic", key: "enabled", defaultValue: true, value: true, label: "Synthetic switch", description: "A switch" }
   const inForce: PanelSettings = {
     ...nordSettings,
     providerSettings: [{ ...creditCap, value: 20 }],

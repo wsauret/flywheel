@@ -377,6 +377,7 @@ export function mountModuleSheetIdentity(sheet: "settings" | "status", modules: 
         const available = settings.capabilities.modules.map((module) => module.id === id ? { ...module, effective: false } : module)
         publishSettings({ ...settings, moduleIds, capabilities: { ...settings.capabilities, moduleIds, capabilities: moduleIds, modules: available } })
       },
+      title: () => textContent(nodes(root).find((node) => String(node.properties.class).includes("sheet-title"))!),
       outline() {
         const outline: string[][] = []
         for (const node of nodes(root)) {

@@ -122,6 +122,6 @@ export const anthropicApiModule = {
   dependencies: [],
   contributions: [
     { domain: "providers", id: "anthropic_api", value: { definition, createClient } },
-    { domain: "settings", id: "provider-anthropic-api", value: { control: "binary", topic: "Accounts & models", shortcutRank: 220, label: definition.displayName, description: "Use Claude models with an API key." } },
+    { domain: "settings", id: "provider-anthropic-api", value: { control: "binary", topic: "Accounts & models", heading: "Providers", shortcutRank: 220, label: definition.displayName, description: "Use Claude models with an API key." } },
   ],
 } as const satisfies FirstPartyModule;
