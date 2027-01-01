@@ -1,0 +1,52 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 522
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 75
+src/orchestration/modules/cloud-agents/agents/life/agent-machine.ts
+  h_4b47e9e4a8b456 341,346
+src/orchestration/modules/cloud-agents/agents/life/machine-ends.ts
+  h_4b47e9e4a8b456 8,75-76
+src/orchestration/modules/cloud-agents/agents/life/machine-launch.ts
+  h_4b47e9e4a8b456 15,55,107-108,144,199,204,211,219-224,228,230,240-241,282
+src/orchestration/modules/cloud-agents/agents/life/request-machine.ts
+  h_4b47e9e4a8b456 8,22-25,60-63,78,93-103,105-111,113,124,128,131,142-143,149,153,155-156,158,164-166,173
+src/orchestration/modules/cloud-agents/agents/life/start-groups.ts
+  h_4b47e9e4a8b456 8,27-31,41,47-49,51,54-70,74-75
+src/orchestration/modules/cloud-agents/agents/project-agents.ts
+  h_4b47e9e4a8b456 153,155
+src/orchestration/modules/cloud-agents/aws/aws-client.ts
+  h_4b47e9e4a8b456 107,127,225-227,245
+src/orchestration/modules/cloud-agents/aws/aws-error.ts
+  h_4b47e9e4a8b456 3,15-16,24-26,51,56-58
+src/orchestration/modules/cloud-agents/aws/identity/identity-credentials.ts
+  h_4b47e9e4a8b456 50
+src/orchestration/modules/cloud-agents/aws/shared-file.ts
+  h_4b47e9e4a8b456 4,6,12-21,31-32,45-58
+src/orchestration/modules/cloud-agents/control/account-service.ts
+  h_4b47e9e4a8b456 226
+src/orchestration/modules/cloud-agents/control/problems.ts
+  h_4b47e9e4a8b456 20
+src/orchestration/modules/cloud-agents/image/image-build.ts
+  h_4b47e9e4a8b456 175
+tests/unit/orchestration/modules/cloud-agents/agents/life/_agent-project.ts
+  h_4b47e9e4a8b456 102
+tests/unit/orchestration/modules/cloud-agents/agents/life/interrupted-launch.test.ts
+  h_4b47e9e4a8b456 76-131
+tests/unit/orchestration/modules/cloud-agents/agents/life/request-machine.test.ts
+  h_4b47e9e4a8b456 22,41,110,135,143
+tests/unit/orchestration/modules/cloud-agents/agents/life/start-groups.test.ts
+  h_4b47e9e4a8b456 56-78
+tests/unit/orchestration/modules/cloud-agents/aws-client.test.ts
+  h_4b47e9e4a8b456 120-139,148,160,251
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "63f46b36526e9ec54afb36845d9803a011a6e273",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
