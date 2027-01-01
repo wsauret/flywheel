@@ -1,0 +1,36 @@
+webview/src/app/sheets/workspace/command-row.tsx
+  h_4b47e9e4a8b456 21,24,45-46,56-57,64-69,72,79-80,84,88
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 182-183,190,215
+tests/unit/protocol/client/work/background-index.test.ts
+  h_4b47e9e4a8b456 105,107-120,124-135
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 523,537-540,567
+docs/terminology.md
+  h_4b47e9e4a8b456 98
+tests/unit/tui/hooks/overlays/modals/terminal-list-highlight.test.ts
+  h_4b47e9e4a8b456 183-184
+webview/src/app/sheets/workspace/background-sheet.tsx
+  h_4b47e9e4a8b456 1,14-15,38-49,59,173,177-178,213-219,223-224,226,261,264
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 116,169,175,208,213-214,216,218,220,222,224,227-228,230-250,352,395,460
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 39-41,43,49,67-69,73-74,78-79,81,86-95,188-197,199,204-226
+webview/src/app/sheets/workspace/background-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 54,71,405-433,461-463,465
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 193-195,204-212,217-229,231,235-237
+src/tui/hooks/overlays/modals/use-background-modal.ts
+  h_4b47e9e4a8b456 16,30,90-96,119-123,176,180-190,193,387
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "419fc53d1870a2aec4d23b7c109405924c76cdbe",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
