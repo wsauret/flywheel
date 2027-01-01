@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { installCustomProviders } from "../../../../helpers/custom-providers.js"
 import { noAccountRequests } from "../../../../helpers/account-requests.js";
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js";
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -289,6 +290,17 @@ test("keeps an agent on its own model: an unreachable saved model or the pair an
   const refusedUnlisted = assemble({ eligibility: refusing("deepseek"), saved: { model: "no-such-model-x1", effort: "low" } })
   await expect(refusedUnlisted).rejects.toMatchObject({ _tag: "ModelUnavailable", missing: "login" })
   await expect(refusedUnlisted).rejects.toThrow('No provider catalog lists the model "no-such-model-x1". Reconnect DeepSeek API Key with /auth, or choose a model')
+  // An entry without models serves what its endpoint lists, which its refused key ended, so it is named for every model.
+  // An entry that declares other models is not.
+  const acme = { id: "acme", section: "custom_providers", displayName: "Acme AI", baseUrl: "http://127.0.0.1:1/v1", api: "chat-completions", modelIds: undefined, catalogId: undefined, sharedFacts: {}, modelFacts: new Map() } as const
+  try {
+    installCustomProviders([acme])
+    await expect(assemble({ eligibility: refusing("acme"), saved: haikuRole })).rejects.toMatchObject({ unserved: { answer: expect.stringMatching(/^Reconnect .* with \/auth\.$/) } })
+    installCustomProviders([{ ...acme, modelIds: new Set(["acme-large"]) }])
+    expect(await assemble({ eligibility: refusing("acme"), saved: haikuRole }).catch((error: unknown) => error)).not.toHaveProperty("unserved.answer")
+  } finally {
+    installCustomProviders([])
+  }
   // A model that only the saved listing of a signed-out account names waits for that account to sign in again.
   const profileDirectory = join(tempDir("own-model-auth-"), "profiles", "default")
   mkdirSync(profileDirectory, { recursive: true })

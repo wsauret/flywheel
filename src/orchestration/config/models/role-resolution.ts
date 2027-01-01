@@ -190,25 +190,28 @@ function buildRoleCatalog(
 function catalogListsModel(model: string, capture: RoleAccessCapture, userDataRoot: string): boolean {
   const normalized = normalizeSelectableModelId(model);
   if (capture.eligibility?.modelIds.has(normalized) || customProviderDeclaring(normalized) !== undefined) return true;
-  return modelsDevLists(normalized, installedAccessProviderDefinitions(), userDataRoot)
+  return modelsDevModels(installedAccessProviderDefinitions(), userDataRoot).has(normalized)
     || savedListingsName(normalized, capture.connection.authDir);
 }
 
 /** Whether the provider's config entry or its models.dev rows list `model`. The models of an entry that declares them
- *  are the whole lineup of its provider. */
+ *  are the whole lineup of its provider. The lineup of any other entry is its endpoint's own listing, which a refused
+ *  key ends, so an entry without models.dev rows can serve every model. */
 function providerListsModel(providerId: string, model: string, userDataRoot: string): boolean {
   const normalized = normalizeSelectableModelId(model);
-  if (customProviderById(providerId)?.modelIds !== undefined) return customProviderDeclaring(normalized)?.id === providerId;
-  return modelsDevLists(normalized, installedAccessProviderDefinitions().filter(({ id }) => id === providerId), userDataRoot);
+  const entry = customProviderById(providerId);
+  if (entry?.modelIds !== undefined) return customProviderDeclaring(normalized)?.id === providerId;
+  const documented = modelsDevModels(installedAccessProviderDefinitions().filter(({ id }) => id === providerId), userDataRoot);
+  return documented.has(normalized) || (entry !== undefined && documented.size === 0);
 }
 
-/** Whether the models.dev rows of `providers`, in the current or the bundled document, list the model `normalized`. */
-function modelsDevLists(normalized: string, providers: readonly AccessProviderDefinition[], userDataRoot: string): boolean {
+/** The models that the models.dev rows of `providers` list, in the current or the bundled document. */
+function modelsDevModels(providers: readonly AccessProviderDefinition[], userDataRoot: string): ReadonlySet<string> {
   const namespaces = [...new Set(providers.flatMap((provider) =>
     provider.catalogId === undefined ? provider.dynamicCatalog?.modelsDevCatalogIds ?? [] : [provider.catalogId]))];
   const client = getSharedModelsClient(userDataRoot);
-  return (["current", "bundled"] as const).some((document) => client.getProviderCatalog(namespaces, Number.MAX_SAFE_INTEGER - 1, document)
-    .some((row) => (row.canonical?.modelId ?? canonicalCatalogModelId(row.wireModelId).modelId) === normalized));
+  return new Set((["current", "bundled"] as const).flatMap((document) => client.getProviderCatalog(namespaces, Number.MAX_SAFE_INTEGER - 1, document)
+    .map((row) => row.canonical?.modelId ?? canonicalCatalogModelId(row.wireModelId).modelId)));
 }
 
 /** Whether a saved account listing of the profile at `profileDirectory` names `model`. A live listing can name a model
