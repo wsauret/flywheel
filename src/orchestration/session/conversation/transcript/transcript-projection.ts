@@ -69,8 +69,8 @@ export interface SessionTranscriptProjectionOptions {
  *  what names each. 8: settled completion notices render as system rows.
  *  9: a user message renders without a recovery notice row. 10: the error
  *  line of a failed script states its error, not its first output. 11: the
- *  changes of the directory in effect are kept. */
-const DISPLAY_PAGES_VERSION = 11
+ *  changes of the directory in effect are kept. 12: subagent calls have no ordinal. */
+const DISPLAY_PAGES_VERSION = 12
 
 /** The inputs a display index has folded. A later read continues the index
  *  only from inputs that extend these. */
@@ -504,7 +504,7 @@ export class SessionTranscriptProjection {
       executionCwd: callCwd,
       // A continuation row lists operations that another row lists too, so
       // its child ids carry the row's own id to stay unique in the transcript.
-      idSuffix: blockId.slice(base.toolUseId.length) || (childSessionId ? `#${blockId}` : ""),
+      idSuffix: childSessionId ? `#${blockId}` : blockId.slice(base.toolUseId.length),
       presentation: "container" as const,
     }
     if (childSessionId && settled) {

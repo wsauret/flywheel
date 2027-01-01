@@ -470,7 +470,6 @@ describe("transcript store rejoin", () => {
 
     const resident = store.view.blocks
     const residentBodies = store.view.bodies
-    const residentGroups = store.view.groups
     const changes: string[] = []
     store.onChange((change) => changes.push(change.kind))
 
@@ -482,7 +481,6 @@ describe("transcript store rejoin", () => {
 
     assert.equal(store.view.blocks, resident, "the present is not spliced into the past")
     assert.equal(store.view.bodies, residentBodies)
-    assert.equal(store.view.groups, residentGroups)
     assert.equal(store.view.hasNewer, true, "but the reader is told there is more")
     assert.equal(store.view.visibleMessageCount, 43)
     assert.equal(store.view.streamingOutputChars, 12, "the live count moves while the reader reads history")

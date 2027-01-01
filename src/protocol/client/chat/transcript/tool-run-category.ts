@@ -265,22 +265,13 @@ function callLine<Call extends FrontendToolEntry>({ members, reads, first: nameT
   return { ...base, presentation: { name, detail }, count: `×${members.length}`, ...(ending ? { ending } : {}) }
 }
 
-/** Fold adjacent repeats and short, repeated cycles in first-round order.
- *  An unrelated call ends the cycle. Reads of one kind share every target. */
-export function foldCallRows<Entry extends FoldEntry>(entries: readonly Entry[]): (Entry | CallLine<Entry & FrontendToolEntry>)[] {
-  return foldRows(entries, false)
-}
-
-/** Compact cards cannot disclose calls. Only adjacent reads share a row there. */
-export function foldReadRows(entries: readonly FrontendToolEntry[]): RunRow[] {
-  return foldRows(entries, true)
-}
-
 function isCall(entry: FoldEntry): entry is FrontendToolEntry {
   return entry.kind === "tool" && entry.disclosureId === undefined
 }
 
-function foldRows<Entry extends FoldEntry>(entries: readonly Entry[], readsOnly: boolean): (Entry | CallLine<Entry & FrontendToolEntry>)[] {
+/** Fold adjacent repeats and short, repeated cycles in first-round order.
+ *  An unrelated call ends the cycle. Reads of one kind share every target. */
+export function foldCallRows<Entry extends FoldEntry>(entries: readonly Entry[]): (Entry | CallLine<Entry & FrontendToolEntry>)[] {
   type Draft = LineDraft<Entry & FrontendToolEntry>
   const rows: { readonly entry: Entry; readonly line?: Draft }[] = []
   let cycle: Draft[] | undefined
@@ -290,7 +281,7 @@ function foldRows<Entry extends FoldEntry>(entries: readonly Entry[], readsOnly:
   for (const entry of entries) {
     const call = isCall(entry) ? entry : undefined
     const tool = call && lineTool(call)
-    if (!call || tool === undefined || (readsOnly && !mergeableRead(call))) {
+    if (!call || tool === undefined) {
       rows.push({ entry })
       previous = undefined
       cycle = undefined

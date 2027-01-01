@@ -3,7 +3,7 @@ import { blockIdentity } from "../../../../../../src/protocol/transcript/block-i
 import { outputCursor } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
 import type { RuntimeUiPatch } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import type { RuntimeConnection } from "../../../../../../src/protocol/client/runtime/connection.js"
-import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch, OutputGroupChildrenCursor, OutputRangeAnchor, OutputRangeRequest, TranscriptUnavailable } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { HydratedOutputBlockBody, OutputRangeAnchor, OutputRangeRequest, TranscriptUnavailable } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { threadHistoryRangeIndices } from "../../../../../../src/orchestration/session/conversation/transcript/branch-history-pagination.js"
 import { fakeLanes, LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
@@ -58,7 +58,6 @@ export function fakeConnection(script: {
   windows?: Array<WindowSpec | Promise<WindowSpec> | ((request: OutputRangeRequest) => WindowSpec | Promise<WindowSpec>)>
   ranges?: Array<RangeSpec | Promise<RangeSpec>>
   body?: HydratedOutputBlockBody | ((blockId: string) => Promise<HydratedOutputBlockBody>)
-  group?: (groupBlockIds: readonly string[]) => Promise<HydratedOutputGroupChildrenBatch>
   /** Whether the first lane is open when the store is made. */
   laneOpen?: boolean
   /** Failures the first window reads reject with, in order, before the
@@ -69,7 +68,6 @@ export function fakeConnection(script: {
   const lanes = fakeLanes({ open: script.laneOpen ?? true })
   const anchors: string[] = []
   const windowAnchors: unknown[] = []
-  const groupCursors: Array<OutputGroupChildrenCursor | undefined> = []
   let windowCalls = 0
   let rangeCalls = 0
   // The watches and reads in the order the store made them.
@@ -78,11 +76,6 @@ export function fakeConnection(script: {
     outputBlockBody: async (read) => {
       if (script.body === undefined) throw new Error("no body scripted")
       return typeof script.body === "function" ? await script.body(read.request.blockId) : script.body
-    },
-    outputGroupChildren: async (read) => {
-      groupCursors.push(read.request.cursor)
-      if (script.group === undefined) throw new Error("no group scripted")
-      return await script.group(read.request.groupBlockIds)
     },
     outputWindow: async (read) => {
       calls.push("read outputWindow")
@@ -172,7 +165,6 @@ export function fakeConnection(script: {
     calls,
     anchors,
     windowAnchors,
-    groupCursors,
   }
 }
 

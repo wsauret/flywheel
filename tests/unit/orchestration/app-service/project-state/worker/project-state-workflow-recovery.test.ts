@@ -65,7 +65,7 @@ test("generation recovery keeps the open child run and hosted workflows that can
     await gate.settle(gate.owed())
   } finally { await service.close() }
 
-  expect(await readChildSessionRunEvidence(reader, child.sessionId)).toEqual({ run: { status: "created" }, persona: "Explorer" })
+  expect(await readChildSessionRunEvidence(reader, child.sessionId)).toEqual({ run: { status: "created" }, agent: { persona: "Explorer", model: "test/model" } })
   expect(await readOwedWork(reader, child.sessionId)).toEqual({ kind: "subagent", sessionId: child.sessionId, conversationId: child.conversationId })
   for (const id of ["between-attempts", "running", "selected-member"]) {
     expect(await readOwedWork(reader, id)).toEqual({ kind: "workflow", workflowId: id })

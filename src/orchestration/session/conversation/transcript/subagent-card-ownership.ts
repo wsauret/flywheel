@@ -41,93 +41,62 @@ export interface SubagentCardAssignment {
   readonly ownsRun: boolean;
 }
 
-/** A call that can own a subagent card, with its place among those calls. */
-export interface OrderedSubagentCall extends SubagentCardCall {
-  readonly order: number;
-}
-
 /** The calls of one transcript that can own subagent cards, as the
  *  assignment of one card reads them. */
 export interface SubagentCardCalls {
   /** The cards of provider call `toolUseId`, which can repeat in a damaged
    *  branch. `known`, a card of that call, need not be read again. */
-  cardsOf(toolUseId: string, known?: OrderedSubagentCall): readonly OrderedSubagentCall[];
+  cardsOf(toolUseId: string, known?: SubagentCardCall): readonly SubagentCardCall[];
   /** The calls whose input names the session that `linkUri` links. */
-  targeting(linkUri: string): readonly OrderedSubagentCall[];
+  targeting(linkUri: string): readonly SubagentCardCall[];
 }
 
-/** The run that the card of `call` states and whether it owns that run, as an
- *  assignment of every call of the transcript in order assigns it. Only the
- *  calls whose run is a run of the session that the card's run links decide
- *  it: the dispatch that began that session, and the calls that name it.
- *  So the card reads those calls and their summaries, and no other card's. */
-export function assignSubagentCard(call: OrderedSubagentCall, calls: SubagentCardCalls, summaries: ToolHistorySummaries): SubagentCardAssignment | undefined {
-  const ownRun = summaries.get(call.toolUseId);
-  const linkUri = ownRun ? ownRun.linkUri : call.kind === "resume" && call.accepted ? call.target : undefined;
-  if (!ownRun && linkUri === undefined) return undefined;
-  const related = new Map<number, OrderedSubagentCall>([[call.order, call]]);
-  const add = (list: readonly OrderedSubagentCall[]) => { for (const candidate of list) related.set(candidate.order, candidate); };
-  add(calls.cardsOf(call.toolUseId, call));
-  if (linkUri !== undefined) {
-    add(calls.targeting(linkUri));
-    // The dispatch links the session without naming it, and its run is the
-    // session's first. A card of the dispatch is one of its cards already.
-    const dispatch = call.target === undefined ? undefined : summaries.linking(linkUri).first;
-    if (dispatch) add(calls.cardsOf(dispatch.toolUseId));
+/** A retained row reads the same assignment as a live one. Without a run's
+ * attempt records, the transcript itself names the last accepted call. */
+export function assignSubagentCard(call: SubagentCardCall, calls: SubagentCardCalls, summaries: ToolHistorySummaries): SubagentCardAssignment | undefined {
+  const run = summaries.get(call.toolUseId) ?? (call.target && call.kind === "resume" ? summaries.linking(call.target).first : undefined);
+  if (!run) return undefined;
+  if (run.attempts) return subagentCardAssignment(run, call.toolUseId);
+  // Transcripts without recorded attempts have only the accepted calls of
+  // this branch. Repeated provider ids in damaged history keep one owner.
+  if (call.kind === "resume" && !call.accepted) return undefined;
+  const latest = run.linkUri && calls.targeting(run.linkUri).findLast(candidate => candidate.accepted);
+  const owner = latest || calls.cardsOf(run.toolUseId, call).at(-1);
+  return { run, ownsRun: owner?.cardId === call.cardId };
+}
+
+/** Accepted parent calls are recorded on the attempts, including a continuation
+ * of the same run. The row before a new attempt keeps its own figures. Only
+ * the last row follows later attempts started by a person. */
+export function subagentCardAssignment(run: ToolHistorySummary, callId: string): SubagentCardAssignment | undefined {
+  const attempts = run.attempts;
+  if (!attempts) return callId === run.toolUseId ? { run, ownsRun: true } : undefined;
+  // A child publishes its newest row on each step. Read it directly.
+  if (attempts.at(-1)?.resumes.at(-1)?.toolUseId === callId) return { run, ownsRun: true };
+  let current = run.toolUseId;
+  for (const [index, attempt] of attempts.entries()) {
+    for (const resume of attempt.resumes) {
+      if (current === callId) {
+        const previous = resume.sameRun ? attempt : attempts[index - 1];
+        return { run: (previous ?? attempt).summary, ownsRun: false };
+      }
+      current = resume.toolUseId;
+    }
   }
-  return assignSubagentCards([...related.values()].toSorted((a, b) => a.order - b.order), summaries).get(call.cardId);
+  return current === callId ? { run, ownsRun: true } : undefined;
 }
 
-/** A settled Resume owns a new attempt. Same-run continuations transfer the
- * active card while keeping older cards interrupted. A person's Resume adds
- * no parent call, so the latest card follows that child's latest attempt. */
-function assignSubagentCards(
-  calls: readonly SubagentCardCall[],
-  summaries: ReadonlyMap<string, ToolHistorySummary>,
-): ReadonlyMap<string, SubagentCardAssignment> {
-  const assignments = new Map<string, SubagentCardAssignment>();
-  const latestRunByTarget = new Map<string, ToolHistorySummary>();
-  const ownerByRun = new Map<ToolHistorySummary, string>();
-
-  for (const [index, call] of calls.entries()) {
-    const ownRun = summaries.get(call.toolUseId);
-    const latest = ownRun ?? (call.kind === "resume" && call.accepted && call.target ? latestRunByTarget.get(call.target) : undefined);
-    if (!latest) continue;
-    if (ownRun?.linkUri) latestRunByTarget.set(ownRun.linkUri, ownRun);
-    const attempts = latest.attempts;
-    const currentAttempt = attempts?.findIndex((attempt) => attempt.resumes.some((resume) => resume.toolUseId === call.toolUseId));
-    if (call.kind === "resume" && attempts && currentAttempt === -1) continue;
-    const laterResume = calls.slice(index + 1).find((candidate) =>
-      candidate.kind === "resume" && candidate.accepted && candidate.target === latest.linkUri
-      && attempts?.some((attempt) => attempt.resumes.some((resume) => resume.toolUseId === candidate.toolUseId)));
-    const nextAttempt = laterResume ? attempts?.findIndex((attempt) => attempt.resumes.some((resume) => resume.toolUseId === laterResume.toolUseId)) : undefined;
-    const sameRun = nextAttempt !== undefined && nextAttempt >= 0 && attempts?.[nextAttempt]?.resumes.some((resume) => resume.toolUseId === laterResume?.toolUseId && resume.sameRun);
-    const selected = nextAttempt !== undefined && nextAttempt >= 0
-      ? Math.max(currentAttempt ?? 0, sameRun ? nextAttempt : nextAttempt - 1, 0)
-      : -1;
-    // The summary of a call with attempts is the card of the call. A row of
-    // such a call states an attempt, so a same-run Resume finds its owner.
-    const run = attempts?.at(selected)?.summary ?? latest;
-    const previousOwner = ownerByRun.get(run);
-    if (previousOwner) assignments.set(previousOwner, { run, ownsRun: false });
-    assignments.set(call.cardId, { run, ownsRun: true });
-    ownerByRun.set(run, call.cardId);
-  }
-
-  return assignments;
-}
-
-/** A card superseded by a same-run continuation keeps its figures but
- * shows interrupted. Settled attempts remain owned by their own cards. */
+/** A superseded card shows why it stopped, not the result of the later row. */
 export function ownSubagentCard(card: AgentGroupBlock, assignment: SubagentCardAssignment | undefined): AgentGroupBlock {
   if (!assignment || assignment.ownsRun) return card;
-  if (card.status === "error") {
-    const { failure: _failure, ...rest } = card;
-    return { ...rest, status: "interrupted" };
+  const { summary: _summary, ...held } = card;
+  if (held.status === "error") {
+    const { failure: _failure, ...rest } = held;
+    return { ...rest, status: "interrupted", interruption: "resumed" };
   }
-  if (card.status === "paused") {
-    const { pausedBy: _pausedBy, ...rest } = card;
-    return { ...rest, status: "interrupted" };
+  if (held.status === "paused") {
+    const { pausedBy: _pausedBy, ...rest } = held;
+    return { ...rest, status: "interrupted", interruption: "resumed" };
   }
-  return { ...card, status: "interrupted" };
+  return { ...held, status: "interrupted", interruption: "resumed" };
 }

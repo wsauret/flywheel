@@ -3,10 +3,11 @@
 import { untrack, type Accessor, type JSX } from "solid-js"
 import type { UserMessageBlock } from "../../infra/substrate/events/output-blocks.js"
 import type { DiffColorMode } from "../../orchestration/config/schema/schema.js"
-import type { RoleAssignmentView } from "../../protocol/auth/role-protocol-types.js"
 import type { AgentViewKind } from "../../protocol/client/commands/slash-route.js"
+import type { BackgroundIndexState } from "../../protocol/client/work/background-index.js"
 import type { ChildCardStatus } from "../../protocol/client/work/session-controls.js"
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"
+import { createNestedAgents, NestedAgentsProvider } from "../context/agent-cards/nested-agents.js"
 import { InitialMessageProvider } from "../transcript/output-blocks/messages/user-message-block.js"
 import type { RowProcessControls } from "../transcript/output-blocks/stop-affordance.js"
 import { OutputWindow, type OutputWindowCommand } from "../transcript/output-window/output-window.js"
@@ -27,7 +28,8 @@ export interface ChildTranscriptOptions {
   readonly createProcessControls: (sessionId: string) => RowProcessControls
   readonly showThinking: Accessor<boolean>
   readonly diffColors: () => DiffColorMode
-  readonly roleView: (sessionId: string) => RoleAssignmentView | undefined
+  /** The held index of the viewed session, whose nested agents hang under its subagents' lines. */
+  readonly backgroundIndex: (sessionId: string) => BackgroundIndexState
   /** What a child of the viewed session waits on, for its card. */
   readonly childStatus: (childSessionId: string, parentSessionId: string) => ChildCardStatus
   readonly ensureChildViews: (sessionIds: readonly string[]) => void
@@ -49,13 +51,14 @@ export function ChildTranscript(props: ChildTranscriptOptions & {
 }) {
   const { surface, layoutSlot, sessionIntro } = untrack(() => props.source)
   const processControls = untrack(() => props.createProcessControls(props.sessionId))
+  const nested = createNestedAgents(() => props.backgroundIndex(props.sessionId))
   const initialMessageId = () => {
     if (!props.initialMessageLabel) return undefined
     const range = surface.transcript.visibleRange()
     const first = range?.blocks[0]
     return range?.window.startBlockIndex === 0 && first?.kind === "userMessage" && !first.injected ? first.id : undefined
   }
-  return <InitialMessageProvider value={{ id: initialMessageId, label: (block) => props.initialMessageLabel?.(block) ?? "" }}><OutputWindow
+  return <InitialMessageProvider value={{ id: initialMessageId, label: (block) => props.initialMessageLabel?.(block) ?? "" }}><NestedAgentsProvider value={nested}><OutputWindow
     transcript={surface.transcript}
     layoutSlot={layoutSlot}
     sessionIntro={{ ...sessionIntro, sessionKind: () => props.agentKind, availableWidth: () => props.width }}
@@ -67,9 +70,8 @@ export function ChildTranscript(props: ChildTranscriptOptions & {
     diffColors={props.diffColors}
     onNearEdge={surface.pageOutput}
     processControls={processControls}
-    roleView={props.roleView}
     childStatus={(childSessionId) => props.childStatus(childSessionId, props.sessionId)}
     ensureChildViews={props.ensureChildViews}
     {...(props.transcriptEnd === undefined ? {} : { end: props.transcriptEnd })}
-  /></InitialMessageProvider>
+  /></NestedAgentsProvider></InitialMessageProvider>
 }

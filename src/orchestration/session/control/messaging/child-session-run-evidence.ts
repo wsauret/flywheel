@@ -1,6 +1,6 @@
 import { subagentDisplayLabel } from "../../../../infra/substrate/output/tools/detail-helpers.js"
 import type { AsyncEventStateReadSurface } from "../../../../infra/substrate/store/event-store-types.js"
-import type { ChatSessionAction, ChildRunStatus, ChildSessionRow, StoppedBy, SubagentSessionAction } from "../../../../protocol/runtime/app-service-types.js"
+import type { ChatSessionAction, ChildRunStatus, ChildSessionRow, StoppedBy, SubagentIdentity, SubagentSessionAction } from "../../../../protocol/runtime/app-service-types.js"
 import { installedChildSessionHistory } from "../module-session-operations.js"
 import type { ChildSessionRun } from "../../../module-contract/module-seams.js"
 import { workflowRunReader } from "../../../module-contract/module-catalog.js"
@@ -17,18 +17,20 @@ import type { ChatTurnEnd } from "../../conversation/turn-end-record.js"
 export interface ChildSessionRunEvidence {
   /** The child's current run; absent for a child that has recorded none. */
   readonly run?: Pick<ChildSessionRun, "status" | "interruptionReason">
-  /** The persona of that run, by the name that its line in the parent transcript shows. */
-  readonly persona?: string
+  /** Who that run is, which the child's own view names. */
+  readonly agent?: SubagentIdentity
 }
 
 export async function readChildSessionRunEvidence(reader: AsyncEventStateReadSurface, sessionId: string): Promise<ChildSessionRunEvidence> {
   const history = installedChildSessionHistory()
   const run = (await history.readRuns(reader, sessionId)).at(-1)
   if (run === undefined) return {}
-  const persona = subagentDisplayLabel({ persona: run.agentType, fork: run.fork })
   return {
     run: { status: run.status, ...(run.interruptionReason ? { interruptionReason: run.interruptionReason } : {}) },
-    ...(persona === null ? {} : { persona }),
+    agent: {
+      persona: subagentDisplayLabel({ persona: run.agentType, fork: run.fork }) ?? run.agentType,
+      ...(run.model === undefined ? {} : { model: run.model }), ...(run.effort === undefined ? {} : { effort: run.effort }),
+    },
   }
 }
 
@@ -86,12 +88,11 @@ export function subagentStoppedBy(evidence: ChildSessionRunEvidence | undefined)
   return status === "stopped" ? "person" : status === "cancelled" ? "agent" : undefined
 }
 
-/** Projects the persona and the terminal outcome of the ledger's run, without conflating them with action admission. */
-export function subagentRunFields(evidence: ChildSessionRunEvidence | undefined): Pick<Extract<ChildSessionRow, { kind: "subagent" }>, "persona" | "runOutcome"> {
-  const persona = evidence?.persona
+/** Projects who the current run is, and the ledger's terminal outcome without conflating it with action admission. */
+export function subagentRunFields(evidence: ChildSessionRunEvidence | undefined): Pick<Extract<ChildSessionRow, { kind: "subagent" }>, "agent" | "runOutcome"> {
   const status = evidence?.run?.status
   return {
-    ...(persona === undefined ? {} : { persona }),
+    ...(evidence?.agent === undefined ? {} : { agent: evidence.agent }),
     ...(status === undefined || status === "created" || status === "paused" || status === "interrupted" ? {} : { runOutcome: status }),
   }
 }

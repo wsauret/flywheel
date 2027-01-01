@@ -38,7 +38,7 @@ const agent = (id: string, startedAtMs: number, status: Row["status"], fields: P
 const SERVER: Row = { id: "toolu_server", kind: "command", title: "bun run dev", startedAtMs: 100, cardToolUseId: "toolu_server", status: "running", stop: { sessionId: "chat", toolUseId: "toolu_server" }, watch: true }
 const NESTED: Row = { ...SERVER, id: "other", title: "Build", cardToolUseId: "toolu_agent", parentRowId: "member", target: { kind: "session", sessionId: "member" } }
 const TESTS: Row = { id: "toolu_test", kind: "command", title: "bun test", startedAtMs: 300, cardToolUseId: "toolu_test", status: "failed", exitCode: 2, durationMs: 1_500 }
-const REVIEWER = agent("Reviewer", 200, "running", { model: "gpt-6", effort: "high" })
+const REVIEWER = agent("Reviewer", 200, "running", { persona: "Explorer", model: "gpt-6", effort: "high" })
 const ROWS: readonly Row[] = [SERVER, REVIEWER, TESTS]
 
 async function withSheet(rows: readonly Row[], run: (mounted: Awaited<ReturnType<typeof mountBackgroundSheet>>) => Promise<void> | void, ...rest: [stored?: { [key: string]: string }, moduleActions?: Parameters<typeof mountBackgroundSheet>[2]]) {
@@ -54,7 +54,7 @@ async function withSheet(rows: readonly Row[], run: (mounted: Awaited<ReturnType
 test("the Agents tab groups families by state with the lines between them, and the Commands tab holds the commands", () => withSheet([
   ...ROWS,
   agent("Child", 210, "waiting_on_parent", { parentRowId: "Reviewer" }),
-  agent("Last child", 220, "completed", { parentRowId: "Reviewer", durationMs: 451_000, model: "opus", effort: "low" }),
+  agent("Last child", 220, "completed", { parentRowId: "Reviewer", persona: "Fork", durationMs: 451_000, model: "opus", effort: "low" }),
   agent("Check", 230, "failed"),
   { ...agent("Build", 50, "running"), kind: "workflow", target: { kind: "workflow", workflowId: "Build" }, progress: { done: 3, total: 7, failed: 0, running: 2, active: ["Rows", "Header"] } },
 ], (mounted) => {
@@ -63,10 +63,10 @@ test("the Agents tab groups families by state with the lines between them, and t
   assert.deepEqual(mounted.outline(), ["[Working 3]", "Build", "Reviewer", "tee > Child", "elbow > Last child", "[Failed 1]", "Check"])
   assert.equal(mounted.detail("Build"), "Workflow · 3 of 7 done · Rows, Header running")
   assert.deepEqual(mounted.part("Build", "agent-row-bar").children.map((part) => part.properties["data-part"]), ["done", "done", "done", "running", "running", "waiting", "waiting"])
-  assert.equal(mounted.detail("Reviewer"), "Subagent · gpt-6 high")
+  assert.equal(mounted.detail("Reviewer"), "Subagent · Explorer · gpt-6 high")
   assert.equal(mounted.detail("Child"), "Subagent · Waiting on parent")
   assert.equal(mounted.mark("Child"), "waiting")
-  assert.equal(mounted.detail("Last child"), "Subagent · 7m 31s · opus low")
+  assert.equal(mounted.detail("Last child"), "Subagent · Fork · 7m 31s · opus low")
   mounted.tab("Commands")
   assert.deepEqual(mounted.outline(), ["bun run dev", "bun test"])
   assert.equal(mounted.detail("bun run dev"), "Running · watch")
@@ -200,7 +200,7 @@ test("a workflow's module names what the runtime admits on its row", () => {
 test("a running child's row follows the model that serves it, fast included, in the same row", () => withSheet([{ ...REVIEWER, roleSessionId: "Reviewer" }], (mounted) => {
   const detail = mounted.part("Reviewer", "agent-row-detail")
   mounted.serve("Reviewer", { model: "gpt-7", effort: "high", speed: "fast", runsFast: true })
-  assert.equal(mounted.detail("Reviewer"), "Subagent · gpt-7 high fast")
+  assert.equal(mounted.detail("Reviewer"), "Subagent · Explorer · gpt-7 high fast")
   assert.equal(mounted.part("Reviewer", "agent-row-detail"), detail)
 }))
 

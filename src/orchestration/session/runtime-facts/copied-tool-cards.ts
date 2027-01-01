@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { yieldToNextTask } from "../../../infra/process/task-scheduling.js"
-import { AgentFailureDisplaySchema, WorkflowCardSchema } from "../../../infra/substrate/events/output-blocks.js"
+import { AgentFailureDisplaySchema, InterruptionSchema, WorkflowCardSchema } from "../../../infra/substrate/events/output-blocks.js"
 import { defineFact } from "../../../infra/substrate/facts/event-registry.js"
 import { parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
@@ -26,9 +26,11 @@ const StatedRun = {
   label: Schema.optionalKey(Schema.String),
   ownsSettlement: Schema.Boolean,
 }
-const SettledState = { status: Schema.Literals(["completed", "partial", "cancelled", "stopped", "interrupted"]) }
+const SettledState = { status: Schema.Literals(["completed", "partial", "cancelled", "stopped"]) }
+/** A record that a fork wrote before it kept the reason, and a run that the fork itself cut, have no `interruption`. */
+const InterruptedState = { status: Schema.Literal("interrupted"), interruption: Schema.optionalKey(InterruptionSchema) }
 const FailedState = { status: Schema.Literal("error"), failure: AgentFailureDisplaySchema }
-const CopiedRunSchema = Schema.Union([Schema.Struct({ ...StatedRun, ...SettledState }), Schema.Struct({ ...StatedRun, ...FailedState })])
+const CopiedRunSchema = Schema.Union([Schema.Struct({ ...StatedRun, ...SettledState }), Schema.Struct({ ...StatedRun, ...InterruptedState }), Schema.Struct({ ...StatedRun, ...FailedState })])
 const Attempts = {
   attempts: Schema.optionalKey(Schema.Array(Schema.Struct({
     summary: CopiedRunSchema,
@@ -42,7 +44,7 @@ const ToolCardCopiedFactSchema = defineFact({
   type: "tool.card.copied",
   version: 1,
   actor: Schema.Literal("flywheel"),
-  payload: Schema.Union([Schema.Struct({ ...StatedRun, ...Attempts, ...SettledState }), Schema.Struct({ ...StatedRun, ...Attempts, ...FailedState })]),
+  payload: Schema.Union([Schema.Struct({ ...StatedRun, ...Attempts, ...SettledState }), Schema.Struct({ ...StatedRun, ...Attempts, ...InterruptedState }), Schema.Struct({ ...StatedRun, ...Attempts, ...FailedState })]),
 })
 
 export type CopiedRun = typeof CopiedRunSchema.Type

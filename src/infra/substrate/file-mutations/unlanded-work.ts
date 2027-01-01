@@ -22,11 +22,11 @@ export function unlandedText(work: UnlandedWork): string {
   return `${UNLANDED}: ${[reason, ...files, ...kept].join(" ")}`;
 }
 
-/** The same facts on the row of a failed subagent, live and replayed. The clients cut each line at the row's width, so the
- *  kept copy has a line of its own before the files. */
+/** The same facts on the row of a failed subagent, live and replayed. The clients cut a long detail at its end, so the kept
+ *  copy, which can be the only one, comes first. */
 export function unlandedFailureDisplay(work: UnlandedWork): AgentFailureDisplay {
   const { reason, kept, files } = evidence(work);
-  return { title: "Subagent failed", message: UNLANDED, guidance: "Send a message to retry.", detail: [reason, ...kept, ...files].join("\n") };
+  return { title: "Subagent failed", message: UNLANDED, guidance: "Send a message to retry.", detail: [...kept, reason, ...files].join("\n") };
 }
 
 function evidence({ reason, files, kept }: UnlandedWork) {

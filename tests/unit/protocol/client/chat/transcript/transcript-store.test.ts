@@ -9,7 +9,7 @@ import { outputCursor } from "../../../../../../src/protocol/transcript/output-p
 import { createTranscriptStore } from "../../../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { backgroundReads } from "../../../../../../src/protocol/client/runtime/background-reads.js"
 import { RuntimeLaneLost } from "../../../../../../src/protocol/client/runtime/connection-failures.js"
-import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { SESSION, textBlock, toolBlock, fakeConnection, deltaPatch, settle, type WindowSpec } from "./_transcript-store-fixtures.js"
 
 
@@ -354,32 +354,6 @@ describe("transcript store", () => {
     }
   })
 
-  test("reconciles hydrated prefixes with live group children and proposal updates", async () => {
-    const prefix = { ...toolBlock("completed"), id: "prefix" }
-    const pending = toolBlock("streaming")
-    const completed = toolBlock("completed", "done")
-    const added = { ...toolBlock("streaming"), id: "added" }
-    const group: Extract<FrontendOutputBlock, { kind: "agentGroup" }> = { kind: "agentGroup", containerKind: "subagent", id: "g", toolUseId: "g", description: "Test agent", children: [pending], totalToolCount: 2, status: "active", timestamp: 0, label: "Agent" }
-    let resolve!: (batch: HydratedOutputGroupChildrenBatch) => void
-    const fake = fakeConnection({ windows: [{ blocks: [group], startBlockIndex: 0, totalBlocks: 1 }], group: () => new Promise((done) => { resolve = done }) })
-    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
-    await settle()
-    const hydration = store.hydrateGroup("g")
-    await settle()
-    fake.emit({ type: "patch", patch: deltaPatch(101, 100, 0, { ...group, children: [completed, added], totalToolCount: 3 }) })
-    resolve({ groups: [{ groupBlockId: blockIdentity(group), children: [prefix, pending], totalChildren: 2, contentBytes: 0 }], contentBytes: 0 })
-    await hydration
-    assert.deepEqual(store.view.groups["g"], { children: [prefix, completed, added], total: 3 })
-    const proposal = { proposedDiff: { files: [], unavailable: "malformed" as const } }
-    fake.emit({ type: "patch", patch: { cursor: outputCursor(SESSION), position: 102, prevPosition: 101, payload: { kind: "output.delta", delta: {
-      visibleMessageCount: 0,
-      blocks: [{ kind: "upsert", index: 0, blockId: blockIdentity(group), block: { ...group, children: [{ ...added, status: "completed" }], totalToolCount: 3 } }],
-      streamingToolTextOps: [{ kind: "set", toolUseId: "added", entry: proposal }],
-    } } } })
-    assert.deepEqual(store.view.groups["g"]?.children.map((child) => [child.id, child.status]), [["prefix", "completed"], ["call-1", "completed"], ["added", "completed"]])
-    assert.deepEqual(store.view.streamingToolText.added, proposal)
-    store.dispose()
-  })
   test("keeps ordered tail inserts incremental and repaves when a later insert displaces one", async () => {
     const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
     const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
@@ -458,13 +432,12 @@ describe("transcript store", () => {
     store.dispose()
   })
 
-  test("publishes a live insert and its position once, preserving unchanged groups", async () => {
+  test("publishes a live insert and its position once", async () => {
     const fake = fakeConnection({ windows: [{ blocks: [textBlock("a")], startBlockIndex: 0, totalBlocks: 1 }] })
     const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
     await settle()
 
     assert.equal(store.view.appliedOutputPosition, 100)
-    const groups = store.view.groups
     fake.emit({ type: "patch", patch: deltaPatch(100, 99, 1, textBlock("stale")) })
     assert.deepEqual(store.view.blocks, [textBlock("a")])
     const publications: Array<{ ids: string[]; position: number | null }> = []
@@ -477,7 +450,6 @@ describe("transcript store", () => {
     assert.equal(store.view.totalBlocks, 2)
     assert.equal(store.view.appliedOutputPosition, 101)
     assert.deepEqual(publications, [{ ids: ["a", "b"], position: 101 }], "bytes and their covered position publish together")
-    assert.equal(store.view.groups, groups)
     store.dispose()
     fake.emit({ type: "patch", patch: deltaPatch(102, 101, 2, textBlock("c")) })
     assert.equal(store.view.blocks.length, 2)

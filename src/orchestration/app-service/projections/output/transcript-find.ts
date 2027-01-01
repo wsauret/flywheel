@@ -5,6 +5,7 @@ import { isAgentInFlight, type AnyBlock } from "../../../../infra/substrate/even
 import { terminateWorker } from "../../../../infra/process/workers/worker-termination.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { compileFind, type FindRange, TRANSCRIPT_FIND_LIMIT, visibleThinking } from "../../../../protocol/transcript/transcript-find.js"
+import { subagentLine } from "../../../../protocol/client/work/subagent-line.js"
 import { isScriptCarrier } from "../../../../protocol/transcript/script-anchor.js"
 import { watchRowView } from "../../../../protocol/transcript/notice-rows.js"
 import type { TranscriptFindMatch, TranscriptFindRequest, TranscriptFindResult } from "../../../../protocol/transcript/transcript-protocol-types.js"
@@ -165,7 +166,7 @@ function searchableText(block: AnyBlock, includeThinking: boolean): string {
     case "thinking": return includeThinking ? visibleThinking(block) : ""
     case "userMessage": return block.pending ? "" : joinFields([block.content, block.from?.personWords])
     case "tool": return isScriptCarrier(block) ? "" : joinFields([block.presentation.name, block.presentation.summary, block.presentation.detail, block.invocationBody?.content, block.imageText, block.content])
-    case "agentGroup": return joinFields([block.label, block.description])
+    case "agentGroup": return block.containerKind === "subagent" ? subagentLine(block, undefined).goal : joinFields([block.label, block.description])
     case "question": return joinFields(block.questions.flatMap((entry) => [entry.header, entry.question, ...entry.choices.map((choice) => choice.label)]).concat(Object.values(block.answers ?? {})))
     case "system": {
       if (block.watch === undefined) return block.message

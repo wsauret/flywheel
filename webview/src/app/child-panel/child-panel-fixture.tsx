@@ -48,7 +48,7 @@ const TRANSCRIPTS = new Map<string, readonly FrontendOutputBlock[]>(Object.entri
   nested: [text("nested words")], sibling: [text("sibling words")], other: [text("other words")], fork: [line("child", "Explorer", "Review agent")],
 }))
 const agent = (id: string, status: BackgroundWorkRow["status"], parentRowId?: string): BackgroundWorkRow => ({
-  id, kind: "subagent", title: `Agent ${id}`, startedAtMs: 0, cardToolUseId: `call-${id}`, status, target: { kind: "session", sessionId: id }, ...(parentRowId === undefined ? {} : { parentRowId }),
+  id, kind: "subagent", title: `Agent ${id}`, startedAtMs: 0, cardToolUseId: `call-${parentRowId ?? id}`, status, target: { kind: "session", sessionId: id }, ...(parentRowId === undefined ? {} : { parentRowId }),
 })
 
 export const settle = async () => { for (let turn = 0; turn < 4; turn += 1) await new Promise<void>((resolve) => { setTimeout(resolve, 6) }) }
@@ -134,7 +134,7 @@ export async function mountChildPanel(options: { readonly open?: string; readonl
       },
       /** Presses the line of the agent whose goal is `goal`, which takes the focus first, as in most browsers. */
       async openLine(goal: string) {
-        const button = all().find((node) => node.properties.class === "disclosure" && textContent(node).includes(goal))
+        const button = all().find((node) => node.properties.class === "agent-line-open" && textContent(node).includes(goal))
         if (!button) throw new Error(`No line for ${goal}`)
         button.focus()
         button.click()
@@ -153,14 +153,14 @@ export async function mountChildPanel(options: { readonly open?: string; readonl
     ...page, workspace, center, panel, prompts, reports, runtime, settle,
     middle: place(() => classed("pane").find((node) => node !== surface())),
     side: place(surface),
-    /** What the frame of the child names. */
-    head: () => classed("child-head-words").map(textContent)[0],
+    /** What the line under the frame's title says of the child. */
+    head: () => { const root = surface(); return root && classed("agent-facts", root).map(textContent)[0] },
     title: () => classed("child-panel-title").map(textContent)[0],
     frame: () => surface()?.closest(".sheet") ?? undefined,
     docked: () => surface()?.closest(".workspace-panel") !== null && surface() !== undefined,
     list: () => classed("agents-tabs")[0]?.closest(".sheet") ?? undefined,
     listInFront: () => { const list = classed("agents-tabs")[0]; return list !== undefined && list.parent?.parent?.parent?.properties["data-suspended"] !== true },
-    marked: () => classed("disclosure").filter((node) => node.properties["aria-current"] === true).map((node) => textContent(node)),
+    marked: () => classed("agent-line-open").filter((node) => node.properties["aria-current"] === true).map((node) => textContent(node)),
     focused: () => page.root.ownerDocument.activeElement,
     /** The row of a session in the list beside the page. */
     sessionRow: (sessionId: string) => classed("session-row").find((node) => node.dataset.session === sessionId),

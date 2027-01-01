@@ -176,9 +176,10 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
     return summarizeCall(source, toolUseId, false)
   }
 
-  /** The summary of call `toolUseId` from `source`. With `restates`, a
-   *  retried call keeps its attempts, and restates only the runs that
-   *  changed since its card stated them last. */
+  /** The summary of call `toolUseId` from `source`. A call that
+   *  was retried, or whose only run a parent's Resume continued, states its
+   *  attempts. With `restates`, it keeps them, and restates only the runs
+   *  that changed since its card stated them last. */
   function summarizeCall(source: SummarySource, toolUseId: string, restates: boolean): ToolHistorySummary | undefined {
     const { runs } = source
     const run = runs.call(toolUseId)
@@ -192,7 +193,7 @@ export function createSubagentToolSummaryReader(reader: AsyncEventStateReadSurfa
     const retried = runs.callRunIds(toolUseId).length > 1
     const latest = summarizeRun(toolUseId, run, runs.sessionTotals(run.childRunId), retried, source.turnEnd(run.childRunId))
     summarizedRuns.set(latest, run)
-    if (!retried) return latest
+    if (!retried && runs.resumesOf(run.childRunId).length === 0) return latest
     const summary = { ...latest, attempts: restateAttempts(source, toolUseId, run, latest, restates) }
     summarizedRuns.set(summary, run)
     return summary
@@ -393,8 +394,10 @@ function summarizeRun(
   }
   switch (run.status) {
     case "completed":
-    case "partial":
-      return { ...base, status: run.status, summary: agentResultSummary(run.result) }
+    case "partial": {
+      const summary = agentResultSummary(run.result, run.status === "partial")
+      return { ...base, status: run.status, ...(summary === undefined ? {} : { summary }) }
+    }
     case "cancelled":
     case "stopped":
       return { ...base, status: run.status }
@@ -421,7 +424,7 @@ function summarizeRun(
     case "created":
       return { ...base, status: "active" }
     case "interrupted":
-      return { ...base, status: "interrupted" }
+      return { ...base, status: "interrupted", ...(run.interruptionReason === "runtime_restarted" ? { interruption: "unexpected_exit" as const } : {}) }
   }
 }
 

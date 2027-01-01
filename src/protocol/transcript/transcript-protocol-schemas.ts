@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { MutationEvidenceSchema } from "../../infra/substrate/file-mutations/mutation-evidence-schema.js"
-import { AgentFailureDisplaySchema, ContainerKindSchema, DegradedBlockSchema, MessageSenderSchema, ProvisionalDiffSchema, SystemWatchSchema, ToolPresentationSchema, ToolStreamingTextSchema, UserMessageImageSchema, WatchCommandSchema, WorkflowCardSchema } from "../../infra/substrate/events/output-blocks.js"
+import { AgentFailureDisplaySchema, ContainerKindSchema, DegradedBlockSchema, InterruptionSchema, MessageSenderSchema, ProvisionalDiffSchema, SystemWatchSchema, ToolPresentationSchema, ToolStreamingTextSchema, UserMessageImageSchema, WatchCommandSchema, WorkflowCardSchema } from "../../infra/substrate/events/output-blocks.js"
 import { ToolActionSchema } from "../../infra/definitions/workflow/workflow-types.js"
 import { ToolResultActionSchema } from "../../infra/substrate/events/tool-result-action.js"
 import { PersonShellSchema } from "../../infra/substrate/person-shell.js"
@@ -125,6 +125,8 @@ export const FrontendOutputBlockSchema = Schema.Union([
     kind: Schema.Literal("agentGroup"), containerKind: ContainerKindSchema, id: Schema.String,
     label: Schema.String, description: Schema.String, agentType: Schema.optionalKey(Schema.String),
     status: Schema.Union([Schema.Literal("pending"), Schema.Literal("queued"), Schema.Literal("active"), Schema.Literal("completed"), Schema.Literal("partial"), Schema.Literal("cancelled"), Schema.Literal("stopped"), Schema.Literal("interrupted")]),
+    // Set only with "interrupted".
+    interruption: Schema.optionalKey(InterruptionSchema),
     activity: Schema.optionalKey(ToolPresentationSchema), summary: Schema.optionalKey(Schema.String),
     children: Schema.mutable(Schema.Array(ToolEntrySchema)), totalToolCount: NonNegativeInt,
     // Optional, because a version-23 runtime never sent the open episode: a

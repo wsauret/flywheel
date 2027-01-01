@@ -1,18 +1,15 @@
 import type { BackoffOptions } from "../../../../infra/timing/backoff.js"
-import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { isAgentInFlight } from "../../../../infra/substrate/events/output-blocks.js"
 import { blockIdentity } from "../../../transcript/block-identity.js"
-import { buildBlockIndex, applyOutputDelta, foldAgentGroupBlock, rewritesSlotsOnly, outputDeltaRejectionEvidence, type MutableOutputView, type OutputDeltaRejection } from "./transcript-delta.js"
+import { buildBlockIndex, applyOutputDelta, rewritesSlotsOnly, outputDeltaRejectionEvidence, type MutableOutputView, type OutputDeltaRejection } from "./transcript-delta.js"
 import type { FrontendOutputBlock } from "../../../runtime/app-service-types.js"
 import { isOutputPayload, outputCursor, type OutputDelta } from "../../../transcript/output-protocol-types.js"
 import type { OutputRangeAnchor, TranscriptUnavailable } from "../../../transcript/transcript-protocol-types.js"
 import { cursorKey, type RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import { createCursorIntake, isLaneBreak, type CursorIntake } from "../../runtime/cursor-intake.js"
 import type { RuntimeConnection } from "../../runtime/connection.js"
-import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveredSpan, recoveryAnchor, retainPayloads, rewrittenWindow, unchangedOwner, foldHydratedGroups, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
+import { bodyId, boundedWindow, coversResidentSpan, detachedWindowFromRead, EMPTY_TRANSCRIPT_VIEW, showsNothingOfOutput, aroundAnchor, residentTarget, notifyWatchLines, pageSplice, protectedCut, protectedWindow, readerAccepts, recoveredSpan, recoveryAnchor, rewrittenWindow, unchangedOwner, tailUpserts, totalAfterDelta, transcriptRangeRequest, unheldUserMessages, windowDelta, windowFromRead, withPage, type AroundTarget, type ReadWindow, type TranscriptPage, type WatchLineListener } from "./transcript-store-paging.js"
 import { createTranscriptHistory, type PageLoadResult } from "./paging/history.js"
 import type { BlockReplacement, ResidentBody, TranscriptReader, TranscriptStatus, TranscriptView } from "./transcript-view.js"
-import { readTranscriptGroupChildren } from "./paging/group-children.js"
 import { createEmptyRenderEpisodes } from "./transcript-empty-render.js"
 import { createMutationEvidenceReader, type MutationEvidenceReader } from "./mutation-evidence.js"
 import { retainTranscriptEvidence } from "./transcript-evidence-lifetime.js"
@@ -64,7 +61,6 @@ export type TranscriptChange =
   | { readonly kind: "carried"; readonly blocks: readonly FrontendOutputBlock[] }
   | { readonly kind: "status" }
   | { readonly kind: "body"; readonly blockId: string }
-  | { readonly kind: "group"; readonly groupBlockId: string }
 
 export interface TranscriptStore {
   /** Passive evidence resource, published separately from the output block window. */
@@ -98,9 +94,6 @@ export interface TranscriptStore {
   /** Drops every fetched body, for a client that bounds what its hidden
    *  sessions keep. A row the person opened reads its body again when shown. */
   releaseBodies(): void
-  /** Fetches the tool rows inside one agent group. A group arrives carrying a
-   *  count and, past a size, none of the children it counted. */
-  hydrateGroup(groupBlockId: string): Promise<void>
   /** Return to the live end after paging back far enough to detach. */
   jumpToLatest(): Promise<void>
   /** Refresh the live end for a following reader, or recover the whole
@@ -389,15 +382,10 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     // fiction. A delta that only rewrites slots never writes the index.
     const slotsOnly = rewritesSlotsOnly(delta)
     const draftIndex = slotsOnly ? blockIndex : new Map(blockIndex)
-    // Replaced only when a group folds. Most deltas fold none, and a view that
-    // minted a fresh map on each of them told every reader the groups changed
-    // on every token.
-    let groups = view.groups
     const replaced: BlockReplacement[] = []
     let displaced = false
     let rejection: OutputDeltaRejection | undefined
     const applied = applyOutputDelta(draft, delta, draftIndex, view.startBlockIndex ?? 0, (localIndex, prior, next, appendedText) => {
-      groups = foldHydratedGroups(groups, next)
       replaced.push({ localIndex, prior, next, appendedText })
       // The hook runs after the write. A new slot at length - 1 appended;
       // anywhere earlier displaced a resident or an earlier write in this delta.
@@ -418,7 +406,6 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       appliedOutputPosition: position,
       blocks: draft.blocks,
       streamingToolText: draft.streamingToolText,
-      groups,
       startBlockIndex: view.startBlockIndex === null ? (draft.blocks.length > 0 ? 0 : null) : view.startBlockIndex + before,
       totalBlocks: totalAfterDelta(view, placed, draft.blocks.length),
       visibleMessageCount,
@@ -479,7 +466,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   /** Adopt authoritative coordinates before draining pending deltas. Anchored
    * recovery preserves the presentation generation; explicit navigation does not. */
   function install(tail: ReadWindow, reason: "install" | "around" | "merge" = "install"): void {
-    commitWindow(windowFromRead(tail, view, blockIndex), { protect: reason === "merge", read: tail })
+    commitWindow(windowFromRead(tail, view), { protect: reason === "merge", read: tail })
     // Seeding after the view is installed, never before: the position and
     // the bytes it describes have to become resident together, or a patch
     // arriving between them applies to a window that is not there yet.
@@ -488,9 +475,8 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
   }
 
   /** Lays the live tail over the resident window, keeping what the tail does
-   *  not cover: the pages the reader walked back through, the bodies fetched
-   *  for blocks the tail left unchanged, and the group children fetched so
-   *  far. The tail is applied as the upserts it amounts to, so the delta rules
+   *  not cover: the pages the reader walked back through, and the bodies
+   *  fetched for blocks the tail left unchanged. The tail is applied as the upserts it amounts to, so the delta rules
    *  decide what an arriving block means to a resident one. Answers false when
    *  the two windows do not meet, which is when nothing here is evidence about
    *  the live end any more. */
@@ -502,18 +488,13 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
     if (freshStart < start || freshStart > end) return false
     const draft: MutableOutputView = { blocks: [...view.blocks], streamingToolText: tail.range.streamingToolText }
     const draftIndex = new Map(blockIndex)
-    let groups = view.groups
-    const applied = applyOutputDelta(draft, tailUpserts(tail, freshStart, end), draftIndex, start, (_index, _prior, next) => {
-      groups = foldHydratedGroups(groups, next)
-    })
+    const applied = applyOutputDelta(draft, tailUpserts(tail, freshStart, end), draftIndex, start)
     if (!applied) return false
     commitWindow({
       appliedOutputPosition: tail.snapshotPosition,
       blocks: draft.blocks,
       streamingToolText: draft.streamingToolText,
       bodies: view.bodies,
-      groups,
-      groupRequests: view.groupRequests,
       startBlockIndex: start,
       totalBlocks: tail.totalBlocks,
       visibleMessageCount: tail.visibleMessageCount,
@@ -607,7 +588,7 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
           else if (intent === "repave" || (intent === "latest" && !view.atTail)) install(tail)
           else if (!view.atTail) {
             view = { ...view, hasNewer: view.hasNewer || tail.totalBlocks > view.totalBlocks, visibleMessageCount: tail.visibleMessageCount, streamingOutputChars: tail.range.streamingOutputChars }
-            history.snapshot(tail, windowFromRead(tail, view, blockIndex))
+            history.snapshot(tail, windowFromRead(tail, view))
             intake.seed(tail.snapshotPosition)
             emit({ kind: "status" })
             record.outcome = "seeded"
@@ -753,51 +734,6 @@ export function createTranscriptStore(options: TranscriptStoreOptions): Resumabl
       const released = Object.keys(view.bodies)
       view = { ...view, bodies: {} }
       for (const blockId of released) emit({ kind: "body", blockId })
-    },
-    hydrateGroup(groupBlockId) {
-      return enqueue(async () => {
-        if (disposed || view.groups[groupBlockId] !== undefined) return
-        // An agent group and the tool row it came from share one identity, so
-        // only the resident kind says whether the group is still shown.
-        const residentGroup = () => view.blocks.find((candidate): candidate is Extract<FrontendOutputBlock, { kind: "agentGroup" }> => candidate.kind === "agentGroup" && candidate.id === groupBlockId)
-        const block = residentGroup()
-        if (!block) return
-        view = { ...view, groupRequests: { ...view.groupRequests, [groupBlockId]: { kind: "loading" } } }
-        emit({ kind: "group", groupBlockId })
-        try {
-          const collected = await readTranscriptGroupChildren(
-            options.connection, options.sessionId, blockIdentity(block), pageBytes,
-            () => !disposed && residentGroup() !== undefined,
-          )
-          if (!collected) return
-
-          const current = residentGroup()
-          if (!current) return
-          const folded = foldAgentGroupBlock({ ...current, children: collected.children }, current)
-          if (folded.kind !== "agentGroup") return
-          // A settled response holds only presentable children: failed agent
-          // updates are intentionally absent, so they must not keep a settled
-          // group counting rows it will never show. A running group may still
-          // be ahead of the read.
-          const settledTotal = isAgentInFlight(current.status) ? Math.max(collected.total, current.totalToolCount) : Math.max(collected.total, folded.children.length)
-          const next = {
-            ...view,
-            groups: { ...view.groups, [groupBlockId]: { children: folded.children, total: settledTotal } },
-            groupRequests: retainPayloads(view.groupRequests, (id) => id !== groupBlockId),
-          }
-          const previous = view
-          view = next
-          retainTranscriptEvidence(mutationEvidence, previous, view)
-          emit({ kind: "group", groupBlockId })
-        } catch (cause) {
-          options.onDiagnostic?.("group children read failed", cause)
-          // A group that is no longer shown has no row to show the failure on.
-          if (disposed || !residentGroup()) return
-          const message = errorMessage(cause)
-          view = { ...view, groupRequests: { ...view.groupRequests, [groupBlockId]: { kind: "failed", message } } }
-          emit({ kind: "group", groupBlockId })
-        }
-      })
     },
     jumpToLatest: () => {
       // The first read of a store that opens at the live end is the answer.

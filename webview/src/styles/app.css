@@ -383,6 +383,20 @@
 .work-mark[data-mark="waiting"] path { stroke-dasharray: 1.3 3.02; }
 @keyframes work-mark { to { stroke-dashoffset: -34.56; } }
 @media (prefers-reduced-motion: reduce) { .work-mark[data-mark="running"] path { animation: none; } }
+
+/* What an opened subagent is, on the column of its conversation. */
+.agent-facts { flex: none; display: flex; align-items: flex-start; gap: calc(var(--fw-gutter) - var(--fw-marker-x) - var(--fw-s2)); padding: var(--fw-s3) var(--fw-column-inset) 0 calc(var(--fw-column-inset) + var(--fw-marker-x) - var(--fw-s2)); color: var(--fw-fg-muted); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); }
+.agent-facts[hidden] { display: none; }
+.agent-facts > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* One cell of the line that joins a nested agent to its parent, in the agents list and in the conversation. Its surface
+   sets the width of a level, where the line stands in it, and the height at which the line turns to the mark. */
+.agent-rail { flex: none; align-self: stretch; position: relative; width: var(--agent-step); }
+.agent-rail::before, .agent-rail::after { content: ""; position: absolute; left: calc(var(--agent-rail-x) - 0.5px); border: 0 solid var(--fw-hairline); pointer-events: none; }
+.agent-rail:is([data-rail="tee"], [data-rail="elbow"])::before { top: 0; right: var(--fw-s1); height: var(--agent-turn); border-width: 0 0 1px 1px; border-end-start-radius: var(--fw-radius); }
+/* The line that passes is drawn whole, so a turn from it adds only its own part. */
+.agent-rail[data-rail="tee"]::before { border-inline-start-width: 0; border-radius: 0; }
+.agent-rail:is([data-rail="tee"], [data-rail="pass"])::after { top: 0; bottom: 0; border-inline-start-width: 1px; }
 .toolbar-project { display: none; }
 /* A narrow pane has no room beside the title, so the project goes under it. */
 @container pane (max-width: 40rem) {

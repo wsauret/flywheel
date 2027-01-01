@@ -17,6 +17,8 @@ const TEXT_BYTES_PER_ROW = 800
 const THINKING_ESTIMATE = 4
 const TOOL_ESTIMATE = 3
 const METADATA_ESTIMATE = 3
+/** One line and the blank row above it. */
+const SUBAGENT_ESTIMATE = 2
 
 const estimatedRowsByBlock = new WeakMap<FrontendOutputBlock, { readonly text: string; readonly lineBreaks: number; readonly rows: number }>()
 
@@ -34,8 +36,9 @@ export function estimateFrontendOutputBlockRows(block: FrontendOutputBlock, _too
     case "system":
     case "degraded":
     case "divider":
-    case "agentGroup":
       return METADATA_ESTIMATE
+    case "agentGroup":
+      return block.containerKind === "subagent" ? SUBAGENT_ESTIMATE : METADATA_ESTIMATE
     case "question":
       // Answered questions render one detail line per question; each line is
       // a real rendered row before any width-based wrapping.

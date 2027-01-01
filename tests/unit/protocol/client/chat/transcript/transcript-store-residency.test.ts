@@ -7,7 +7,7 @@ import { createTranscriptStore } from "../../../../../../src/protocol/client/cha
 import * as transcriptDelta from "../../../../../../src/protocol/client/chat/transcript/transcript-delta.js"
 import * as transcriptPaging from "../../../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import { outputCursor, type OutputDelta } from "../../../../../../src/protocol/transcript/output-protocol-types.js"
-import type { HydratedOutputBlockBody, HydratedOutputGroupChildrenBatch } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
+import type { HydratedOutputBlockBody } from "../../../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { SESSION, blocks, deltaPatch, fakeConnection, settle, textBlock, toolBlock } from "./_transcript-store-fixtures.js"
 
 function groupBlock(id: string): Extract<FrontendOutputBlock, { kind: "agentGroup" }> {
@@ -16,19 +16,17 @@ function groupBlock(id: string): Extract<FrontendOutputBlock, { kind: "agentGrou
 
 const call = (id: string, content: string): FrontendToolEntry => ({ ...toolBlock("completed", content), id })
 
-/** Replays one live delta sequence over a seeded window with fetched bodies
- *  and group children. On the copy path, an inert truncate to the current end
- *  sends each delta through the production copy path. */
-async function replayDeltas(path: "slot" | "copy", seed: readonly FrontendOutputBlock[], sequence: readonly Extract<OutputDelta, { visibleMessageCount: number }>[], hydrated: { readonly bodies: readonly string[]; readonly groups: readonly string[] }) {
+/** Replays one live delta sequence over a seeded window with fetched bodies.
+ *  On the copy path, an inert truncate to the current end sends each delta
+ *  through the production copy path. */
+async function replayDeltas(path: "slot" | "copy", seed: readonly FrontendOutputBlock[], sequence: readonly Extract<OutputDelta, { visibleMessageCount: number }>[], hydrated: readonly string[]) {
   const fake = fakeConnection({
     windows: [{ blocks: [...seed], startBlockIndex: 2, totalBlocks: seed.length + 2, hasBefore: true }],
     body: async (blockId) => ({ blockId, content: `full ${blockId}` }),
-    group: async (ids) => ({ groups: ids.map((groupBlockId) => ({ groupBlockId, children: [call("c0", "hidden"), call("c1", "first")], totalChildren: 2, contentBytes: 0 })), contentBytes: 0 }),
   })
   const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
   await settle()
-  for (const id of hydrated.bodies) await store.hydrateBody(id)
-  for (const id of hydrated.groups) await store.hydrateGroup(id)
+  for (const id of hydrated) await store.hydrateBody(id)
   const changes: unknown[] = []
   store.onChange((change) => { if (change.kind === "deltas") changes.push({ replaced: change.replaced, streamingChanged: change.streamingChanged }) })
   for (const [offset, delta] of sequence.entries()) {
@@ -227,7 +225,7 @@ describe("transcript resident window", () => {
       { visibleMessageCount: 4, blocks: [append(7, "text:b", 2, "d"), append(7, "text:b", 3, "e")] },
       // The owner of a fetched body changes, so the body no longer describes it.
       { visibleMessageCount: 4, blocks: [{ kind: "edit", index: 3, blockId: "tool:t1", edits: [{ kind: "append", path: ["content"], offset: 3, text: " more" }] }] },
-      // A group gains a child: the fetched children fold into the new block.
+      // A group gains a child.
       { visibleMessageCount: 4, blocks: [{ kind: "edit", index: 4, blockId: "tool:g", edits: [
         { kind: "push", path: ["children"], length: 1, items: [{ ...call("c2", "second"), status: "streaming" }] },
         { kind: "assign", path: ["status"], value: "active" },
@@ -241,28 +239,14 @@ describe("transcript resident window", () => {
       { visibleMessageCount: 4, blocks: [], truncateTo: 8 },
       { visibleMessageCount: 4, blocks: [append(7, "text:b", 6, "h")] },
     ]
-    const hydrated = { bodies: ["t1", "t2"], groups: ["g"] }
+    const hydrated = ["t1", "t2"]
     const slot = await replayDeltas("slot", seed, sequence, hydrated)
     const copy = await replayDeltas("copy", seed, sequence, hydrated)
     assert.deepEqual(slot, copy)
     assert.deepEqual(slot.view.blocks.map((block) => "content" in block ? block.content : block.kind), ["a", "one more", "agentGroup", "two", "xy", "bcdefgh"])
     assert.deepEqual(Object.keys(slot.view.bodies), ["t2"])
-    assert.deepEqual(slot.view.groups.g?.children.map((child) => child.id), ["c0", "c1", "c2"])
+    assert.deepEqual(slot.view.blocks.flatMap((block) => block.kind === "agentGroup" ? block.children.map((child) => child.id) : []), ["c1", "c2"])
     assert.deepEqual(slot.view.streamingToolText, { c2: { content: "partial done" } })
-  })
-
-  test("an edit that turns a group row into a tool row drops the fetched children on both paths", async () => {
-    const seed = [textBlock("a"), { ...groupBlock("g"), children: [call("c1", "first")] }]
-    // A whole-value assign may change a block's kind under the same identity.
-    const sequence: Extract<OutputDelta, { visibleMessageCount: number }>[] = [
-      { visibleMessageCount: 1, blocks: [{ kind: "edit", index: 3, blockId: "tool:g", edits: [{ kind: "assign", path: [], value: { kind: "tool", id: "g", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "printf output" }, timestamp: 0, status: "completed", content: "done" } }] }] },
-    ]
-    const hydrated = { bodies: [], groups: ["g"] }
-    const slot = await replayDeltas("slot", seed, sequence, hydrated)
-    const copy = await replayDeltas("copy", seed, sequence, hydrated)
-    assert.deepEqual(slot, copy)
-    assert.deepEqual(slot.view.blocks[1], call("g", "done"))
-    assert.deepEqual(slot.view.groups, {})
   })
 
   test("bounds an oversized initial window before draining ordered patches", async () => {
@@ -458,12 +442,11 @@ describe("transcript resident window", () => {
   })
 
   for (const lane of ["live", "older", "reconnect", "install", "truncate"] as const) {
-    test(`evicts owned bodies and groups on ${lane}, retaining surviving payloads`, async () => {
+    test(`evicts owned bodies on ${lane}, retaining surviving payloads`, async () => {
       const evicted = { ...groupBlock("evicted"), totalToolCount: 1 }
       const retained = { ...groupBlock("retained"), totalToolCount: 1 }
       const newBlocks = [textBlock("a"), textBlock("b")]
       const initial = lane === "older" || lane === "truncate" ? [retained, evicted] : [evicted, retained]
-      const child = toolBlock("completed", "full child")
       const fake = fakeConnection({
         windows: [
           { blocks: initial, startBlockIndex: lane === "older" ? 2 : 0, totalBlocks: lane === "older" ? 4 : 2, hasBefore: lane === "older" },
@@ -471,18 +454,13 @@ describe("transcript resident window", () => {
         ],
         ranges: [{ blocks: [...newBlocks, retained], startBlockIndex: 0 }],
         body: async (blockId) => ({ blockId, content: "full body" }),
-        group: async (ids) => ({ groups: ids.map((groupBlockId) => ({ groupBlockId, children: [child], totalChildren: 1, contentBytes: 0 })), contentBytes: 0 }),
-      })
+          })
       const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 3 })
       await settle()
       await store.hydrateBody("evicted")
       await store.hydrateBody("retained")
-      await store.hydrateGroup("evicted")
-      await store.hydrateGroup("retained")
       const retainedBody = store.view.bodies.retained
-      const retainedGroup = store.view.groups.retained
       assert.ok(retainedBody)
-      assert.ok(retainedGroup)
       if (lane === "truncate") assert.equal(store.view.totalBlocks, 2)
       if (lane === "live") {
         fake.emit({ type: "patch", patch: deltaPatch(101, 100, 2, newBlocks[0]!) })
@@ -506,9 +484,7 @@ describe("transcript resident window", () => {
         assert.equal(store.view.visibleMessageCount, 1)
       }
       assert.equal(store.view.bodies.evicted, undefined)
-      assert.equal(store.view.groups.evicted, undefined)
       assert.equal(store.view.bodies.retained, retainedBody)
-      assert.deepEqual(store.view.groups.retained, retainedGroup)
       assert.equal(store.view.startBlockIndex, lane === "older" || lane === "truncate" ? 0 : 1)
       if (lane === "older") {
         assert.deepEqual(store.view.blocks, [...newBlocks, retained])
@@ -520,7 +496,6 @@ describe("transcript resident window", () => {
         fake.emit({ type: "patch", patch: deltaPatch(101, 100, 4, textBlock("live")) })
         assert.equal(store.view.blocks, resident.blocks)
         assert.equal(store.view.bodies, resident.bodies)
-        assert.equal(store.view.groups, resident.groups)
         assert.equal(store.view.hasNewer, true)
       }
       store.dispose()
@@ -568,55 +543,4 @@ describe("transcript resident window", () => {
     assert.deepEqual(store.view.bodies, {})
     store.dispose()
   })
-
-  for (const evict of [true, false]) {
-    test(`group pagination ${evict ? "stops after owner eviction" : "acquires every page for a resident owner"}`, async () => {
-      const owner = groupBlock("g")
-      const first = toolBlock("completed", "first")
-      const second = { ...first, id: "second", content: "second" }
-      const response = Promise.withResolvers<HydratedOutputGroupChildrenBatch>()
-      let calls = 0
-      const fake = fakeConnection({
-        windows: [{ blocks: [owner], startBlockIndex: 0, totalBlocks: 1 }],
-        group: () => ++calls === 1 ? response.promise : Promise.resolve({
-          groups: [{ groupBlockId: blockIdentity(owner), children: [second], totalChildren: 2, contentBytes: 0 }], contentBytes: 0,
-        }),
-      })
-      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 1 })
-      await settle()
-      const hydration = store.hydrateGroup("g")
-      await settle()
-      if (evict) fake.emit({ type: "patch", patch: deltaPatch(101, 100, 1, textBlock("next")) })
-      const cursor = { groupBlockId: blockIdentity(owner), childIndex: 1 }
-      response.resolve({
-        groups: [{ groupBlockId: blockIdentity(owner), children: [first], totalChildren: 2, contentBytes: 0 }],
-        contentBytes: 0, nextCursor: cursor,
-      })
-      await hydration
-      assert.equal(calls, evict ? 1 : 2)
-      assert.deepEqual(fake.groupCursors, evict ? [undefined] : [undefined, cursor])
-      assert.deepEqual(store.view.groups.g, evict ? undefined : { children: [first, second], total: 2 })
-      store.dispose()
-    })
-  }
-
-  // A tool row keeps the group's identity, so only its kind says the group is gone.
-  for (const [owner, patch] of [
-    ["left the window", deltaPatch(101, 100, 1, textBlock("next"))],
-    ["became a tool row", { cursor: outputCursor(SESSION), position: 101, prevPosition: 100, payload: { kind: "output.delta", delta: { visibleMessageCount: 1, blocks: [{ kind: "upsert", index: 0, blockId: "tool:g", block: call("g", "done") }] } } }],
-  ] as const) {
-    test(`forgets a failed group read whose owner ${owner}`, async () => {
-      const response = Promise.withResolvers<HydratedOutputGroupChildrenBatch>()
-      const fake = fakeConnection({ windows: [{ blocks: [groupBlock("g")], startBlockIndex: 0, totalBlocks: 1 }], group: () => response.promise })
-      const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION, maxResidentBlocks: 1 })
-      await settle()
-      const hydration = store.hydrateGroup("g")
-      await settle()
-      fake.emit({ type: "patch", patch })
-      response.reject(new Error("offline"))
-      await hydration
-      assert.deepEqual(store.view.groupRequests, {})
-      store.dispose()
-    })
-  }
 })

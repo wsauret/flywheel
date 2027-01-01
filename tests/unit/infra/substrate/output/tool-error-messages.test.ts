@@ -122,6 +122,10 @@ describe("launderToolError", () => {
 });
 
 describe("formatAgentFailureDisplay", () => {
+  test("keeps the provider reason without the instructions to the parent agent", () => {
+    const cause = "Subagent 'explorer' (Read logs) failed: Model request failed: OpenAI Request validation failed: 400 The log is not readable.";
+    expect(formatAgentFailureDisplay(cause + " The attempt failed; resume the child if its work is still needed.\n\nRecent calls: read")).toEqual(formatAgentFailureDisplay(cause));
+  });
   test("preserves complete validation details without headline truncation", () => {
     const problem = "Parameter `kind` must be one of: dispatch, steer, resume, retry";
     const failure = formatAgentFailureDisplay(formatToolInputProblems("subagent", [problem]));

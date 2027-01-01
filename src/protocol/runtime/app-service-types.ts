@@ -689,13 +689,19 @@ interface SessionCatalogRowBase extends SessionRowBase {
    *  is read. */
   readonly admittedActions?: readonly ChatSessionAction[]
 }
+/** Who a subagent is: the display name of its persona, and the model and effort that its newest run started with, which
+ *  hold until the child's role reading names what serves it now. */
+export interface SubagentIdentity {
+  readonly persona: string
+  readonly model?: string
+  readonly effort?: string
+}
 /** A child a session launched. It is never a catalog row: a client reaches it
  *  from its card in the parent transcript and reads it through `sessionDetail`
  *  and the per-session domains (ARCH-PROTOCOL-048). */
 interface ChildSessionRowBase extends SessionRowBase {
   readonly kind: "subagent"
-  /** The persona of the child's current run, by the name that its line in the parent transcript shows. */
-  readonly persona?: string
+  readonly agent?: SubagentIdentity
   /** The current run's terminal outcome; absent while it can still run. */
   readonly runOutcome?: Exclude<ChildRunStatus, "created" | "interrupted" | "paused">
   readonly inputMode: { readonly kind: "message" }

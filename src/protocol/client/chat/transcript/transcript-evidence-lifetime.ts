@@ -4,7 +4,7 @@ import type { MutationEvidenceReader } from "./mutation-evidence.js"
 import { bodyId } from "./transcript-store-paging.js"
 import type { BlockReplacement, TranscriptView } from "./transcript-view.js"
 
-function ownerRoots(view: TranscriptView, blocks: readonly FrontendOutputBlock[]): Map<string, string | undefined> {
+function ownerRoots(blocks: readonly FrontendOutputBlock[]): Map<string, string | undefined> {
   const roots = new Map<string, string | undefined>()
   const add = (block: FrontendOutputBlock): void => {
     const root = block.kind === "tool" || block.kind === "system" ? block.mutationEvidence?.manifest.root : undefined
@@ -13,9 +13,7 @@ function ownerRoots(view: TranscriptView, blocks: readonly FrontendOutputBlock[]
   }
   for (const block of blocks) {
     add(block)
-    if (block.kind === "agentGroup") {
-      for (const child of view.groups[block.id]?.children ?? block.children) add(child)
-    }
+    if (block.kind === "agentGroup") for (const child of block.children) add(child)
   }
   return roots
 }
@@ -26,8 +24,8 @@ export function retainTranscriptEvidence(reader: MutationEvidenceReader, previou
   if (!reader.hasOwners) return
   const priorBlocks = rewrites ? rewrites.flatMap(({ prior }) => prior ? [prior] : []) : previous.blocks
   const nextBlocks = rewrites ? rewrites.flatMap(({ localIndex }) => next.blocks[localIndex] ?? []) : next.blocks
-  const roots = ownerRoots(next, nextBlocks)
-  for (const [owner, root] of ownerRoots(previous, priorBlocks)) {
+  const roots = ownerRoots(nextBlocks)
+  for (const [owner, root] of ownerRoots(priorBlocks)) {
     if (roots.get(owner) !== root) reader.release(owner)
   }
   if (!rewrites) reader.retainOwners(new Set(roots.keys()))

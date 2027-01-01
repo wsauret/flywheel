@@ -12,6 +12,7 @@ import type { ClientViewState } from "../../client/session/view-state.js"
 import { Block, type BlockProps, createToolPresentation, TurnFoldBlock } from "./blocks/blocks.js"
 import { localMessage, type LocalMessage } from "./blocks/message/local-message.js"
 import { actionKey } from "../../client/action-key.js"
+import { backgroundRows, createNestedAgentsFeed } from "../../../../src/protocol/client/work/background-index.js"
 import { useClient, useClientExtensions } from "../client-context.js"
 import { ToolGroupBlock } from "./blocks/tools/tool-group.js"
 import { IntroCard } from "./intro-card.js"
@@ -73,6 +74,9 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     get: () => undefined,
     subscribe: state().subscribeStatus,
   }))
+  // The index keeps its identity between frames, so a frame of streamed text folds nothing.
+  const nestedAgents = createNestedAgentsFeed()
+  createComputed(on(createMemo(() => backgroundRows(state().backgroundIndex)), nestedAgents.publish))
   const disclosure = createBlockDisclosure(session => { client.readingPlaces.choose(session, untrack(() => disclosure.choices(session))) })
   // One shared fold decides the rows and which blocks render
   // nowhere; this client only presents each stretch of tool work as a counted
@@ -126,8 +130,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   // a frame's worth of bookkeeping. A signal written with an equal value
   // notifies nobody, so a publish reaches only the rows whose input changed.
   const [bodies, setBodies] = createSignal<ClientViewState["bodies"]>({})
-  const [groups, setGroups] = createSignal<ClientViewState["groups"]>({})
-  const [groupRequests, setGroupRequests] = createSignal<ClientViewState["groupRequests"]>({})
   const [streamingToolText, setStreamingToolText] = createSignal<ClientViewState["streamingToolText"]>({})
   const [visibleMessageCount, setVisibleMessageCount] = createSignal(0)
   createComputed(on(state, (frame) => batch(() => {
@@ -143,8 +145,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     setLocalSubmissions(frame.localSubmissions)
     setSessionId(session)
     setBodies(frame.bodies)
-    setGroups(frame.groups)
-    setGroupRequests(frame.groupRequests)
     setStreamingToolText(frame.streamingToolText)
     setProcessStatus(frame.processStatus)
     setVisibleMessageCount(frame.visibleMessageCount)
@@ -154,7 +154,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     const rest = frame.activity !== undefined && !isActiveActivity(frame.activity) && !frame.interruptible && !settlementPending
     setAtRest(rest)
     setTailCanGrow(frame.atTail && !rest)
-    const runningIds = runningTimeIds(frame.blocks, frame.groups, frame.processStatus, frame.atTail && isActiveActivity(frame.activity))
+    const runningIds = runningTimeIds(frame.blocks, frame.processStatus, frame.atTail && isActiveActivity(frame.activity))
     timing.publish(blockEndTimes(frame.blocks), runningIds)
     setClockRunning(runningIds.size > 0 || isActiveActivity(frame.activity) || frame.interruptible)
   })))
@@ -580,8 +580,6 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
    *  row it would be on its own. */
   const blockProps = (block: Accessor<FrontendOutputBlock>, inlineTime = false): Omit<BlockProps, "block"> => {
     const body = createMemo(() => bodies()[blockBodyId(block())])
-    const group = createMemo(() => groups()[blockBodyId(block())])
-    const groupRequest = createMemo(() => groupRequests()[blockBodyId(block())])
     const streaming = createMemo(() => streamingToolText()[blockBodyId(block())])
     const initialMessageLabel = () => {
       const current = block()
@@ -603,13 +601,11 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
         onTerminateBackground: (owner, toolUseId) => client.actions.terminateBackground(owner, toolUseId),
         onDetachBash: (toolUseId) => client.actions.detachBash(toolUseId),
         working: client.actions.working,
-        onHydrateGroup: (groupBlockId) => client.actions.hydrateGroup(groupBlockId),
         // The link sits in this transcript, so Back returns to this session.
         onSelectSession: (target, label) => client.openLinked(target, { label, parentSessionId: state().sessionId }),
         roleAssignments,
         statuses,
-        get group() { return group() },
-        get groupRequest() { return groupRequest() },
+        nestedAgents,
         get streaming() { return streaming() },
         get writeSyntaxTheme() { return state().settings?.writeSyntaxTheme ?? DEFAULT_WRITE_SYNTAX_THEME_ID },
     }

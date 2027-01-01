@@ -5,7 +5,7 @@ import type { ListedTurns } from "../../../../src/protocol/client/session/sessio
 import { selectNeedsYou, type NeedsYou } from "../../../../src/protocol/client/session/needs-you.js"
 import type { BuiltInCommandDescriptor, OffCommandDescriptor } from "../../../../src/protocol/commands/command-catalog-protocol-types.js"
 import { projectNameOf } from "../../../../src/protocol/client/format.js"
-import type { FrontendActivity, FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText, RuntimeHealth, SessionCatalogError, SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendActivity, FrontendOutputBlock, FrontendToolStreamingText, RuntimeHealth, SessionCatalogError, SessionRow } from "../../../../src/protocol/runtime/app-service-types.js"
 import type { TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import type { TranscriptStatus, TranscriptView } from "../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import type { ProcessStatus } from "../../../../src/protocol/client/chat/transcript/transcript-model.js"
@@ -58,7 +58,6 @@ export interface ClientViewState extends ShownReadings {
   /** Whether Git AI attribution can record in this runtime. */
   readonly gitAiAttribution?: GitAiAttributionStatus
   readonly notices: readonly SessionNoticeSummary[]
-  readonly groups: { readonly [groupBlockId: string]: { readonly children: readonly FrontendToolEntry[]; readonly total: number } }
   /** Whether the runtime answers this page. A fault is the one thing shown. */
   readonly health: RuntimeHealth
   readonly status: TranscriptStatus
@@ -126,8 +125,6 @@ export interface ClientViewState extends ShownReadings {
    *  was truncated renders its preview plus what was omitted until one of these
    *  arrives. */
   readonly bodies: TranscriptView["bodies"]
-  /** Reads of an agent group's children that run or failed. */
-  readonly groupRequests: TranscriptView["groupRequests"]
   /** Absolute count of transcript-visible messages in the selected session. */
   readonly visibleMessageCount: number
   readonly hasBefore: boolean
@@ -219,6 +216,7 @@ export interface SessionSummary {
   /** Who canceled this child; a canceled child is final and admits no Resume, Interrupt, or message. */
   readonly stoppedBy?: SessionRow["stoppedBy"]
   readonly runOutcome?: Extract<SessionRow, { kind: "subagent" }>["runOutcome"]
+  readonly agent?: Extract<SessionRow, { kind: "subagent" }>["agent"]
   /** The actions the runtime admits: always for a child, and for a listed
    *  session once its detail was read (a listing row admits no Resume). */
   readonly admittedActions?: SessionRow["admittedActions"]
@@ -394,7 +392,6 @@ function buildViewState(session: SessionView, lists: SessionSummaryLists, needsY
     builtInCommands: workspace.commands.builtInCommands,
     offCommands: workspace.commands.offCommands,
     notices: session.notices,
-    groups: transcript?.view.groups ?? {},
     ...(session.budget === undefined ? {} : { budget: session.budget }),
     ...(workspace.settings === undefined ? {} : { settings: workspace.settings }),
     desktopPermission: workspace.desktopNotifier.permission(),
@@ -429,7 +426,6 @@ function buildViewState(session: SessionView, lists: SessionSummaryLists, needsY
     windowGeneration: transcript?.windowGeneration ?? 0,
     streamingToolText: transcript?.view.streamingToolText ?? {},
     bodies: transcript?.view.bodies ?? {},
-    groupRequests: transcript?.view.groupRequests ?? {},
     visibleMessageCount: transcript?.view.visibleMessageCount ?? 0,
     hasBefore: transcript?.view.hasBefore ?? false,
     atTail: transcript?.view.atTail ?? true,
@@ -531,6 +527,7 @@ function sameSummary(left: SessionSummary, right: SessionSummary): boolean {
     && left.parentToolUseId === right.parentToolUseId
     && left.stoppedBy === right.stoppedBy
     && left.runOutcome === right.runOutcome
+    && left.agent === right.agent
     && left.admittedActions === right.admittedActions
     && left.workflowMembership === right.workflowMembership
     && sameDiffStats(left.diffStats, right.diffStats)
@@ -569,6 +566,7 @@ function toSummary(row: SessionRow, detail: SessionReading): SessionSummary {
     ...(row.parentToolUseId === undefined ? {} : { parentToolUseId: row.parentToolUseId }),
     ...(row.stoppedBy === undefined ? {} : { stoppedBy: row.stoppedBy }),
     ...(row.kind === "subagent" && row.runOutcome !== undefined ? { runOutcome: row.runOutcome } : {}),
+    ...(row.kind === "subagent" && row.agent !== undefined ? { agent: row.agent } : {}),
     ...(row.admittedActions === undefined ? {} : { admittedActions: row.admittedActions }),
     ...(row.kind === "workflow-agent" ? { workflowMembership: row.workflowMembership } : {}),
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it, jest } from "bun:test"
 import { Schema } from "effect"
-import type { AnyBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import { INITIALIZING_DESCRIPTION, type AgentGroupBlock, type AnyBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { countFindMatches, findInTranscript } from "../../../../../../src/orchestration/app-service/projections/output/transcript-find.js"
 import { indexOutputBlocks } from "../../../../../../src/orchestration/session/conversation/transcript/branch-history-builder.js"
 import { createTranscriptFind, type FindPage } from "../../../../../../src/protocol/client/chat/transcript-find.js"
@@ -13,7 +13,7 @@ const text = (id: string, content: string): AnyBlock => ({ kind: "text", id, con
 const user = (id: string, content: string, pending = false): AnyBlock => ({ kind: "userMessage", id, content, timestamp: 1, pending, injected: false })
 const thinking = (id: string, content: string): AnyBlock => ({ kind: "thinking", id, content, status: "completed", timestamp: 1 })
 const tool = (id: string, content: string): AnyBlock => ({ kind: "tool", id, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "ls" }, status: "completed", content, timestamp: 1 })
-const card = (id: string, childContent: string): AnyBlock => ({
+const card = (id: string, childContent: string): AgentGroupBlock => ({
   kind: "agentGroup", containerKind: "subagent", id, toolUseId: id, label: "Reviewer", description: "check the plan", status: "completed", timestamp: 1, totalToolCount: 1,
   children: [{ kind: "tool", id: `${id}-child`, name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "" }, status: "completed", content: childContent, timestamp: 1 }],
 })
@@ -84,6 +84,14 @@ describe("findInTranscript", () => {
     expect((await find(blocks, { pattern: "needle", includeThinking: false })).matches).toEqual([])
     expect((await find(blocks, { pattern: "needle" })).matches.map((match) => match.blockId)).toEqual(["thinking:th1"])
     expect((await find(blocks, { pattern: "plan" })).matches.map((match) => match.blockId)).toEqual(["tool:c1"])
+  })
+
+  it("finds a subagent by the goal that its line shows, and by its persona while no goal is stated", async () => {
+    const shown = async (description: string, pattern: string) => (await find([{ ...card("c1", ""), description }], { pattern })).matches.length
+    expect(await shown("Check **API** calls in `src`", "Check API calls in src")).toBe(1)
+    expect(await shown("Check **API** calls", "Reviewer")).toBe(0)
+    expect(await shown(INITIALIZING_DESCRIPTION, "Reviewer")).toBe(1)
+    expect(await shown(INITIALIZING_DESCRIPTION, INITIALIZING_DESCRIPTION)).toBe(0)
   })
 
   it("matches and excerpts the same masked thinking even when a credential crosses the excerpt edge", async () => {

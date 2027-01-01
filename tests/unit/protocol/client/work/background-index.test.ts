@@ -9,7 +9,9 @@ import {
   backgroundIndexState,
   commandRowWords,
   commandsList,
+  createNestedAgentsFeed,
   createBackgroundIndexReadings,
+  nestedAgentWords,
   runningCommandCount,
   stopBackgroundRow,
   type HeldBackgroundIndex,
@@ -112,9 +114,9 @@ describe("background index rows", () => {
     expect(commandRowWords(row({ id: "lost", status: "ended" })).detail).toBe("Ended")
   })
 
-  test("a subagent states its state in words, or how long it worked in the whole seconds of its card once it completed, and its model", () => {
+  test("a subagent states its state in words, or how long it worked in the whole seconds of its card once it completed, its persona and its model", () => {
     const words = (status: BackgroundWorkRow["status"], fields: Partial<BackgroundWorkRow> = {}) => agentRowWords(agent("reviewer", status, 0, fields))
-    expect(words("running", { model: "gpt-6", effort: "high" })).toEqual({ mark: "running", kind: "Subagent", state: "Running", plain: true, model: "gpt-6 high" })
+    expect(words("running", { persona: "Explorer", model: "gpt-6", effort: "high" })).toEqual({ mark: "running", kind: "Subagent", persona: "Explorer", state: "Running", plain: true, model: "gpt-6 high" })
     expect(words("waiting_on_parent")).toEqual({ mark: "waiting", kind: "Subagent", state: "Waiting on parent", plain: false })
     expect(words("completed", { durationMs: 451_000 }).state).toBe("7m 31s")
     // A person stops a command but cancels a child, whose run ends for its parent.
@@ -151,6 +153,101 @@ describe("background index rows", () => {
     const bar = (done: number, failed: number, running: number, doneFailed?: number) => agentRowWords(row({ id: "w", kind: "workflow", status: "running", progress: { done, total: 5, failed, running, active: [], ...(doneFailed === undefined ? {} : { doneFailed }) } })).parts?.map((part) => part[0]).join("")
     // One listed failure beside pending work, one failure outside a list, both at once, and a list that ended.
     expect([bar(2, 1, 1, 1), bar(2, 1, 1), bar(2, 2, 0, 1), bar(5, 2, 0, 2), bar(0, 0, 0)]).toEqual(["dfrww", "ddfrw", "dffww", "dddff", "wwwww"])
+  })
+
+  test("the agents under each subagent hang from the call that launched it, at every depth and in start order, and commands do not", () => {
+    const feed = createNestedAgentsFeed()
+    feed.publish([
+      agent("deep", "failed", 5, { parentRowId: "first", cardToolUseId: "launch" }), agent("second", "completed", 6, { parentRowId: "parent", cardToolUseId: "launch" }),
+      agent("parent", "running", 1, { cardToolUseId: "launch" }), agent("first", "running", 3, { parentRowId: "parent", cardToolUseId: "launch" }),
+      agent("alone", "running", 2), row({ id: "server", status: "running", parentRowId: "parent", cardToolUseId: "launch" }),
+    ])
+    expect(feed.get("launch")?.map(({ row: { id }, rails }) => [...rails, id].join(" "))).toEqual(["tee first", "pass elbow deep", "elbow second"])
+    expect(feed.get("alone")).toBeUndefined()
+  })
+
+  test("a nested agent states its goal in one line, and how long it ran once it completed, else its state in words", () => {
+    expect(nestedAgentWords(agent("a", "completed", 1, { durationMs: 65_000 }))).toEqual({ mark: "done", goal: "a", fact: "1m 5s", failed: false })
+    expect(nestedAgentWords(agent("a", "waiting_on_parent", 1, { durationMs: 65_000 }))).toEqual({ mark: "waiting", goal: "a", fact: "Waiting on parent", failed: false })
+    expect(nestedAgentWords(agent("a", "failed", 1))).toEqual({ mark: "failed", goal: "a", fact: "Failed", failed: true })
+    const goal = (title: string) => nestedAgentWords(agent("a", "running", 1, { title })).goal
+    // The title is the description of the launch, which can hold Markdown and line breaks.
+    expect([goal("Trace **A**\nand B"), goal("---")]).toEqual(["Trace A", "---"])
+  })
+
+  test("a changed agent reaches only the line that it hangs under, among many subagents", () => {
+    const LINES = 300
+    const rows = Array.from({ length: LINES }, (_, at) => [
+      agent(`parent-${at}`, "running", at * 2, { cardToolUseId: `launch-${at}` }),
+      agent(`child-${at}`, "running", at * 2 + 1, { parentRowId: `parent-${at}`, cardToolUseId: `launch-${at}` }),
+    ]).flat()
+    const feed = createNestedAgentsFeed()
+    feed.publish(rows)
+    const told: string[] = []
+    for (let at = 0; at < LINES; at++) feed.subscribe(`launch-${at}`, (nested) => { told.push(`${at} ${nested?.map(({ row: { id, status } }) => `${id} ${status}`).join(" ")}`) })
+    const held = feed.get("launch-8")
+    // The patch of one row replaces that row in the held index.
+    const settled = rows.with(15, { ...rows[15]!, status: "completed" })
+    feed.publish(settled)
+    expect(told.splice(0)).toEqual(["7 child-7 completed"])
+    expect(feed.get("launch-8")).toBe(held)
+    // The parent's own row is drawn from its card.
+    feed.publish(settled.with(14, { ...rows[14]!, status: "failed" }))
+    expect(told).toEqual([])
+  })
+
+  test("a publication reads only the family that changed and keeps the entries of its other agents", () => {
+    const SIBLINGS = 20
+    const readsOf = (lines: number) => {
+      let reads = 0
+      const counted = (source: BackgroundWorkRow) => new Proxy(source, { get: (target, key: keyof BackgroundWorkRow) => { reads += 1; return target[key] } })
+      const rows = Array.from({ length: lines }, (_, line) => [
+        agent(`parent-${line}`, "running", line, { cardToolUseId: `launch-${line}` }),
+        ...Array.from({ length: SIBLINGS }, (_child, at) => agent(`child-${line}-${at}`, "running", lines + at, { parentRowId: `parent-${line}`, cardToolUseId: `launch-${line}` })),
+      ]).flat().map(counted)
+      const server = counted(row({ id: "server", status: "running" }))
+      const feed = createNestedAgentsFeed()
+      feed.publish([...rows, server])
+      const before = feed.get("launch-1")!
+      const readsDuring = (next: readonly BackgroundWorkRow[]) => { reads = 0; feed.publish(next); return reads }
+      // The rows of the second line start after the first family, and its first child stands behind its parent.
+      const changed = SIBLINGS + 2
+      const settled = rows.with(changed, counted(agent("child-1-0", "completed", lines, { parentRowId: "parent-1", cardToolUseId: "launch-1" })))
+      const nested = readsDuring([...settled, server])
+      const after = feed.get("launch-1")!
+      expect(after[0]?.row.status).toBe("completed")
+      expect(after.filter((entry, at) => entry === before[at])).toHaveLength(SIBLINGS - 1)
+      return { nested, command: readsDuring([...settled, counted(row({ id: "server", status: "completed" }))]) }
+    }
+    const few = readsOf(3)
+    expect(readsOf(300)).toEqual(few)
+    // Only whether the row that left and the row that came are agents.
+    expect(few.command).toBe(2)
+  })
+
+  test("the feed holds what a fresh one reads after rows arrive before their parent, move, change their order, and leave", () => {
+    const [parent, first, deep] = [agent("parent", "running", 1, { cardToolUseId: "launch" }), agent("first", "running", 2, { parentRowId: "parent", cardToolUseId: "launch" }), agent("deep", "running", 3, { parentRowId: "first", cardToolUseId: "launch" })]
+    const [other, child] = [agent("other", "running", 4, { cardToolUseId: "launch-2" }), agent("child", "running", 5, { parentRowId: "other", cardToolUseId: "launch-2" })]
+    const publications: readonly (readonly [readonly BackgroundWorkRow[], launch: readonly string[] | undefined, second: readonly string[] | undefined])[] = [
+      [[deep], undefined, undefined],
+      [[deep, first, other, child], ["elbow deep"], ["elbow child"]],
+      [[deep, first, other, child, parent], ["elbow first", "none elbow deep"], ["elbow child"]],
+      [[{ ...deep, parentRowId: "parent" }, first, other, child, parent], ["tee first", "elbow deep"], ["elbow child"]],
+      [[{ ...deep, parentRowId: "other", cardToolUseId: "launch-2" }, first, other, child, parent], ["elbow first"], ["tee deep", "elbow child"]],
+      [[first, other, parent], ["elbow first"], undefined],
+      [[], undefined, undefined],
+    ]
+    const advanced = createNestedAgentsFeed()
+    const told: string[] = []
+    for (const line of ["launch", "launch-2"]) advanced.subscribe(line, (nested) => { told.push(`${line} ${nested?.length ?? 0}`) })
+    const drawn = (feed: Pick<typeof advanced, "get">, line: string) => feed.get(line)?.map(({ row: { id }, rails }) => [...rails, id].join(" "))
+    for (const [rows, launch, second] of publications) {
+      const fresh = createNestedAgentsFeed()
+      fresh.publish(rows)
+      advanced.publish(rows)
+      for (const feed of [fresh, advanced]) expect([drawn(feed, "launch"), drawn(feed, "launch-2")]).toEqual([launch && [...launch], second && [...second]])
+    }
+    expect(told).toEqual(["launch 1", "launch-2 1", "launch 2", "launch 2", "launch 1", "launch-2 2", "launch-2 0", "launch 0"])
   })
 
   test("Stop asks nothing of a row that admits none, and ends the row's launching call", async () => {

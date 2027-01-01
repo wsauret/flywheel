@@ -126,17 +126,17 @@ A code-tool script never has a row or a name on any client, live or reopened. On
 
 On every client, a script's file read, file write, file search and web request each show as a row, or as part of one line for repeated calls (PI-INTERACTION-254). A file write shows its change or its size. A web request shows its method, address, status and size, and never shows header values.
 
-## PI-INTERACTION-150: A subagent reads as one compact row
+## PI-INTERACTION-150: A subagent reads as one line
 
-A subagent appears in the parent transcript as a header and one agent line like a workflow card's (PI-INTERACTION-164). The header names the persona and goal, with dots between fields and muted model and effort where they fit, without an operation count (PI-INTERACTION-151). It holds Open, Interrupt or Resume as its state admits, and Cancel while it is not final. The agent line marks its handoff summary as partial when the subagent stopped at its turn budget. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
+A subagent appears in the parent transcript as one line: its state mark, its goal, and at the right end its newest call while it runs, else its state or how long it ran. A failed, partial or interrupted subagent adds one quiet line with the reason, what it handed over, or who stopped it. Its own subagents show under it, joined to it by a line, each with its goal and state. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
 
-## PI-INTERACTION-151: A subagent header fits a narrow width
+## PI-INTERACTION-151: A subagent line fits a narrow width
 
-A narrow subagent header drops the model and effort, before shortening the goal. It keeps the persona, Open, the available controls and elapsed time. The time appears in the terminal header and as the row's time on the web client. Every openable row keeps Open after the child settles and never shows an expand or collapse control. On the web client, Open stays visible at the right even when the text truncates.
+A narrow subagent line shortens the newest call before the goal, and always keeps the mark and the state or duration. The persona, model and effort show in the opened agent and in the agents list. Choosing the line opens the agent, also after it settled, and the line never shows an expand or collapse control. Interrupt, Resume and Cancel show as the agent's state admits: on hover or focus on a wide web pane and in the terminal, else in a menu at the end of the line.
 
 ## PI-INTERACTION-152: A subagent row follows its start and each resume
 
-While a subagent initializes, its row shows its persona and Initializing... in place of its goal, until its goal, model, controls, and activity appear together. An accepted resume of a subagent uses the full subagent row and names its action. Only the latest accepted resume shows the subagent running and settling, and the dispatch and earlier resumes show it as interrupted. Its agent line starts with the newest call of the child's earlier work and moves to each new call.
+While a subagent initializes, its line shows its goal and Initializing.... An accepted resume of a subagent shows as a subagent line of its own. Only the latest accepted resume shows the subagent running and settling, and the dispatch and earlier resumes show it as interrupted. The line starts with the newest call of the child's earlier work and moves to each new call.
 
 ## PI-INTERACTION-153: Calls that control a child name their target
 
@@ -150,9 +150,9 @@ In the terminal, a subagent's line opens its ordinary transcript in a nested vie
 
 On every client, a subagent or workflow opened from a card, a transcript row, or a link opens over the view in front, or beside it in the docked panel, whichever session started it. Closing it returns to that view, and the next message goes to the session the person came from. This also holds after the terminal restarts, or the web page reloads, with the view open. One opened from a notification, a search hit, or the agents list opens over the session that started it. A run opened from a session's preview opens over that session.
 
-## PI-INTERACTION-155: A card header stays on one line on a phone
+## PI-INTERACTION-155: Agent rows stay on one line on a phone
 
-On a phone-width web client, a subagent's or workflow's card header stays on one line that never wraps, and its controls never take a row of their own. One ⋯ control stays at the end of the line, and the header's text fades out behind it. The control, a long press on the header, or a right-click opens a menu of the actions the card admits, each with what it does. A wider web client shows each control as its own button on the header line.
+On a phone-width web client, a workflow's card header and a subagent's line stay on one line that never wraps, and their controls never take a row of their own. One ⋯ control stays at the end of the line, and the text fades out behind it. The control, a long press, or a right-click opens a menu of the actions that the agent admits, each with what it does. A wider web client shows each control of a workflow as its own button on the header line.
 
 ## PI-INTERACTION-156: Every client shows the same transcript
 
@@ -180,7 +180,7 @@ On every client, consecutive reads of the same kind share one line. Other calls 
 
 ## PI-INTERACTION-201: Tool rows stay compact
 
-In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. On narrow touch screens, one blank line separates top-level transcript entries. Calls inside an open group stay close together. A subagent's activity or result sits directly below its header. Hidden times add no space.
+In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. On narrow touch screens, one blank line separates top-level transcript entries. Calls inside an open group stay close together. A subagent's quiet line and its own subagents sit directly below its line. Hidden times add no space.
 
 ## PI-INTERACTION-202: Skill changes appear as tool calls
 
@@ -432,7 +432,7 @@ On every client, the copy command copies the source text of the last answer in t
 
 ## PI-INTERACTION-122: Transcript rows show when they started and how long they ran on the web client
 
-The web client shows when each message, tool call and group started, including the date for earlier days. Rows show elapsed time while running and duration when settled, including background work. Running subagent rows show elapsed time with the start time on hover or touch. Expanded tool groups keep their start time visible. Otherwise the time appears on hover at the right without a separate line. On touch screens, the drag that reveals Copy also reveals the times.
+The web client shows when each message, tool call and group started, including the date for earlier days. Rows show elapsed time while running and duration when settled, including background work. A running subagent's line shows its elapsed and start times on hover or touch. Expanded tool groups keep their start time visible. Otherwise the time appears on hover at the right without a separate line. On touch screens, the drag that reveals Copy also reveals the times.
 
 ## PI-INTERACTION-029: Words in any transcript can be found and opened
 

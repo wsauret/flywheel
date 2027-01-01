@@ -1,7 +1,6 @@
 import type { CapturedFrame } from "@opentui/core"
 import type { AgentGroupBlock as AgentGroupBlockType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import type { ChildCardStatus } from "../../../../../../src/protocol/client/work/session-controls.js"
-import type { RoleAssignmentView } from "../../../../../../src/protocol/auth/role-protocol-types.js"
 import type { WorkflowCards } from "../../../../../../src/tui/modules/workflows/cards.js"
 import type { RowProcessControls } from "../../../../../../src/tui/transcript/output-blocks/stop-affordance.js"
 import { noWorkflowCards } from "../../../child-viewer/_child-session-viewer-fixtures.js"
@@ -15,7 +14,6 @@ interface RenderToolGroupOptions {
   /** The shell's workflow cards beyond `openAgent`, such as the held row. */
   cards?: Partial<WorkflowCards>
   processControls?: RowProcessControls
-  roleView?: () => RoleAssignmentView | undefined
   childStatus?: () => ChildCardStatus
   updateAfterFirstRender?: (frame: string) => void
   block?: () => AgentGroupBlockType
@@ -53,7 +51,6 @@ export async function renderToolGroup(block: AgentGroupBlockType, options: Rende
                     get children() {
                       const group = () => createComponent(block.containerKind === "workflow" ? WorkflowActivityBlock : AgentGroupBlock, {
                         get block() { return options.block?.() ?? block },
-                        roleView: options.roleView === undefined ? undefined : () => options.roleView?.(),
                         ...(options.childStatus === undefined ? {} : { childStatus: options.childStatus }),
                         ...(options.processControls === undefined ? {} : { processControls: options.processControls }),
                       })

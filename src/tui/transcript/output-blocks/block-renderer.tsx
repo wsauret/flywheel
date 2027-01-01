@@ -19,7 +19,6 @@ import { visibleBlockIdentity, type PresentedTerminalRow } from "./visible-outpu
 import { FindBlockScope } from "@tui/context/find/find-highlight.js"
 import { useLandingBackground } from "@tui/context/transcript/landing-highlight.js"
 import type { RowProcessControls } from "./stop-affordance.js"
-import type { RoleAssignmentView } from "../../../protocol/auth/role-protocol-types.js"
 
 interface StreamingToolTextById { readonly [toolUseId: string]: ToolStreamingText }
 export interface BlockRendererProps {
@@ -27,6 +26,8 @@ export interface BlockRendererProps {
   streamingToolText?: StreamingToolTextById
   showThinking?: boolean
   diffColors?: Accessor<DiffColorMode>
+  /** The block stands directly under the one before it, without the blank row between two entries. */
+  joined?: boolean
   /** Only a live window at the end of a running turn can gain calls. */
   tailCanGrow?: boolean
   /** Fetch omitted bodies through the transcript owner, using durable block identity.
@@ -36,7 +37,6 @@ export interface BlockRendererProps {
    *  the tail block of a live view). Settled markdown takes the cached lex. */
   settled?: boolean
   processControls?: RowProcessControls
-  roleView?: (sessionId: string) => RoleAssignmentView | undefined
   /** The session whose transcript holds the row, for reads such as a
    *  question's images. */
   sessionId?: string | undefined
@@ -56,7 +56,7 @@ export function BlockRenderer(props: BlockRendererProps) {
     <Show when={props.block.kind !== "thinking" || props.showThinking}>
       <FindBlockScope value={identity}>
       <box flexDirection="column" backgroundColor={landingBackground()}>
-        <box height={1} width="100%" ref={(el: BoxRenderable) => { allowSelectionStart(el) }} />
+        <box height={props.joined === true ? 0 : 1} width="100%" ref={(el: BoxRenderable) => { allowSelectionStart(el) }} />
         {/* Discriminated-union dispatch (Open/Closed in docs/elegance.md): new block kinds extend AnyBlock and add a Match here. */}
         <Switch>
           <Match when={props.block.kind === "text" ? props.block : undefined}>
@@ -73,7 +73,6 @@ export function BlockRenderer(props: BlockRendererProps) {
               <AgentGroupBlock
                 block={block()}
                 processControls={props.processControls}
-                roleView={props.roleView}
                 childStatus={props.childStatus}
               />
             )}

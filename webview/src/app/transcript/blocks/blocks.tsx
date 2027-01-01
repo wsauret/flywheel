@@ -15,15 +15,15 @@ import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText 
 import { disclosedCommand, isShellMutationEntry, mutationEvidenceNotices, rowPresentation, rowWritePolicy, selectFileChangeBody, showsShellMutationOutput, type FileChangeBody } from "../../../../../src/protocol/client/chat/transcript/file-change-body.js"
 import type { WriteSyntaxThemeId } from "../../../../../src/protocol/settings/write-syntax-theme.js"
 
-import type { ResidentBody, TranscriptView } from "../../../../../src/protocol/client/chat/transcript/transcript-view.js"
+import type { ResidentBody } from "../../../../../src/protocol/client/chat/transcript/transcript-view.js"
 import type { MutationEvidenceReader } from "../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import type { BlockDisclosure } from "./block-disclosure.js"
 import { FileDiff } from "./text/file-diff.js"
 import { questionRecordRows } from "../../../client/questions/question-answer.js"
 import { QuestionImage } from "./message/question-image.js"
 import { mergeableRead, readRowLabel, readRowPath, showsMadePicture, type CallLine } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
-import { ToolOutcome, toolRowDetail } from "./compact-tool-row.js"
-import { COMMAND_END_LABELS } from "../../../../../src/protocol/client/work/background-index.js"
+import { ToolOutcome, toolRowDetail } from "./tool-outcome.js"
+import { COMMAND_END_LABELS, type AgentEntry } from "../../../../../src/protocol/client/work/background-index.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "../../../client/reading/session-reading.js"
@@ -84,7 +84,6 @@ export interface BlockProps {
   onDetachBash: (toolUseId: string) => void
   /** Whether the action under an action key runs, for a tool's Stop and Detach. */
   working: (key: string) => boolean
-  onHydrateGroup: (groupBlockId: string) => void
   /** Follows a link to another session, e.g. a workflow launched from this
    *  chat. `label` is the name the person tapped, which the destination shows
    *  until the session's own row names it, and `agentNodeId` the workflow
@@ -96,10 +95,8 @@ export interface BlockProps {
   roleAssignments: SessionReadingSource<RoleAssignmentView>
   /** The status of a child that an agent group card shows. */
   statuses: SessionReadingSource<StatusView>
-  /** The children fetched for this block, when it is an agent group. */
-  group?: { readonly children: readonly FrontendToolEntry[]; readonly total: number } | undefined
-  /** The read of those children, while it runs or when it failed. */
-  groupRequest?: TranscriptView["groupRequests"][string] | undefined
+  /** The agents that hang under a subagent's line, by the call that launched it. */
+  nestedAgents: SessionReadingSource<readonly AgentEntry[]>
   /** Live text for this block, when it is a tool that is still running. */
   streaming?: FrontendToolStreamingText | undefined
   processStatus?: ProcessStatus | undefined
@@ -207,16 +204,12 @@ function OrdinaryBlock(props: BlockProps) {
         {(block) => (
           <AgentGroup
             block={block()}
-            children={props.group}
-            request={props.groupRequest}
             onSelectSession={props.onSelectSession}
             onTerminateBackground={props.onTerminateBackground}
             working={props.working}
-            onHydrateGroup={props.onHydrateGroup}
-            roleAssignments={props.roleAssignments}
             statuses={props.statuses}
+            nestedAgents={props.nestedAgents}
             sessionId={props.sessionId}
-            onOpenFile={props.canOpenFiles ? (path, executionCwd) => props.onOpenFile(path, executionCwd) : undefined}
           />
         )}
       </Match>

@@ -10,6 +10,7 @@
 
 import { errorMessage } from "../../../../../infra/diagnostics/error-message.js";
 import { Log } from "../../../../../infra/diagnostics/log.js";
+import { FAILED_ATTEMPT_TEXT } from "../../../../../infra/substrate/output/output-formatter.js";
 import { unlandedText, type UnlandedWork } from "../../../../../infra/substrate/file-mutations/unlanded-work.js";
 import { formatAgentFailure } from "../../../../agent-runtime/runner/failure-message.js";
 import { failureTerminal, type AgentFailureReason, type AgentRunResult } from "../../../../agent-runtime/types.js";
@@ -102,7 +103,7 @@ function cancelledSubagentResult(
 }
 
 const CANCELLED_TEXT = `was canceled by the requesting agent. ${AGENT_CANCEL_FINAL_TEXT}`;
-const FAILED_ATTEMPT_TEXT = "The attempt failed; resume the child if its work is still needed.";
+
 
 /** The parent-facing result of its own Stop, whether it cut a live run or
  *  ended a run that waited. */

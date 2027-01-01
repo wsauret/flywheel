@@ -499,7 +499,7 @@ describe("controls of a session a successor owes its continuation", () => {
       const detail = await detailOf(store, "child", session)
 
       expect(detail.view?.status.activity).toBe("waiting")
-      expect(detail.view?.row).toMatchObject({ kind: "subagent", persona: "Explorer" })
+      expect(detail.view?.row).toMatchObject({ kind: "subagent", agent: { persona: "Explorer" } })
       expect(detail.view?.row.admittedActions).toContain("subagent.interrupt")
       expect(detail.view?.row.admittedActions).not.toContain("subagent.resume")
       expect(offered(detail)).toBe("interrupt")

@@ -11,7 +11,7 @@ import type { ModuleServices } from "../../infra/definitions/modules/module-serv
 import type { ChildCut } from "../session/control/child-continuation.js"
 import type { ResumeAnswer, ResumeWindow } from "../session/control/resume-deadline.js"
 import type { ChildRunStatus } from "../../protocol/runtime/app-service-types.js"
-import type { AgentFailureDisplay, AgentGroupBlock, PausedBy, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
+import type { AgentFailureDisplay, AgentGroupBlock, Interruption, PausedBy, WorkflowCard } from "../../infra/substrate/events/output-blocks.js"
 import type { SkillRegistryRevision } from "../../workflows/skills/skill-schema.js"
 import type { AgentLifecycleCallbacks, ChildConversation } from "../agent-runtime/types.js"
 import type { ToolCallEventData } from "../../infra/substrate/runtime-facts/runtime-event-payload-types.js"
@@ -354,8 +354,9 @@ interface ToolHistorySummaryBase {
  *  block carries, so a paused run names who paused it and a failed run its
  *  failure at the one place the status is read. */
 type ToolHistorySummaryState =
-  | { readonly status: Exclude<AgentGroupBlock["status"], "paused" | "error"> }
+  | { readonly status: Exclude<AgentGroupBlock["status"], "paused" | "interrupted" | "error"> }
   | { readonly status: "paused"; readonly pausedBy: PausedBy }
+  | { readonly status: "interrupted"; readonly interruption?: Interruption }
   | { readonly status: "error"; readonly failure: AgentFailureDisplay }
 export type ToolHistorySummary = ToolHistorySummaryBase & ToolHistorySummaryState
 export interface SessionToolSummarySnapshot {

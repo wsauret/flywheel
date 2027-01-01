@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import type { AgentGroupBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
-import { subagentHeaderParts, subagentLine } from "../../../../../src/protocol/client/work/subagent-line.js"
+import { INITIALIZING_DESCRIPTION, type AgentGroupBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
+import { subagentLine, subagentTime } from "../../../../../src/protocol/client/work/subagent-line.js"
 import { childCardStatus, subagentCardControls } from "../../../../../src/protocol/client/work/session-controls.js"
 
 const base: Omit<AgentGroupBlock, "status"> = {
@@ -9,51 +9,63 @@ const base: Omit<AgentGroupBlock, "status"> = {
   children: [], totalToolCount: 3, totalTokens: 900, timestamp: 1, duration: 2000,
 }
 
-describe("subagent agent line", () => {
+describe("subagent line", () => {
   it.each([
-    ["active", "running", "●", "running", { kind: "activity", tool: "Read", text: "a.ts" }],
-    ["queued", "queued", "○", "muted", undefined],
-    ["completed", "done", "✓", "done", { kind: "summary", text: "Fixed the issue" }],
-    ["partial", "partial", "◐", "warning", { kind: "state", text: "Partial: Fixed the issue" }],
-    ["interrupted", "parked", "‖", "warning", { kind: "state", text: "Interrupted" }],
-    ["stopped", "skipped", "–", "muted", { kind: "reason", text: "Canceled" }],
-    ["cancelled", "skipped", "–", "muted", { kind: "reason", text: "Canceled by the parent" }],
-  ] as const)("maps %s with its elapsed time", (status, state, glyph, tone, detail) => {
-    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "**Fixed** [the](https://example.org) `issue`" }, { activity: "thinking", waitingOn: undefined }, 8000)
-    expect(line).toEqual({ state, glyph, tone, time: "2s", ...(detail === undefined ? {} : { detail }) })
+    ["active", "running", { kind: "activity", tool: "Read", text: "a.ts" }, undefined],
+    ["queued", "waiting", { kind: "state", text: "Queued" }, undefined],
+    ["completed", "done", { kind: "state", text: "2s" }, undefined],
+    ["partial", "held", { kind: "state", text: "Partial" }, "Fixed the issue"],
+    ["interrupted", "held", { kind: "state", text: "Interrupted" }, undefined],
+    ["stopped", "ended", { kind: "state", text: "Canceled" }, undefined],
+    ["cancelled", "ended", { kind: "state", text: "Canceled by the parent" }, undefined],
+  ] as const)("gives %s one mark and one fact, and a quiet line only when it has more to say", (status, mark, fact, quiet) => {
+    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "**Fixed** [the](https://example.org) `issue`" }, { activity: "thinking", waitingOn: undefined })
+    expect(line).toEqual({ mark, goal: "Trace the issue", fact, ...(quiet === undefined ? {} : { quiet: { text: quiet } }) })
   })
 
   it.each([
     ["Checked __init__ in src/**/*.ts and src/**/*.js", "Checked __init__ in src/**/*.ts and src/**/*.js"],
     ["\n---\n\n```ts\nconst n = a * b * c\n```", "const n = a * b * c"],
-  ])("keeps code literal in a one-line result: %s", (summary, text) => {
-    expect(subagentLine({ ...base, status: "completed", summary }, undefined, 8000).detail?.text).toBe(text)
+  ])("keeps code literal in what a partial agent handed over: %s", (summary, text) => {
+    expect(subagentLine({ ...base, status: "partial", summary }, undefined).quiet?.text).toBe(text)
   })
 
   it.each([
     ["person", "Interrupted by you"], ["agent", "Interrupted by the parent"], ["runtime", "Interrupted by Flywheel"],
   ] as const)("names the %s who interrupted the child", (pausedBy, text) => {
-    expect(subagentLine({ ...base, status: "paused", pausedBy }, undefined, 8000)).toMatchObject({
-      state: "parked", glyph: "‖", tone: "warning", detail: { kind: "state", text }, time: "2s",
-    })
+    expect(subagentLine({ ...base, status: "paused", pausedBy }, undefined)).toMatchObject({ mark: "held", fact: { kind: "state", text: "Interrupted" }, quiet: { text } })
+  })
+
+  it.each([
+    ["unexpected_exit", "Interrupted by an unexpected exit"], ["resumed", "Resumed"],
+  ] as const)("says why a run that nobody interrupted ended: %s", (interruption, text) => {
+    expect(subagentLine({ ...base, status: "interrupted", interruption }, undefined)).toEqual({ mark: "held", goal: "Trace the issue", fact: { kind: "state", text: "Interrupted" }, quiet: { text } })
   })
 
   it("keeps the failure sentence separate from the quieter provider detail", () => {
-    expect(subagentLine({ ...base, status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "", detail: "429 quota exceeded" } }, undefined, 8000))
-      .toEqual({ state: "failed", glyph: "✗", tone: "failed", detail: { kind: "reason", text: "Rate limited" }, failureDetail: "429 quota exceeded", time: "2s" })
+    expect(subagentLine({ ...base, status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "", detail: "429\nquota  exceeded" } }, undefined))
+      .toEqual({ mark: "failed", goal: "Trace the issue", fact: { kind: "reason", text: "Failed" }, quiet: { text: "Rate limited", detail: "429 quota exceeded" } })
   })
 
-  it("prioritizes a reply wait over the newest call and advances only the child's active clock", () => {
-    expect(subagentLine({ ...base, status: "active", activeStartedAt: 5000, activity: { name: "Read", detail: "old.ts" } },
-      { waitingOn: "Waiting on parent" }, 8000))
-      .toEqual({ state: "running", glyph: "●", tone: "warning", detail: { kind: "state", text: "Waiting on parent" }, time: "5s" })
+  it("prioritizes a reply wait over the newest call", () => {
+    expect(subagentLine({ ...base, status: "active", activeStartedAt: 5000, activity: { name: "Read", detail: "old.ts" } }, { waitingOn: "Waiting on parent" }))
+      .toEqual({ mark: "waiting", goal: "Trace the issue", fact: { kind: "state", text: "Waiting on parent" } })
   })
 
-  it("leaves initializing and empty completion sentences empty, but names live work before the first call", () => {
+  it("names the persona until the launch states a goal, and live work before the first call", () => {
     const initializing: AgentGroupBlock = { ...base, status: "pending", duration: 0, model: "" }
-    expect(subagentLine(initializing, undefined, 8000)).toEqual({ state: "waiting", glyph: "○", tone: "muted", time: "0s" })
-    expect(subagentLine({ ...base, status: "completed" }, undefined, 8000).detail).toBeUndefined()
-    expect(subagentLine({ ...base, status: "active" }, undefined, 8000).detail).toEqual({ kind: "state", text: "Working" })
+    expect(subagentLine(initializing, undefined)).toEqual({ mark: "waiting", goal: "Trace the issue", fact: { kind: "state", text: "Initializing..." }, initializing: true })
+    expect(subagentLine({ ...initializing, description: INITIALIZING_DESCRIPTION }, undefined).goal).toBe("Explorer")
+    expect(subagentLine({ ...base, status: "active", linkUri: "flywheel://session/child", duration: 0, activity: { name: "Read", detail: "earlier.ts" } }, undefined).fact)
+      .toEqual({ kind: "activity", tool: "Read", text: "earlier.ts" })
+    expect(subagentLine({ ...base, status: "completed", duration: 0 }, undefined).fact.text).toBe("Completed")
+    expect(subagentLine({ ...base, status: "active" }, undefined).fact).toEqual({ kind: "state", text: "Working" })
+  })
+
+  it("counts the time of the active run only while the agent works", () => {
+    expect(subagentTime({ ...base, status: "active", activeStartedAt: 5000 }, 8000)).toBe("5s")
+    expect(subagentTime({ ...base, status: "completed", activeStartedAt: 5000 }, 8000)).toBe("2s")
+    expect(subagentTime({ status: "completed" }, 8000)).toBe("")
   })
 
   it.each([
@@ -61,29 +73,18 @@ describe("subagent agent line", () => {
     ["idle", "Working"], ["absent", "Working"],
   ] as const)("shows %s before the first call", (activity, text) => {
     const child = childCardStatus({ activity, waitingOnBackgroundWork: false, replyWaits: [] }, "parent")
-    const block = { ...base, status: "active" as const, totalToolCount: 0 }
-    expect(subagentLine(block, child, 8000).detail).toEqual({ kind: "state", text })
+    expect(subagentLine({ ...base, status: "active", totalToolCount: 0 }, child).fact).toEqual({ kind: "state", text })
   })
 
   it("shows what the environment of a new agent waits for, and leads a running agent's line with the environment's word", () => {
     const starting: AgentGroupBlock = { ...base, status: "active", duration: 0, linkUri: "flywheel://session/child" }
     const status = { activity: "thinking", waitingOnBackgroundWork: false, replyWaits: [] } as const
-    expect(subagentLine(starting, childCardStatus({ ...status, environmentWait: "Starting machine" }, "parent"), 8000).detail).toEqual({ kind: "state", text: "Starting machine" })
+    expect(subagentLine(starting, childCardStatus({ ...status, environmentWait: "Starting machine" }, "parent")).fact).toEqual({ kind: "state", text: "Starting machine" })
     const onMachine = childCardStatus({ ...status, environmentLabel: "cloud" }, "parent")
-    expect(subagentLine(starting, onMachine, 8000).detail).toEqual({ kind: "state", text: "Starting", environment: "cloud" })
+    expect(subagentLine(starting, onMachine).fact).toEqual({ kind: "state", text: "Starting", environment: "cloud" })
     const running = { ...base, status: "active" as const, activity: { name: "Read", detail: "a.ts" } }
-    expect(subagentLine(running, onMachine, 8000).detail).toEqual({ kind: "activity", tool: "Read", text: "a.ts", environment: "cloud" })
-    expect(subagentLine(running, childCardStatus({ ...status, environmentLabel: "cloud", environmentWait: "Connecting again" }, "parent"), 8000).detail).toEqual({ kind: "state", text: "Connecting again", environment: "cloud" })
-  })
-
-  it("ranks the model below the goal, while preserving persona and optional header time", () => {
-    const parts = subagentHeaderParts({ ...base, status: "active" }, base.model, "2s")
-    expect(parts.map(({ kind, text }) => [kind, text])).toEqual([
-      ["persona", "Explorer"], ["goal", "Trace the issue"], ["model", "model high"], ["time", "2s"],
-    ])
-    expect(parts.toSorted((a, b) => a.rank - b.rank).map(({ kind }) => kind)).toEqual(["model", "goal", "persona", "time"])
-    expect(subagentHeaderParts({ ...base, status: "active" }).map(({ kind }) => kind)).toEqual(["persona", "goal", "model"])
-    expect(subagentHeaderParts({ ...base, status: "pending", model: "", duration: 0 })[1]?.text).toBe("Initializing...")
+    expect(subagentLine(running, onMachine).fact).toEqual({ kind: "activity", tool: "Read", text: "a.ts", environment: "cloud" })
+    expect(subagentLine(running, childCardStatus({ ...status, environmentLabel: "cloud", environmentWait: "Connecting again" }, "parent")).fact).toEqual({ kind: "state", text: "Connecting again", environment: "cloud" })
   })
 
   it("offers only the admitted primary control, including a person's Resume", () => {

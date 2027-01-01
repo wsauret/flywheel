@@ -130,12 +130,14 @@ function agentPartial(details: unknown): boolean {
   return asRecord(details)?.partial === true;
 }
 
-/** A dispatch can return a handoff object or plain assistant text. Only a
- *  handoff's string summary supplies the card's result sentence. */
-export function agentResultSummary(content: string | undefined): string | undefined {
+/** A dispatch can return a handoff object or plain assistant text. A partial
+ *  run without a handoff states the first sentence of its own text. */
+export function agentResultSummary(content: string | undefined, partial = false): string | undefined {
   if (content === undefined) return undefined;
   let value: unknown;
-  try { value = JSON.parse(content); } catch { return undefined; }
+  try { value = JSON.parse(content); } catch {
+    return partial ? summaryLine(redactSecrets(sanitizeExternalText(content))) : undefined;
+  }
   const summary = asRecord(value)?.summary;
   return typeof summary === "string" ? summaryLine(sanitizeExternalText(summary)) : undefined;
 }
@@ -337,7 +339,7 @@ function resolveAgentResult(
     builder.errorAgent(tracked.agentId, resolveAgentFailureDisplay(rawText, displayMeta.agentFailure));
   } else {
     const totalTokens = agentTotalTokens(details);
-    const summary = agentResultSummary(extractResultText(rawContent));
+    const summary = agentResultSummary(extractResultText(rawContent), agentPartial(details));
     builder.completeAgent(tracked.agentId, durationMs, {
       ...(totalTokens !== undefined ? { totalTokens } : {}),
       ...(summary !== undefined ? { summary } : {}),

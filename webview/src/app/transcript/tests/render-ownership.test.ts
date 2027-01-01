@@ -7,7 +7,7 @@ import hljs from "highlight.js/lib/common"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import * as markdown from "../blocks/text/markdown.js"
 
-import { mountTimedRows, mountUserMessage, mountTool, mountToolGroup, mountAgentGroup } from "../render-ownership-loader-fixture.js"
+import { mountTimedRows, mountUserMessage, mountTool, mountToolGroup } from "../render-ownership-loader-fixture.js"
 
 function tool(content: string): FrontendToolEntry {
   return {
@@ -175,113 +175,6 @@ describe("mounted render ownership", () => {
       assert.equal(saved.images()[0]?.properties.src, "data:image/png;base64,saved")
       assert.match(saved.text(), /\[Image #1\]/)
     } finally { saved.dispose() }
-  })
-
-  test("a truncated agent group first renders its complete operation list from the top", () => {
-    const operation = (id: string, detail: string): FrontendToolEntry => ({
-      kind: "tool",
-      id,
-      name: "read", action: "file_read",
-      presentation: { name: "Read", detail },
-      timestamp: id === "first" ? 1000 : 9000,
-      status: "completed",
-    })
-    const first = { ...operation("first", "first.ts"), action: "file_read" as const }
-    const edit: FrontendToolEntry = { ...operation("edit", "middle.ts"), name: "edit", action: "file_edit", presentation: { name: "Edit", detail: "middle.ts" } }
-    const tail = { ...operation("tail", "tail.ts"), action: "file_read" as const }
-    const group: Extract<FrontendOutputBlock, { kind: "agentGroup" }> = {
-      kind: "agentGroup", id: "agent-group",
-      toolUseId: "subagent-call", containerKind: "subagent", label: "Explorer",
-      description: "Inspect the transcript",
-      status: "completed",
-      children: [tail],
-      totalToolCount: 3,
-      timestamp: 0,
-    }
-    const mounted = mountAgentGroup(group)
-    try {
-      assert.equal(mounted.expansionPending(), true)
-      mounted.open()
-      assert.equal(mounted.hydrationRequests(), 1)
-      assert.match(mounted.text(), /Reading…/)
-      mounted.setRequest({ kind: "failed", message: "the read timed out" })
-      assert.match(mounted.text(), /Could not read what this agent did: the read timed out/)
-      assert.doesNotMatch(mounted.text(), /Reading…/)
-      mounted.elements().find(node => node.tag === "button" && node.textContent === "Retry")?.click()
-      assert.equal(mounted.hydrationRequests(), 2)
-      mounted.setRequest({ kind: "loading" })
-      // The reason and its pressed Retry stay until the read ends.
-      assert.match(mounted.text(), /Could not read what this agent did: the read timed out/)
-      assert.equal(mounted.elements().find(node => node.tag === "button" && node.textContent === "Retry")?.properties["aria-busy"], true)
-      assert.doesNotMatch(mounted.text(), /tail\.ts/)
-
-      mounted.setChildren({ children: [first, edit, tail], total: 3 })
-      const text = mounted.text()
-      assert.doesNotMatch(text, /Reading…|Could not read/)
-      assert.match(text, /first\.ts/)
-      assert.match(text, /tail\.ts/)
-      assert.ok(text.indexOf("first.ts") < text.indexOf("middle.ts"))
-      assert.ok(text.indexOf("middle.ts") < text.indexOf("tail.ts"))
-      assert.match(text, / · 8s/)
-    } finally { mounted.dispose() }
-  })
-
-  test("a complete agent group opens immediately without hydration", () => {
-    const child: FrontendToolEntry = {
-      kind: "tool", id: "only", name: "read", action: "file_read",
-      presentation: { name: "Read", detail: "only.ts" },
-      timestamp: 0, status: "completed",
-    }
-    const mounted = mountAgentGroup({
-      kind: "agentGroup", id: "complete-agent-group",
-      toolUseId: "complete-subagent-call", containerKind: "subagent", label: "Explorer",
-      description: "Inspect one file",
-      status: "completed", children: [child], totalToolCount: 1, timestamp: 0,
-    })
-    try {
-      assert.equal(mounted.expansionPending(), false)
-      mounted.open()
-      assert.equal(mounted.hydrationRequests(), 0)
-      assert.doesNotMatch(mounted.text(), /Reading…/)
-      assert.match(mounted.text(), /only\.ts/)
-    } finally { mounted.dispose() }
-  })
-
-  test("a subagent line keeps its row and cells as its newest call changes and the run settles", () => {
-    const group: Extract<FrontendOutputBlock, { kind: "agentGroup" }> = {
-      kind: "agentGroup", id: "agent-line", toolUseId: "agent-line", containerKind: "subagent",
-      label: "Explorer", description: "Inspect files", model: "test high",
-      status: "active", children: [], totalToolCount: 1, timestamp: 0, duration: 2000,
-      linkUri: "flywheel://session/child", activity: { name: "Read", detail: "first.ts" },
-    }
-    const mounted = mountAgentGroup(group)
-    const cell = (name: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name))
-    try {
-      const row = cell("subagent-line")
-      const glyph = cell("workflow-card-glyph")
-      const detail = cell("workflow-card-detail")
-      const time = cell("row-duration")
-      const elapsed = cell("row-elapsed")
-      assert.ok(row)
-      assert.ok(glyph)
-      assert.ok(detail)
-      assert.ok(time && elapsed)
-      for (const update of [
-        { ...group, activity: { name: "Tested", detail: "the renderer" } },
-        { ...group, status: "completed" as const, summary: "Found the cause" },
-      ]) {
-        mounted.setBlock(update)
-        assert.equal(cell("subagent-line"), row)
-        assert.equal(cell("workflow-card-glyph"), glyph)
-        assert.equal(cell("workflow-card-detail"), detail)
-        assert.equal(cell("row-duration"), time)
-        assert.equal(cell("row-elapsed"), elapsed)
-        assert.equal(cell("workflow-card-time"), undefined)
-        assert.ok(mounted.text().includes(update.status === "completed" ? "Found the cause" : "Tested the renderer"))
-      }
-      assert.match(mounted.text(), /✓Found the cause/)
-      assert.doesNotMatch(mounted.text(), /first\.ts|Tested/)
-    } finally { mounted.dispose() }
   })
 
   for (const kind of ["content", "invocation", "proposal"] as const) {

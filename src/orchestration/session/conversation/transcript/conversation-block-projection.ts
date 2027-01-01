@@ -529,7 +529,8 @@ export function projectToolUse(
       children: [],
       ...runFigures(run),
       timestamp,
-      toolUseId: part.id,
+      // The row id names the Resume, but Cancel addresses the launch binding.
+      toolUseId: run?.toolUseId ?? part.id,
       ...(model ? { model } : {}),
       ...(run?.linkUri ? { linkUri: run.linkUri } : {}),
       ...(run?.copied ? { copied: true as const } : {}),
@@ -539,6 +540,7 @@ export function projectToolUse(
     if (!run) return { ...base, status: "interrupted" };
     if (run.status === "error") return { ...base, status: "error", failure: run.failure };
     if (run.status === "paused") return { ...base, status: "paused", pausedBy: run.pausedBy };
+    if (run.status === "interrupted") return { ...base, status: "interrupted", ...(run.interruption ? { interruption: run.interruption } : {}) };
     return { ...base, status: run.status };
   }
   const diffInfo = contract.extractDiff?.(part.input, executionCwd);

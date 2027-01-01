@@ -15,7 +15,7 @@ describe("TUI output height estimates", () => {
     const group: FrontendOutputBlock = { kind: "agentGroup", containerKind: "subagent", id: "group-1", toolUseId: "group-1", totalToolCount: 0, label: "Agent", description: large, status: "completed", children: [], timestamp: 1 }
 
     expect(estimateFrontendOutputBlockRows(thinking, false)).toBe(4)
-    expect(estimateFrontendOutputBlockRows(group, false)).toBe(DEFAULT_ESTIMATE)
+    expect(estimateFrontendOutputBlockRows(group, false)).toBe(2)
   })
 
   it("reserves no space for queued messages unless they are received commands", () => {

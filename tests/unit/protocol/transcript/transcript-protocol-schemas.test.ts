@@ -19,6 +19,7 @@ describe("transcript block wire schema", () => {
   it.each([
     { status: "completed" }, { status: "partial" },
     { status: "paused", pausedBy: "person" },
+    { status: "interrupted", interruption: "unexpected_exit" },
     { status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "" } },
   ] as const)("carries the projected activity and handoff summary on a $status card", (state) => {
     const row: Extract<FrontendOutputBlock, { kind: "agentGroup" }> = {

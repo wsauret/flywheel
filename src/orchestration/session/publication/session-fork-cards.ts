@@ -83,6 +83,7 @@ function ended(run: ToolHistorySummary): CopiedRun {
       const { pausedBy: _pausedBy, ...held } = run
       return { ...held, status: "interrupted" }
     }
+    case "interrupted":
     case "error": return run
     default: return { ...run, status: run.status }
   }

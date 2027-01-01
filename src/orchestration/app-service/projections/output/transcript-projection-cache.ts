@@ -18,6 +18,8 @@ import { singleLine } from "../../../../infra/substrate/output/tools/detail-help
 import { sessionDisplayName, type Session } from "../../../session/metadata/schemas.js"
 import { createChildExecutionCwdReader, readSessionMetadata } from "../../../session/metadata/catalog/session-metadata-store.js"
 import { projectToolUse, runFigures } from "../../../session/conversation/transcript/conversation-block-projection.js"
+import { resumeTarget } from "../../../../infra/substrate/output/tools/displays/process.js"
+import { subagentCardAssignment, ownSubagentCard } from "../../../session/conversation/transcript/subagent-card-ownership.js"
 import { newestCall } from "../../../../infra/substrate/output/newest-call.js"
 import { readSessionDurationsFromReader } from "../../../session/runtime-facts/session-duration-projection.js"
 import { createMicrotaskBatch } from "../../../../infra/async/microtask-batch.js"
@@ -568,29 +570,34 @@ export function createTranscriptProjectionCache(deps: TranscriptProjectionCacheD
    *  names the sessions it reads by their titles. A running subagent card
    *  names its newest call as it reads it, so each name is read once. */
   async function projectStoredBlock(sessionId: string, block: AnyBlock, unit: ProjectionUnit): Promise<StoredBlock> {
-    if (block.kind !== "agentGroup") return { block: await nameSessions(unit, block) }
+    if (block.kind !== "agentGroup" && !(block.kind === "tool" && resumeTarget(block))) return { block: await nameSessions(unit, block) }
     const { resident, toolSummaries: toolSummarySnapshot, toolMeta: meta } = await unit.snapshot()
     const summaries = toolSummarySnapshot.summaries
-    const { toolUseId } = block
+    const target = block.kind === "tool" ? block.targetSessionId : parseSessionLink(block.linkUri)?.sessionId
+    const toolUseId = block.kind === "tool" ? block.id : block.toolUseId
     let group: AnyBlock = block
     let atInterrupt: StoredBlock["atInterrupt"]
-    const source = meta.sources.get(toolUseId)
-    // A forked chat holds no record of a call that had not settled at the fork
-    // point, so the card that it copied has no source.
-    const subagentRun = block.containerKind === "subagent" && (source?.toolName ?? "subagent") === "subagent" ? summaries.get(toolUseId) : undefined
-    const input = source && subagentRun ? await cardInput(meta, source) : undefined
+    const workflow = block.kind === "agentGroup" && block.containerKind === "workflow"
+    const callRun = workflow ? undefined : block.kind === "agentGroup" ? summaries.get(toolUseId)
+      : summaries.linking(`flywheel://session/${target}`).first
+    const assignment = callRun && subagentCardAssignment(callRun, block.id)
+    const subagentRun = assignment?.run
+    const source = subagentRun && meta.sources.get(subagentRun.toolUseId)
+    const resume = subagentRun && block.id !== subagentRun.toolUseId
+    const input = resume ? { action: "resume", process_id: target } : source && await cardInput(meta, source)
     // A workflow's launch is acknowledged at once, and no runtime event tells
     // the parent's builder what the workflow does next. The card states the
     // workflow's own state from its summary whatever state its stored copy
     // holds: a Resume continues a run whose copy settled as failed or
     // stopped, and only the summary reads the run as it is now.
-    const workflowRun = block.containerKind === "workflow" ? summaries.get(toolUseId) : undefined
+    const workflowRun = workflow ? summaries.get(toolUseId) : undefined
     const run = subagentRun ?? workflowRun
     if (subagentRun && input) {
       // The card states the figures its run's history measures.
       const measured = await toolSummarySnapshot.measure(subagentRun)
-      group = projectToolUse({ type: "tool_use", id: toolUseId, name: "subagent", input }, block.id, block.timestamp, resident.executionCwd, measured, undefined, undefined)
-    } else if (workflowRun) {
+      group = projectToolUse({ type: "tool_use", id: block.id, name: resume ? "process" : "subagent", input }, block.id, block.timestamp, resident.executionCwd, measured, undefined, undefined)
+      if (group.kind === "agentGroup") group = ownSubagentCard(group, assignment)
+    } else if (workflowRun && block.kind === "agentGroup") {
       const live = workflowRun.memberSessionIds?.some(id => {
         const entry = deps.sessionStore.get(id)
         return entry !== undefined && runsWorkflowClock(entry)

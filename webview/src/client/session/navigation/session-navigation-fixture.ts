@@ -17,9 +17,9 @@ const childRow: Extract<ChildSessionRow, { readonly kind: "subagent" }> = {
 }
 /** Two children of `chat`, a child that the first one started in turn, and an agent of the workflow `run` that `chat` launched. */
 const childRows = new Map<string, ChildSessionRow>([
-  ["child", { ...childRow, persona: "Explorer" }],
-  ["sibling", { ...childRow, id: "sibling", persona: "General", title: "Sibling agent", shortTitle: "Sibling agent" }],
-  ["nested", { ...childRow, id: "nested", persona: "Explorer", title: "Nested agent", shortTitle: "Nested agent", parentSessionId: "child" }],
+  ["child", { ...childRow, agent: { persona: "Explorer" } }],
+  ["sibling", { ...childRow, id: "sibling", agent: { persona: "General" }, title: "Sibling agent", shortTitle: "Sibling agent" }],
+  ["nested", { ...childRow, id: "nested", agent: { persona: "Explorer" }, title: "Nested agent", shortTitle: "Nested agent", parentSessionId: "child" }],
   ["member", { ...childRow, id: "member", title: "Draft", shortTitle: "Draft", kind: "workflow-agent", admittedActions: ["session.send"], workflowMembership: { kind: "attempt", workflowId: "run", attemptId: "draft" } }],
 ])
 

@@ -10,7 +10,7 @@ import { resolveTheme } from "../../../../../../src/tui/context/theme/resolve.js
 const theme = resolveTheme(flywheelThemeJson, "dark")
 const LONG = "The OpenAI API key was rejected because the configured credential is invalid."
 
-async function renderErrorBlock(width: number, detail?: string): Promise<{ text: string; spans: CapturedFrame }> {
+async function renderErrorBlock(width: number, detail?: string, message = LONG): Promise<{ text: string; spans: CapturedFrame }> {
   const [{ AgentGroupBlock }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
     import("../../../../../../src/tui/transcript/output-blocks/agents/agent-group-block.js"),
     import("../../../../../../src/tui/context/theme.js"),
@@ -29,7 +29,7 @@ async function renderErrorBlock(width: number, detail?: string): Promise<{ text:
     children: [],
     failure: {
       title: "Authentication failed",
-      message: LONG,
+      message,
       guidance: "Run /auth to replace the credential, then retry.",
       ...(detail ? { detail } : {}),
       action: { label: "Manage credentials", command: "/auth" },
@@ -64,25 +64,25 @@ function spanContaining(frame: CapturedFrame, text: string) {
 }
 
 describe("AgentGroupBlock error detail", () => {
-  it("renders the short message, then the provider detail in a quieter color, under one gutter without generic advice", async () => {
-    const { text, spans } = await renderErrorBlock(90, "Provider overloaded: capacity exhausted")
-    expect(text).toMatch(/└ ✗ The OpenAI API key was rejected because the configured[^\n]*\n\s+Provider overloaded: capacity exhausted/)
-    expect(spanContaining(spans, "The OpenAI API key")?.fg.equals(theme.error)).toBe(true)
+  it("shows the message with the provider detail in a quieter color under the line, without generic advice", async () => {
+    const { text, spans } = await renderErrorBlock(120, "Provider overloaded: capacity exhausted")
+    expect(text).toMatch(/^✗ Trace tab bar rendering {2,}Failed *\n {2}The OpenAI API key was rejected[^\n]*invalid\. · Provider overloaded: cap[^\n]*… *\n *\n/)
+    expect(spanContaining(spans, "Failed")?.fg.equals(theme.error)).toBe(true)
+    expect(spanContaining(spans, "The OpenAI API key")?.fg.equals(theme.textSubtle)).toBe(true)
     expect(spanContaining(spans, "Provider overloaded")?.fg.equals(theme.textMuted)).toBe(true)
-    expect(text).not.toContain("Authentication failed")
-    expect(text).not.toContain("Run /auth")
-    expect(text).not.toMatch(/⎿[\s\S]*⎿/)
+    expect(text).not.toMatch(/Authentication failed|Run \/auth/)
   })
 
-  it("names the kept copy of work that did not land, also beside long file names", async () => {
+  it("names the kept copy of work that did not land before the reason, also beside long file names", async () => {
     const files = ["src/orchestration/agent-runtime/runner/agent-environment.ts", "src/orchestration/workflow-host/execution/agent-callback.ts"]
-    const { detail } = unlandedFailureDisplay({ reason: "3 landings in a row met new conflicts with newer changes in the directory", files, kept: "refs/flywheel/kept/0c91c020cace" })
-    const { text } = await renderErrorBlock(80, detail)
-    expect(text).toMatch(/3 landings in a row met new conflicts[^\n]*\n[^\n]*refs\/flywheel\/kept\/0c91c020cace\.\s*\n\s+Files: src/)
+    const { message, detail } = unlandedFailureDisplay({ reason: "3 landings in a row met new conflicts with newer changes in the directory", files, kept: "refs/flywheel/kept/0c91c020cace" })
+    const { text } = await renderErrorBlock(180, detail, message)
+    expect(text).toMatch(/did not reach the project · Flywheel kept the[^\n]*refs\/flywheel\/kept\/0c91c020cace\. 3 land/)
   })
 
-  it("cuts the failure sentence to one agent line within the available width", async () => {
-    const narrow = (await renderErrorBlock(50)).text
-    expect(narrow).toMatch(/└ ✗ The OpenAI API key was rejected because.*…/)
+  it("cuts the quiet line to one row, with and without a detail", async () => {
+    const rows = (text: string) => text.split("\n").map((line) => line.trimEnd()).filter((line) => line !== "")
+    expect(rows((await renderErrorBlock(50)).text)).toEqual([expect.stringContaining("Failed"), expect.stringMatching(/^ {2}The OpenAI API key.*…$/)])
+    expect(rows((await renderErrorBlock(50, "word ".repeat(40), "Rejected.")).text)).toEqual([expect.stringContaining("Failed"), expect.stringMatching(/^ {2}Rejected\. · word .*…$/)])
   })
 })

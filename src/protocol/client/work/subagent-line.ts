@@ -1,138 +1,87 @@
-import { isAgentInFlight, type AgentGroupBlock, type WorkflowAgentState } from "../../../infra/substrate/events/output-blocks.js"
-import type { RoleAssignmentView } from "../../auth/role-protocol-types.js"
-import { agentGroupInitializing, agentGroupModelLabel } from "./agent-group-summary.js"
-import { markdownPreview } from "./markdown-preview.js"
+import { INITIALIZING_DESCRIPTION, isAgentInFlight, type AgentGroupBlock, type Interruption } from "../../../infra/substrate/events/output-blocks.js"
+import { RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../infra/substrate/output/run-labels.js"
 import { formatElapsed } from "../format.js"
-import { activeTimeMs } from "./session-time.js"
+import { agentGroupInitializing } from "./agent-group-summary.js"
+import type { BackgroundMark } from "./background-index.js"
+import { markdownPreview } from "./markdown-preview.js"
 import { runStatusLabel, type ChildCardStatus } from "./session-controls.js"
-import { environmentMark, workflowAgentDetail, type WorkflowAgentDetail, type WorkflowCardHeaderPart } from "./workflow/workflow-card.js"
-import { workflowAgentGlyph } from "./workflow/workflow-outline.js"
+import { activeTimeMs } from "./session-time.js"
+import { environmentMark, workflowAgentDetail, type WorkflowAgentDetail } from "./workflow/workflow-card.js"
 
+/** One subagent in the transcript of the session that started it (PI-INTERACTION-150). */
 export interface SubagentLine {
-  readonly state: WorkflowAgentState | "partial"
-  readonly glyph: string
-  readonly tone: "running" | "done" | "warning" | "failed" | "muted"
-  readonly detail?: WorkflowAgentDetail
-  readonly failureDetail?: string
-  /** The elapsed time for the header or the web client's row time. */
-  readonly time: string
+  readonly mark: BackgroundMark
+  readonly goal: string
+  /** The one fact at the end of the line. An `activity` is the current step, which gives up its width before the goal
+   *  does. Any other kind is a state or a duration, which keeps its width. */
+  readonly fact: WorkflowAgentDetail
+  /** Why the subagent failed with what the provider said, what a partial one handed over, or who or what interrupted it. */
+  readonly quiet?: { readonly text: string; readonly detail?: string }
+  /** Whether the subagent has not started its first turn, so nothing opens and nothing controls it yet. */
+  readonly initializing?: true
 }
 
-/** The line of an agent that has not started its first turn: what its environment waits for, then that it starts there. */
-function startingDetail(child: ChildCardStatus | undefined): WorkflowAgentDetail | undefined {
-  if (child?.environmentWait !== undefined) return { kind: "state", text: child.environmentWait }
-  return child?.environmentLabel === undefined ? undefined : { kind: "state", text: "Starting", ...environmentMark(child) }
+const word = (text: string): WorkflowAgentDetail => ({ kind: "state", text })
+
+/** What an agent that has not started its first turn waits for, then that it starts. */
+function startingFact(child: ChildCardStatus | undefined): WorkflowAgentDetail {
+  if (child?.environmentWait !== undefined) return word(child.environmentWait)
+  return child?.environmentLabel === undefined ? word("Initializing...") : { ...word("Starting"), ...environmentMark(child) }
 }
 
-/** The server-projected subagent as one workflow-style agent line. No child
- *  tool selection or clock origin is invented by a client. */
-export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | undefined, now: number): SubagentLine {
-  const inFlight = isAgentInFlight(block.status)
-  const activeMs = activeTimeMs(block.duration ?? 0, inFlight ? block.activeStartedAt : undefined, now)
-  const time = inFlight || activeMs > 0 ? formatElapsed(activeMs) : ""
-  let state: SubagentLine["state"]
-  let detail: WorkflowAgentDetail | undefined
-  let tone: SubagentLine["tone"]
+function workingFact(block: AgentGroupBlock, child: ChildCardStatus | undefined): WorkflowAgentDetail {
+  if (child?.waitingOn !== undefined) return { ...word(child.waitingOn), ...environmentMark(child) }
+  return workflowAgentDetail({
+    state: "running", runtimeActivity: child?.activity, environmentWait: child?.environmentWait, environmentLabel: child?.environmentLabel,
+    ...(block.activity === undefined ? {} : { activity: block.activity }),
+  }, undefined) ?? word("Working")
+}
+
+const INTERRUPTION_LABELS = { unexpected_exit: UNEXPECTED_EXIT_LABEL, resumed: RESUMED_LABEL } as const satisfies { readonly [I in Interruption]: string }
+
+/** The mark, the fact and the quiet line of the state that the runtime settled. */
+function lineState(block: AgentGroupBlock, child: ChildCardStatus | undefined): Omit<SubagentLine, "goal"> {
   switch (block.status) {
     case "pending":
     case "active":
-      state = agentGroupInitializing(block) ? "waiting" : "running"
-      tone = state === "waiting" ? "muted" : child?.waitingOn !== undefined ? "warning" : "running"
-      detail = child?.waitingOn !== undefined && state === "running"
-        ? { kind: "state", text: child.waitingOn, ...environmentMark(child) }
-        : state === "waiting" ? startingDetail(child)
-          : workflowAgentDetail({ state, runtimeActivity: child?.activity, environmentWait: child?.environmentWait, environmentLabel: child?.environmentLabel, ...(block.activity === undefined ? {} : { activity: block.activity }) }, undefined)
-      break
-    case "queued":
-      state = "queued"
-      tone = "muted"
-      break
-    case "completed":
-      state = "done"
-      tone = "done"
-      detail = workflowAgentDetail({ state, ...(block.summary === undefined ? {} : { detail: block.summary }) }, undefined)
-      break
-    case "partial":
-      state = "partial"
-      tone = "warning"
-      detail = { kind: "state", text: ["Partial", markdownPreview(block.summary ?? "")].filter(Boolean).join(": ") }
-      break
-    case "error":
-      state = "failed"
-      tone = "failed"
-      detail = workflowAgentDetail({ state, detail: block.failure.message }, undefined)
-      break
-    case "paused":
-    case "interrupted":
-      state = "parked"
-      tone = "warning"
-      detail = workflowAgentDetail({ state }, block.status === "paused" && block.pausedBy === "person" ? "Interrupted by you" : runStatusLabel(block))
-      break
+      if (agentGroupInitializing(block)) return { mark: "waiting", fact: startingFact(child), initializing: true }
+      return { mark: child?.waitingOn === undefined ? "running" : "waiting", fact: workingFact(block, child) }
+    case "queued": return { mark: "waiting", fact: word("Queued") }
+    case "completed": return { mark: "done", fact: word(subagentTime(block, 0) || "Completed") }
+    case "partial": {
+      const handedOver = markdownPreview(block.summary ?? "")
+      return { mark: "held", fact: word("Partial"), ...(handedOver === "" ? {} : { quiet: { text: handedOver } }) }
+    }
+    case "error": {
+      const { message, detail } = block.failure
+      return { mark: "failed", fact: { kind: "reason", text: "Failed" }, quiet: { text: markdownPreview(message), ...(detail === undefined ? {} : { detail: detail.replace(/\s+/g, " ").trim() }) } }
+    }
+    case "paused": return { mark: "held", fact: word("Interrupted"), quiet: { text: block.pausedBy === "person" ? "Interrupted by you" : runStatusLabel(block) ?? "" } }
+    // No one to name: the runner exited, a later line continues the run, or nothing recorded why.
+    case "interrupted": return { mark: "held", fact: word("Interrupted"), ...(block.interruption === undefined ? {} : { quiet: { text: INTERRUPTION_LABELS[block.interruption] } }) }
     case "stopped":
-    case "cancelled":
-      state = "skipped"
-      tone = "muted"
-      detail = workflowAgentDetail({ state, detail: runStatusLabel(block) }, undefined)
-      break
-  }
-  return {
-    state, tone, glyph: state === "partial" ? "◐" : workflowAgentGlyph(state), time,
-    ...(detail === undefined ? {} : { detail }),
-    ...(block.status === "error" && block.failure.detail !== undefined ? { failureDetail: block.failure.detail } : {}),
+    case "cancelled": return { mark: "ended", fact: word(runStatusLabel(block) ?? "") }
   }
 }
 
-export interface SubagentHeaderPart extends WorkflowCardHeaderPart {
-  readonly kind: "persona" | "goal" | "model" | "time"
-  /** A client drops the lowest rank first until the header fits. */
-  readonly rank: number
+/** The goal as the line shows it. Until the launch states a goal, the line names the persona. */
+function subagentGoal({ description, label }: Pick<AgentGroupBlock, "description" | "label">): string {
+  return (description === INITIALIZING_DESCRIPTION ? "" : markdownPreview(description)) || label
 }
 
-/** Drop the model and effort before shortening the goal.
- *  The persona and optional elapsed time keep their width. */
-export function subagentHeaderParts(block: AgentGroupBlock, model: string | undefined = block.model, time?: string): readonly SubagentHeaderPart[] {
-  const parts: SubagentHeaderPart[] = [{ kind: "persona", text: block.label, tone: "plain", rank: Infinity }]
-  const initializing = agentGroupInitializing(block)
-  const goal = initializing ? "Initializing..." : block.description !== block.label ? markdownPreview(block.description) : ""
-  if (goal) parts.push({ kind: "goal", text: goal, tone: initializing ? "muted" : "plain", rank: 2 })
-  if (model) parts.push({ kind: "model", text: model, tone: "muted", rank: 1 })
-  if (time) parts.push({ kind: "time", text: time, tone: "muted", rank: Infinity })
-  return parts
+/** Only the owning row follows the live child, its controls and nested agents. */
+export function ownsSubagent(block: AgentGroupBlock): boolean {
+  return !block.copied && !(block.status === "interrupted" && block.interruption === "resumed")
 }
 
-/** Each measured part includes its separator. After reserving the controls,
- *  hide ranks up to and including the result. The goal can shrink but never drops. */
-export function subagentHeaderDropRank(parts: readonly (SubagentHeaderPart & { readonly width: number })[], room: number): number {
-  let total = parts.reduce((sum, part) => sum + part.width, 0)
-  let through = 0
-  for (const part of parts.toSorted((a, b) => a.rank - b.rank)) {
-    if (total <= room || part.kind === "goal" || !Number.isFinite(part.rank)) break
-    total -= part.width
-    through = part.rank
-  }
-  return through
+/** The line of one subagent run, from its card and what its child reports now. */
+export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | undefined): SubagentLine {
+  return { goal: subagentGoal(block), ...lineState(block, child) }
 }
 
-/** What a subagent card shows: whether it still initializes, its agent line,
- *  and its header parts. */
-export interface SubagentCard {
-  /** A card that initializes shows only its persona and goal, and offers no
-   *  open or control. */
-  readonly initializing: boolean
-  readonly line: SubagentLine
-  readonly header: readonly SubagentHeaderPart[]
-}
-
-/** The card of one subagent run. The model is the serving selection that the
- *  child's role reading names, else the launch label. `timedHeader` puts the
- *  line's elapsed time into the header, for a client that shows no other
- *  time beside the card. */
-export function subagentCard(block: AgentGroupBlock, reading: { readonly roles: RoleAssignmentView | undefined; readonly child: ChildCardStatus | undefined; readonly now: number; readonly timedHeader?: boolean }): SubagentCard {
-  const served = { ...block, model: agentGroupModelLabel(block.model, reading.roles) }
-  const initializing = agentGroupInitializing(served)
-  const line = subagentLine(served, reading.child, reading.now)
-  const header = initializing
-    ? subagentHeaderParts(served, "")
-    : subagentHeaderParts(served, served.model, reading.timedHeader === true ? line.time : undefined)
-  return { initializing, line, header }
+/** How long a subagent worked, up to `now` while it runs. Empty while nothing recorded a time. */
+export function subagentTime(block: Pick<AgentGroupBlock, "status" | "duration" | "activeStartedAt">, now: number): string {
+  const inFlight = isAgentInFlight(block.status)
+  const activeMs = activeTimeMs(block.duration ?? 0, inFlight ? block.activeStartedAt : undefined, now)
+  return inFlight || activeMs > 0 ? formatElapsed(activeMs) : ""
 }

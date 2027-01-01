@@ -479,6 +479,7 @@
    child. A step of the line is as wide as the mark and its gap, and turns at the middle of the first text line. */
 .agent-row, .command-row {
   --agent-step: calc(var(--fw-s4) + var(--fw-s3));
+  --agent-rail-x: var(--fw-s2);
   --agent-title: var(--fw-text);
   --agent-turn: calc(var(--fw-s2) + var(--agent-title) * var(--fw-leading-tight) / 2);
   position: relative;
@@ -496,13 +497,7 @@
 .agent-row-bar > [data-part="done"] { background: var(--fw-success); }
 .agent-row-bar > [data-part="failed"] { background: var(--fw-error); }
 .agent-row-bar > [data-part="running"] { background: var(--fw-info); }
-.agent-rail { flex: none; align-self: stretch; position: relative; width: var(--agent-step); }
-.agent-rail::before, .agent-rail::after, .agent-row-open[data-opens] > .work-mark::after { content: ""; position: absolute; left: calc(var(--fw-s2) - 0.5px); border: 0 solid var(--fw-hairline); pointer-events: none; }
-.agent-rail:is([data-rail="tee"], [data-rail="elbow"])::before { top: 0; right: var(--fw-s1); height: var(--agent-turn); border-width: 0 0 1px 1px; border-end-start-radius: var(--fw-radius); }
-/* The line that passes is drawn whole, so a turn from it adds only its own part. */
-.agent-rail[data-rail="tee"]::before { border-inline-start-width: 0; border-radius: 0; }
-.agent-rail:is([data-rail="tee"], [data-rail="pass"])::after { top: 0; bottom: 0; border-inline-start-width: 1px; }
-.agent-row-open[data-opens] > .work-mark::after { top: calc(var(--agent-turn) + var(--fw-s3)); bottom: 0; border-inline-start-width: 1px; }
+.agent-row-open[data-opens] > .work-mark::after { content: ""; position: absolute; left: calc(var(--agent-rail-x) - 0.5px); top: calc(var(--agent-turn) + var(--fw-s3)); bottom: 0; border-inline-start: 1px solid var(--fw-hairline); pointer-events: none; }
 .agent-row-end { flex: none; display: grid; place-items: center; width: var(--fw-s6); height: var(--fw-s6); padding: 0; background: transparent; color: var(--fw-fg-muted); }
 .command-row-action { flex: none; margin-inline-start: var(--fw-s1); padding: 5px var(--fw-s2); background: var(--fw-secondary); color: var(--fw-secondary-fg); font-size: var(--fw-text-xs); }
 .command-row-action[aria-disabled="true"], .agent-row-end[aria-disabled="true"] { cursor: default; opacity: 0.4; }

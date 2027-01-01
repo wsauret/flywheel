@@ -86,7 +86,7 @@ async function recordedChat() {
       const history = await view.readConversation(session.conversationId)
       if (!history) throw new Error("expected history")
       const shown = await Promise.all(Array.from({ length: history.blockCount }, async (_, index) => view.projectBlock(await history.readBlock(index))))
-      return new Map(shown.flatMap((block) => block.kind === "agentGroup" ? [[block.toolUseId, block] as const] : []))
+      return new Map(shown.flatMap((block) => block.kind === "agentGroup" ? [[block.id, block] as const] : []))
     } finally { await cache.dispose() }
   }
   const remove = async (sessionId: string) => {
@@ -311,6 +311,25 @@ describe("the subagent cards of a fork", () => {
     for (const id of [forkId, secondId]) expect((await readSubagentParentRuns(chat.reader, id)).callCount()).toBe(0)
   })
 
+  it("keeps plain results of resumed children and cuts the one still running", async () => {
+    const chat = await dispatchingChat()
+    for (const child of ["done", "running"]) {
+      await chat.dispatch(child)
+      const result = "First part done."
+      await chat.work(child, "subagent.completed", 6, { childRunId: child, status: "partial", isError: false, durationMs: 1500, result, resultBytes: result.length, resultSha256: "sha", resultPreview: result, publications: [] })
+      await chat.answer(child)
+      await chat.resume(child, child + "-again")
+      if (child === "done") await chat.work(child, "subagent.completed", 6, { childRunId: "done-again", status: "completed", isError: false, durationMs: 3500, result: "done", resultBytes: 4, resultSha256: "sha", resultPreview: "done", publications: [] })
+      await chat.exchange(
+        { id: child, name: "subagent", input: { persona: "explorer", description: "Goal of " + child } },
+        { id: "resume-" + child, name: "process", input: { action: "resume", process_id: child } },
+      )
+    }
+    const copied = await chat.cards(await chat.manager.forkChat(chat.sourceSessionId))
+    expect(copied.get("resume-done")).toMatchObject({ copied: true, status: "completed", duration: 5000 })
+    expect(copied.get("resume-running")).toMatchObject({ copied: true, status: "interrupted" })
+  })
+
   it("keep the rows of an agent that the source resumed, and the card of an agent that a script started", async () => {
     const chat = await dispatchingChat()
     await chat.dispatch("cut")
@@ -319,6 +338,14 @@ describe("the subagent cards of a fork", () => {
     await chat.resume("cut", "cut-again")
     await chat.operate("cut", "cut-again-read")
     await chat.settle("cut", "completed", 60_000, "cut-again")
+    // The Resume of an interrupted agent continues the same run.
+    await chat.dispatch("held")
+    await chat.work("held", "subagent.paused", 1, { childRunId: "held", pausedBy: "agent" })
+    await chat.answer("held")
+    await chat.input("resume-held", "process", { action: "resume", process_id: "held" })
+    await chat.work("held", "subagent.resumed", 2, { childRunId: "held", authorizationId: "explicit:resume-held", continuation: 1 })
+    await chat.record("tool.result.recorded", 3, { toolUseId: "resume-held", outcome: "ok", contentPreview: JSON.stringify({ id: "held" }) })
+    await chat.settle("held", "completed", 80_000)
     await chat.input("script", "code", { input: "await agent({})" })
     await chat.dispatch("scripted", { parentToolUseId: "script" })
     await chat.settle("scripted", "completed", 7_000)
@@ -326,10 +353,14 @@ describe("the subagent cards of a fork", () => {
     await chat.record("tool.result.recorded", 3, { toolUseId: "script", outcome: "ok" })
     await chat.exchange(
       { id: "cut", name: "subagent", input: { persona: "explorer", description: "Goal of cut" } }, { id: "resume-cut", name: "process", input: { action: "resume", process_id: "cut" } },
+      { id: "held", name: "subagent", input: { persona: "explorer", description: "Goal of held" } }, { id: "resume-held", name: "process", input: { action: "resume", process_id: "held" } },
       { id: "script", name: "code", input: { input: "await agent({})" } },
     )
     const shown = await chat.cards(chat.sourceSessionId)
-    expect([...shown.keys()]).toEqual(["cut", "resume-cut", "scripted"])
+    expect([...shown.keys()]).toEqual(["cut", "resume-cut", "held", "resume-held", "scripted"])
+    expect(shown.get("cut")).toMatchObject({ status: "interrupted", interruption: "resumed" })
+    expect(shown.get("held")).toMatchObject({ status: "interrupted", interruption: "resumed" })
+    expect(shown.get("resume-held")).toMatchObject({ status: "completed", summary: "Handoff of held" })
     expect(shown.get("resume-cut")).toMatchObject({ status: "completed", summary: "Handoff of cut-again" })
     expect(shown.get("scripted")).toMatchObject({ status: "completed", summary: "Handoff of scripted", duration: 7_000 })
 

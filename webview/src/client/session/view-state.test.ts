@@ -38,7 +38,6 @@ function transcript(view: Partial<TranscriptView>): TranscriptStore {
     unavailable: undefined,
     hydrateBody: unused,
     releaseBodies: unused,
-    hydrateGroup: unused,
     jumpToLatest: unused,
     refresh: unused,
     open: unused,

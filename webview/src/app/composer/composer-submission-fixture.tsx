@@ -12,7 +12,7 @@ import type { RuntimeCommandCatalog } from "../../../../src/protocol/commands/co
 import type { InlineSettingAction } from "../../client/settings-actions.js"
 import { CHAT_SLOT, type ActiveModel } from "../../client/session/residents/active-model.js"
 import { panelSeat, type PanelSeat } from "../../client/session-settings.js"
-import type { ClientViewState } from "../../client/session/view-state.js"
+import type { ClientViewState, SessionSummary } from "../../client/session/view-state.js"
 import type { FrontendQuestionBlock } from "../../client/questions/question-answer.js"
 import type { BudgetSummary } from "../../../../src/protocol/client/host/host-contract.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
@@ -94,7 +94,7 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
   const [listed, setState] = createSignal<ClientViewState>(fakeViewState({
     sessionId: openSession(), rootSessionId: "chat", chatSessionId: "chat", sessions: [fakeSessionSummary({ id: "chat", kind: "chat", title: "Chat", admittedActions: [] })],
     children: [], blocks: options.question === undefined ? [] : [options.question], windowCurrent: true, localSubmissions: [],
-    groups: {}, bodies: {}, streamingToolText: {}, visibleMessageCount: 0,
+    bodies: {}, streamingToolText: {}, visibleMessageCount: 0,
     atTail: true, hasBefore: false, status: "ready", stage: "ready",
     settledOutputPosition: null, appliedOutputPosition: 1, startBlockIndex: 0,
     builtInCommands: roster.builtInCommands,
@@ -350,6 +350,10 @@ export function mountComposerSubmission(options: { readonly inputScope?: string;
       publishSent: (texts: readonly string[]) => setState((current) => ({ ...current, blocks: texts.map((content, index) => ({ kind: "userMessage" as const, id: `sent-${index}`, content, timestamp: index, pending: false, injected: false })) })),
       completeSubagent: () => setState((current) => ({ ...current, children: [fakeSessionSummary({ id: "child", kind: "subagent", parentSessionId: "chat", title: "Finished child", admittedActions: [], runOutcome: "completed" })] })),
       capture: () => drafts.capture(state().sessionId),
+      /** The line over the conversation that says what an opened agent is, and its words. */
+      facts: () => { const line = nodes(root).find(node => node.properties.class === "agent-facts"); return line === undefined ? undefined : { line, text: textContent(line) } },
+      openingSubagent: () => setState(current => ({ ...current, sessionId: "child", parentSessionId: "chat", children: [] })),
+      showSubagent: (fields: Partial<SessionSummary>) => setState((current) => ({ ...current, sessionId: "child", interruptible: fields.runOutcome === undefined, children: [fakeSessionSummary({ id: "child", kind: "subagent", title: "Explorer", parentSessionId: "chat", admittedActions: [], agent: { persona: "Explorer", model: "claude-opus-5-6", effort: "low" }, ...fields })] })),
       openSubagent: (sessionId = "child") => setState((current) => ({ ...current, sessionId, children: [fakeSessionSummary({ id: sessionId, kind: "subagent", title: "Working child", parentSessionId: sessionId === "child" ? "chat" : "child", admittedActions: ["session.send"] })] })),
       filePicks: () => filePicks,
       openAttachments() {

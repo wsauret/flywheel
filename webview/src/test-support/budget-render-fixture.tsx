@@ -60,8 +60,6 @@ function state(budget: BudgetSummary = LOADING_BUDGET, health: RuntimeHealth = {
     offCommands: [],
     budget,
     notices: [],
-    groups: {},
-    groupRequests: {},
     health,
     status: "idle",
     sessionId: "session-a",

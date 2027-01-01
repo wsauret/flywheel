@@ -2,7 +2,7 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../runtime/ap
 import { blockEntryKeys, blockIdentity } from "../../../transcript/block-identity.js"
 import type { HydratedOutputRange, OutputRangeAnchor } from "../../../transcript/transcript-protocol-types.js"
 import type { OutputDelta } from "../../../transcript/output-protocol-types.js"
-import { foldAgentGroupBlock, totalBlocksAfterDelta } from "./transcript-delta.js"
+import { totalBlocksAfterDelta } from "./transcript-delta.js"
 import { READING } from "../../../runtime/reading.js"
 import type { ResidentBody, TranscriptReader, TranscriptView } from "./transcript-view.js"
 import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
@@ -15,14 +15,6 @@ export function totalAfterDelta(view: TranscriptView, { delta, before }: WindowD
   // A detached window ends before the total, so only its own growth moves it.
   const end = view.atTail ? (view.startBlockIndex ?? 0) + appliedLength : view.totalBlocks + appliedLength - view.blocks.length
   return before + Math.max(view.totalBlocks, end)
-}
-
-/** Retains fetched children when a bounded wire tail updates their owner. */
-export function foldHydratedGroups(groups: TranscriptView["groups"], next: FrontendOutputBlock): TranscriptView["groups"] {
-  const hydrated = next.kind === "agentGroup" ? groups[next.id] : undefined
-  if (next.kind !== "agentGroup" || hydrated === undefined) return groups
-  const folded = foldAgentGroupBlock({ ...next, children: [...hydrated.children] }, next)
-  return folded.kind === "agentGroup" ? { ...groups, [next.id]: { children: folded.children, total: next.totalToolCount } } : groups
 }
 
 /** The identity of the block among `blocks` that a chat entry produced. */
@@ -71,8 +63,6 @@ export const EMPTY_TRANSCRIPT_VIEW: TranscriptView = {
   blocks: [],
   streamingToolText: {},
   bodies: {},
-  groups: {},
-  groupRequests: {},
   startBlockIndex: null,
   totalBlocks: 0,
   visibleMessageCount: 0,
@@ -92,9 +82,8 @@ export interface ReadWindow {
 
 /** Convert one authoritative read into current coordinates, retaining only
  * unchanged body owners. Cursor seeding remains the store's responsibility. */
-export function windowFromRead(tail: ReadWindow, previous: TranscriptView, index: ReadonlyMap<string, number>): TranscriptView {
+export function windowFromRead(tail: ReadWindow, previous: TranscriptView): TranscriptView {
   const blocks = tail.range.blocks
-  const unchangedGroups = new Set(blocks.filter((block) => block.kind === "agentGroup" && unchangedOwner(previous, index, block)).map(bodyId))
   return {
     appliedOutputPosition: tail.snapshotPosition,
     atTail: !tail.range.window.hasAfter,
@@ -102,8 +91,6 @@ export function windowFromRead(tail: ReadWindow, previous: TranscriptView, index
     blocks,
     streamingToolText: tail.range.streamingToolText,
     bodies: previous.bodies,
-    groups: retainPayloads(previous.groups, (id) => unchangedGroups.has(id)),
-    groupRequests: previous.groupRequests,
     startBlockIndex: tail.range.window.startBlockIndex,
     totalBlocks: tail.totalBlocks,
     visibleMessageCount: tail.visibleMessageCount,
@@ -124,8 +111,6 @@ export function detachedWindowFromRead(read: ReadWindow, previous: TranscriptVie
     blocks: range.blocks,
     streamingToolText: range.streamingToolText,
     bodies: previous.bodies,
-    groups: previous.groups,
-    groupRequests: previous.groupRequests,
     startBlockIndex: range.window.startBlockIndex,
     totalBlocks: read.totalBlocks,
     visibleMessageCount: read.visibleMessageCount,
@@ -422,13 +407,11 @@ export function boundedWindow(
   const blocks = excess === 0 ? next.blocks : next.blocks.slice(droppedHead, Math.max(droppedHead + size, (last ?? -1) + 1))
   const resident = new Map(blocks.map((block) => [bodyId(block), block]))
   const bodies = carryBodies(retainPayloads(next.bodies, (id) => resident.has(id)), previous, previousIndex, blocks)
-  const groups = retainPayloads(next.groups, (id) => resident.get(id)?.kind === "agentGroup")
-  const groupRequests = retainPayloads(next.groupRequests, (id) => resident.get(id)?.kind === "agentGroup")
   const trimmedEnd = droppedHead + blocks.length < next.blocks.length
   const atTail = next.atTail && !trimmedEnd
   return {
     view: {
-      ...next, blocks, bodies, groups, groupRequests,
+      ...next, blocks, bodies,
       appliedOutputPosition: atTail ? next.appliedOutputPosition : null,
       startBlockIndex: blocks.length === 0 ? null : (next.startBlockIndex ?? 0) + droppedHead,
       hasBefore: next.hasBefore || droppedHead > 0,
@@ -459,9 +442,7 @@ export function coversResidentSpan(range: ReadWindow["range"], anchor: Extract<O
  *  whole-window pass of `boundedWindow`. The window keeps its length, so the
  *  bound trims nothing, and every slot the delta did not touch still holds the
  *  block its payloads were admitted for. So only the body of a rewritten slot,
- *  or of a call in `endedLive`, whose live text the delta removed, can change. Groups need no pass: an agent group folds
- *  its fetched children as its slot changes, and group payloads exist only for
- *  resident groups. Answers undefined when a rewrite changed a slot's identity
+ *  or of a call in `endedLive`, whose live text the delta removed, can change. Answers undefined when a rewrite changed a slot's identity
  *  or kind; the caller then bounds the window whole, as for any other delta. */
 export function rewrittenWindow(
   next: TranscriptView,
@@ -485,7 +466,7 @@ export function rewrittenWindow(
   return bodies === next.bodies ? next : { ...next, bodies }
 }
 
-export function retainPayloads<T>(payloads: { readonly [id: string]: T }, keep: (id: string) => boolean): { readonly [id: string]: T } {
+function retainPayloads<T>(payloads: { readonly [id: string]: T }, keep: (id: string) => boolean): { readonly [id: string]: T } {
   let retained: { [id: string]: T } | undefined
   for (const id of Object.keys(payloads)) {
     if (keep(id)) continue

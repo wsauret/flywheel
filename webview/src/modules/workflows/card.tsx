@@ -1,4 +1,4 @@
-import { createEffect, createMemo, mapArray, on, Index, Match, Show, Switch, type Accessor } from "solid-js"
+import { createEffect, createMemo, mapArray, on, Index, Match, Show, Switch, type Accessor, type JSX } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 
 import type { FrontendOutputBlock } from "../../../../src/protocol/runtime/app-service-types.js"
@@ -7,14 +7,13 @@ import { CARD_ACTION_COPY, type CardAction } from "../../app/work/card-action-he
 import { controlActionKey } from "../../client/action-key.js"
 import type { WorkflowsClient } from "./context.js"
 import { CHIT_SLOTS, workflowChits, type WorkflowUnitCounts } from "../../../../src/protocol/client/work/workflow/workflow-chits.js"
-import { workflowCardLines, workflowCardSettled, workflowCardTime, workflowPhaseCount, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
+import { workflowCardLines, workflowCardSettled, workflowCardTime, workflowPhaseCount, type WorkflowAgentDetail, type WorkflowCardChoices, type WorkflowCardCopy, type WorkflowCardLine } from "../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { workflowAgentGlyph, workflowPhaseTitle, workflowResultCount, type WorkflowOutline } from "../../../../src/protocol/client/work/workflow/workflow-outline.js"
 import { workflowSeatRoleText } from "../../../../src/protocol/client/work/workflow/workflow-agent.js"
 import type { WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"
 import "../../styles/workflow-card.css"
 import { keyedRows } from "../../app/controls/keyed-rows.js"
 import { focusUnconfirmed } from "../../app/controls/row-focus.js"
-import { AgentLineCells } from "../../app/transcript/blocks/agents/agent-line.js"
 import { createSessionReading, type SessionReadingSource } from "../../client/reading/session-reading.js"
 import type { RoleAssignmentView } from "../../../../src/protocol/auth/role-protocol-types.js"
 import { READING, type Reading } from "../../../../src/protocol/runtime/reading.js"
@@ -474,4 +473,28 @@ export function WorkflowCard(props: {
       <Show when={props.full !== undefined}>{planBar()}</Show>
     </div>
   )
+}
+
+/** The cells of a workflow agent's line. The caller owns the row, its
+ *  grid, navigation, and any full-size workflow figures. */
+function AgentLineCells(props: {
+  readonly glyph: string
+  readonly label?: string
+  readonly detail: WorkflowAgentDetail | undefined
+  readonly time?: string
+  readonly beforeDetail?: JSX.Element
+}) {
+  return <>
+    <span class="workflow-card-head">
+      <span class="workflow-card-branch" /><span class="workflow-card-glyph">{props.glyph}</span>
+      <Show when={props.label !== undefined}>
+        <span class="workflow-card-label" classList={{ "keep-end": /[/\\]|\)$/.test(props.label ?? "") }} title={props.label}><bdi>{props.label}</bdi></span>
+      </Show>
+    </span>
+    {props.beforeDetail}
+    <span class="workflow-card-detail" classList={{ "tone-failed": props.detail?.kind === "reason" }}>
+      {props.detail?.environment === undefined ? "" : `${props.detail.environment} · `}<span class="workflow-card-tool">{props.detail?.kind === "activity" ? props.detail.tool : ""}</span>{props.detail?.kind === "activity" ? " " : ""}{props.detail?.text ?? ""}
+    </span>
+    <Show when={props.time !== undefined}><span class="workflow-card-time">{props.time}</span></Show>
+  </>
 }

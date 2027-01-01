@@ -8,8 +8,6 @@ import type { StatusView } from "../../src/protocol/session/status-protocol-type
 import { createBlockDisclosure } from "../src/app/transcript/blocks/block-disclosure.js"
 import { Block, createToolPresentation, TurnFoldBlock } from "../src/app/transcript/blocks/blocks.js"
 import { foldWebTurns } from "../src/client/session/residents/turn-folds.js"
-import { CompactToolRow } from "../src/app/transcript/blocks/compact-tool-row.js"
-import type { RunRow } from "../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { READING } from "../../src/protocol/runtime/reading.js"
 import { foldTranscript } from "../../src/protocol/client/chat/transcript/transcript-model.js"
 import { isReviewNotice } from "../../src/protocol/transcript/review-notice.js"
@@ -105,12 +103,12 @@ function blockComponent(block: FrontendOutputBlock, options: RenderBlockOptions 
     onTerminateBackground: () => {},
     onDetachBash: () => {},
     working: () => false,
-    onHydrateGroup: () => {},
     onSelectSession: () => {},
     roleAssignments: {
       get: () => options.roles,
       subscribe: (_sessionId, listener) => { listener(options.roles); return () => {} },
     },
+    nestedAgents: { get: () => undefined, subscribe: () => () => {} },
     statuses: { get: () => options.childStatus, subscribe: () => () => {} },
     streaming: options.streaming,
     processStatus: processStatus(options),
@@ -131,10 +129,6 @@ export function tool(overrides: Partial<RegularToolEntry> = {}): FrontendToolEnt
     fileChangeKind: "create",
     ...overrides,
   }
-}
-
-export function renderCompactRow(row: RunRow, onOpenFile?: (path: string, executionCwd: string | undefined) => void): string {
-  return renderToString(() => createComponent(CompactToolRow, { row, onOpenFile }))
 }
 
 /** Renders the stretch of calls the way the transcript would: folded into a

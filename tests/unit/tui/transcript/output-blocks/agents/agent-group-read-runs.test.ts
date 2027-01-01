@@ -83,7 +83,7 @@ describe("AgentGroupBlock read runs", () => {
     expect(frame).not.toContain("after")
   })
 
-  it("cuts a long newest call to one line while keeping the time in the header", async () => {
+  it("cuts a long newest call to the end of the one line", async () => {
     const children = Array.from({ length: 6 }, (_, index) =>
       exec(`command-${index + 1} ${"argument ".repeat(8)}`, ""),
     )
@@ -105,73 +105,36 @@ describe("AgentGroupBlock read runs", () => {
       timestamp: Date.now(),
     }
 
-    const frame = await renderToolGroup(block, { width: 48 })
-    const renderedRows = (output: string) => output.split("\n").filter((line) => line.includes("└"))
-
-    expect(renderedRows(frame)).toHaveLength(1)
-    expect(renderedRows(frame)[0]).not.toContain("7s")
-    expect(frame.split("\n").find((line) => line.includes("Explorer"))).toContain("Explorer · Trace rendering · 7s")
-    expect(frame).not.toContain("gpt-6-astra")
-    expect(displayWidth(renderedRows(frame)[0]?.trimEnd() ?? "")).toBe(48)
-    expect(frame).not.toContain("command-1")
-    expect(frame).toContain("command-6")
+    const rows = (await renderToolGroup(block, { width: 48 })).split("\n").map((line) => line.trimEnd()).filter((line) => line !== "")
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toStartWith("● Trace rendering   Ran command-6 argument")
+    expect(rows[0]).not.toMatch(/7s|Explorer|gpt-6-astra|command-1/)
+    expect(displayWidth(rows[0]!)).toBe(48)
   })
 
-  it("starts at live work or a resumed call, then updates the one muted agent line in place", async () => {
-    const [firstBlock, setFirstBlock] = createSignal<AgentGroupBlockType>({
+  it("starts at live work, then shows the newest call in place, and never a call of the child", async () => {
+    const [block, setBlock] = createSignal<AgentGroupBlockType>({
       kind: "agentGroup", containerKind: "subagent", id: "agent-first", toolUseId: "tu-first", totalToolCount: 0,
       label: "Explorer", description: "Trace rendering", status: "active", children: [],
       model: "gpt-6-astra high", linkUri: "flywheel://session/child-first",
       timestamp: Date.now(), duration: 7000,
     })
-    const firstCallFrame = await renderToolGroup(firstBlock(), {
-      block: firstBlock, childStatus: () => ({ waitingOn: undefined, activity: "thinking" }), width: 140,
-      updateAfterFirstRender(frame) {
-        const rows = frame.split("\n").filter((line) => line.includes("└"))
-        expect(rows).toHaveLength(1)
-        expect(rows[0]).toContain("└ ● Thinking")
-        expect(rows[0]).not.toContain("7s")
-        expect(frame.split("\n").find((line) => line.includes("Explorer"))).toContain("gpt-6-astra high · 7s")
-        setFirstBlock({ ...firstBlock(), activity: { name: "Read", detail: "first.ts" }, totalToolCount: 1 })
+    const lines = (frame: string) => frame.split("\n").map((line) => line.trimEnd()).filter((line) => line !== "")
+    const frame = await renderToolGroup(block(), {
+      block, childStatus: () => ({ waitingOn: undefined, activity: "thinking" }), width: 140,
+      updateAfterFirstRender(first) {
+        expect(lines(first)).toEqual([expect.stringMatching(/^● Trace rendering {2,}Thinking$/)])
+        setBlock({ ...block(), activity: { name: "Read", detail: "src/d.ts" }, children: [exec("command-1", ""), read("src/a.ts")], totalToolCount: 2 })
       },
     })
-    expect(firstCallFrame.split("\n").filter((line) => line.includes("└"))).toHaveLength(1)
-    expect(firstCallFrame).toContain("Read first.ts")
-    expect(firstCallFrame).not.toContain("Thinking")
-    await renderToolGroup({ ...firstBlock(), activity: undefined }, {
+    expect(lines(frame)).toEqual([expect.stringMatching(/^● Trace rendering {2,}Read src\/d\.ts$/)])
+    await renderToolGroup({ ...block(), activity: undefined }, {
       childStatus: () => ({ waitingOn: undefined, activity: "thinking" }),
-      inspectSpans(frame) { expect(sameColor(spanColor(frame, "Thinking")!, resolvedTheme.textMuted)).toBe(true) },
+      inspectSpans(spans) { expect(sameColor(spanColor(spans, "Thinking")!, resolvedTheme.textMuted)).toBe(true) },
     })
-    const earlier = [exec("command-1", ""), exec("command-2", ""), read("src/a.ts"), read("src/b.ts"), read("src/c.ts")]
-    const [block, setBlock] = createSignal<AgentGroupBlockType>({
-      kind: "agentGroup", containerKind: "subagent", id: "agent-1", toolUseId: "tu-agent-1", totalToolCount: earlier.length,
-      label: "Explorer resume", description: "Trace rendering", status: "active", children: earlier,
-      activity: { name: "Read", detail: "src/c.ts" },
-      model: "gpt-6-astra high", linkUri: "flywheel://session/child-1",
-      timestamp: Date.now() - 3_600_000, duration: 7000, totalTokens: 900,
-    })
-    const frame = await renderToolGroup(block(), { block, width: 140, updateAfterFirstRender(firstFrame) {
-      const seeded = firstFrame.split("\n").filter((line) => line.includes("└"))
-      expect(seeded).toHaveLength(1)
-      expect(seeded[0]).toContain("└ ● Read src/c.ts")
-      expect(firstFrame).not.toContain("command-1")
-      expect(firstFrame).not.toContain("src/a.ts")
-      expect(firstFrame).not.toContain("│")
-      expect(firstFrame.match(/\bRead\b/g)).toHaveLength(1)
-      expect(firstFrame).not.toContain("tokens")
-      expect(firstFrame).toContain("7s")
-      expect(firstFrame).not.toContain("1h")
-      expect(firstFrame).not.toContain("60m")
-      setBlock({ ...block(), activity: { name: "Read", detail: "src/d.ts" }, children: [], totalToolCount: 6 })
-    } })
-    const updated = frame.split("\n").filter((line) => line.includes("└"))
-    expect(updated).toHaveLength(1)
-    expect(updated.join("\n")).not.toContain("command-2")
-    expect(updated.join("\n")).not.toContain("src/c.ts")
-    expect(updated[0]).toContain("└ ● Read src/d.ts")
   })
 
-  it("opens a linked running subagent from its header or agent line without a disclosure cue", async () => {
+  it("opens a linked running subagent from its goal or its step without a disclosure cue", async () => {
     const block: AgentGroupBlockType = {
       kind: "agentGroup",
       containerKind: "subagent",
@@ -191,21 +154,15 @@ describe("AgentGroupBlock read runs", () => {
     const navigated: string[] = []
     const options = { navigateUri: (uri: string) => navigated.push(uri) }
 
-    const headerClick = await renderToolGroup(block, { ...options, click: { x: 4, y: 0 } })
-    const previewClick = await renderToolGroup(block, { ...options, click: { x: 4, y: 1 } })
+    const goalClick = await renderToolGroup(block, { ...options, click: { x: 4, y: 0 } })
+    const stepClick = await renderToolGroup(block, { ...options, click: { x: goalClick.indexOf("bun run test"), y: 0 } })
 
-    expect(headerClick).toContain("↗ Open")
-    expect(previewClick).toContain("bun run test")
-    expect(previewClick).not.toContain("secret output line")
-    expect(headerClick).not.toContain("show all")
-    expect(headerClick).not.toContain("show less")
-    expect(headerClick).not.toContain("▸")
-    expect(headerClick).not.toContain("▾")
-    expect(previewClick.split("\n").filter((line) => line.includes("└"))).toHaveLength(1)
+    expect(stepClick).toContain("Ran bun run test")
+    expect(stepClick).not.toMatch(/secret output line|show all|show less|▸|▾/)
     expect(navigated).toEqual(["flywheel://session/child-1", "flywheel://session/child-1"])
   })
 
-  it("keeps the open cue after a linked subagent settles without showing its activity preview", async () => {
+  it("opens a settled linked subagent, whose line shows how long it ran", async () => {
     const navigated: string[] = []
     const frame = await renderToolGroup({
       kind: "agentGroup",
@@ -218,17 +175,15 @@ describe("AgentGroupBlock read runs", () => {
       status: "completed",
       children: [exec("bun run test", "")],
       linkUri: "flywheel://session/child-1",
-      duration: 10,
+      duration: 7000,
       timestamp: 0,
     }, {
       click: { x: 4, y: 0 },
       navigateUri: (uri) => navigated.push(uri),
     })
 
-    expect(frame).toContain("↗ Open")
-    expect(frame).not.toContain("bun run test")
-    expect(frame).not.toContain("▸")
-    expect(frame).not.toContain("▾")
+    expect(frame).toMatch(/^✓ Trace rendering {2,}7s *$/m)
+    expect(frame).not.toMatch(/bun run test|▸|▾/)
     expect(navigated).toEqual(["flywheel://session/child-1"])
   })
 
@@ -248,7 +203,6 @@ describe("AgentGroupBlock read runs", () => {
   it.each([100, 60])("draws a running workflow's phases with their chits, its running phases' agents, and its plan bar in place of its tool rows at %i columns", async (width) => {
     const frame = await renderToolGroup(workflowCard("active", cardOf(FANOUT.lanes, false)), {
       width,
-      roleView: () => ({ assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "claude-opus-5.5", effort: "medium" } } }),
       inspectSpans: (spans) => {
         expect(sameColor(spanColor(spans, "⚙")!, resolvedTheme.accent)).toBe(true)
         expect(sameColor(spanColor(spans, "▰")!, resolvedTheme.success)).toBe(true)
@@ -478,27 +432,18 @@ describe("AgentGroupBlock read runs", () => {
     expect(navigated).toEqual(["flywheel://workflow/workflow-session", "flywheel://workflow/workflow-session"])
   })
 
-  it("opens a failed child from its failure detail's glyphs, never from blank or clipped space after them", async () => {
+  it("opens a failed child from the glyphs of its quiet line, never from the blank after them", async () => {
     const navigated: string[] = []
-    const options = { width: 40, navigateUri: (uri: string) => navigated.push(uri) }
-    // A detail wider than the row draws only its start; a trailing no-break space
-    // is blank; a wide glyph with one column left before the edge is not drawn.
-    const details: [string, string, (x: number) => number[]][] = [
-      [`qqq${" ".repeat(60)}zzz`, "zzz", (x) => [x + 3, x + 5, 38]],
-      ["qqq\u00a0\u00a0\u00a0", "zzz", (x) => [x + 3, x + 5, 38]],
-      [`qqq${"q".repeat(30)}\u6f22`, "\u6f22", () => [39]],
-    ]
-    for (const [detail, clippedGlyph, blanks] of details) {
-      const failure = { title: "Provider request failed", message: "The provider rejected the request.", guidance: "", detail }
-      const block: AgentGroupBlockType = { kind: "agentGroup", containerKind: "subagent", id: "agent-1", toolUseId: "tu-agent-1", totalToolCount: 0, label: "General", description: "Provider request failed", status: "error", children: [], failure, linkUri: "flywheel://session/child-1", timestamp: Date.now() }
-      const rows = (await renderToolGroup(block, options)).split("\n")
-      const y = rows.findIndex((line) => line.includes("qqq"))
-      const x = rows[y]!.indexOf("qqq")
-      for (const blank of blanks(x)) await renderToolGroup(block, { ...options, click: { x: blank, y } })
-      expect({ clipped: rows[y]!.includes(clippedGlyph), navigated: navigated.splice(0) }).toEqual({ clipped: false, navigated: [] })
-      await renderToolGroup(block, { ...options, click: { x: x + 1, y } })
-      expect(navigated.splice(0)).toEqual(["flywheel://session/child-1"])
-    }
+    const options = { width: 60, navigateUri: (uri: string) => navigated.push(uri) }
+    const failure = { title: "Provider request failed", message: "The provider rejected the request", guidance: "", detail: "qqq" }
+    const block: AgentGroupBlockType = { kind: "agentGroup", containerKind: "subagent", id: "agent-1", toolUseId: "tu-agent-1", totalToolCount: 0, label: "General", description: "Provider request failed", status: "error", children: [], failure, linkUri: "flywheel://session/child-1", timestamp: Date.now() }
+    const rows = (await renderToolGroup(block, options)).split("\n")
+    const y = rows.findIndex((line) => line.includes("qqq"))
+    const x = rows[y]!.indexOf("qqq")
+    await renderToolGroup(block, { ...options, click: { x: x + 5, y } })
+    expect(navigated.splice(0)).toEqual([])
+    await renderToolGroup(block, { ...options, click: { x: x + 1, y } })
+    expect(navigated.splice(0)).toEqual(["flywheel://session/child-1"])
   })
 
   it("right-aligns a narrow workflow card's controls line and opens it from the arrow, never from the blank before it", async () => {
@@ -512,33 +457,5 @@ describe("AgentGroupBlock read runs", () => {
     expect(navigated).toEqual([])
     await renderToolGroup(block, { ...options, click: { x: 39, y } })
     expect(navigated).toEqual(["flywheel://workflow/workflow-session"])
-  })
-
-  it("keeps the current assignment visible on a linked error card", async () => {
-    const frame = await renderToolGroup({
-      kind: "agentGroup",
-      containerKind: "subagent",
-      id: "agent-1",
-      toolUseId: "tu-agent-1",
-      totalToolCount: 0,
-      label: "General",
-      description: "Provider request failed",
-      status: "error",
-      children: [],
-      failure: {
-        title: "Provider request failed",
-        message: "The provider rejected the request.",
-        guidance: "Retry after checking the provider.",
-        detail: "Provider error",
-      },
-      model: "gpt-6-astra high",
-      linkUri: "flywheel://session/child-1",
-      timestamp: Date.now(),
-    }, {
-      roleView: () => ({ assignments: {}, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "gpt-6-astra", effort: "medium" } } }),
-    })
-
-    expect(frame).toContain("Provider request failed")
-    expect(frame).toContain("gpt-6-astra medium")
   })
 })

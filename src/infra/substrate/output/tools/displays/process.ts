@@ -1,6 +1,14 @@
+import type { AnyBlock } from "../../../events/output-blocks.js";
 import { isSessionId } from "../../../session-id.js";
 import { singleLine, strField } from "../detail-helpers.js";
 import type { ToolDisplay } from "../types.js";
+
+const RESUME = "Resume";
+
+/** Only the Resume presentation of a process row can become a card. */
+export function resumeTarget(block: AnyBlock): string | undefined {
+  return block.kind === "tool" && block.name === "process" && block.presentation.name === RESUME && block.status !== "error" ? block.targetSessionId : undefined;
+}
 
 /** The row name of a control of a child session, or nothing for any other
  *  call. Interrupt and resume act on children only. A stop acts on a child
@@ -11,7 +19,7 @@ import type { ToolDisplay } from "../types.js";
 function controlName(input: Parameters<typeof strField>[0]): string | undefined {
   switch (strField(input, "action")) {
     case "interrupt": return "Interrupt";
-    case "resume": return "Resume";
+    case "resume": return RESUME;
     case "stop": return isSessionId(strField(input, "process_id") ?? "") ? "Cancel" : undefined;
     default: return undefined;
   }

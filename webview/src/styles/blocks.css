@@ -107,6 +107,7 @@
 .timed-block:hover > .row-meta, .timed-block:focus-within > .row-meta,
 .tool-group:hover > .row-meta, .tool-group:focus-within > .row-meta,
 .agent-group-block:hover > .row-meta, .agent-group-block:focus-within > .row-meta,
+.subagent-block:hover > .row-meta, .subagent-block:focus-within > .row-meta,
 .row-meta:has([data-copied]), .row-meta.live-time, .times-revealed .row-meta { opacity: 1; pointer-events: auto; }
 .tool:hover > .disclosure > .inline-time, .tool:focus-within > .disclosure > .inline-time,
 .tool:hover > .tool-head > .inline-time, .tool:focus-within > .tool-head > .inline-time,
@@ -114,10 +115,10 @@
 @media (pointer: coarse) {
   .transcript:not(.times-revealed) .timed-block:hover:not(:focus-within) > .row-meta:not(.live-time),
   .transcript:not(.times-revealed) .tool-group:hover:not(:focus-within) > .row-meta:not(.live-time),
-  .transcript:not(.times-revealed) .agent-group-block:hover:not(:focus-within) > .row-meta:not(.live-time) { opacity: 0; pointer-events: none; }
+  .transcript:not(.times-revealed) :is(.agent-group-block, .subagent-block):hover:not(:focus-within) > .row-meta:not(.live-time) { opacity: 0; pointer-events: none; }
   .transcript:not(.times-revealed) .tool:hover:not(:focus-within) .inline-time:not(.live-time) { visibility: hidden; }
   .times-revealed .row-meta, .timed-block:focus-within > .row-meta, .tool-group:focus-within > .row-meta,
-  .agent-group-block:focus-within > .row-meta { opacity: 1; pointer-events: auto; }
+  :is(.agent-group-block, .subagent-block):focus-within > .row-meta { opacity: 1; pointer-events: auto; }
   .times-revealed .inline-time, .tool:focus-within .inline-time { visibility: visible; }
   .times-revealed .message-copy::before {
     content: "";

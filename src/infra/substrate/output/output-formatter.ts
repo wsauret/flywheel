@@ -137,6 +137,8 @@ export function launderToolError(text: string): string {
   return capitalize(headline(rawError)) || "Failed";
 }
 
+/** The advice to the parent agent starts here, after the failure that a person sees. */
+export const FAILED_ATTEMPT_TEXT = "The attempt failed; resume the child if its work is still needed.";
 const SUBAGENT_PROVIDER_FAILURE = /^Subagent '[^']+'(?: \([^)]*\))? failed:\s*([\s\S]+)$/;
 const TOKEN_BUDGET = /requested up to\s+(\d+)\s+tokens, but can only afford\s+(\d+)/i;
 const CREDIT_URL = /https:\/\/[^\s]+\/settings\/credits/i;
@@ -148,7 +150,7 @@ const FORMATTED_API_FAILURE = /^(?:Authentication failed|Account confirmation re
 export function formatAgentFailureDisplay(rawError: string): AgentFailureDisplay {
   const failure = withoutInputNotes(rawError);
   const providerMatch = failure.match(SUBAGENT_PROVIDER_FAILURE);
-  const cause = providerMatch?.[1]?.trim() ?? failure;
+  const cause = providerMatch?.[1]?.split(FAILED_ATTEMPT_TEXT, 1)[0]?.trim() ?? failure;
   if (providerMatch && FORMATTED_API_FAILURE.test(cause)) {
     const copy = classifyApiError(cause);
     const tokenBudget = cause.match(TOKEN_BUDGET);

@@ -1,4 +1,4 @@
-import type { FrontendOutputBlock, FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
+import type { FrontendOutputBlock, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../transcript/transcript-protocol-types.js"
 import type { RuntimePosition } from "../../../runtime/runtime-ui-protocol-types.js"
 import type { Unanswered } from "../../../runtime/reading.js"
@@ -30,11 +30,6 @@ export interface TranscriptView {
    *  A tool block that changes and leaves out text that was on screen keeps
    *  that text here, marked `newer`, until its own body is read. */
   readonly bodies: { readonly [blockId: string]: ResidentBody }
-  /** Children fetched for an agent group, by group block id. */
-  readonly groups: { readonly [groupBlockId: string]: { readonly children: readonly FrontendToolEntry[]; readonly total: number } }
-  /** Children reads in flight or failed, by group block id, so a client can
-   *  show a group as loading or say why its rows did not arrive. */
-  readonly groupRequests: { readonly [groupBlockId: string]: GroupRequestState }
   /** Absolute index of `blocks[0]`, or null when nothing is resident. */
   readonly startBlockIndex: number | null
   readonly totalBlocks: number
@@ -56,8 +51,6 @@ export interface TranscriptView {
    *  window. */
   readonly consistencyToken: string | null
 }
-
-type GroupRequestState = { readonly kind: "loading" } | { readonly kind: "failed"; readonly message: string }
 
 export type TranscriptStatus = "idle" | "loading" | "ready" | "unavailable" | "recovery-failed"
 

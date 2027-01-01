@@ -23,6 +23,7 @@
 import { MAX_STATE_PAGE_ROWS, CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
+import { subagentDisplayLabel } from "../../../infra/substrate/output/tools/detail-helpers.js"
 import { containSessionReads } from "../../../infra/substrate/session-read-containment.js"
 import { endWasSeen, type BackgroundCommandRecord } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
 import type { BackgroundWorkProgress, BackgroundWorkRow, BackgroundWorkStatus } from "../../../protocol/session/background-index-protocol-types.js"
@@ -363,8 +364,10 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       const { status, cancels, durationMs } = await childOutcome(childId, child, place.parentId, work)
       const toolUseId = place.toolUseId
       const live = toolUseId === undefined ? undefined : deps.liveCommands(place.parentId).find((command) => command.toolUseId === toolUseId)
-      // The newest run names the model it started with, so the row keeps one after the child ends and after a restart.
-      const served = live?.model !== undefined ? live : work.status === "fulfilled" ? work.value.runs.at(-1) : undefined
+      // The newest run names its persona and the model it started with, so the row keeps both after the child ends and after a restart.
+      const run = work.status === "fulfilled" ? work.value.runs.at(-1) : undefined
+      const persona = run && subagentDisplayLabel({ persona: run.agentType, fork: run.fork })
+      const served = live?.model !== undefined ? live : run
       return {
         id: childId,
         kind: child.kind,
@@ -375,6 +378,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         target: { kind: "session", sessionId: childId },
         status,
         ...(durationMs === undefined ? {} : { durationMs }),
+        ...(persona ? { persona } : {}),
         ...(served?.model === undefined ? {} : { model: served.model, ...(served.effort === undefined ? {} : { effort: served.effort }) }),
         ...(live?.roleSessionId === undefined ? {} : { roleSessionId: live.roleSessionId }),
         ...(cancels && toolUseId !== undefined ? { stop: { sessionId: place.parentId, toolUseId } } : {}),

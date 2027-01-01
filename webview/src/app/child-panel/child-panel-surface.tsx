@@ -1,16 +1,9 @@
 import { createComputed, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
 
-import { formatDuration } from "../../../../src/protocol/client/format.js"
-import { subagentStateWords } from "../../../../src/protocol/client/work/background-index.js"
-import { modelSeatLabel } from "../../../../src/protocol/auth/role-protocol-types.js"
-import { shownOf } from "../../../../src/protocol/runtime/reading.js"
-import { WAITING_ON_PARENT } from "../../../../src/protocol/client/work/session-controls.js"
 import { actionKey } from "../../client/action-key.js"
 import { createClientActions, type ClientActionDeps } from "../../client/actions.js"
 import { createPaintedFrame } from "../../client/reading/painted-frame.js"
-import { activeModelOf } from "../../client/session/residents/active-model.js"
 import type { SessionView } from "../../client/session/session-state.js"
-import { summaryOf } from "../../client/session/view-state.js"
 import { ClientContext, useClient, ClientExtensionsProvider, useClientExtensions, type ClientContextValue } from "../client-context.js"
 import type { ComposerHandle } from "../composer/composer.js"
 import { ConversationBody } from "../composer/conversation-body.js"
@@ -21,7 +14,6 @@ import { WorkspaceSurface } from "../sheets/workspace/workspace-surface.js"
 import { createHeaderRows } from "../toolbar/readings/header-rows.js"
 import { FindBar } from "../transcript/reading/find-bar.js"
 import { FindProvider } from "../transcript/reading/find-target.js"
-import { WorkMark } from "../work/work-mark.js"
 import type { WorkspacePlace } from "../screens/workspace-navigation.js"
 
 /** The surfaces and sheets that a view opens. Each acts on the session of that view. */
@@ -60,31 +52,6 @@ function createBesideClient(session: SessionView, center: ClientContextValue, su
   return { client, finding, closeFind: () => setFinding(undefined) }
 }
 
-/** One quiet line that says what the agent is, how its run stands, and what serves it. */
-function ChildHead(props: { readonly ref: (element: HTMLElement) => void }) {
-  const client = useClient()
-  const { state } = client
-  const row = createMemo(() => summaryOf(state(), state().sessionId))
-  const persona = createMemo(() => {
-    const { sessionId } = state()
-    const held = sessionId === undefined ? undefined : client.session.workspace.row(sessionId)
-    return held?.kind === "subagent" ? held.persona : undefined
-  })
-  const words = createMemo(() => subagentStateWords(row(), { interruptible: state().interruptible, waitingOnParent: state().waitingOn === WAITING_ON_PARENT }))
-  const seat = createMemo(() => activeModelOf(shownOf(state().seat)))
-  const detail = () => {
-    const elapsed = client.header.statistics()?.elapsedMs
-    const model = seat()
-    return ["Subagent", persona(), words()?.word, elapsed ? formatDuration(elapsed) : undefined, model && modelSeatLabel({ model: model.model, effort: model.effort, runsFast: model.runsFast })].filter(Boolean).join(" · ")
-  }
-  return (
-    <div class="child-head" tabindex="-1" ref={props.ref}>
-      <Show when={words()}>{(shown) => <WorkMark mark={shown().mark} />}</Show>
-      <span class="child-head-words" title={detail()}>{detail()}</span>
-    </div>
-  )
-}
-
 /** A subagent beside its parent session: the product's own transcript, prompt
  *  and Find under a client that is bound to the subagent's view. The caller
  *  keys it by the view, so every node stays while the panel shows a child. */
@@ -107,7 +74,7 @@ export function ChildPanelSurface(props: {
   // What a module says of its own open place describes the center.
   const extensions = useClientExtensions().map((extension) => ({ ...extension, transcriptEnd: undefined, initialMessageLabel: undefined }))
   let back: HTMLButtonElement | undefined
-  let head: HTMLElement | undefined
+  let facts: HTMLElement | undefined
   let focusPrompt = (): void => {}
   const frame = () => back?.closest(".sheet")
   const register = (composer: ComposerHandle): void => {
@@ -117,8 +84,8 @@ export function ChildPanelSurface(props: {
     // no button, because the next space of the typing would press it. This runs before the render, which takes the
     // focus out of a prompt that leaves.
     createComputed(on(createMemo(composer.takesInput), (takes) => {
-      const focused = head?.ownerDocument.activeElement
-      if (!takes && focused?.closest(".composer") && frame()?.contains(focused)) head?.focus()
+      const focused = facts?.ownerDocument.activeElement
+      if (!takes && focused?.closest(".composer") && frame()?.contains(focused)) facts?.focus()
     }, { defer: true }))
   }
   // The line that the person pressed in the panel leaves with its transcript, and the keyboard with it.
@@ -138,8 +105,8 @@ export function ChildPanelSurface(props: {
             <div class="pane child-pane"><div class="pane-resident">
               <ConversationBody
                 register={register}
+                factsLine={(line) => { facts = line }}
                 header={<>
-                  <ChildHead ref={(element) => { head = element }} />
                   <SessionNotices
                     notices={state().notices}
                     invokeCommand={client.actions.invokeCommand}

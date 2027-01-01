@@ -593,8 +593,8 @@ describe("the account feed of a terminal", () => {
     t.mockInput.pressKey("s", { ctrl: true })
     await waitUntil(t, `Chat of ${name}`)
     await click(t, `  Chat of ${name}`)
-    await waitUntil(t, "Explorer")
-    await click(t, "↗ Open")
+    await waitUntil(t, "Trace")
+    await click(t, "Trace")
     await waitUntil(t, "Subagent")
     const there = { project, target: { kind: "session", sessionId: id } } as const
     expect(t.projects.places.front()).toEqual(there)

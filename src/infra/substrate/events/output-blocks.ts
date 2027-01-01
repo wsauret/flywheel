@@ -33,6 +33,8 @@ import { SessionRelationSchema } from "./chat-input-schema.js"
 //     outputBlockBody query reads them from the stored result.
 //   - AgentGroupBlock.{agentType,duration,errorMessage,model,linkUri,totalTokens}: agentType exists only for
 //     subagent-backed groups; the remaining fields are populated as the agent runs and completes.
+//   - AgentGroupBlock.interruption: set only on an interrupted card whose run or whose place in the transcript states
+//     the reason. A swept block and a card without a run summary have none.
 //   - SystemBlock.level: defaults to "info" by omission; only set on "error".
 //   - SystemBlock.mutationEvidence: set only for a learning review notice, which carries
 //     the skill writes the notice reports; both the live event and chat-tree re-projection set it.
@@ -377,6 +379,11 @@ const SubagentContainerBaseSchema = ContainerBaseSchema.pipe(Schema.fieldsAssign
 const PausedBySchema = Schema.Literals(["person", "agent", "runtime"])
 export type PausedBy = typeof PausedBySchema.Type
 
+/** Why an interrupted run has no actor to name: its runner exited unexpectedly, or a later Resume continues the same
+ *  run on a card of its own. */
+export const InterruptionSchema = Schema.Literals(["unexpected_exit", "resumed"])
+export type Interruption = typeof InterruptionSchema.Type
+
 const AgentGroupBlockSchema = Schema.Union([
   SubagentContainerBaseSchema.pipe(Schema.fieldsAssign({
     status: Schema.Union([
@@ -390,10 +397,14 @@ const AgentGroupBlockSchema = Schema.Union([
       // A person ended the run with Stop: terminal, like `cancelled`, which
       // is the requesting agent's own cancellation.
       Schema.Literal("stopped"),
-      // The run ended without a result because its runner stopped: an
-      // unexpected exit, or a turn boundary that swept a never-dispatched block.
-      Schema.Literal("interrupted"),
     ]),
+  })),
+  // The run ended without a result because its runner stopped: an unexpected
+  // exit, or a turn boundary that swept a never-dispatched block. A card also
+  // reads interrupted once a later Resume continues its run.
+  SubagentContainerBaseSchema.pipe(Schema.fieldsAssign({
+    status: Schema.Literal("interrupted"),
+    interruption: Schema.optionalKey(InterruptionSchema),
   })),
   // The run is paused from its card or by the runtime at shutdown; it resumes
   // from its recorded context and the card says who paused it.

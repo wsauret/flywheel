@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTerminalSize } from "@tui/context/terminal-size.js"
-import { KeyEvent as NativeKeyEvent, RenderableEvents, type PasteEvent, type TextareaRenderable } from "@opentui/core"
+import { fg as stFg, KeyEvent as NativeKeyEvent, RenderableEvents, StyledText, type PasteEvent, type TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor } from "solid-js"
 import { errorMessage } from "../../infra/diagnostics/error-message.js"
 import type { RuntimeClient } from "../../protocol/runtime/app-service-types.js"
@@ -9,12 +9,14 @@ import type { OutputWindowCommandType } from "../transcript/output-window/output
 import type { SessionSurface } from "../hooks/state/sessions/create-session-surface.js"
 import type { TextEntryKeyEvent } from "../terminal/keymap/text-entry.js"
 import { useTheme } from "../context/theme.js"
-import { dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, stopMutation, type ControlRefusal } from "../../protocol/client/work/session-controls.js"
+import { childCardStatus, dispatchInterrupt, offeredSessionControls, resumeMutation, resumeNotice, sessionControls, stopMutation, type ControlRefusal } from "../../protocol/client/work/session-controls.js"
 import type { HeaderDisplay } from "../hooks/state/create-header-display.js"
+import { MARKS, markColor } from "../components/activity/background-mark.js"
+import { subagentFacts } from "../../protocol/client/work/subagent-facts.js"
 import { agentsHeader } from "../../protocol/client/work/background-index.js"
 import { agentsCountColumns } from "../components/chrome/agents-count.js"
 import { readingsLine } from "../components/chrome/reading-text.js"
-import { displayWidth } from "../terminal/text.js"
+import { displayWidth, fitChunks } from "../terminal/text.js"
 import { ModalFrame, MODAL_FRAME_HORIZONTAL_INSET, sessionViewerBodyHeight, sessionViewerWidth } from "../components/modal/modal-frame.js"
 import { bindStyledTextContent } from "../context/find/reactive-text.js"
 import { ChildSessionBody, type ChildMessaging, type ChildSessionBodyInput, type ChildSessionBodyProps, type ChildSessionViewProps } from "./child-session-body.js"
@@ -356,6 +358,12 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
     if (row) void props.appService.dispatch(resumeMutation(row)).then(report)
   }
   const readings = createMemo(() => readingsLine(props.readingsOf(surface), contentWidth() - agentsCountColumns(agentsHeader(props.backgroundIndex(props.sessionId))) - displayWidth(props.sessionId) - READINGS_GAP, theme))
+  const facts = createMemo(() => {
+    const said = subagentFacts(summary(), { interruptible: surface.interruptible(), waitingOn: childCardStatus(surface.status() ?? undefined, summary()?.parentSessionId).waitingOn }, props.modelLabel())
+    if (said === undefined) return new StyledText([])
+    const { mark, parts } = said
+    return new StyledText(fitChunks([stFg(markColor(mark, theme))(MARKS[mark]), stFg(theme.textMuted)(` ${parts.join(" · ")}`)], contentWidth()))
+  })
   const reportRefusal = (refusal: ControlRefusal | undefined): void => {
     if (refusal) props.showToast({ message: `Interrupt failed: ${refusal.reason}`, variant: refusal.variant })
   }
@@ -392,9 +400,12 @@ export function ChildSessionViewer(props: ChildSessionViewerProps) {
         ...stopControl(stop()),
       })}
       navigation={<text fg={theme.textMuted}>esc close</text>}
-      header={<box flexDirection="row" justifyContent="space-between" flexShrink={0}>
-        <text fg={theme.textMuted}>{props.sessionId}</text>
-        <text ref={bindStyledTextContent(readings)} overflow="hidden" wrapMode="none" />
+      header={<box flexDirection="column" flexShrink={0}>
+        <box flexDirection="row" justifyContent="space-between" flexShrink={0}>
+          <text fg={theme.textMuted}>{props.sessionId}</text>
+          <text ref={bindStyledTextContent(readings)} overflow="hidden" wrapMode="none" />
+        </box>
+        <text ref={bindStyledTextContent(facts)} overflow="hidden" wrapMode="none" />
       </box>} />
   </ModalFrame>
 }

@@ -85,6 +85,7 @@ describe("the background index of a chat", () => {
     // A finished child states how long its runs took; a running one does not.
     expect(rows.find((row) => row.id === "finished")).toMatchObject({ durationMs: 10 })
     expect(rows.filter((row) => row.status === "running").map((row) => row.durationMs)).toEqual([undefined, undefined, undefined, undefined])
+    expect(rows.map((row) => row.persona)).toEqual([undefined, undefined, "Worker", "Worker", undefined, "Worker"])
     // Stop ends the call that launched the row: the chat's for a top-level
     // row, the parent child's for a nested one.
     expect(rows.map((row) => row.stop)).toEqual([
@@ -115,8 +116,8 @@ describe("the background index of a chat", () => {
     expect(rows.find((row) => row.id === "toolu_old")).toMatchObject({ kind: "command", title: "bun run build", status: "completed" })
     expect(rows.filter((row) => "watch" in row).map((row) => row.id)).toEqual(["toolu_watch"])
     expect(rows.find((row) => row.id === "toolu_test")).toMatchObject({ status: "failed", exitCode: 2, durationMs: 300 })
-    // The newest run states the model, which nothing live names after a restart.
-    expect(rows.find((row) => row.id === "finished")).toMatchObject({ status: "completed", durationMs: 10, model: "model", effort: "low" })
+    // The newest run states the persona and the model, which nothing live names after a restart.
+    expect(rows.find((row) => row.id === "finished")).toMatchObject({ status: "completed", durationMs: 10, persona: "Worker", model: "model", effort: "low" })
     expect(rows.find((row) => row.id === "toolu_server")).toMatchObject({ status: "ended" })
     expect(rows.find((row) => row.id === "toolu_server")?.stop).toBeUndefined()
   })

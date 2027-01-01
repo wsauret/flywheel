@@ -53,7 +53,7 @@ export interface OutputWindowSnapshot {
   readonly range: HydratedOutputRange
 }
 
-export interface OutputGroupChildrenCursor {
+interface OutputGroupChildrenCursor {
   readonly groupBlockId: string
   /** Index of the next complete projected child row in this group. */
   readonly childIndex: number

@@ -1,7 +1,7 @@
 import type { ProjectionPages } from "../../../../infra/substrate/projection/projection-pages.js"
 import type { AnyBlock, WatchCommand } from "../../../../infra/substrate/events/output-blocks.js"
 import type { MessageEntry } from "../conversation-entry-types.js"
-import type { OrderedSubagentCall, SubagentCardCall, SubagentCardCalls } from "./subagent-card-ownership.js"
+import type { SubagentCardCall, SubagentCardCalls } from "./subagent-card-ownership.js"
 import { toolSourceTable } from "./tool-source-index.js"
 import { WatchDeliveries } from "./tool-result-display-meta.js"
 import { blockEntryKeys } from "../../../../protocol/transcript/block-identity.js"
@@ -49,7 +49,7 @@ export interface ToolSource {
   /** The slot of a displayed call. A call hidden from the transcript has none. */
   readonly slot?: number
   /** The call's subagent card fields, when the call can own a subagent card. */
-  readonly subagent?: OrderedSubagentCall
+  readonly subagent?: SubagentCardCall
   /** A Code call: its operations follow it as transcript rows. */
   readonly inline?: true
 }
@@ -74,7 +74,6 @@ export interface DisplaySourceFrontier {
   /** How often the directory in effect changed. */
   readonly moves: number
   readonly awaitingResume: boolean
-  readonly subagents: number
   readonly cards: number
   readonly tipEntryId: string | null
   /** The slots once the tip and the runtime invocations that follow it were folded. */
@@ -172,7 +171,7 @@ export class DisplaySources {
     this.watchProgress = open("watch-progress")
     this.watchCounts = open("watch-counts")
     this.state = {
-      slots: 0, visibleMessages: 0, executionCwd: startExecutionCwd, moves: 0, awaitingResume: false, subagents: 0, cards: 0, tipEntryId: null, tipSlots: 0,
+      slots: 0, visibleMessages: 0, executionCwd: startExecutionCwd, moves: 0, awaitingResume: false, cards: 0, tipEntryId: null, tipSlots: 0,
       ...frontier,
     }
   }
@@ -253,16 +252,14 @@ export class DisplaySources {
     return blockId
   }
 
-  /** Registers a call occurrence in the current directory. A call that can
-   *  own a subagent card takes the next subagent ordinal, also when hidden.
+  /** Registers a call occurrence in the current directory.
    *  A hidden call has no slot; a displayed card candidate takes the next
    *  card ordinal. A call row never counts as a visible message. */
   registerTool(tool: ToolRegistration): void {
-    const subagent = tool.subagent ? { ...tool.subagent, accepted: false, order: this.state.subagents } : undefined
+    const subagent = tool.subagent ? { ...tool.subagent, accepted: false } : undefined
     if (subagent) {
       const target = subagent.target
       if (target !== undefined) this.subagentTargets.set(target, [...this.subagentTargets.get(target) ?? [], tool.blockId])
-      this.state.subagents += 1
     }
     const source: ToolSource = {
       blockId: tool.blockId, executionCwd: this.state.executionCwd, call: tool.call, row: tool.row,

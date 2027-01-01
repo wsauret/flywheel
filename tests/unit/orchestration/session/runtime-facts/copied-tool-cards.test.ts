@@ -6,7 +6,7 @@ const run = { toolUseId: "dispatch", totalToolCount: 5, totalTokens: 900, durati
 // A forked chat keeps its records for as long as it lives, and its cards have no other source. A change of what a card
 // holds must read these records or convert them.
 test("the records that forks have stored stay readable", () => {
-  const records = [
+  const records: object[] = [
     { ...run, status: "partial", summary: "Traced half", attempts: [
       { summary: { ...run, status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "Retry.", detail: "429", action: { label: "Sign in", command: "/login" } } }, resumes: [] },
       { summary: { ...run, status: "partial", summary: "Traced half" }, resumes: [{ toolUseId: "resume", sameRun: false }] },
@@ -21,6 +21,8 @@ test("the records that forks have stored stay readable", () => {
       ],
     } },
   ]
+  // An interrupted record, such as the one above, had no reason at first.
+  records.push({ ...run, status: "interrupted", interruption: "unexpected_exit" })
   for (const payload of records) {
     const record = { type: "tool.card.copied", version: 1, actor: "flywheel", payload }
     expect<unknown>(parseToolCardCopiedFact(record)).toEqual(record)

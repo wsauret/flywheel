@@ -1,7 +1,7 @@
 import { errorMessage } from "../../../infra/diagnostics/error-message.js"
 import { CANCELED_LABEL, PARENT_CANCELED_LABEL, PARTIAL_LABEL, STOPPED_LABEL, SUBAGENT_INTERRUPTED_LABEL } from "../../../infra/substrate/output/run-labels.js"
 import { modelSeatLabel, sessionServingSelection, type RoleAssignmentView, type RuntimeRoleAssignmentEntry } from "../../auth/role-protocol-types.js"
-import type { AttachedRuntimeClient, SessionRow } from "../../runtime/app-service-types.js"
+import type { AttachedRuntimeClient } from "../../runtime/app-service-types.js"
 import {
   backgroundCursor,
   isBackgroundPayload,
@@ -14,6 +14,7 @@ import { lostWithLane } from "../runtime/connection-failures.js"
 import { releaseAfterLastRead } from "../session/held-read-release.js"
 import { formatDuration, formatElapsed } from "../format.js"
 import { createSessionReadingFamily, type SessionReadingFamily, type SessionViewStore } from "../session/session-reading-family.js"
+import { markdownPreview } from "./markdown-preview.js"
 import { WAITING_ON_PARENT } from "./session-controls.js"
 
 /** The background index of one followed session. Loading lasts only until
@@ -98,6 +99,74 @@ function agentFamilies(rows: readonly BackgroundWorkRow[]): readonly (readonly A
     ]
   }
   return (children.get(undefined) ?? []).map((root) => family(root, [], []))
+}
+
+/** The agents under the subagent of a session's own whose family `rows` holds. An entry that did not change keeps the
+ *  object of `shown`, and a list that did not change is `shown`, so a client redraws only what changed. */
+function nestedAgents(rows: readonly BackgroundWorkRow[], shown: readonly AgentEntry[] | undefined): readonly AgentEntry[] | undefined {
+  const family = agentFamilies(rows).findLast((entries) => entries.length > 1)
+  if (family === undefined) return undefined
+  const held = new Map(shown?.map((entry) => [entry.row, entry]))
+  const nested = family.slice(1).map((entry) => {
+    const before = held.get(entry.row)
+    return before !== undefined && before.opens === entry.opens && before.rails.join(" ") === entry.rails.join(" ") ? before : entry
+  })
+  return nested.length === shown?.length && nested.every((entry, index) => entry === shown[index]) ? shown : nested
+}
+
+/** The nested agents of one transcript, read by the launching call of a line. A subagent that started none has no
+ *  entry. A publication reaches only the lines whose family changed (ARCH-SUBSTRATE-017). */
+export interface NestedAgentsFeed {
+  get(toolUseId: string): readonly AgentEntry[] | undefined
+  subscribe(toolUseId: string, listener: (nested: readonly AgentEntry[] | undefined) => void): () => void
+}
+
+export function createNestedAgentsFeed(): NestedAgentsFeed & { publish(rows: readonly BackgroundWorkRow[]): void } {
+  let held: ReadonlySet<BackgroundWorkRow> = new Set()
+  // Every row of a family names the card of its root, so one call groups a subagent with all that hangs under it.
+  const families = new Map<string, Set<BackgroundWorkRow>>()
+  const lines = new Map<string, readonly AgentEntry[]>()
+  const listeners = new Map<string, Set<(nested: readonly AgentEntry[] | undefined) => void>>()
+  return {
+    get: (toolUseId) => lines.get(toolUseId),
+    subscribe(toolUseId, listener) {
+      const line = listeners.get(toolUseId) ?? new Set()
+      listeners.set(toolUseId, line.add(listener))
+      return () => {
+        line.delete(listener)
+        if (line.size === 0 && listeners.get(toolUseId) === line) listeners.delete(toolUseId)
+      }
+    },
+    // A changed row is a new object, so the rows that kept their identity are not read.
+    publish(rows) {
+      const next = new Set(rows)
+      const changed = new Set<string>()
+      for (const row of held) {
+        if (next.has(row) || !isAgent(row)) continue
+        families.get(row.cardToolUseId)?.delete(row)
+        changed.add(row.cardToolUseId)
+      }
+      for (const row of rows) {
+        if (held.has(row) || !isAgent(row)) continue
+        const family = families.get(row.cardToolUseId) ?? new Set()
+        families.set(row.cardToolUseId, family.add(row))
+        changed.add(row.cardToolUseId)
+      }
+      held = next
+      const told: string[] = []
+      for (const toolUseId of changed) {
+        const family = families.get(toolUseId)
+        if (family?.size === 0) families.delete(toolUseId)
+        const shown = lines.get(toolUseId)
+        const nested = nestedAgents([...family ?? []], shown)
+        if (nested === shown) continue
+        if (nested === undefined) lines.delete(toolUseId)
+        else lines.set(toolUseId, nested)
+        told.push(toolUseId)
+      }
+      for (const toolUseId of told) for (const listener of listeners.get(toolUseId) ?? []) listener(lines.get(toolUseId))
+    },
+  }
 }
 
 /** The Agents tab from the rows of an index in any order. A family, which is
@@ -193,10 +262,14 @@ const MARK_OF = {
   stopped: "ended", cancelled: "ended", ended: "ended",
 } as const satisfies { readonly [S in BackgroundWorkStatus]: BackgroundMark }
 
+/** The states whose mark needs a name, because no words beside it say the state. */
+export const MARK_LABELS = { running: "Running", done: "Completed", failed: "Failed", waiting: undefined, held: undefined, ended: undefined } as const satisfies { readonly [M in BackgroundMark]: string | undefined }
+
 /** What an agent's row shows with its title. Each client lays the parts out. */
 export interface AgentRowWords {
   readonly mark: BackgroundMark
   readonly kind: "Subagent" | "Workflow"
+  readonly persona?: string
   /** How far a workflow is, how long a finished subagent worked, or the state in words. */
   readonly state: string
   /** Whether the mark of the row already says all that `state` says. */
@@ -208,9 +281,23 @@ export interface AgentRowWords {
   readonly parts?: readonly WorkflowPart[]
 }
 
-/** What stands on the row of either kind of agent, and its state in words. */
-function agentState(row: Pick<BackgroundWorkRow, "status" | "progress">) {
+/** What stands on the row of either kind of agent and over an opened one, and its state in words. */
+export function agentState(row: Pick<BackgroundWorkRow, "status" | "progress">) {
   return { mark: MARK_OF[row.status], word: STATUS_LABELS[row.status], plain: row.status === "running" && row.progress === undefined }
+}
+
+interface NestedAgentWords {
+  readonly mark: BackgroundMark
+  readonly goal: string
+  readonly fact: string
+  readonly failed: boolean
+}
+
+/** The mark, the goal and the one fact of an agent under a subagent's line: how long it ran, or its state in words.
+ *  The index holds no current step (ARCH-PROTOCOL-069). */
+export function nestedAgentWords(row: BackgroundWorkRow): NestedAgentWords {
+  const { mark, word } = agentState(row)
+  return { mark, goal: markdownPreview(row.title) || row.title, fact: row.status === "completed" && row.durationMs !== undefined ? formatElapsed(row.durationMs) : word, failed: row.status === "failed" }
 }
 
 function workflowRowWords(row: BackgroundWorkRow): AgentRowWords {
@@ -240,24 +327,10 @@ export function agentRowWords(row: BackgroundWorkRow, roles?: RoleAssignmentView
   const ran = row.durationMs === undefined ? undefined : formatElapsed(row.durationMs)
   return {
     mark, kind: "Subagent", plain,
+    ...(row.persona === undefined ? {} : { persona: row.persona }),
     state: row.status === "completed" && ran !== undefined ? ran : [word, ...(ran === undefined ? [] : [ran])].join(" · "),
     ...(model === undefined ? {} : { model: modelSeatLabel({ model, effort, ...(runsFast ? { runsFast } : {}) }) }),
   }
-}
-
-type SubagentRun = { readonly runOutcome?: Extract<SessionRow, { readonly kind: "subagent" }>["runOutcome"]; readonly admittedActions?: readonly string[] }
-interface LiveRun { readonly interruptible: boolean; readonly waitingOnParent: boolean }
-
-/** The state that the list would give an opened subagent, from its own session. */
-function openedStatus({ runOutcome, admittedActions }: SubagentRun, live: LiveRun): BackgroundWorkStatus {
-  if (runOutcome !== undefined) return runOutcome
-  if (live.waitingOnParent) return "waiting_on_parent"
-  return !live.interruptible && admittedActions?.includes("subagent.resume") ? "interrupted" : "running"
-}
-
-/** The mark and the word of an opened subagent's run, or undefined before its row is read. */
-export function subagentStateWords(row: SubagentRun | undefined, live: LiveRun): { readonly mark: BackgroundMark; readonly word: string } | undefined {
-  return row && agentState({ status: openedStatus(row, live) })
 }
 
 type WorkflowPart = "done" | "failed" | "running" | "waiting"

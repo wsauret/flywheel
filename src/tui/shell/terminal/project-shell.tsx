@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, ErrorBoundary, on, onCleanup, o
 import { useTerminalSize } from "@tui/context/terminal-size.js"
 import { OverlayHost, OverlayScope, useOverlay } from "@tui/components/modal/modal"
 import { NavigationProvider } from "@tui/context/navigation.js"
+import { createNestedAgents, NestedAgentsProvider } from "@tui/context/agent-cards/nested-agents.js"
 import { SubagentControlsProvider } from "@tui/context/agent-cards/subagent-controls.js"
 import { ClientExtensionsProvider } from "@tui/context/agent-cards/client-extensions.js"
 import { QuestionImagesProvider } from "@tui/context/attachment-images.js"
@@ -379,7 +380,7 @@ function ProjectLayout(props: ProjectShellProps) {
             // One controls object for the session this mount shows: a call in
             // the attribute would run again on every read of the prop.
             const controls = processControls(id)
-            return <OutputWindow
+            return <NestedAgentsProvider value={createNestedAgents(() => signals.backgroundIndex.state(id))}><OutputWindow
               localSubmissions={composer.submissions.pending(id)}
               recalledSubmissions={composer.submissions.recalled()}
               layoutSlot={transcriptLayout(id)}
@@ -392,7 +393,6 @@ function ProjectLayout(props: ProjectShellProps) {
               onNearEdge={services.pageForegroundOutput}
               registerSelectionAutoScroll={host.selectionDrag.register}
               processControls={controls}
-              roleView={signals.roleView}
               childStatus={(childSessionId) => signals.childStatus(childSessionId, id)}
               ensureChildViews={signals.ensureChildViews}
               find={findBar}
@@ -409,7 +409,7 @@ function ProjectLayout(props: ProjectShellProps) {
                 earlierChats: () => folderQuestion.earlierChats(id),
                 releaseNotice: { notice: releaseNotice, dismiss: () => { void releaseNoticeActions.dismiss() }}
               }}
-            />
+            /></NestedAgentsProvider>
           }}
         </Show>
 

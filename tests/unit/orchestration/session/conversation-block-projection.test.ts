@@ -443,6 +443,15 @@ describe("tree -> output blocks re-projection", () => {
     expect(tool.presentation).toEqual({ name: "Load Skill", detail: "" })
   })
 
+  it("carries why a subagent's run was interrupted to the wire", () => {
+    const assistant = entry({ kind: "assistant", content: [{ type: "tool_use", id: "dispatch", name: "subagent", input: { persona: "explorer", description: "Trace it" } }] })
+    const [lost] = projectFrontendOutputBlocks(project([assistant], {
+      toolSummaries: summaryHistory([["dispatch", { toolUseId: "dispatch", status: "interrupted", interruption: "unexpected_exit", ownsSettlement: true, totalToolCount: 1, linkUri: "flywheel://session/child" }]]),
+    }))
+    expect(Schema.decodeUnknownSync(FrontendOutputBlockSchema)(lost)).toMatchObject({ status: "interrupted", interruption: "unexpected_exit" })
+    expect(project([assistant])[0]).not.toHaveProperty("interruption")
+  })
+
   it("marks error results and keeps unresolved tool_use as interrupted", () => {
     const assistant = entry({
       kind: "assistant",

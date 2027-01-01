@@ -1,7 +1,6 @@
 import { bold as stBold, fg as stFg, underline as stUnderline, type RGBA, type TextChunk } from "@opentui/core"
 import type { ToolPresentation, WorkflowAgentState } from "../../../../infra/substrate/events/output-blocks.js"
 import type { WorkflowAgentDetail } from "../../../../protocol/client/work/workflow/workflow-card.js"
-import type { SubagentLine } from "../../../../protocol/client/work/subagent-line.js"
 import { workflowAgentGlyph } from "../../../../protocol/client/work/workflow/workflow-outline.js"
 import { chunksWidth, displayWidth, fitChunks } from "../../../terminal/text.js"
 import { agentStateColor } from "./workflow-palette.js"
@@ -55,16 +54,19 @@ export function head(state: WorkflowAgentState, role: "phaseName" | "agentName",
   ]
 }
 
-/** The subagent has its identity and time in the header. */
-export function subagentLineChunks(line: SubagentLine, width: number, theme: AgentLineTheme): TextChunk[] {
-  const color = line.state === "partial" ? theme.warning : agentStateColor(line.state, theme)
-  const detail = line.detail?.kind === "state" && line.tone === "warning"
-    ? [...environmentChunks(line.detail.environment, theme), stFg(theme.warning)(line.detail.text)]
-    : line.state === "skipped" && line.detail !== undefined ? [stFg(theme.textMuted)(line.detail.text)] : detailChunks(line.detail, theme)
-  return fitChunks([
-    stFg(theme.borderSubtle)("└ "),
-    stFg(color)(line.glyph),
-    stFg(theme.text)(" "),
-    ...detail,
-  ], width)
+/** Where the facts of the subagent lines start, as a share of the row, so the facts of lines that follow each other align. */
+const FACT_SHARE = 0.4
+/** The columns that a current step keeps before the goal gives up any of its own. */
+const STEP_COLUMNS = 12
+const GAP = 2
+
+/** One subagent: its goal, and its one fact in a column of its own. A long goal takes room from a current step first,
+ *  and from no other fact. `end` takes the place of the fact, such as the controls under the pointer. */
+export function agentLineChunks(goal: readonly TextChunk[], fact: WorkflowAgentDetail, width: number, theme: AgentLineTheme, end?: readonly TextChunk[]): TextChunk[] {
+  const right = end ?? detailChunks(fact, theme)
+  const rightWidth = chunksWidth(right)
+  const kept = end === undefined && fact.kind === "activity" ? Math.min(rightWidth, STEP_COLUMNS) : rightWidth
+  const start = Math.max(0, Math.min(Math.max(Math.floor(width * FACT_SHARE), chunksWidth(goal) + GAP), width - kept))
+  const shown = fitChunks(goal, Math.max(0, start - GAP))
+  return [...shown, stFg(theme.text)(" ".repeat(Math.max(0, start - chunksWidth(shown)))), ...fitChunks(right, width - start)]
 }

@@ -1,6 +1,6 @@
 import { createMemo, Index, Show, untrack } from "solid-js"
 
-import { agentRowWords, type AgentEntry, type BackgroundMark } from "../../../../../src/protocol/client/work/background-index.js"
+import { agentRowWords, MARK_LABELS, type AgentEntry } from "../../../../../src/protocol/client/work/background-index.js"
 import type { BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types.js"
 import { offeredSessionControls } from "../../../../../src/protocol/client/work/session-controls.js"
 import { actionKey } from "../../../client/action-key.js"
@@ -20,9 +20,6 @@ export interface BackgroundRowActions {
   readonly stop: (row: BackgroundWorkRow, interruptible?: boolean) => void
 }
 
-/** The states that no words of the row name. */
-const MARK_LABELS = { running: "Running", done: "Completed", failed: "Failed", waiting: undefined, held: undefined, ended: undefined } as const satisfies { readonly [M in BackgroundMark]: string | undefined }
-
 /** One agent of the list. A press opens it, and its menu holds the rest (PI-INTERACTION-094, PI-INTERACTION-095). */
 export function AgentRow(props: { readonly entry: AgentEntry; readonly waiting: boolean; readonly on: BackgroundRowActions
   /** Takes the row's answer to whether it holds the focus or shows its menu. */
@@ -36,8 +33,8 @@ export function AgentRow(props: { readonly entry: AgentEntry; readonly waiting: 
   const working = () => mark() === "running" || mark() === "waiting"
   const settled = () => mark() === "done" || mark() === "ended"
   const detail = () => {
-    const { kind, state, plain, failed, active, model } = words()
-    return [kind, plain ? undefined : [state, failed].filter(Boolean).join(", "), active, model].filter(Boolean).join(" · ")
+    const { kind, persona, state, plain, failed, active, model } = words()
+    return [kind, persona, plain ? undefined : [state, failed].filter(Boolean).join(", "), active, model].filter(Boolean).join(" · ")
   }
 
   let root!: HTMLDivElement

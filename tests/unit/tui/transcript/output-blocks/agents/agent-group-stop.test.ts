@@ -69,9 +69,13 @@ it("cancels a linked durable child through its parent's tool call", async () => 
 
   try {
     await result.renderOnce()
+    expect(result.captureCharFrame()).toContain("Ran bun")
+    expect(result.captureCharFrame()).not.toContain("Cancel")
+    await result.mockMouse.moveTo(4, 1)
+    await result.renderOnce()
     const frame = result.captureCharFrame()
-    expect(frame).toContain("Explorer")
-    expect(frame).toContain("bun run test")
+    expect(frame).toMatch(/^● Trace provider/m)
+    expect(frame).not.toContain("Ran bun")
     expect(frame.match(/Cancel/g) ?? []).toHaveLength(1)
     expect(frame).not.toContain("Stop")
     expect(frame).not.toContain("Detach")
@@ -82,7 +86,7 @@ it("cancels a linked durable child through its parent's tool call", async () => 
     expect(cancelColumn).toBeGreaterThanOrEqual(0)
 
     await result.mockMouse.click(cancelColumn + 1, cancelRow)
-    expect(stopChild).toHaveBeenCalledWith("subagent-call", "Explorer with a deliberately long display name", { kind: "subagent", interruptible: false })
+    expect(stopChild).toHaveBeenCalledWith("subagent-call", "Trace provider recovery across every relevant runtime boundary", { kind: "subagent", interruptible: false })
     await result.mockMouse.click(cancelColumn + "Cancel".length, cancelRow)
     expect(stopChild).toHaveBeenCalledTimes(2)
     expect(stop).not.toHaveBeenCalled()
@@ -144,6 +148,8 @@ it("keeps an unlinked inline subagent stoppable through its parent tool", async 
   )
 
   try {
+    await result.renderOnce()
+    await result.mockMouse.moveTo(4, 1)
     await result.renderOnce()
     const frame = result.captureCharFrame()
     const stopRow = frame.split("\n").findIndex((line) => line.includes("Stop"))

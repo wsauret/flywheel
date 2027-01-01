@@ -182,7 +182,7 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
 /* Wide cards keep their controls beside the link. Narrow cards disclose them
    over the tail of the header without adding a line. */
 .agent-group-head { display: flex; align-items: center; gap: var(--fw-s2); min-width: 0; }
-.agent-group-head > .disclosure { flex: 1 1 var(--agent-disclosure-basis, auto); min-width: 0; }
+.agent-group-head > .disclosure { flex: 1 1 auto; min-width: 0; }
 /* The block owns the trigger's size, because its activity line keeps clear
    of the trigger too. */
 .agent-group-block, .workflow-card-screen-head { --card-action-size: 32px; }
@@ -217,9 +217,6 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
   .card-action-header > .agent-group-head { position: relative; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
   :is(.card-action-header, .workflow-card-screen-head) .card-inline-actions { display: none; }
   .card-actions-overlay { position: absolute; top: 0; right: 0; bottom: 0; display: flex; align-items: center; padding-left: var(--fw-s5); background: linear-gradient(to right, transparent, var(--fw-bg) var(--fw-s5)); }
-  .subagent-head > .disclosure { flex-basis: auto; overflow: hidden; }
-  .subagent-head .subagent-header-wrap { flex-wrap: nowrap; }
-  .subagent-head .subagent-header-goal { max-width: max(0px, calc(100% - var(--subagent-identity-width))); }
   .agent-group-head:has(.card-actions-overlay) > .disclosure { padding-right: calc(var(--card-action-size) + var(--fw-s5)); }
   .workflow-head .workflow-summary { display: grid; grid-template-columns: minmax(5ch, 1fr) minmax(0, max-content); }
   .workflow-head .workflow-header-parts { display: flex; min-width: 0; white-space: nowrap; }
@@ -291,18 +288,27 @@ button:is(.workflow-card-phase, .workflow-card-agent):focus-visible { outline: 1
     .workflow-card :is(.workflow-card-phase, .workflow-card-agent, .workflow-card-next) { min-height: 44px; }
     .agent-group-head:has(> .card-actions-overlay) { min-height: var(--card-action-size); }
   }
-  @container pane (width < 40rem) {
-    /* A subagent's header stays one row, so its activity is the next line.
-       The header's tap area reaches up into the blank line above it, and the
-       actions trigger reaches down over the end of the activity line, which
-       keeps its text clear of the trigger. */
-    .card-action-header > .subagent-head { min-height: 0; overflow: visible; }
-    .subagent-head > .disclosure { min-height: var(--fw-s6); margin-top: calc(-1 * var(--fw-s2)); padding-block: var(--fw-s2) 0; }
-    .card-action-header:has(.card-actions-overlay) + .subagent-line { padding-right: var(--card-action-size); }
-  }
 }
 @media (hover: none) {
   .card-action-header > .agent-group-head > .disclosure:hover:not(:disabled) { background: transparent; }
 }
 .agent-group-summary .tone-warning { color: var(--fw-warning); }
 
+/* Workflow rows inherit their card's subgrid. */
+.workflow-card-agent { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
+.workflow-card-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-agent-name); }
+.workflow-card-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); }
+.workflow-card-detail.tone-failed { color: var(--fw-error); }
+.workflow-card-detail.tone-done { color: var(--fw-success); }
+.workflow-card-detail.tone-warning { color: var(--fw-warning); }
+.workflow-card-glyph { color: var(--workflow-card-state, var(--fw-fg-muted)); }
+.workflow-card-time { justify-self: end; font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; color: var(--fw-fg-muted); white-space: nowrap; }
+.workflow-card-branch { position: relative; align-self: stretch; }
+.workflow-card-branch::before { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; border-left: 1px solid var(--fw-hairline); }
+.workflow-card-agent.last .workflow-card-branch::before { bottom: 50%; }
+.workflow-card-branch::after { content: ""; position: absolute; top: 50%; left: 4px; right: 0; border-top: 1px solid var(--fw-hairline); }
+.workflow-card-head { display: flex; align-items: center; gap: var(--fw-s2); min-width: 0; overflow: hidden; white-space: nowrap; }
+.workflow-card-head .workflow-card-glyph { flex-shrink: 0; }
+.workflow-card-head .workflow-card-chits { flex-shrink: 0; }
+.workflow-card-head .workflow-card-branch { flex: 0 0 14px; margin-left: var(--fw-s2); }
+.workflow-card:not(.full) .workflow-card-agent > .workflow-card-head { align-self: stretch; }

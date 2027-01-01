@@ -53,11 +53,15 @@ function outputPatch(block: AnyBlock) {
 }
 
 describe("resolveTrackedToolResult", () => {
-  it.each([false, true])("keeps the handoff's first sentence when partial is %s", (partial) => {
+  it.each([
+    [false, JSON.stringify({ summary: "**Fixed** the issue. The tests pass." })],
+    [true, JSON.stringify({ summary: "**Fixed** the issue. The tests pass." })],
+    [true, "**Fixed** the issue.\nThe tests pass."],
+  ] as const)("keeps the result's first sentence when partial is %s: %s", (partial, content) => {
     const builder = new StructuredOutputBuilder();
     builder.startAgent("agent", { containerKind: "subagent", label: "Explorer", description: "Trace" }, 1, "dispatch");
     resolveTrackedToolResult(builder, { kind: "agent", agentId: "agent", spawnedAt: 1, toolName: "subagent" }, "dispatch", "ok",
-      textContent(JSON.stringify({ summary: "**Fixed** the issue. The tests pass." })), { partial, totalTokens: 48200 });
+      textContent(content), { partial, totalTokens: 48200 });
     expect(agentBlock(builder)).toMatchObject({ status: partial ? "partial" : "completed", totalTokens: 48200, summary: "Fixed the issue" });
   });
 

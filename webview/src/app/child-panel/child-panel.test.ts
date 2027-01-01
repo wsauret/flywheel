@@ -89,6 +89,9 @@ test("Back returns to the child that a nested one was opened from, then to the a
     await page.middle.openLine("Review agent")
     await page.press("Close panel", page.frame())
     assert.deepEqual([page.title(), page.list()], [undefined, undefined])
+    await page.middle.openLine("Agent nested")
+    assert.deepEqual([page.title(), page.docked(), page.center.sessionId], ["Nested agent", true, "chat"], "a line under a subagent opens its agent beside too")
+    assert.deepEqual(page.marked().map((words) => words.includes("Agent nested")), [true], "only its own line is marked")
   } finally { page.dispose() }
 })
 

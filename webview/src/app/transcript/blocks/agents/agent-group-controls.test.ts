@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { jest } from "bun:test"
-import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
+import type { BackgroundWorkRow } from "../../../../../../src/protocol/session/background-index-protocol-types.js"
 import { settle } from "../../../../test-support/session-connection-fixture.js"
-import { mountAgentGroup } from "../../render-ownership-loader-fixture.js"
+import { mountAgentGroup, mountToolGroup } from "../../render-ownership-loader-fixture.js"
 
 const group: Extract<FrontendOutputBlock, { kind: "agentGroup" }> = {
   kind: "agentGroup", id: "controlled-agent", toolUseId: "dispatch", containerKind: "subagent",
@@ -11,11 +12,17 @@ const group: Extract<FrontendOutputBlock, { kind: "agentGroup" }> = {
   status: "active", children: [], totalToolCount: 1, timestamp: 0, linkUri: "flywheel://session/child",
 }
 
+/** The controls that stand on the line, by name. */
+const controls = (mounted: ReturnType<typeof mountAgentGroup>) => {
+  const line = mounted.elements().find(node => node.properties.class === "agent-line-controls")
+  return mounted.elements().filter(node => node.tag === "button" && node.parentNode === line).map(node => node.properties["aria-label"])
+}
+
 test("subagent controls use child admission and dispatch its interrupt, resume, and parent-call Cancel", async () => {
   const mounted = mountAgentGroup(group, undefined, ["subagent.interrupt", "subagent.resume"])
   try {
     await settle()
-    assert.match(mounted.text(), /OpenInterruptCancel/)
+    assert.match(mounted.text(), /InterruptCancel/)
     const buttons = mounted.elements().filter(node => node.properties["aria-label"] === "Interrupt" || node.properties["aria-label"] === "Cancel")
     assert.equal(buttons.length, 2)
     assert.equal(buttons[0]!.parentNode, buttons[1]!.parentNode)
@@ -34,7 +41,7 @@ test("subagent controls use child admission and dispatch its interrupt, resume, 
     mounted.click("Cancel", true)
     await settle()
     assert.deepEqual(mounted.confirmations.map(({ request }) => [request.title, request.detail, request.confirmLabel, request.cancelLabel, request.destructive]),
-      [["Cancel Explorer?", "Canceled work is final and cannot resume. Use Interrupt to pause it.", "Cancel agent", "Keep agent", true]])
+      [["Cancel Inspect files?", "Canceled work is final and cannot resume. Use Interrupt to pause it.", "Cancel agent", "Keep agent", true]])
     assert.deepEqual(mounted.terminated, [])
     mounted.confirmations[0]!.answer(false)
     await settle()
@@ -47,8 +54,8 @@ test("subagent controls use child admission and dispatch its interrupt, resume, 
     assert.deepEqual(mounted.terminated, ["dispatch"])
     mounted.setBlock({ ...group, status: "paused", pausedBy: "person" })
     await settle()
-    assert.match(mounted.text(), /OpenResume/)
-    assert.doesNotMatch(mounted.text(), /Cancel/)
+    assert.match(mounted.text(), /Interrupted by you/)
+    assert.deepEqual(controls(mounted), ["Resume"])
     mounted.click("Actions")
     assert.deepEqual(mounted.elements().filter(node => node.properties.role === "menuitem").map(node => node.properties["aria-label"]), ["Resume"])
     assert.match(mounted.text(), /Continue it\./)
@@ -68,15 +75,14 @@ test("a forked chat's copy opens the child while it exists, reads nothing of it,
   const mounted = mountAgentGroup(copy, undefined, ["subagent.interrupt", "subagent.resume"])
   try {
     await settle()
-    assert.match(mounted.text(), /Open/)
-    assert.doesNotMatch(mounted.text(), /Resume|Cancel/)
+    assert.deepEqual(controls(mounted), [])
     mounted.open()
     assert.deepEqual(mounted.selectedSessions(), ["child"])
     const { linkUri: _linkUri, ...gone } = copy
     mounted.setBlock(gone)
     mounted.open()
     assert.deepEqual(mounted.selectedSessions(), ["child"])
-    assert.doesNotMatch(mounted.text(), /Open|Loading|not shown/)
+    assert.equal(mounted.elements().find(node => node.properties.class === "agent-line-open")?.properties["aria-disabled"], true)
     assert.deepEqual(mounted.detailReads, [])
   } finally { mounted.dispose() }
 })
@@ -86,20 +92,18 @@ test("without child admission a linked group still opens its session and offers 
   try {
     mounted.open()
     assert.deepEqual(mounted.selectedSessions(), ["child"])
-    assert.equal(mounted.hydrationRequests(), 0)
     await settle()
-    assert.doesNotMatch(mounted.text(), /Interrupt|Resume/)
-    assert.match(mounted.text(), /Cancel/)
+    assert.deepEqual(controls(mounted), ["Cancel"])
     mounted.click("Cancel")
     assert.doesNotMatch(mounted.confirmations[0]!.request.detail ?? "", /Interrupt/)
     mounted.confirmations[0]!.answer(false)
   } finally { mounted.dispose() }
 })
 
-test("header actions open on a held press or right-click, suppress Open, and close on Escape, outside press, or completion", async () => {
+test("the actions open on a held press or right-click, suppress Open, and close on Escape, outside press, or completion", async () => {
   const mounted = mountAgentGroup(group, undefined, ["subagent.interrupt"])
-  const header = mounted.elements().find(node => String(node.properties.class).split(" ").includes("subagent-head"))!
-  const disclosure = mounted.elements().find(node => node.properties.class === "disclosure")!
+  const header = mounted.elements().find(node => String(node.properties.class).split(" ").includes("agent-line"))!
+  const disclosure = mounted.elements().find(node => node.properties.class === "agent-line-open")!
   const document = header.ownerDocument
   const originals = ["Element", "HTMLElement", "Node"].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
   for (const [name] of originals) Object.defineProperty(globalThis, name, { configurable: true, value: Object.getPrototypeOf(header).constructor })
@@ -171,56 +175,6 @@ test("a running child card shows its reply wait, and a settled card does not", (
   } finally { mounted.dispose() }
 })
 
-test("the header skips activity-only measurements and drops the model as it shrinks", () => {
-  const card = { ...group, totalToolCount: 3, totalTokens: 900 }
-  const mounted = mountAgentGroup(card)
-  const reads = () => mounted.elements().reduce((sum, node) => sum + Number(node.properties.widthReads ?? 0), 0)
-  const part = (kind: string) => mounted.elements().find(node => String(node.properties.class).split(" ").includes(`subagent-header-${kind}`))
-  const dropped = (kind: string) => {
-    const classes = part(kind)?.properties.classList
-    return typeof classes === "object" && classes !== null && "subagent-header-dropped" in classes && classes["subagent-header-dropped"] === true
-  }
-  try {
-    const header = part("parts")
-    assert.ok(header)
-    const goal = part("goal")
-    const model = part("model")
-    const open = mounted.elements().find(node => node.properties.class === "agent-open")
-    assert.ok(goal && model && open)
-    assert.match(mounted.text(), /Explorer · Inspect files · test high/)
-    assert.doesNotMatch(mounted.text(), /operations|tokens/)
-    assert.equal(part("tokens"), undefined)
-    assert.equal(mounted.elements().some(node => node.properties.class === "workflow-card-time"), false)
-    assert.equal(header.properties["style:--subagent-identity-width"], "64px", "only the persona reserves space before controls")
-    const before = reads()
-    assert.ok(before > 0, "the mounted header measured its initial parts")
-    mounted.setBlock({ ...card, activity: { name: "Read", detail: "another file" } })
-    assert.equal(reads(), before, "activity alone must not measure the header")
-    mounted.setBlock({ ...card, totalToolCount: 4 })
-    assert.equal(reads(), before, "new calls do not change the header")
-    header.clientWidth = 300
-    mounted.setBlock({ ...card, model: "test low" })
-    assert.equal(dropped("persona"), false)
-    assert.equal(dropped("model"), false)
-    mounted.setBlock({ ...card, model: "longer test medium" })
-    assert.equal(dropped("model"), true)
-    header.clientWidth = 160
-    mounted.setBlock({ ...card, totalToolCount: 6 })
-    assert.equal(dropped("model"), true)
-    assert.equal(dropped("goal"), false)
-    assert.equal(dropped("persona"), false)
-    assert.match(mounted.text(), /OpenCancel/)
-    assert.match(mounted.text(), /2s/)
-    header.clientWidth = 500
-    mounted.setBlock({ ...card, model: "longer test medium", totalToolCount: 7 })
-    assert.equal(dropped("model"), false)
-    assert.match(mounted.text(), /Inspect files · longer test medium/)
-    assert.equal(part("goal"), goal)
-    assert.equal(part("model"), model)
-    assert.ok(mounted.elements().includes(open))
-  } finally { mounted.dispose() }
-})
-
 test("a failed held-detail read retries and restores Resume without a per-card notice", async () => {
   // Fake timers also hold Bun.sleep, so these turns settle with microtasks alone.
   const turns = async () => { for (let turn = 0; turn < 40; turn += 1) await Promise.resolve() }
@@ -267,47 +221,103 @@ test("detail replacements remove stale Resume and completed cards release detail
   }
 })
 
-test("An agent card lists its compact tool rows in order, with read runs folded", () => {
-  const read = (id: string, file: string, timestamp: number): FrontendToolEntry => ({
-    kind: "tool", id, name: "read", action: "file_read",
-    presentation: { name: "Read", detail: `src/${file}:1-2` }, timestamp, status: "completed",
-    linkUri: `file:///repo/src/${file}`, executionCwd: "/repo",
-  })
-  const command: FrontendToolEntry = {
-    kind: "tool", id: "list", name: "bash", action: "shell_exec",
-    presentation: { name: "Bash", detail: "ls src" }, timestamp: 3, status: "completed", exitCode: 0,
-  }
-  const first = read("a", "a.ts", 1)
-  const mounted = mountAgentGroup({
-    kind: "agentGroup", id: "folded-agent-group", toolUseId: "folded-subagent-call", containerKind: "subagent",
-    label: "Explorer", description: "Inspect three files", status: "completed",
-    children: [first], totalToolCount: 1, timestamp: 0,
-  })
+const index = (id: string, status: BackgroundWorkRow["status"], startedAtMs: number, parentRowId?: string): BackgroundWorkRow => ({
+  id, kind: "subagent", status, startedAtMs, title: `Goal of ${id}`, cardToolUseId: "dispatch", target: { kind: "session", sessionId: id }, ...(parentRowId === undefined ? {} : { parentRowId }),
+})
+
+test("the line keeps its nodes while the agent runs, waits, settles, resumes and gets agents of its own", async () => {
+  const mounted = mountAgentGroup({ ...group, activity: { name: "Read", detail: "first.ts" } }, undefined, ["subagent.interrupt", "subagent.resume"])
+  const cells = () => ["agent-line", "agent-line-open", "work-mark", "agent-line-goal", "agent-line-fact", "agent-line-controls", "agent-line-menu", "row-duration"]
+    .map(name => mounted.elements().find(node => String(node.properties.class).split(" ").includes(name)))
+  const mark = () => mounted.elements().find(node => node.properties.class === "work-mark")?.properties["data-mark"]
   try {
-    mounted.open()
-    const links = () => mounted.elements().filter(node => node.properties.class === "tool-file-link")
-    const link = links()[0]
-    assert.ok(link)
-    const checkpoint: FrontendToolEntry = { ...command, id: "overview", name: "checkpoint_read", action: "ui_meta",
-      presentation: { name: "Read Checkpoint", detail: "" } }
-    mounted.setChildren({ children: [{ ...first }, read("b", "b.ts", 2), command, read("c", "c.ts", 4),
-      { ...checkpoint, status: "interrupted" }, { ...checkpoint, id: "next", presentation: { name: "Read Checkpoint", detail: "Next step" },
-        status: "blocked", statusMessage: "Waiting for the runner" }], total: 6 })
-    assert.equal(links()[0], link)
-    for (const file of links()) {
-      const click = file.properties.onClick
-      assert.ok(typeof click === "function")
-      click()
-    }
-    assert.deepEqual(mounted.openedFiles, [["/repo/src/a.ts", "/repo"], ["/repo/src/b.ts", "/repo"], ["/repo/src/c.ts", "/repo"]])
-    const rows = mounted.elements().filter(node => String(node.properties.class).split(" ").includes("compact"))
-    assert.equal(rows.length, 4)
-    const text = mounted.text()
-    assert.match(text, /a\.ts, b\.ts/)
-    assert.ok(text.indexOf("b.ts") < text.indexOf("ls src"))
-    assert.ok(text.indexOf("ls src") < text.indexOf("c.ts"))
-    assert.match(text, /Overview, Next step.*Interrupted.*Waiting for the runner/)
-    mounted.setChildren({ children: [first, command, read("b", "b.ts", 4), { ...command, id: "list-again", timestamp: 5 }], total: 4 })
-    assert.match(mounted.text(), /a\.ts.*ls src.*b\.ts.*ls src/)
+    await settle()
+    const kept = cells()
+    assert.ok(kept.every(node => node !== undefined))
+    const same = (state: string) => assert.ok(cells().every((node, at) => node === kept[at]), `a cell remounted after ${state}`)
+    assert.match(mounted.text(), /Inspect filesRead first\.ts/)
+    mounted.setBlock({ ...group, activity: { name: "Tested", detail: "the renderer" } })
+    assert.match(mounted.text(), /Tested the renderer/)
+    same("a new step")
+    mounted.setChildStatus("child", { waitingOnBackgroundWork: true, replyWaits: [{ sessionId: "render-ownership", name: "Design chat" }], activeBackgroundCommands: [], activeForegroundBashToolCallIds: [] })
+    assert.equal(mark(), "waiting")
+    same("a reply wait")
+    mounted.setIndex([index("child", "running", 1), index("nested", "running", 2, "child"), index("deep", "waiting_on_parent", 3, "nested")])
+    assert.match(mounted.text(), /Goal of nestedRunning.*Goal of deepWaiting on parent/)
+    same("nested agents arrived")
+    mounted.setBlock({ ...group, status: "paused", pausedBy: "person" })
+    await settle()
+    assert.match(mounted.text(), /Interrupted by you/)
+    assert.equal(mark(), "held")
+    same("an interrupt")
+    mounted.setBlock(group)
+    await settle()
+    assert.equal(mark(), "running")
+    same("a resume")
+    mounted.click("Actions")
+    same("the menu opened")
+    mounted.setBlock({ ...group, status: "partial", summary: "Two of three" })
+    assert.match(mounted.text(), /Partial.*Two of three/)
+    same("a partial end")
+  } finally { mounted.dispose() }
+})
+
+test("nested agents hang under the line at every depth, keep their rows as they change, and open their own sessions", () => {
+  const mounted = mountAgentGroup(group)
+  const lines = () => mounted.elements().filter(node => node.properties.class === "agent-line nested")
+  const rails = () => lines().map(line => mounted.elements().filter(node => node.parentNode === line && node.properties.class === "agent-rail").map(node => node.properties["data-rail"]))
+  try {
+    assert.equal(lines().length, 0, "the line stands without the index")
+    const rows = [index("child", "running", 1), index("first", "running", 2, "child"), index("deep", "failed", 3, "first"), index("second", "completed", 4, "child")] as const
+    mounted.setIndex(rows)
+    const kept = lines()
+    assert.deepEqual(rails(), [["tee"], ["pass", "elbow"], ["elbow"]])
+    assert.match(mounted.text(), /Goal of firstRunning.*Goal of deepFailed.*Goal of secondCompleted/)
+    mounted.setIndex([rows[0], { ...rows[1], status: "completed", durationMs: 61_000 }, rows[2], rows[3]])
+    assert.match(mounted.text(), /Goal of first1m 1s/)
+    assert.deepEqual(lines(), kept)
+    const press = mounted.elements().find(node => node.parentNode === lines()[1] && node.properties.class === "agent-line-open")?.properties.onClick
+    assert.ok(typeof press === "function")
+    press({})
+    assert.deepEqual(mounted.selectedSessions(), ["deep"])
+    mounted.setIndex([rows[0], { ...rows[1], title: "Trace **A**\nand B" }, rows[2], rows[3]])
+    assert.match(mounted.text(), /Trace ARunning/)
+    assert.deepEqual(lines(), kept)
+    mounted.setIndex([rows[0], rows[3]])
+    assert.deepEqual(lines(), [kept[2]], "a row that leaves takes only itself")
+    mounted.setBlock({ ...group, status: "interrupted", interruption: "resumed" })
+    assert.equal(lines().length, 0, "only the owning line shows the nested agents")
+    assert.deepEqual(controls(mounted), [])
+  } finally { mounted.dispose() }
+})
+
+test("a change of one agent derives only its own line in a conversation with many subagents", () => {
+  const LINES = 200
+  let derived: string[] = []
+  const agent = (at: number, fields: Partial<typeof group> = {}): typeof group => ({
+    ...group, id: `agent-${at}`, toolUseId: `launch-${at}`, linkUri: `flywheel://session/child-${at}`, timestamp: at,
+    // Each derivation of a line reads its goal.
+    get description() { derived.push(`agent-${at}`); return `Goal ${at}` }, ...fields,
+  })
+  const blocks = Array.from({ length: LINES }, (_, at) => agent(at))
+  const rows = blocks.flatMap((_, at) => [
+    { ...index(`child-${at}`, "running", at * 2), cardToolUseId: `launch-${at}` },
+    { ...index(`nested-${at}`, "running", at * 2 + 1, `child-${at}`), cardToolUseId: `launch-${at}` },
+  ])
+  const mounted = mountToolGroup(blocks)
+  const lines = (name: string) => mounted.elements().filter(node => node.properties.class === name)
+  try {
+    mounted.publish({ backgroundIndex: { status: "ready", rows } })
+    const [held, nested] = [lines("block subagent-block"), lines("agent-line nested")]
+    assert.ok(held.length > 100 && nested.length === held.length, `${held.length} lines stand in the window`)
+    derived = []
+    mounted.publish({ blocks: blocks.with(LINES - 3, agent(LINES - 3, { activity: { name: "Tested", detail: "one change" } })) })
+    assert.match(mounted.text(), /Tested one change/)
+    assert.deepEqual([...new Set(derived)], [`agent-${LINES - 3}`])
+    derived = []
+    mounted.publish({ backgroundIndex: { status: "ready", rows: rows.with(LINES * 2 - 1, { ...rows[LINES * 2 - 1]!, status: "failed" }) } })
+    assert.match(mounted.text(), new RegExp(`Goal of nested-${LINES - 1}Failed`))
+    assert.deepEqual(derived, [], "the index derives no line of the conversation")
+    assert.deepEqual([lines("block subagent-block"), lines("agent-line nested")], [held, nested])
   } finally { mounted.dispose() }
 })

@@ -107,11 +107,8 @@ describe("web presentation: one group per stretch", () => {
     assert.equal(cut[0]?.kind === "toolGroup" ? cut[0].status : undefined, "interrupted")
     const process = { activeBackgroundCommands: [{ id: "process", toolUseId: "b1", description: "Shell", startedAtMs: 100 }], activeForegroundBashToolCallIds: [] }
     const group: FrontendOutputBlock = { kind: "agentGroup", id: "agent", toolUseId: "agent", containerKind: "subagent", label: "Agent", description: "", status: "active", timestamp: 0, duration: 7000, activeStartedAt: 100, children: [bash("child", 100, "pending")], totalToolCount: 1 }
-    assert.deepEqual([...runningTimeIds([bash("b1", 100), group], {}, process, false)], ["tool:b1", "tool:agent", "tool:child"])
-    // A settled child call is not timed by its parent's processes, whatever ids they share.
-    const settled: FrontendOutputBlock = { ...group, children: [bash("b1", 100)] }
-    assert.deepEqual([...runningTimeIds([settled], {}, process, false)], ["tool:agent"])
-    assert.deepEqual([...runningTimeIds([bash("b1", 100)], {}, undefined, false)], [])
+    assert.deepEqual([...runningTimeIds([bash("b1", 100), group], process, false)], ["tool:b1", "tool:agent"])
+    assert.deepEqual([...runningTimeIds([bash("b1", 100)], undefined, false)], [])
   })
 
   test("hides script rows, folds their calls into the group around them, and carries a script's interruption", () => {

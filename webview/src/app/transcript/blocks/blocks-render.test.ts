@@ -3,9 +3,8 @@ import { describe, test } from "node:test"
 
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
-import { foldCallRows } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { rendered } from "./blocks-render-loader-fixture.js"
-const { renderBlock, renderCompactRow, renderTurnFold, renderLocalMessage, tool } = rendered
+const { renderBlock, renderTurnFold, renderLocalMessage, tool } = rendered
 
 test("a recorded model failure separates the provider's words from the remedy", () => {
   const message = "Request failed. Try again. Provider detail: Invalid <request>"
@@ -59,7 +58,6 @@ test("a summarized shell row shows its summary in place of the command, and its 
   const open = renderBlock(entry)
   assert.match(open, /<span class="tool-detail tool-summary">Run the unit tests<\/span>/)
   assert.match(open, /<pre class="code tool-command">bun run test<\/pre>[\s\S]*4 pass/)
-  assert.match(renderCompactRow(entry), /<span class="tool-detail\s+tool-summary\s*">Run the unit tests<\/span>/)
   // A running mutation is headed by its summary as prose too.
   const running = renderBlock({ ...entry, status: "pending", declaresMutation: true }, { collapsed: true })
   assert.match(running, /<span class="tool-title">Edit<\/span><span class="tool-detail tool-summary">Run the unit tests<\/span>/)
@@ -159,78 +157,43 @@ test("the text of an opened row wraps inside the row, so the note that ends a li
 })
 
 describe("running work reads as running", () => {
-  test("subagent lines use the workflow glyph and one sentence for every settled and queued state", () => {
+  test("a subagent's line shows one mark, its goal and one fact in every state, and a quiet line only when it has more to say", () => {
     const base = {
       kind: "agentGroup" as const, id: "states", toolUseId: "states", containerKind: "subagent" as const,
       label: "Explorer", description: "Inspect", model: "test", duration: 2000,
-      timestamp: 0, children: [], totalToolCount: 1, linkUri: "flywheel://session/child",
-      summary: "Found the cause", activity: { name: "Read", detail: "a.ts" },
+      timestamp: 0, children: [tool({ id: "operation", name: "bash", presentation: { name: "Bash", detail: "operation" }, fileChangeKind: undefined })],
+      totalToolCount: 1, linkUri: "flywheel://session/child", summary: "Found the cause", activity: { name: "Read", detail: "a.ts" },
     }
+    const failure = { title: "Provider failed", message: "Provider refused the request", guidance: "Send a message to retry.", detail: "HTTP 500" }
     const cases = [
-      [{ status: "queued" }, "○", ""],
-      [{ status: "completed" }, "✓", "Found the cause"],
-      [{ status: "partial" }, "◐", "Partial: Found the cause"],
-      [{ status: "paused", pausedBy: "person" }, "‖", "Interrupted by you"],
-      [{ status: "paused", pausedBy: "agent" }, "‖", "Interrupted by the parent"],
-      [{ status: "paused", pausedBy: "runtime" }, "‖", "Interrupted by Flywheel"],
-      [{ status: "interrupted" }, "‖", "Interrupted"],
-      [{ status: "stopped" }, "–", "Canceled"],
-      [{ status: "cancelled" }, "–", "Canceled by the parent"],
+      [{ status: "active" }, "running", "Read a.ts", ""],
+      [{ status: "queued" }, "waiting", "Queued", ""],
+      [{ status: "completed" }, "done", "2s", ""],
+      [{ status: "partial" }, "held", "Partial", "Found the cause"],
+      [{ status: "error", failure }, "failed", "Failed", "Provider refused the request · HTTP 500"],
+      [{ status: "paused", pausedBy: "person" }, "held", "Interrupted", "Interrupted by you"],
+      [{ status: "paused", pausedBy: "agent" }, "held", "Interrupted", "Interrupted by the parent"],
+      [{ status: "paused", pausedBy: "runtime" }, "held", "Interrupted", "Interrupted by Flywheel"],
+      [{ status: "interrupted" }, "held", "Interrupted", ""],
+      [{ status: "stopped" }, "ended", "Canceled", ""],
+      [{ status: "cancelled" }, "ended", "Canceled by the parent", ""],
     ] as const
-    for (const [state, glyph, sentence] of cases) {
+    for (const [state, mark, fact, quiet] of cases) {
       const html = renderBlock({ ...base, ...state })
-      const line = html.slice(html.indexOf('<div class="subagent-line'))
-      assert.equal(textOf(line), `${glyph}${sentence}`)
-      assert.doesNotMatch(line, /Read|a\.ts|workflow-card-time/)
+      const line = html.slice(html.indexOf('class="agent-line-root"'))
+      assert.match(line, new RegExp(`class="work-mark" data-mark="${mark}"`))
+      const controls = state.status === "active" || state.status === "queued" ? "Cancel⋯" : ""
+      assert.equal(textOf(line).replace(/^[^>]*>/, ""), `Inspect${fact}${controls}${quiet}`)
+      assert.match(line, /title="Open this agent"/)
+      assert.doesNotMatch(line, /Explorer|operation|Send a message|disclosure/)
+      assert.match(textOf(html), / · 2s/, "the row's time keeps the duration")
+      // One row can cut the words, so a pointer reads them whole.
+      if (quiet !== "") assert.ok(line.includes(`title="${quiet}"`))
     }
+    const live = renderBlock({ ...base, status: "active", activeStartedAt: 15000 }, { now: 20000 })
+    assert.match(textOf(live), / · 7s/)
   })
-  test("a retry is a full subagent row that keeps child-session navigation and states its failure message with the provider detail below it", () => {
-    for (const status of ["active", "completed", "error"] as const) {
-      const base = {
-        kind: "agentGroup" as const, id: "retry-1", toolUseId: "retry-1", containerKind: "subagent" as const,
-        label: "Explorer retry", description: "Inspect files", linkUri: "flywheel://session/child",
-        children: Array.from({ length: 5 }, (_, i) => tool({ id: `operation-${i}`, name: "bash", presentation: { name: "Bash", detail: `operation-${i}` }, fileChangeKind: undefined })),
-        totalToolCount: 5, timestamp: Date.now() - 3_600_000, duration: 7000, totalTokens: 900, model: "test-model",
-      }
-      const html = renderBlock(status === "error"
-        ? { ...base, status, failure: { title: "Provider failed", message: "Provider refused the request", guidance: "Send a message to retry.", detail: "HTTP 500" } }
-        : { ...base, status }, { reopened: true })
-      assert.match(html, /Open this run/)
-      assert.doesNotMatch(html.slice(0, html.indexOf("</button>")), /disclosure static|aria-expanded=/)
-      assert.doesNotMatch(html, /<button[^>]*disabled/)
-      assert.match(html, /marker-dot/)
-      assert.equal(html.includes("marker-dot live"), status === "active", status)
-      assert.ok(html.indexOf("marker-dot") < html.indexOf("Explorer retry"))
-      assert.match(html, /Inspect files[\s\S]*class="agent-open">\u2197 Open<\/span>/)
-      assert.match(html, /Explorer retry/)
-      assert.match(html, /test-model/)
-      assert.doesNotMatch(html, /operations/)
-      assert.doesNotMatch(html, /tokens/)
-      const duration = "7s"
-      const summary = html.match(/<span class="subagent-header-parts[^"]*">([\s\S]*?)<\/button>/)?.[1]
-      const corner = html.match(/<span class="row-duration">([\s\S]*?)<\/span><\/span>/)?.[1]
-      assert.ok(summary)
-      assert.ok(corner)
-      assert.ok(!textOf(summary).includes(duration), "the web header keeps time in RowTime")
-      assert.doesNotMatch(html, /class="workflow-card-time"/)
-      assert.equal(textOf(corner), ` · ${duration}`, "the corner excludes inactive time")
-      if (status === "active") {
-        const episode = renderBlock({ ...base, status, activeStartedAt: 15000 }, { now: 20000 })
-        const episodeCorner = episode.match(/<span class="row-duration">([\s\S]*?)<\/span><\/span>/)?.[1]
-        assert.ok(episodeCorner)
-        assert.doesNotMatch(episode, /class="workflow-card-time"/)
-        assert.equal(textOf(episodeCorner), " · 12s")
-        assert.match(html, /subagent-line/)
-        assert.doesNotMatch(html, /agent-activity-preview|operation-[0-4]/)
-      }
-      if (status === "error") {
-        assert.match(textOf(html), /✗Provider refused the requestHTTP 500/)
-        assert.doesNotMatch(html, /Send a message to retry/)
-      } else {
-        assert.doesNotMatch(html, /tool-error/)
-      }
-    }
-  })
+
   test("a running tool row with nothing to open is never dimmed and its marker pulses", () => {
     const row = tool({ id: "bash-1", name: "bash", presentation: { name: "Bash", detail: "bun test" }, status: "pending", fileChangeKind: undefined })
     const html = renderBlock(row)
@@ -298,26 +261,23 @@ describe("running work reads as running", () => {
     assert.doesNotMatch(html, /marker-dot live/)
   })
 
-  test("an initializing subagent keeps its persona and hides partial details until ready", () => {
+  test("an initializing subagent shows its goal, and nothing of its work, until it is ready", () => {
     const card = {
       kind: "agentGroup" as const, containerKind: "subagent" as const, id: "initializing", toolUseId: "initializing",
       label: "Explorer", description: "Find the fold", status: "pending" as const, timestamp: 1,
       children: [tool({ id: "read-preview", name: "read", presentation: { name: "Read", detail: "private-preview.ts" }, fileChangeKind: undefined })],
       totalToolCount: 1,
     }
-    for (const partial of [card, { ...card, model: "gpt-6-astra high" }, { ...card, status: "active" as const, linkUri: "flywheel://session/child", activeStartedAt: 1 }]) {
+    for (const partial of [card, { ...card, model: "gpt-6-astra high" }]) {
       const html = renderBlock(partial)
-      assert.match(textOf(html), /Explorer.*Initializing\.\.\./)
-      assert.doesNotMatch(html, /Find the fold|gpt-6-astra|private-preview|Open/)
+      assert.match(textOf(html), /Find the foldInitializing\.\.\./)
+      assert.match(html, /data-mark="waiting"/)
+      assert.doesNotMatch(html, /gpt-6-astra|private-preview|Open this agent/)
     }
-    const ready = { ...card, status: "active" as const, linkUri: "flywheel://session/child", activeStartedAt: 1, model: "gpt-6-astra high", activity: { name: "Read", detail: "private-preview.ts" } }
-    const readyHtml = renderBlock(ready)
-    assert.doesNotMatch(readyHtml, /Initializing/)
-    for (const detail of ["Explorer", "Find the fold", "gpt-6-astra high", "private-preview.ts", "Open"]) assert.ok(readyHtml.includes(detail))
-    for (const preserved of [{ ...card, status: "queued" as const }, { ...card, status: "completed" as const }, { ...card, status: "interrupted" as const }, { ...ready, activeStartedAt: undefined, duration: 10 }]) {
-      const preservedHtml = renderBlock(preserved)
-      assert.doesNotMatch(preservedHtml, /Initializing/)
-      assert.ok(preservedHtml.includes("Explorer"))
+    const ready = { ...card, status: "active" as const, linkUri: "flywheel://session/child", activeStartedAt: 1, activity: { name: "Read", detail: "private-preview.ts" } }
+    assert.match(textOf(renderBlock(ready)), /Find the foldRead private-preview\.ts/)
+    for (const preserved of [ready, { ...card, status: "queued" as const }, { ...card, status: "completed" as const }, { ...card, status: "interrupted" as const }, { ...ready, activeStartedAt: undefined, duration: 10 }]) {
+      assert.doesNotMatch(renderBlock(preserved), /Initializing/)
     }
   })
 
@@ -332,11 +292,10 @@ describe("running work reads as running", () => {
     const processes = { activeBackgroundCommands: [{ id: "process", toolUseId: "reshape", description: "Shell", startedAtMs: 0 }], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [] }
     const childStatus: StatusView = { ...processes, activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null }
     const live = renderBlock(card, { childStatus, now: 5_000 })
-    assert.match(textOf(live), /●Edited 3 files/)
-    assert.match(textOf(renderBlock(card, { childStatus: { ...childStatus, environmentLabel: "cloud" }, now: 5_000 })), /●cloud · Edited 3 files/)
-    assert.match(textOf(renderBlock({ ...card, activeStartedAt: undefined }, { childStatus: { ...childStatus, environmentWait: "Starting machine" }, now: 5_000 })), /Initializing\.\.\..*Starting machine/)
+    assert.match(textOf(live), /GenerateEdited 3 files/)
+    assert.match(textOf(renderBlock(card, { childStatus: { ...childStatus, environmentLabel: "cloud" }, now: 5_000 })), /Generatecloud · Edited 3 files/)
+    assert.match(textOf(renderBlock({ ...card, activeStartedAt: undefined }, { childStatus: { ...childStatus, environmentWait: "Starting machine" }, now: 5_000 })), /GenerateStarting machine/)
     assert.doesNotMatch(live, /python3/)
-    assert.doesNotMatch(live, /class="workflow-card-time"/)
     assert.match(live, /class="row-duration"/)
     for (const settled of [renderBlock(card), renderBlock(card, { processStatus: processes })]) {
       assert.match(textOf(settled), /Edited 3 files/)
@@ -344,47 +303,15 @@ describe("running work reads as running", () => {
       assert.doesNotMatch(settled, /live-time inline-time/)
     }
   })
-
-  test("a linked subagent card shows the child's current model and effort", () => {
-    const html = renderBlock({
-      kind: "agentGroup",
-      id: "agent-1",
-      toolUseId: "tu-1",
-      containerKind: "subagent",
-      label: "General",
-      description: "Own public output settlement",
-      status: "active",
-      children: [],
-      totalToolCount: 0,
-      model: "gpt-6-astra high",
-      activeStartedAt: Date.now(),
-      linkUri: "flywheel://session/child-1",
-      timestamp: Date.now(),
-    }, {
-      roles: { assignments: { chat: { model: "wrong-chat", effort: "low" } }, serving: { slot: { kind: "role", roleId: "chat" }, selection: { model: "gpt-6-astra", effort: "medium" } } },
-    })
-
-    assert.match(html, /gpt-6-astra medium/)
-    assert.doesNotMatch(html, /gpt-6-astra high/)
-  })
-
 })
 
-describe("compact read rows", () => {
+describe("read rows", () => {
   test("an unmerged read names its file by basename, as the merged row and the terminal do", () => {
     const entry = tool({ id: "read-1", name: "read", action: "file_read", runCategoryOverride: "execute", presentation: { name: "Read", detail: "../backend/Services/PropertyRecord/Api.cs" }, linkUri: "file:///repo/backend/Services/PropertyRecord/Api.cs", status: "completed", fileChangeKind: undefined })
-    const html = renderCompactRow(entry)
+    const html = renderBlock(entry)
     assert.doesNotMatch(html, /execute-summary/)
-    assert.doesNotMatch(renderBlock(entry), /execute-summary/)
     assert.match(html, /class="tool-detail\s*">Api\.cs</)
     assert.doesNotMatch(html, /PropertyRecord\/Api/)
-  })
-
-  test("a read that names a resource rather than a file keeps its identifier whole", () => {
-    const html = renderCompactRow(tool({ id: "skill-1", name: "skill", action: "file_read", presentation: { name: "Load Skill", detail: "ship/SKILL.md" }, status: "completed", fileChangeKind: undefined }))
-    assert.match(html, /class="tool-detail\s*">ship\/SKILL\.md</)
-    assert.match(html, /tabindex="0"[^>]*aria-label="Load Skill ship\/SKILL\.md"/)
-    assert.doesNotMatch(html, /<time[^>]*tabindex/)
   })
 
   test("an opened read offers its file's path as the way into the editor when the host opens files", () => {
@@ -392,46 +319,31 @@ describe("compact read rows", () => {
     assert.match(renderBlock(read, { canOpenFiles: true }), /<button[^>]+class="tool-file-path"[^>]*>README\.md</)
     assert.match(renderBlock(read), /<span class="tool-file-path">README\.md</)
   })
-
-  test("a merged read run links each file it names when the host opens files", () => {
-    const read = (id: string, path: string) => tool({ id, name: "read", action: "file_read", presentation: { name: "Read", detail: path }, linkUri: `file://${path}`, status: "completed", fileChangeKind: undefined })
-    const [run] = foldCallRows([read("read-3", "/repo/a.ts:1-5"), read("read-4", "/repo/src/b.ts")])
-    if (run === undefined) throw new Error("expected one read run")
-    const html = renderCompactRow(run, () => {})
-    assert.match(html, /<button[^>]+class="tool-file-link"[^>]*>a\.ts<\/button>, <button[^>]+class="tool-file-link"[^>]*>b\.ts</)
-    assert.doesNotMatch(html, /tabindex="0"/)
-    const withoutEditor = renderCompactRow(run)
-    assert.match(withoutEditor, /tabindex="0"/)
-    assert.doesNotMatch(withoutEditor, /tool-file-link/)
-  })
 })
 
 describe("calls whose work waits", () => {
-  test("a held message states why it waits as a notice on its row, alone and in a subagent card, never as a failure", () => {
+  test("a held message states why it waits as a notice on its row, never as a failure", () => {
     const held: FrontendToolEntry = {
       ...tool({ id: "message-1", name: "message_session", action: "ui_meta", presentation: { name: "Message to", detail: "Plan the release" }, fileChangeKind: undefined }),
       status: "blocked",
       statusMessage: "Held: nothing runs it now. It reads the message when it runs again.",
     }
-    for (const html of [renderBlock(held), renderCompactRow(held)]) {
-      assert.match(html, /<div class="tool-notice">Held: nothing runs it now\. It reads the message when it runs again\.<\/div>/)
-      assert.doesNotMatch(html, /tool-error/)
-    }
+    const html = renderBlock(held)
+    assert.match(html, /<div class="tool-notice">Held: nothing runs it now\. It reads the message when it runs again\.<\/div>/)
+    assert.doesNotMatch(html, /tool-error/)
   })
 })
 
 describe("Executed summary limits", () => {
-  test("scopes the clamp to Executed rows in normal and compact views", () => {
+  test("scopes the clamp to Executed rows", () => {
     const entry = tool({ name: "linear.save_issue", action: "shell_exec", fileChangeKind: undefined, runCategoryOverride: "execute", presentation: { name: "linear.save_issue", detail: "[description=one\n two]" } })
-    for (const html of [renderBlock(entry), renderCompactRow(entry)]) {
-      assert.match(html, /class="[^"]*execute-summary/)
-      assert.match(html, /\[description=one two\]/)
-    }
+    const html = renderBlock(entry)
+    assert.match(html, /class="[^"]*execute-summary/)
+    assert.match(html, /\[description=one two\]/)
     const bash = tool({ name: "bash", action: "shell_exec", fileChangeKind: undefined, presentation: { name: "Bash", detail: "echo one\necho two" } })
-    for (const html of [renderBlock(bash), renderCompactRow(bash)]) {
-      assert.doesNotMatch(html, /execute-summary/)
-      assert.match(html, /echo one\necho two/)
-    }
+    const plain = renderBlock(bash)
+    assert.doesNotMatch(plain, /execute-summary/)
+    assert.match(plain, /echo one\necho two/)
   })
 })
 

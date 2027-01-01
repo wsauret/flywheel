@@ -39,9 +39,9 @@ export function mountToolRow(entry: FrontendToolEntry, evidenceReader?: Mutation
         onTerminateBackground={() => {}}
         onDetachBash={() => {}}
         working={() => false}
-        onHydrateGroup={() => {}}
         onSelectSession={() => {}}
         roleAssignments={{ get: () => undefined, subscribe: (_sessionId, listener) => { listener(undefined); return () => {} } }}
+        nestedAgents={{ get: () => undefined, subscribe: () => () => {} }}
         statuses={{ get: () => undefined, subscribe: () => () => {} }}
         writeSyntaxTheme="vesper"
       />

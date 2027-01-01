@@ -206,7 +206,8 @@ describe("child session viewer", () => {
     const render = await renderViewer(surface, input, { width: 80, height: 32 }, { active, focused, layoutSlot, onOpenModel, modelLabel: () => sessionServingLabel(roles()) })
     await render.flush()
     const rows = render.captureCharFrame().split("\n")
-    const composerTop = rows.find((row) => row.includes("Child model"))!
+    const composerTop = rows.findLast((row) => row.includes("Child model"))!
+    expect(rows.find((row) => row.includes("Child model"))).toMatch(/^│  ● Subagent · Running · Child model high +│$/)
     expect(composerTop).toMatch(/^│  ╭.*╮  │/)
     expect(render.captureCharFrame()).toContain("50% ctx")
     expect(render.captureCharFrame()).toContain("$1.20")
@@ -217,7 +218,7 @@ describe("child session viewer", () => {
     expect(textByContent(render.renderer.root, "project · 50% ctx · $1.30 · 1m 05s")).toBe(initialStats)
     input.onPaste("preserved draft")
     const modelRows = render.captureCharFrame().split("\n")
-    const modelRow = modelRows.findIndex((row) => row.includes("Child model"))
+    const modelRow = modelRows.findLastIndex((row) => row.includes("Child model"))
     await render.mockMouse.click(modelRows[modelRow]!.indexOf("Child model") + 1, modelRow)
     expect(onOpenModel.mock.calls).toEqual([["Child"]])
     expect(input.text()).toBe("preserved draft")
@@ -291,8 +292,8 @@ describe("child session viewer", () => {
     overlay.viewer.paste("outer draft")
     await render.flush()
     const rows = render.captureCharFrame().split("\n")
-    const explorerRow = rows.findIndex((row) => row.includes("Explorer"))
-    await render.mockMouse.click(rows[explorerRow]!.indexOf("Explorer") + 2, explorerRow)
+    const explorerRow = rows.findIndex((row) => row.includes("Inspect repository"))
+    await render.mockMouse.click(rows[explorerRow]!.indexOf("Inspect repository") + 2, explorerRow)
     await Bun.sleep(0)
     await render.flush()
 
@@ -306,8 +307,8 @@ describe("child session viewer", () => {
 
     // A link to a child that another session started opens over this viewer too.
     const strangerRows = render.captureCharFrame().split("\n")
-    const strangerRow = strangerRows.findIndex((row) => row.includes("Stranger"))
-    await render.mockMouse.click(strangerRows[strangerRow]!.indexOf("Stranger") + 2, strangerRow)
+    const strangerRow = strangerRows.findIndex((row) => row.includes("Named elsewhere"))
+    await render.mockMouse.click(strangerRows[strangerRow]!.indexOf("Named elsewhere") + 2, strangerRow)
     await Bun.sleep(0)
     await render.flush()
     expect(goneTo).toEqual([])
@@ -319,8 +320,8 @@ describe("child session viewer", () => {
 
     // Going to a session by its id reports one that no longer exists.
     const goneRows = render.captureCharFrame().split("\n")
-    const goneRow = goneRows.findIndex((row) => row.includes("Departed"))
-    await render.mockMouse.click(goneRows[goneRow]!.indexOf("Departed") + 2, goneRow)
+    const goneRow = goneRows.findIndex((row) => row.includes("Deleted since"))
+    await render.mockMouse.click(goneRows[goneRow]!.indexOf("Deleted since") + 2, goneRow)
     await Bun.sleep(0)
     expect(goneTo).toEqual(["gone"])
     expect(overlay.viewer.stack).toEqual([outer])

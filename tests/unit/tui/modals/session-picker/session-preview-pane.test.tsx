@@ -282,7 +282,7 @@ describe("SessionPreviewPane", () => {
     expect(t.frame()).toContain("Preview · project · opening Chat b")
     expect(t.frame()).toContain("│  enter to open Chat b, esc to close ")
     expect(t.scroller() === scroller).toBe(true)
-    await t.press("Explorer")
+    await t.press("Trace")
     expect(t.opened).toEqual([])
 
     // A second change drops the answer of the first.
@@ -298,11 +298,11 @@ describe("SessionPreviewPane", () => {
     expect(t.frame()).not.toMatch(/Chat a|a line|opening/)
     // The row still answers an earlier search than the typed one.
     t.setRow({ ...titled("c"), waits: true })
-    await t.press("Explorer")
+    await t.press("Trace")
     expect(t.frame()).toContain("│  esc to close ")
     expect(t.opened).toEqual([])
     t.setRow(titled("c"))
-    await t.press("Explorer")
+    await t.press("Trace")
     expect(t.opened).toEqual(["c"])
   })
 
@@ -466,14 +466,14 @@ describe("SessionPreviewPane", () => {
     </ThemeProvider></TickPoolProvider>, { width: 90, height: 12 })
     try {
       await rendered.renderOnce()
-      expect(rendered.captureCharFrame()).toContain("Interrupt")
+      await rendered.mockMouse.moveTo(5, rendered.captureCharFrame().split("\n").findIndex((line) => line.includes("Trace")))
+      await rendered.renderOnce()
+      expect(rendered.captureCharFrame()).toContain("\u00a0Interrupt\u00a0")
       setBlocks([{ ...card, status: "interrupted", copied: true }])
       await rendered.renderOnce()
-      expect(rendered.captureCharFrame()).toContain("Explorer")
+      expect(rendered.captureCharFrame()).toContain("Trace")
       expect(rendered.captureCharFrame()).not.toContain("\u00a0Interrupt\u00a0")
-    } finally {
-      rendered.renderer.destroy()
-    }
+    } finally { rendered.renderer.destroy() }
   })
 
   it.each([
@@ -495,8 +495,8 @@ describe("SessionPreviewPane", () => {
       for (let i = 0; i < 6; i++) await Bun.sleep(30)
       await rendered.renderOnce()
       const lines = rendered.captureCharFrame().split("\n")
-      const y = lines.findIndex((line) => line.includes("Explorer"))
-      await rendered.mockMouse.click(lines[y]!.indexOf("Explorer") + 1, y)
+      const y = lines.findIndex((line) => line.includes("Trace"))
+      await rendered.mockMouse.click(lines[y]!.indexOf("Trace") + 1, y)
       expect(steps).toEqual(["previewed"])
       bringInFront?.()
       expect(steps).toEqual(["previewed", `${project.id} ${linkUri}`])

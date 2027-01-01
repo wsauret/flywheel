@@ -193,14 +193,8 @@ export function createOutputTranscriptCache(deps: {
 
   /** A block as this client shows it: a fetched body replaces the wire's
    *  preview and its omission markers, which stay while the body only stands
-   *  in, so the row still asks for its own; fetched children replace the bounded
-   *  tail a group arrived with, the live tail kept on top. */
+   *  in, so the row still asks for its own. */
   function presentBlock(block: FrontendOutputBlock, view: TranscriptView): FrontendOutputBlock {
-    if (block.kind === "agentGroup") {
-      const hydrated = view.groups[block.id]
-      if (hydrated === undefined) return block
-      return { ...block, children: [...hydrated.children], totalToolCount: hydrated.total }
-    }
     if (block.kind === "userMessage") {
       const body = view.bodies[block.id]
       const presented = body === undefined ? block : { ...block, images: body.images }
@@ -301,7 +295,6 @@ export function createOutputTranscriptCache(deps: {
         immediate = true
         break
       case "body":
-      case "group":
         resident.repave = true
         immediate = true
         break

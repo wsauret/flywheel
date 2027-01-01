@@ -1,69 +1,80 @@
-/* Workflow rows inherit their card's subgrid. A transcript row owns only the
-   glyph and detail cells, since its header names the agent and its time. */
-.workflow-card-agent { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; }
-.workflow-card-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-agent-name); }
-.workflow-card-detail { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); }
-.workflow-card-detail.tone-failed { color: var(--fw-error); }
-.workflow-card-detail.tone-done { color: var(--fw-success); }
-.workflow-card-detail.tone-warning { color: var(--fw-warning); }
-.workflow-card-glyph { color: var(--workflow-card-state, var(--fw-fg-muted)); }
-.workflow-card-time { justify-self: end; font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; color: var(--fw-fg-muted); white-space: nowrap; }
-.workflow-card-branch { position: relative; align-self: stretch; }
-.workflow-card-branch::before { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; border-left: 1px solid var(--fw-hairline); }
-.workflow-card-agent.last .workflow-card-branch::before { bottom: 50%; }
-.workflow-card-branch::after { content: ""; position: absolute; top: 50%; left: 4px; right: 0; border-top: 1px solid var(--fw-hairline); }
-.workflow-card-head { display: flex; align-items: center; gap: var(--fw-s2); min-width: 0; overflow: hidden; white-space: nowrap; }
-.workflow-card-head .workflow-card-glyph { flex-shrink: 0; }
-.workflow-card-head .workflow-card-chits { flex-shrink: 0; }
-.workflow-card-head .workflow-card-branch { flex: 0 0 14px; margin-left: var(--fw-s2); }
-.workflow-card:not(.full) .workflow-card-agent > .workflow-card-head { align-self: stretch; }
-.subagent-line { display: grid; grid-template-columns: 5ch minmax(0, 1fr); column-gap: var(--fw-s2); align-items: center; margin-left: var(--fw-gutter); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); min-height: calc(var(--fw-s5) + var(--fw-s1)); }
-.subagent-line > * { min-width: 0; }
-.subagent-line.workflow-card-agent { font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); }
-.subagent-line > .workflow-card-head { align-self: stretch; }
-.subagent-line > .workflow-card-head .workflow-card-branch { margin-left: 0; }
-.subagent-line.state-running { --workflow-card-state: var(--fw-info); }
-.subagent-line.state-parked, .subagent-line.state-partial { --workflow-card-state: var(--fw-warning); }
-.subagent-line.state-done { --workflow-card-state: var(--fw-success); }
-.subagent-line.state-failed { --workflow-card-state: var(--fw-error); }
-.subagent-failure { min-height: 0; }
-.subagent-line-detail { grid-column: 2 / -1; color: var(--fw-fg-muted); font-size: var(--fw-text-xs); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
-.subagent-header-parts { display: flex; align-items: baseline; flex: 1 1 var(--subagent-identity-width, 0px); width: var(--subagent-identity-width, 0px); min-width: 0; gap: 0; white-space: pre; position: relative; }
-.subagent-header-wrap { flex-wrap: wrap; }
-.subagent-header-parts > span { flex: 0 0 auto; white-space: pre; }
-.subagent-header-parts > .subagent-header-goal { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fw-fg); font-family: var(--fw-font); }
-.subagent-header-model { color: var(--fw-fg-muted); font-family: var(--fw-font-mono); }
-/* Keep the clock's place so revealing the start never shifts the elapsed time. */
-.agent-group-block > .live-time .row-time { visibility: hidden; }
-.agent-group-block > .live-time .row-elapsed,
-.agent-group-block:focus-within > .live-time .row-time,
-.times-revealed .agent-group-block > .live-time .row-time { visibility: visible; }
-@media (hover: hover) {
-  .agent-group-block:hover > .live-time .row-time { visibility: visible; }
+/* A subagent in the conversation: one line with its mark, its goal and one fact, a quiet line, and its own agents on
+   the line that leaves its mark. Every line keeps its height through every state, so nothing below it moves. */
+.subagent-block, .agent-line { --agent-step: var(--fw-gutter); --agent-rail-x: var(--fw-marker-x); --agent-turn: 50%; --agent-fade: linear-gradient(to left, transparent, var(--fw-fg) var(--fw-s5)); }
+.subagent-block { --agent-line-height: calc(var(--fw-s6) + 2px); --card-action-size: var(--fw-s6); position: relative; margin: var(--fw-s2) 0; }
+.agent-line-root { position: relative; min-width: 0; }
+.agent-line { display: flex; align-items: center; min-width: 0; min-height: var(--agent-line-height); border-radius: var(--fw-radius); font-size: var(--fw-text); line-height: var(--fw-leading-tight); -webkit-touch-callout: none; user-select: none; }
+.agent-line-open { flex: 1 1 auto; align-self: stretch; display: flex; align-items: center; gap: calc(var(--fw-gutter) - var(--fw-marker-x) - var(--fw-s2)); min-width: 0; padding: 0 var(--fw-s2) 0 calc(var(--fw-marker-x) - var(--fw-s2)); border: 0; border-radius: inherit; background: transparent; color: var(--fw-fg); font: inherit; text-align: start; }
+.agent-line-open[aria-disabled="true"] { cursor: default; }
+/* The ring stays inside the line, clear of the quiet line under it. */
+.agent-line-open:focus-visible { outline-offset: -2px; }
+.agent-line-open > .work-mark { align-self: stretch; display: grid; place-items: center; }
+.agent-line-goal { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-line-fact { flex: none; margin-inline-start: auto; padding-inline-start: var(--fw-s3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-variant-numeric: tabular-nums; }
+/* The current step gives up its width before the goal does, down to no text. */
+.agent-line-fact[data-fact="activity"] { flex: 1 1 0; min-width: 0; text-align: end; }
+.agent-line-fact[data-fact="reason"] { color: var(--fw-error); }
+
+/* The quiet line stays on one row, and its title holds what the row cuts. */
+.agent-line-quiet { position: relative; margin-top: calc(-1 * var(--fw-s1)); padding: 0 var(--fw-s2) var(--fw-s1) var(--fw-gutter); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); }
+.agent-line-quiet.detailed { color: var(--fw-fg); }
+.agent-line-provider { color: var(--fw-fg-muted); }
+
+/* The subagent that stands in the panel: one band behind its line and its quiet line. */
+.agent-line-own[data-beside], .agent-line.nested[data-beside] { border-radius: var(--fw-radius); background: var(--fw-list-active-bg); }
+
+/* The line from a mark to the agents under it. */
+.subagent-block[data-opens] > .agent-line-own .work-mark::after, .agent-line[data-opens] .work-mark::after, .subagent-block[data-opens] > .agent-line-own > .agent-line-quiet::before {
+  content: ""; position: absolute; left: calc(var(--fw-s2) - 0.5px); top: calc(50% + var(--fw-s3) - 2px); bottom: 0; border-inline-start: 1px solid var(--fw-hairline); pointer-events: none;
 }
-.subagent-head { flex-wrap: wrap; --agent-disclosure-basis: min-content; }
-.subagent-header-dropped { position: absolute; visibility: hidden; width: max-content; }
-/* A narrow touch transcript reads the activity as one row, the height of a
-   tool row, directly under its header. The line is not a control, so it
-   takes no touch target height from the agent line whose cells it borrows. */
-@media (pointer: coarse) {
-  @container pane (width < 40rem) {
-    .subagent-line.workflow-card-agent { min-height: var(--fw-s5); }
+.subagent-block[data-opens] > .agent-line-own > .agent-line-quiet::before { left: calc(var(--fw-marker-x) - 0.5px); top: calc(-1 * var(--fw-s1)); }
+
+/* The controls stand in for the fact while the pointer or the focus is on a wide line, and the menu has not taken
+   their place. The fact stays in the name of the button. */
+.agent-line-controls, .agent-line-menu { display: none; flex: none; align-items: center; gap: var(--fw-s2); }
+.agent-line-controls { padding-inline: var(--fw-s1) var(--fw-s2); }
+.agent-line-controls > .workflow-action { min-height: 24px; }
+@media (hover: hover) {
+  :is(.agent-line-own, .agent-line.nested):hover:has(.agent-line-open:not([aria-disabled="true"], [aria-current])) { background: var(--fw-list-hover); border-radius: var(--fw-radius); }
+  @container pane (min-width: 40rem) {
+    .agent-line:not([data-menu]):is(:hover:not([data-acted]), :has(:focus-visible)) > .agent-line-controls:not(:empty) { display: flex; }
+    .agent-line:not([data-menu]):is(:hover:not([data-acted]), :has(:focus-visible)):has(> .agent-line-controls:not(:empty)) .agent-line-fact { position: absolute; width: 1px; min-width: 0; height: 1px; padding: 0; clip-path: inset(50%); }
   }
 }
-/* The line of the subagent that stands in the panel. Its mark covers the
-   rows and a little room around them. The block's own padding holds the time
-   above the rows, so the mark inherits that padding and leaves it out. */
-.agent-group-block.open-beside::before {
-  content: "";
-  position: absolute;
-  inset: calc(-1 * var(--fw-s1)) 0;
-  padding-top: inherit;
-  background: var(--fw-list-active-bg);
-  clip-path: inset(0 round var(--fw-radius)) content-box;
-  pointer-events: none;
+/* Without a pointer that hovers, and on a narrow pane, one control holds them. A cut goal and a cut newest call fade out
+   there, the call behind the control. The fade lies in an end padding, so words that fit are whole, and a state or a
+   duration never fades. */
+.agent-line-menu { position: relative; }
+@container pane (max-width: 40rem) {
+  .agent-line-menu { display: flex; }
+  .agent-line:has(> .agent-line-menu) :is(.agent-line-goal, .agent-line-fact[data-fact="activity"]) { padding-inline-end: var(--fw-s5); text-overflow: clip; mask-image: var(--agent-fade); }
+  .agent-line:has(> .agent-line-menu) .agent-line-fact { padding-inline-start: 0; }
+  .agent-line:has(> .agent-line-menu) .agent-line-fact[data-fact="activity"] { margin-inline-end: calc(-1 * var(--fw-s5)); }
 }
-/* The state row centers its text, but a failure row ends with its text. */
-.agent-group-block.open-beside:has(> .subagent-failure)::before { bottom: calc(-1 * var(--fw-s2)); }
-/* Positioned like the header, so both paint over the mark. */
-.agent-group-block.open-beside > .subagent-line { position: relative; }
+@media (hover: none) {
+  .agent-line-menu { display: flex; }
+  .agent-line:has(> .agent-line-menu) :is(.agent-line-goal, .agent-line-fact[data-fact="activity"]) { padding-inline-end: var(--fw-s5); text-overflow: clip; mask-image: var(--agent-fade); }
+  .agent-line:has(> .agent-line-menu) .agent-line-fact { padding-inline-start: 0; }
+  .agent-line:has(> .agent-line-menu) .agent-line-fact[data-fact="activity"] { margin-inline-end: calc(-1 * var(--fw-s5)); }
+}
+
+/* Lines that follow each other read as one list. */
+.transcript-content > .row:has(> .timed-block > .subagent-block) + .row:has(> .timed-block > .subagent-block) { margin-top: 0; }
+.row:has(+ .row > .timed-block > .subagent-block) > .timed-block > .subagent-block { margin-bottom: 0; }
+.row:has(> .timed-block > .subagent-block) + .row > .timed-block > .subagent-block { margin-top: 0; }
+
+/* The time takes the edge between two lines, above their paint, so it covers no fact and asks for no
+   height. A press on it reaches the line. */
+@container pane (width < 60rem) {
+  .subagent-block > .row-meta:not(.inline-time) { top: 0; bottom: auto; right: var(--fw-s2); line-height: 1; transform: translateY(-50%); z-index: var(--fw-z-notice); pointer-events: none; }
+}
+@container pane (min-width: 60rem) {
+  .subagent-block > .row-meta { top: var(--fw-s2); }
+}
+@media (pointer: coarse) {
+  .subagent-block { --agent-line-height: 44px; --card-action-size: 44px; }
+  .agent-line-open:focus-visible { outline-offset: calc(-1 * var(--fw-s2)); }
+  .subagent-block .agent-line { font-size: var(--fw-text-lg); }
+  .agent-line-controls > .workflow-action { min-width: 44px; min-height: 44px; }
+  @container pane (width < 40rem) { .subagent-block { margin-block: 0; } }
+}

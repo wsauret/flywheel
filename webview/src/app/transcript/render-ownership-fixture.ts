@@ -31,6 +31,7 @@ import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeS
 import { createReadingPlaces, type ReadingPlaces } from "../../client/reading/reading-place.js"
 import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
+import { createNestedAgentsFeed } from "../../../../src/protocol/client/work/background-index.js"
 import { agentGroupClient } from "./blocks/agents/agent-group-fixture.js"
 
 type HostNode = ReturnType<typeof createElement>
@@ -93,7 +94,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
     const [state, setState] = createSignal(fakeViewState({
       sessionId: arrival?.sessionId ?? "render-ownership", blocks: "store" in initial ? [] : initial, roleAssignments: () => undefined,
       subscribeRoleAssignments: () => noop, subscribeStatus: () => noop,
-      groups: {}, bodies: {}, streamingToolText: {}, visibleMessageCount: 0,
+      bodies: {}, streamingToolText: {}, visibleMessageCount: 0,
       atTail: true, localSubmissions: [], hasBefore: false, status: "ready",
       transcriptAvailable: true, activity: "executing_tools", interruptible: true,
       settledOutputPosition: null, appliedOutputPosition: 1, startBlockIndex: 0, windowGeneration: 0,
@@ -137,7 +138,7 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
     const actions = fakeClientActions({
       selectSession: noop,
       searchTranscripts: request => connection.query({ type: "transcriptSearch", request }),
-      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: (key) => working() === key, hydrateBody: id => { hydrationRequests.push(id) }, hydrateGroup: noop, mutationEvidence: evidenceReader,
+      canOpenFiles, openFile: (path) => { openedFiles.push(path) }, working: (key) => working() === key, hydrateBody: id => { hydrationRequests.push(id) }, mutationEvidence: evidenceReader,
       openAround: async (_session, id, mode) => { watchRequests.push(id); return mode === "block" ? id : `tool:${id}` },
       detachBash: id => { detached.push(id) }, terminateBackground: (_session, id) => { terminated.push(id) },
       loadOlder: () => new Promise<boolean>(resolve => { pageRequests.push(resolve); requestedPages += 1 }), jumpToLatest: () => { jumps++ },
@@ -345,9 +346,9 @@ export function mountUserMessage(initial: Extract<FrontendOutputBlock, { kind: "
       onTerminateBackground() {},
       onDetachBash() {},
       working: () => false,
-      onHydrateGroup() {},
       onSelectSession() {},
       roleAssignments: { get: () => undefined, subscribe: () => () => {} },
+      nestedAgents: { get: () => undefined, subscribe: () => () => {} },
       statuses: { get: () => undefined, subscribe: () => () => {} },
       writeSyntaxTheme: "nord",
     }))
@@ -394,9 +395,9 @@ export function mountTool(initial: FrontendToolEntry) {
       onTerminateBackground() {},
       onDetachBash() {},
       working: () => false,
-      onHydrateGroup() {},
       onSelectSession() {},
       roleAssignments: { get: () => undefined, subscribe: () => () => {} },
+      nestedAgents: { get: () => undefined, subscribe: () => () => {} },
       statuses: { get: () => undefined, subscribe: () => () => {} },
       writeSyntaxTheme: "nord",
     })
@@ -524,19 +525,16 @@ export function mountMarkdown(initial: string, options: { readonly canOpenFiles?
   })
 }
 
-/** Mounts one agent group through its first disclosure and hydration. */
+/** Mounts one agent group with the index of its session. */
 export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "agentGroup" }>, extension?: WebModuleClient, admittedActions: readonly ("subagent.interrupt" | "subagent.resume")[] = [], failDetail = false) {
   return createRoot((dispose) => {
-    const [children, setChildren] = createSignal<{ readonly children: readonly FrontendToolEntry[]; readonly total: number } | undefined>()
-    const [request, setRequest] = createSignal<ClientViewState["groupRequests"][string]>()
+    const nestedAgents = createNestedAgentsFeed()
     const [block, setBlock] = createSignal(initial)
     const statusListeners = new Map<string, (view: import("../../../../src/protocol/session/status-protocol-types.js").StatusView | undefined) => void>()
     const root = createElement("root")
-    let hydrationRequests = 0
     const selectedSessions: string[] = []
     const terminated: string[] = []
     const controls = agentGroupClient(admittedActions, failDetail)
-    const openedFiles: [string, string | undefined][] = []
     insert(root, () => createComponent(ClientContext.Provider, {
       value: controls.client,
       get children() { return createComponent(ClientExtensionsProvider, {
@@ -545,15 +543,15 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
       get block() { return presentedBlock(block()) },
       sessionId: "render-ownership",
       disclosure: createBlockDisclosure(),
-      canOpenFiles: true,
-      onOpenFile(path, cwd) { openedFiles.push([path, cwd]) },
+      canOpenFiles: false,
+      onOpenFile() {},
       onHydrate() {},
       onTerminateBackground(_session, id) { terminated.push(id) },
       onDetachBash() {},
       working: () => false,
-      onHydrateGroup() { hydrationRequests += 1 },
       onSelectSession(sessionId) { selectedSessions.push(sessionId) },
       roleAssignments: { get: () => undefined, subscribe: () => () => {} },
+      nestedAgents,
       statuses: {
         get: () => undefined,
         subscribe(sessionId, listener) {
@@ -561,24 +559,14 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
           return () => { statusListeners.delete(sessionId) }
         },
       },
-      get group() { return children() },
-      get groupRequest() { return request() },
       writeSyntaxTheme: "nord",
       }) },
     }) },
     }))
-    const disclosure = () => {
-      const found = nodes(root).find(node => node.tag === "button" && node.properties.class === "disclosure")
-      if (!found) throw new Error("Missing agent group disclosure")
-      return found
-    }
     return {
       dispose() { dispose(); controls.dispose() },
-      openedFiles,
       text: () => textContent(root),
       elements: () => nodes(root).filter(node => node.tag !== undefined),
-      hydrationRequests: () => hydrationRequests,
-      setRequest,
       selectedSessions: () => selectedSessions,
       mutations: controls.mutations, terminated, failures: controls.failures, detailReads: controls.detailReads, confirmations: controls.confirmations,
       heldDetails: controls.heldDetails, replaceAdmission: controls.replaceAdmission,
@@ -588,16 +576,16 @@ export function mountAgentGroup(initial: Extract<FrontendOutputBlock, { kind: "a
         if (typeof handler !== "function") throw new TypeError(`Missing subagent control: ${label}`)
         handler({})
       },
-      expansionPending: () => disclosure().properties["data-expansion-pending"] === true,
-      setChildren,
       setBlock,
+      /** Publishes the background index of the session. */
+      setIndex: nestedAgents.publish,
       /** Publishes the status of a child that the card watches. */
       setChildStatus(sessionId: string, status: Pick<import("../../../../src/protocol/session/status-protocol-types.js").StatusView, "waitingOnBackgroundWork" | "replyWaits" | "activeBackgroundCommands" | "activeForegroundBashToolCallIds">) {
         statusListeners.get(sessionId)?.({ ...statusView(), ...status })
       },
       open() {
-        const handler = disclosure().properties.onClick
-        if (typeof handler !== "function") throw new TypeError("Agent group disclosure has no click handler")
+        const handler = nodes(root).find(node => node.tag === "button" && (node.properties.class === "agent-line-open" || node.properties.class === "disclosure"))?.properties.onClick
+        if (typeof handler !== "function") throw new TypeError("The agent's row has no click handler")
         handler({})
       },
     }

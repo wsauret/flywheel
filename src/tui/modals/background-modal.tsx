@@ -2,11 +2,11 @@
 
 import { useTheme } from "@tui/context/theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
-import type { RGBA, ScrollBoxRenderable } from "@opentui/core"
+import type { ScrollBoxRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Match, Show, Switch, type Accessor } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { useListSelectionReveal } from "../components/modal/scroll/use-list-selection-reveal.js"
-import { BACKGROUND_TABS, type AgentRail, type BackgroundMark, type BackgroundTab } from "../../protocol/client/work/background-index.js"
+import { BACKGROUND_TABS, type BackgroundTab } from "../../protocol/client/work/background-index.js"
 import type { BackgroundWorkRow } from "../../protocol/session/background-index-protocol-types.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../components/modal/modal-frame.js"
 import { displayWidth, useWrappedLineCount } from "../terminal/text.js"
@@ -18,7 +18,7 @@ import { childCancelConfirmation } from "../../protocol/client/work/session-cont
 import type { BackgroundListRow, BackgroundTabView, CancelQuestion } from "./background-list.js"
 import { ChildCancelQuestion } from "./child-cancel-confirmation.js"
 import { BOLD } from "../terminal/text-attributes.js"
-import type { TuiTheme } from "../context/theme/tui-theme.js"
+import { MARKS, markColor, RAILS } from "../components/activity/background-mark.js"
 
 interface BackgroundModalProps {
   tab: BackgroundTab
@@ -45,15 +45,6 @@ const STATE_COLUMN_SHARE = 0.43
 /** The columns of the highlight mark, and of a state mark with its space. */
 const MARK_WIDTH = 2
 
-const MARKS = { running: "●", waiting: "○", done: "✓", failed: "✗", held: "‖", ended: "–" } as const satisfies { readonly [M in BackgroundMark]: string }
-function markColor(mark: BackgroundMark, theme: Pick<TuiTheme, "primary" | "success" | "error" | "textMuted">): RGBA {
-  return mark === "running" ? theme.primary : mark === "done" ? theme.success : mark === "failed" ? theme.error : theme.textMuted
-}
-
-/** The line to a nested row, on the first line of the row and on each line after it. */
-const RAILS = {
-  pass: ["│  ", "│  "], tee: ["├─ ", "│  "], elbow: ["└─ ", "   "], none: ["   ", "   "],
-} as const satisfies { readonly [R in AgentRail]: readonly [string, string] }
 const RAIL_WIDTH = 3
 
 function StopControl(props: { label: "Stop" | "Cancel"; onPress: () => void }) {
@@ -127,8 +118,8 @@ export function BackgroundModal(props: BackgroundModalProps) {
     const stateWidth = () => wide() ? Math.floor(contentWidth() * STATE_COLUMN_SHARE) : 0
     const titleWidth = () => Math.max(1, contentWidth() - stateWidth() - RAIL_WIDTH * row.item.entry.rails.length - 2 * MARK_WIDTH - 1)
     const facts = createMemo((): readonly string[] => {
-      const { kind, state, failed, active, model } = row.item.words
-      const lines = wide() ? [[kind, failed, active, model]] : [[kind, state, failed], [active, model]]
+      const { kind, persona, state, failed, active, model } = row.item.words
+      const lines = wide() ? [[kind, persona, failed, active, model]] : [[kind, persona, state, failed], [active, model]]
       return lines.map((parts) => parts.filter((part) => part !== undefined).join(" · ")).filter(Boolean)
     })
     const height = createMemo(() => [row.item.entry.row.title, ...facts()].reduce((lines, text) => lines + wrappedLineCount(text, titleWidth()), 0))

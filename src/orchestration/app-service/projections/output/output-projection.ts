@@ -1,3 +1,6 @@
+import { resumeTarget } from "../../../../infra/substrate/output/tools/displays/process.js"
+import { parseProjectionFact } from "../../../../infra/substrate/projection/event-projection.js"
+import { parseStoredSessionRuntimeFact } from "../../../session/runtime-facts/session-runtime-event-types.js"
 import { NO_CHANGED_TOOLS, type OutputBlockChange, type OutputChangeBatch } from "../../../../infra/substrate/output/output-block-delta.js"
 import { blockIdentity } from "../../../../protocol/transcript/block-identity.js"
 import { parseSessionLink, parseWorkflowLink } from "../../../../protocol/client/session/session-links.js"
@@ -78,6 +81,9 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   // The rows of a session that read another session, keyed by the session
   // they read: a subagent card shows its child's work, and a message row or
   // a message call names the session it reads by that session's current title.
+  // A process row can arrive before its acknowledgement. Until then the
+  // launching row still owns the child, so publish both on that commit.
+  const pendingControls = new Map<string, Map<string, string>>()
   const parentsByChild: RowLinks = new Map()
   const rowsByNamedSession: RowLinks = new Map()
   // The live state of each linked child that its subagent card states: the
@@ -93,9 +99,9 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   // is, so only a change of this state refreshes the card. The card's clock
   // ticks in the client from the start time the card states.
   const agentClocks = new Map<string, { readonly workflowId: string; readonly running: boolean }>()
-  // The workflow cards and copied cards below the runtime view that the clients
+  // The linked cards below the runtime view that the clients
   // read from history, by session and absolute index, each as the clients hold it. A
-  // card states its whole state from its workflow's summary, so the held
+  // card states its whole state from its run's summary, so the held
   // card is the base its refresh projects, and no refresh reads the history.
   const historyCardsBySession = new Map<string, Map<number, AgentGroupBlock>>()
   // The cards that show a cut from live state, by session and row identity.
@@ -105,6 +111,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
 
   /** Forgets the parent's card links, all of them or those `keep` refuses. */
   const clearParent = (sessionId: string, keep?: KeepRow): void => {
+    pendingControls.delete(sessionId)
     unlinkRows(parentsByChild, sessionId, keep)
     unlinkRows(rowsByNamedSession, sessionId, keep)
     const historyCards = historyCardsBySession.get(sessionId)
@@ -123,7 +130,11 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
    *  reads: the child of a card, and the sessions it names. */
   const linkBlock = (sessionId: string, block: AnyBlock, index: number, identity = blockIdentity(block)): void => {
     for (const namedId of namedSessions(block)) linkRow(rowsByNamedSession, namedId, sessionId, identity, index)
-    const child = block.kind === "agentGroup" ? parseSessionLink(block.linkUri)?.sessionId ?? parseWorkflowLink(block.linkUri)?.workflowId : undefined
+    const child = block.kind === "agentGroup" ? parseSessionLink(block.linkUri)?.sessionId ?? parseWorkflowLink(block.linkUri)?.workflowId : resumeTarget(block)
+    if (child && block.kind === "agentGroup" && block.status === "interrupted" && block.interruption === "resumed" && !block.copied) {
+      parentsByChild.get(child)?.get(sessionId)?.delete(identity)
+      return
+    }
     if (child !== undefined) linkRow(parentsByChild, child, sessionId, identity, index)
   }
 
@@ -175,7 +186,22 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const historyCards: { readonly index: number; readonly card: AgentGroupBlock }[] = []
     const heldHistory = historyCardsBySession.get(sessionId)
     const viewCards: OutputBlockChange[] = []
-    for (const [identity, index] of refreshCards ?? []) {
+    const refresh = new Map(refreshCards)
+    const linkControl = (block: AnyBlock, index: number) => {
+      const target = resumeTarget(block)
+      if (!target || block.kind !== "tool") return
+      for (const [id, at] of parentsByChild.get(target)?.get(sessionId) ?? []) refresh.set(id, at)
+      linkRow(parentsByChild, target, sessionId, blockIdentity(block), index)
+      let controls = pendingControls.get(sessionId)
+      if (!controls) { controls = new Map(); pendingControls.set(sessionId, controls) }
+      controls.set(block.id, target)
+    }
+    if (batch.fullResync) {
+      for (const [index, block] of baseView.blocks.entries()) linkControl(block, baseView.sequenceStart + index)
+    } else {
+      for (const change of batch.changes) if (change.kind !== "append-content") linkControl(change.block, change.index)
+    }
+    for (const [identity, index] of refresh) {
       if (index < baseView.sequenceStart) {
         const held = heldHistory?.get(index)
         if (held && blockIdentity(held) === identity) historyCards.push({ index, card: held })
@@ -209,6 +235,11 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     const project = (block: AnyBlock, index: number): AnyBlock => {
       const identity = blockIdentity(block)
       const projected = overlayCut(sessionId, identity, projectedBlocks.get(block) ?? block)
+      if (projected.kind === "agentGroup") pendingControls.get(sessionId)?.delete(projected.id)
+      if (block.kind === "tool" && block.name === "process" && block.targetSessionId && !resumeTarget(block)) {
+        pendingControls.get(sessionId)?.delete(block.id)
+        parentsByChild.get(block.targetSessionId)?.get(sessionId)?.delete(identity)
+      }
       linkBlock(sessionId, projected, index, identity)
       return projected
     }
@@ -216,19 +247,8 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
     // as this ships: a tail it settled during the awaits above stays gone.
     // The session's own entries win.
     const streamingToolText = { ...deps.keptOutput.liveOutput(sessionId), ...drained.ownStreamingToolText }
-    shipped.ship(sessionId, {
-      visibleMessageCount: baseView.visibleMessageCount,
-      blocks: drained.fullResync
-        ? { kind: "resync", sequenceStart: baseView.sequenceStart, blocks: baseView.blocks.map((block, index) => projectFrontendOutputBlock(project(block, baseView.sequenceStart + index))) }
-        : { kind: "changes", changes: kept.map((change) => toWireBlockChange(project, change)) },
-      streamingToolText,
-      streamingOutputChars: drained.streamingOutputChars,
-      changedTools: drained.changedTools,
-    })
-    // The cards below the runtime view ship in a delta of their own, because
-    // a resync of the view never reaches them. A card ships only when it
-    // differs from the copy the clients hold, which no rebase, watch, or
-    // other pass replaced during the awaits.
+    // A Resume can replace an owner below the live tail. Ship both rows
+    // together, except on a resync which replaces only the tail.
     const heldHistory = historyCardsBySession.get(sessionId)
     const historyChanges = drained.historyCards.flatMap(({ index, card }): ProjectedBlockChange[] => {
       if (!heldHistory || heldHistory.get(index) !== card) return []
@@ -237,7 +257,16 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       heldHistory.set(index, projected.block)
       return [projected]
     })
-    if (historyChanges.length > 0) {
+    shipped.ship(sessionId, {
+      visibleMessageCount: baseView.visibleMessageCount,
+      blocks: drained.fullResync
+        ? { kind: "resync", sequenceStart: baseView.sequenceStart, blocks: baseView.blocks.map((block, index) => projectFrontendOutputBlock(project(block, baseView.sequenceStart + index))) }
+        : { kind: "changes", changes: [...historyChanges, ...kept.map((change) => toWireBlockChange(project, change))] },
+      streamingToolText,
+      streamingOutputChars: drained.streamingOutputChars,
+      changedTools: drained.changedTools,
+    })
+    if (drained.fullResync && historyChanges.length > 0) {
       shipped.ship(sessionId, {
         visibleMessageCount: baseView.visibleMessageCount,
         blocks: { kind: "changes", changes: historyChanges },
@@ -426,14 +455,29 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
   const unsubscribe = deps.sessionStore.onChange(sync, "output-protocol")
   const unsubscribeStored = deps.onStored((events) => {
     const sessionIds = new Set(events.map((event) => event.sessionId))
+    for (const event of events) {
+      if (event.type !== "tool.result.recorded") continue
+      const controls = pendingControls.get(event.sessionId)
+      if (!controls?.size) continue
+      try {
+        const result = parseProjectionFact(event, parseStoredSessionRuntimeFact)
+        if (result.type !== "tool.result.recorded") continue
+        const target = controls.get(result.payload.toolUseId)
+        if (target === undefined) continue
+        controls.delete(result.payload.toolUseId)
+        if (result.payload.outcome === "ok") sessionIds.add(target)
+      } catch {
+        // An unreadable result identifies no call. Recheck the pending rows.
+        for (const id of controls.values()) sessionIds.add(id)
+      }
+    }
     const renamed = new Set(events.flatMap((event) => event.type === SESSION_TITLE_FACT_TYPE ? [event.sessionId] : []))
     refreshParents([...sessionIds].flatMap((id) => [id, storedWorkflowCard(id)]), renamed)
   })
   const unsubscribeLiveWork = deps.onLiveWorkChanged((key) => { showCuts([key.slice(key.indexOf(":") + 1)]) })
   // A client reads the blocks below the runtime view from history, and no
-  // drained change ships them again. Each workflow card such a read served, and
-  // each card that a forked chat copied, is linked and held here. So it follows
-  // its workflow, or loses its link with its run, as a card of the view does. A
+  // drained change ships them again. Each linked card such a read served
+  // follows its run, or loses its link, as a card of the view does. A
   // change of the run can commit while the read projects the card, before this
   // link exists, so each served card projects once more at once; it ships only
   // when it differs from what the read served.
@@ -447,7 +491,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       const index = start + offset
       if (index >= entry.outputSequenceStart) break
       if (block.kind !== "agentGroup") continue
-      const linkedId = parseWorkflowLink(block.linkUri)?.workflowId ?? (block.copied ? parseSessionLink(block.linkUri)?.sessionId : undefined)
+      const linkedId = parseWorkflowLink(block.linkUri)?.workflowId ?? parseSessionLink(block.linkUri)?.sessionId
       if (linkedId === undefined) continue
       linkRow(parentsByChild, linkedId, sessionId, blockIdentity(block), index)
       let held = historyCardsBySession.get(sessionId)
@@ -477,6 +521,7 @@ export function createOutputProjection(deps: OutputProjectionDeps): OutputProjec
       unsubscribeStored()
       unsubscribeLiveWork()
       unsubscribeServed()
+      pendingControls.clear()
       parentsByChild.clear()
       rowsByNamedSession.clear()
       historyCardsBySession.clear()

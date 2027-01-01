@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, onMount, type Accessor, type JSX
 
 import type { ConversationInput } from "../../web-module-client.js"
 import { Composer, type ComposerHandle } from "./composer.js"
+import { AgentFacts } from "../work/agent-facts.js"
 import { Transcript } from "../transcript/transcript.js"
 import { useClient } from "../client-context.js"
 
@@ -10,6 +11,8 @@ import { useClient } from "../client-context.js"
  *  Visibility keeps both mounted while a workflow surface covers them. */
 export function ConversationBody(props: {
   readonly header?: JSX.Element
+  /** Takes the line that says what an opened subagent is. */
+  readonly factsLine?: (line: HTMLElement) => void
   readonly transcriptHidden?: boolean
   readonly composerHidden?: boolean
   readonly phoneSelection?: boolean
@@ -36,6 +39,7 @@ export function ConversationBody(props: {
   return (
     <>
       {props.header}
+      <AgentFacts hidden={props.transcriptHidden} ref={props.factsLine} />
       <div class="transcript-slot" classList={{ "hidden-for-workflow": props.transcriptHidden }}>
         <Transcript phoneSelection={props.phoneSelection} paging={paging()} hidden={!pageShown() || props.transcriptHidden || props.composerHidden} />
       </div>

@@ -29,7 +29,6 @@ function presentBlock<Block extends FrontendOutputBlock>(block: Block): Block & 
 /** Rows whose displayed elapsed time grows, including managed and child work. */
 export function runningTimeIds(
   blocks: readonly FrontendOutputBlock[],
-  groups: { readonly [id: string]: { readonly children: readonly FrontendToolEntry[] } },
   process: Pick<StatusView, "activeBackgroundCommands" | "activeForegroundBashToolCallIds"> | undefined,
   liveTail: boolean,
 ): ReadonlySet<string> {
@@ -39,8 +38,6 @@ export function runningTimeIds(
     if (block.kind === "tool" && toolRuns(block)) ids.add(blockIdentity(block))
     if (block.kind === "thinking" && block.status === "streaming") ids.add(blockIdentity(block))
     if (block.kind === "agentGroup" && agentGroupClockRuns(block)) ids.add(blockIdentity(block))
-    // A child's process lives in its own session's status, which its card reads.
-    if (block.kind === "agentGroup") for (const child of (groups[block.id]?.children ?? block.children)) if (toolActivity(child, { held: false, managed: false }).active) ids.add(blockIdentity(child))
   }
   const tail = blocks.at(-1)
   if (liveTail && tail?.kind === "text") ids.add(blockIdentity(tail))
@@ -151,7 +148,7 @@ export function* toolGroupKeys(group: ToolGroup): Generator<string> {
 }
 
 /** The calls a stretch counts, including session messages and skill changes. */
-export function stretchCalls(stretch: ToolStretch): FrontendToolEntry[] {
+function stretchCalls(stretch: ToolStretch): FrontendToolEntry[] {
   return stretch.members.flatMap((member) => {
     if (member.kind === "tool") return [member]
     if (member.kind === "userMessage") return [messageDisclosureEntry(member, member.from)]

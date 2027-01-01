@@ -4,7 +4,8 @@ import { createEffect, createMemo, createRenderEffect, createSignal, on, onClean
 import type { TextareaRenderable } from "@opentui/core"
 import { selectPrimarySessionNotice, sessionNoticeChannel } from "../../infra/substrate/events/session-notice.js"
 import type { Held } from "../../protocol/runtime/reading.js"
-import { agentsHeader, runningCommandCount, type AgentsHeader, type BackgroundIndexState, type BackgroundTab } from "../../protocol/client/work/background-index.js"
+import type { RoleAssignmentView } from "../../protocol/auth/role-protocol-types.js"
+import { agentsHeader, runningCommandCount, type AgentsHeader, type BackgroundTab } from "../../protocol/client/work/background-index.js"
 import { AgentsCount } from "../components/chrome/agents-count.js"
 import { subagentOutcomeNotice } from "../../protocol/client/work/session-controls.js"
 import type { OutputWindowCommand, OutputWindowCommandType } from "../transcript/output-window/output-window.js"
@@ -83,8 +84,8 @@ export interface ChildSessionBodyProps extends ChildTranscriptOptions {
   /** Follows the background index of the shown session while this view is
    *  open, so its agents list opens on held rows. Returns the end. */
   readonly followBackground: (sessionId: string) => () => void
-  /** The held index of a followed session. */
-  readonly backgroundIndex: (sessionId: string) => BackgroundIndexState
+  /** The model assignments of a session, which its header and its model control read. */
+  readonly roleView: (sessionId: string) => RoleAssignmentView | undefined
   /** Follows `sessionId`. */
   readonly surface: SessionSurface
   readonly height: number
@@ -131,6 +132,8 @@ export function ChildSessionBody(props: ChildSessionBodyProps) {
       active: props.active, openModel, kind: props.agentKind, sessionId,
       editable: () => props.messaging.shown() && props.messaging.admits(),
     })
+    // A nested agent opens with no transcript of its parent in front, so nothing else read its model yet.
+    props.ensureChildViews([sessionId])
     onCleanup(props.followBackground(sessionId))
   }))
   const index = () => props.sessionId === undefined ? undefined : props.backgroundIndex(props.sessionId)

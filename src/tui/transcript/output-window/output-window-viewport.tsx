@@ -9,7 +9,7 @@ import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, u
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import type { HeightIndex } from "./create-height-index.js"
 import type { OutputScrollController } from "./create-output-scroll-controller.js"
-import { OVERSCAN_ROWS, type PresentedTerminalRow, visibleBlockIdentity } from "../output-blocks/visible-output-blocks.js"
+import { joinsSubagentLines, OVERSCAN_ROWS, type PresentedTerminalRow, visibleBlockIdentity } from "../output-blocks/visible-output-blocks.js"
 import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
@@ -21,7 +21,6 @@ import { useRowWidth } from "../../context/transcript/row-width.js"
 import { RowGeometryProvider, type RowGeometryChannel } from "../../context/transcript/row-geometry.js"
 import { MutationEvidenceProvider } from "../../context/mutation-evidence.js"
 import { createRowChurnMonitor, type RowChurnHandle } from "./output-window-scroll-anomalies.js"
-import type { RoleAssignmentView } from "../../../protocol/auth/role-protocol-types.js"
 
 const log = Log.create({ service: "output-window-viewport" })
 
@@ -37,7 +36,6 @@ interface TranscriptViewportProps {
   streamingToolText?: StreamingToolTextById
   diffColors?: Accessor<DiffColorMode>
   processControls?: RowProcessControls
-  roleView?: (sessionId: string) => RoleAssignmentView | undefined
   childStatus?: (sessionId: string) => ChildCardStatus
   /** MountedRowRegistry: every mounted row registers so the scroll
    *  controller can hold its reading anchor and re-measure after a width
@@ -297,6 +295,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
       return {
         id: seen === 0 ? identity : `${identity}~dup${seen}`,
         block,
+        joined: joinsSubagentLines(projection.timelineBlocks[r.start + i - 1], block),
         absoluteIndex: indices[i] ?? windowStart + i,
       }
     })
@@ -329,6 +328,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
         {(row) => (
           <RowMount
             block={() => row().block}
+            joined={row().joined}
             absoluteIndex={() => row().absoluteIndex}
             tailCanGrow={props.tailCanGrow}
             settled={() => {
@@ -351,7 +351,6 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             reportAfterLayout={reportAfterLayout}
             trackChurn={trackChurn}
             processControls={props.processControls}
-            roleView={props.roleView}
             childStatus={props.childStatus}
             sessionId={props.sessionId}
           />
@@ -365,6 +364,7 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
 interface RowDescriptor {
   readonly id: string
   readonly block: PresentedTerminalRow
+  readonly joined: boolean
   readonly absoluteIndex: number
 }
 
@@ -425,6 +425,7 @@ function clamp(value: number, min: number, max: number): number {
 
 interface RowMountProps {
   block: Accessor<PresentedTerminalRow>
+  joined: boolean
   absoluteIndex: Accessor<number>
   tailCanGrow: boolean
   settled: Accessor<boolean>
@@ -439,7 +440,6 @@ interface RowMountProps {
   /** Starts watching this mount for unmounting without a height report. */
   trackChurn: (blockIndex: number) => RowChurnHandle
   processControls?: RowProcessControls
-  roleView?: (sessionId: string) => RoleAssignmentView | undefined
   childStatus?: (sessionId: string) => ChildCardStatus
   sessionId: string | undefined
 }
@@ -528,6 +528,7 @@ function RowMount(props: RowMountProps) {
       <RowGeometryProvider value={geometry}>
         <BlockRenderer
           block={props.block()}
+          joined={props.joined}
           tailCanGrow={props.tailCanGrow}
           showThinking={props.showThinking}
           diffColors={props.diffColors}
@@ -535,7 +536,6 @@ function RowMount(props: RowMountProps) {
           streamingToolText={props.streamingToolText}
           onHydrateBody={(blockId) => props.transcript.hydrateBlockBody(blockId)}
           processControls={props.processControls}
-          roleView={props.roleView}
           childStatus={props.childStatus}
           sessionId={props.sessionId}
         />

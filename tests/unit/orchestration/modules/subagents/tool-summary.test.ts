@@ -110,10 +110,11 @@ test.each([
   const summary = (await summaryReader().replay()).summaries.get("child")
   expect(summary).toMatchObject({ status: expected, ownsSettlement })
   if (status === "failed") expect(summary).toMatchObject({ failure: { message: "Provider refused" } })
+  if (status === "interrupted") expect(summary).toMatchObject({ interruption: "unexpected_exit" })
 })
 
 test.each([
-  ["with a kept copy", { reason: "src/a.ts still conflicts.", files: ["src/a.ts", "src/b.ts"], kept: "refs/kept/1" }, "src/a.ts still conflicts.\nFlywheel kept the changes as refs/kept/1.\nFiles: src/a.ts, src/b.ts."],
+  ["with a kept copy", { reason: "src/a.ts still conflicts.", files: ["src/a.ts", "src/b.ts"], kept: "refs/kept/1" }, "Flywheel kept the changes as refs/kept/1.\nsrc/a.ts still conflicts.\nFiles: src/a.ts, src/b.ts."],
   ["with nothing kept", { reason: "The machine ended before a capture", files: [] }, "The machine ended before a capture."],
 ] as const)("the live and the replayed row of a run whose work did not land state the same evidence, %s", async (_name, unlanded, detail) => {
   const content = "Subagent 'explorer' (Read history) failed, because its work is not in the project."
@@ -325,7 +326,7 @@ test("a partial run keeps its partial status on the summary and owns settlement"
   created()
   settleChild({ status: "partial", isError: false, content: "half done", totalTokens: 30, toolUses: 2 })
   const summary = (await summaryReader().replay()).summaries.get("child")
-  expect(summary).toMatchObject({ status: "partial", ownsSettlement: true, totalToolCount: 2 })
+  expect(summary).toMatchObject({ status: "partial", ownsSettlement: true, totalToolCount: 2, summary: "half done" })
 })
 
 test("a stopped run keeps its stopped status and owns settlement", async () => {
@@ -411,7 +412,7 @@ test.each([
   appendRun(childSessionId, sessionId, { childRunId: "run-1", toolUseId: "dispatch" })
   settle("run-1", firstStatus, "First attempt ended")
   message({ kind: "toolResult", toolUseId: "dispatch", isError: firstStatus !== "partial", content: [{ type: "text", text: "First attempt ended" }] })
-  let original = { id: "dispatch", status: firstStatus === "failed" ? "error" : firstStatus, ...(firstStatus === "failed" ? { failure: { message: "First attempt ended" } } : {}) }
+  const original = { id: "dispatch", status: firstStatus === "failed" ? "error" : firstStatus, ...(firstStatus === "failed" ? { failure: { message: "First attempt ended" } } : {}) }
   expect((await project()).blocks).toMatchObject([original])
   const model = origin !== "person"
   const delayed = origin === "delayed-model"
@@ -421,7 +422,6 @@ test.each([
     store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.paused", version: 1, actor: "flywheel", timestamp: 10, payload: { childRunId: "run-2", pausedBy: "person" } })
     call("resume-1", "resume")
     store.append({ aggregateId: `session:${childSessionId}`, sessionId: childSessionId, type: "subagent.resumed", version: 2, actor: "flywheel", timestamp: 10, payload: { childRunId: "run-2", authorizationId: "explicit:dispatch", continuation: 1 } })
-    original = { id: "dispatch", status: "interrupted" }
   }
   if (model && !delayed) acknowledge("resume-1", "run-2")
   settle("run-2", "failed", "Second attempt provider refused")
@@ -432,10 +432,12 @@ test.each([
     settle("operator-run", "failed", "Operator attempt provider refused")
     latestFailure = "Operator attempt provider refused"
   }
+  const resumed = { status: "interrupted", interruption: "resumed" }
   const failed = await project()
   expect(failed.blocks).toMatchObject(model
-    ? [original, { id: "resume-1", status: "error", failure: { message: latestFailure } }]
+    ? [{ id: "dispatch", ...resumed }, { id: "resume-1", status: "error", failure: { message: latestFailure } }]
     : [{ id: "dispatch", status: "error", failure: { message: latestFailure } }])
+  if (origin === "person-then-model") expect(failed.blocks[0]).toMatchObject({ interruption: "resumed" })
   for (const block of failed.blocks) {
     if (block.kind === "agentGroup") expect(failed.projection.toolBlockReader(block).read(undefined)).toMatchObject(block)
   }
@@ -445,7 +447,7 @@ test.each([
   settle("run-3", "completed", "Third attempt finished")
   const completed = await project()
   expect(completed.blocks).toMatchObject(model
-    ? [original, { id: "resume-1", status: "error", failure: { message: latestFailure } }, { id: "resume-2", status: "completed" }]
+    ? [{ id: "dispatch", ...resumed }, { id: "resume-1", ...resumed }, { id: "resume-2", status: "completed" }]
     : [{ id: "dispatch", status: "completed" }])
   for (const block of completed.blocks) {
     if (block.kind === "agentGroup") expect(completed.projection.toolBlockReader(block).read(undefined)).toMatchObject(block)

@@ -128,7 +128,6 @@ export interface ClientActions {
   hydrateBody(blockId: string): void
   /** The selected transcript's passive, resident file-evidence reader. */
   readonly mutationEvidence: MutationEvidenceReader | undefined
-  hydrateGroup(groupBlockId: string): void
   dismissNotice(scope: string): void
   /** The session's queued recall. It reports the notice of a message that
    *  stays, and it never rejects: a failed recall is reported and `kept`. */
@@ -423,7 +422,6 @@ export function createClientActions(deps: ClientActionDeps): ClientActions {
     detachBash: (toolUseId) => perform(actionKey("detach", toolUseId), () => session.detachBash(toolUseId)),
     hydrateBody: (blockId) => attempt(async () => { await session.transcript?.hydrateBody(blockId) }),
     get mutationEvidence() { return session.transcript?.mutationEvidence },
-    hydrateGroup: (groupBlockId) => attempt(async () => { await session.transcript?.hydrateGroup(groupBlockId) }),
     dismissNotice: (scope) => {
       const sessionId = session.sessionId
       void perform(actionKey("dismiss-notice", sessionId, scope), () => session.dismissNotice(sessionId, scope))

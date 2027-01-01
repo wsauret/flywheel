@@ -41,7 +41,6 @@ import { shownQueuedRows, undeliveredNotice, type LocalChatSubmission } from "..
 import { UserMessageBlock } from "../output-blocks/messages/user-message-block.js"
 import { Button } from "../../components/controls/button.js"
 import { returnToLatestLabel, unseenMessageCount } from "../../../protocol/client/chat/transcript/return-to-latest.js"
-import type { RoleAssignmentView } from "../../../protocol/auth/role-protocol-types.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 
 export type OutputWindowCommandType = "page-up" | "page-down" | "half-page-up" | "half-page-down" | "top" | "bottom"
@@ -72,7 +71,6 @@ interface OutputWindowProps {
   captureScrollbox?: (el: ScrollBoxRenderable) => void
   registerSelectionAutoScroll?: (controller: TranscriptSelectionAutoScroll) => () => void
   processControls?: RowProcessControls
-  roleView?: (sessionId: string) => RoleAssignmentView | undefined
   /** What a child session waits on, such as "Waiting on parent", for its card. */
   childStatus?: (sessionId: string) => ChildCardStatus
   /** Follows the role and status readings of the children the cards show. */
@@ -458,7 +456,6 @@ export function OutputWindow(props: OutputWindowProps) {
               unindexedRows={unindexedRows}
               sessionId={layoutSlot.sessionId}
               processControls={props.processControls}
-              roleView={props.roleView}
               childStatus={props.childStatus}
             />
             <Show when={showEnd() && props.end}>
@@ -512,7 +509,6 @@ export function OutputWindow(props: OutputWindowProps) {
                     showThinking={props.showThinking}
                     diffColors={props.diffColors}
                     processControls={props.processControls}
-                    roleView={props.roleView}
                     childStatus={props.childStatus}
                   />
                 )}
