@@ -118,7 +118,8 @@
 }
 .sheet-title .sheet-row-mark { display: inline-block; margin-left: var(--fw-s2); }
 .sheet-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--fw-s1); max-width: 50%; }
-.sheet-tools > * { min-width: 0; overflow-wrap: anywhere; }
+/* `break-word` keeps the longest word in the minimum width, so a long title cannot break "Back". */
+.sheet-tools > * { min-width: 0; overflow-wrap: break-word; }
 
 .sheet-filter { padding: var(--fw-s2) var(--fw-s2) 0; }
 .sheet-filter + .sheet-body { padding-top: 0; }
