@@ -27,6 +27,7 @@ import type { HydratedOutputGroupChildrenBatch, HydratedOutputRange, HydratedOut
   ProjectFilesResult,
 } from "../transcript/transcript-protocol-types.js"
 import type { ChatInputLike } from "../../infra/substrate/events/chat-input.js"
+import type { SentReview } from "../../infra/substrate/events/message-text.js"
 import type { SessionNotice } from "../../infra/substrate/events/session-notice.js"
 import type { MutationEvidence } from "../../infra/substrate/file-mutations/mutation-evidence.js"
 import type { ToolResultAction } from "../../infra/substrate/events/tool-result-action.js"
@@ -236,6 +237,7 @@ export interface ProtocolChatInputObject {
   readonly attachments?: readonly ProtocolChatAttachment[]
   /** Inline skill invocation display metadata (see infra/substrate/events/chat-input.ts). */
   readonly invocation?: { readonly label: string; readonly args?: string }
+  readonly review?: readonly SentReview[]
   /** The identities the sending client shows this input under until the
    *  runtime's transcript shows it back. */
   readonly submissionIds?: readonly string[]

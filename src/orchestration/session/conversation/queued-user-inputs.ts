@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { AsyncEventStateReadSurface, AsyncEventWriter, InFlightPut, InFlightRecord, InFlightWrite } from "../../../infra/substrate/store/event-store-types.js"
-import { SESSION_RELATIONS } from "../../../infra/substrate/events/chat-input-schema.js"
+import { Schema } from "effect"
+import { ChatReviewSchema, SESSION_RELATIONS } from "../../../infra/substrate/events/chat-input-schema.js"
 import { chatInputContent, normalizeChatInput, type ChatAttachment, type ChatInput, type ChatInputLike, type ChatInvocation, type SessionMessageEnvelope, type UserInputProducer } from "../../../infra/substrate/events/chat-input.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import type { ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js"
@@ -48,7 +49,7 @@ export type QueuedUserInputCell = QueuedUserInput & { readonly raw: string } & (
 export type QueuedUserInputCommitResult = "committed" | "contended"
 
 /** The stored form of one held input: its text, its provenance, its
- *  attachments, its invocation, and its submission ids. Every held-input
+ *  attachments, invocation, review, and submission ids. Every held-input
  *  cell family writes it, and `decodeHeldInput` reads it. */
 export function queuedInputPayload(input: ChatInputLike) {
   const normalized = normalizeChatInput(input)
@@ -59,6 +60,7 @@ export function queuedInputPayload(input: ChatInputLike) {
     ...(producer ? { producer } : {}),
     ...(normalized.attachments && normalized.attachments.length > 0 ? { attachments: normalized.attachments } : {}),
     ...(normalized.invocation ? { invocation: normalized.invocation } : {}),
+    ...(normalized.review ? { review: normalized.review } : {}),
     ...(normalized.submissionIds?.length ? { submissionIds: normalized.submissionIds } : {}),
   }
 }
@@ -151,7 +153,7 @@ export function decodeQueuedUserInputCell(row: InFlightRecord, sessionId: string
   if (!target) return null
   const input = decodeHeldInput(row)
   if ("unreadable" in input) {
-    log.warn(input.unreadable === "text" ? "unreadable queued user input skipped" : "queued user input producer is unreadable", { sessionId, key: row.key })
+    log.warn(input.unreadable === "producer" ? "queued user input producer is unreadable" : "unreadable queued user input skipped", { sessionId, key: row.key, field: input.unreadable })
     return null
   }
   return { ...target, raw: row.raw, ...input }
@@ -162,10 +164,12 @@ export function decodeQueuedUserInputCell(row: InFlightRecord, sessionId: string
  *  field that is unreadable. The caller decides how to report it. A cell
  *  whose attachments are references decodes them only after
  *  `hydrateHeldAttachments`. */
-export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readonly unreadable: "text" | "producer" } {
+export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readonly unreadable: "text" | "producer" | "review" } {
   if (typeof row.payload.text !== "string") return { unreadable: "text" }
   const attachments = decodeAttachments(row.payload.attachments)
   const invocation = decodeInvocation(row.payload.invocation)
+  const review = row.payload.review
+  if (review !== undefined && !Schema.is(ChatReviewSchema)(review)) return { unreadable: "review" }
   const submissionIds = Array.isArray(row.payload.submissionIds)
     ? row.payload.submissionIds.filter((value): value is string => typeof value === "string" && value.length > 0)
     : []
@@ -178,6 +182,7 @@ export function decodeHeldInput(row: InFlightRecord): QueuedUserInput | { readon
     ...(producer ? { producer } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(invocation ? { invocation } : {}),
+    ...(review ? { review } : {}),
     ...(submissionIds.length > 0 ? { submissionIds } : {}),
   }
 }
@@ -353,6 +358,7 @@ export function queuedInputMessage(input: QueuedUserInput): Extract<Conversation
     ...(input.origin ? { origin: input.origin } : {}),
     ...(input.producer ? { producer: input.producer } : {}),
     ...(input.invocation ? { invocation: input.invocation } : {}),
+    ...(input.review ? { review: input.review } : {}),
     ...(input.submissionIds?.length ? { submissionIds: input.submissionIds } : {}),
   }
 }

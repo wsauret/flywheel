@@ -330,6 +330,17 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "experiment.worktree.created": HISTORY,
   } },
 
+  { owner: "review", families: {
+    "review.source.recorded": HISTORY,
+    "review.warning.recorded": HISTORY,
+    "review.finished": HISTORY,
+    "review.comment.added": HISTORY,
+    "review.comment.edited": HISTORY,
+    "review.comment.removed": HISTORY,
+    "review.comment.resolved": HISTORY,
+    "review.sent": HISTORY,
+  } },
+
   { owner: "subagents", families: {
     // Subagent runs: launch inputs fold into the terminal entry.
     "child_run.created": HISTORY,

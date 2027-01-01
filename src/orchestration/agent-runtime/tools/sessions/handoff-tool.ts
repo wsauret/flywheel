@@ -12,7 +12,7 @@ interface HandoffContent {
   [key: string]: unknown;
 }
 
-interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "openToolState" | "executionEnvironment" | "landHandoff"> {
+interface EngineHandoffContext extends Pick<ToolContext, "spawnOwned" | "sessionId" | "repositoryObservers" | "openToolState" | "executionEnvironment" | "landHandoff"> {
   executionCwd: string;
   /** The agent's scratchpad, the only place a `submit: file` output may be. */
   scratchDir?: string;
@@ -248,6 +248,8 @@ export function createHandoffToolCore<Context extends EngineHandoffContext>(
         // citations; both read the same ledger, so one call reads it once.
         const readCommandEvidence = handoff.readCommandEvidence ? readOnce(handoff.readCommandEvidence) : undefined;
         const accepted = await schema.accept(input, {
+          sessionId: context.sessionId,
+          repositoryObservers: context.repositoryObservers,
           executionCwd: context.executionCwd,
           ...(context.executionEnvironment ? { executionEnvironment: context.executionEnvironment } : {}),
           ...(context.landHandoff ? { landed: true } : {}),

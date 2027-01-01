@@ -288,15 +288,23 @@ export function App(props: AppProps) {
       if (sheet() !== "settings") navigation.clearModal()
       setModuleSheet({ client, moduleId, sheet: component, argument })
     }
-    const surface = createWebSurfaces(client, new Map(props.modules.flatMap((module: WebModule) => (module.surfaces ?? []).map((entry) =>
-      [entry.id, {
+    const surface = createWebSurfaces(client, new Map(props.modules.flatMap((module: WebModule) => (module.surfaces ?? []).map(entry => {
+      const workspace = "workspace" in entry ? { moduleId: module.id, workspace: entry.workspace } : undefined
+      return [entry.id, {
         refusal: "refusal" in entry ? entry.refusal : undefined,
         open: (opening?: SurfaceOpening) => {
           if (!webModuleEnabled(module.id, state().settings?.moduleIds)) return
           if ("sheet" in entry) openLocalSheet(entry.sheet, module.id, opening?.argument)
-          else { surfaceIntent++; entry.open() }
+          else if ("open" in entry) { surfaceIntent++; entry.open() }
+          else if (workspace) {
+            surfaceIntent++
+            setModuleSheet(undefined)
+            navigation.open(workspace)
+            panel.close()
+          }
         },
-      }] as const))))
+      }] as const
+    }))))
     const openSurface = (id: string, opening?: SurfaceOpening) => surface(id)?.open(opening)
     return {
       openSheet, openLocalSheet, surface, openSurface,
@@ -309,6 +317,8 @@ export function App(props: AppProps) {
     }
   }
   createEffect(on(() => state().settings?.moduleIds, (moduleIds) => {
+    const workspace = navigation.workspace()
+    if (typeof workspace === "object" && !webModuleEnabled(workspace.moduleId, moduleIds)) navigation.closePanel()
     const current = moduleSheet()
     if (current?.moduleId !== undefined && !webModuleEnabled(current.moduleId, moduleIds)) setModuleSheet(undefined)
   }))
@@ -660,7 +670,7 @@ export function App(props: AppProps) {
         <Toasts toasts={toasts()} onDismiss={dismissToast} />
         <Show when={!moduleSheet() || sheet() === "settings"}>{sheetAt(0)}</Show>
         <Show when={hasProject() || !navigation.docked() ? navigation.workspace() : undefined} keyed>
-          {id => id === "background" ? <BackgroundSheet place={workspacePlace} /> : <StatusSheet place={workspacePlace} />}
+          {id => <Dynamic component={typeof id === "string" ? { background: BackgroundSheet, status: StatusSheet }[id] : id.workspace} place={workspacePlace} />}
         </Show>
         <Show when={hasProject() ? panel.view() : undefined} keyed>
           {view => <ChildPanelSurface session={view} place={childPlace} prompts={prompts} takesInput={panel.takesInput} surfacesOf={surfacesOf} onEnd={endView} onBack={leaveChild} />}

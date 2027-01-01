@@ -41,6 +41,7 @@ export async function consumeAgentLoopMessageInput(
   const content = chatInputContent(input);
   await effects.pushUser(content, visible, {
     ...(input.invocation ? { invocation: input.invocation } : {}),
+    ...(input.review ? { review: input.review } : {}),
     ...(input.dispatchIds ? { dispatchIds: input.dispatchIds } : {}),
     ...(input.backgroundNotificationIds ? { backgroundNotificationIds: input.backgroundNotificationIds } : {}),
     ...(input.origin === "human" ? { origin: "human" as const } : {}),

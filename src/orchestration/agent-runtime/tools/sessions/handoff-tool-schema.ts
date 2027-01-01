@@ -10,7 +10,7 @@ import { executionEnvironmentOf, LOCAL_ENVIRONMENT } from "../environment/local-
 import type { ToolContext } from "../types.js";
 
 /** What one handoff call can reach when it accepts a submission. */
-interface HandoffAcceptContext extends Pick<ToolContext, "spawnOwned" | "signal" | "executionEnvironment"> {
+interface HandoffAcceptContext extends Pick<ToolContext, "spawnOwned" | "signal" | "executionEnvironment" | "sessionId" | "repositoryObservers"> {
   readonly executionCwd: string;
   readonly readCommandEvidence?: ReadCommandEvidence;
   readonly readToolResults?: ReadToolResults;

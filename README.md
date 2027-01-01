@@ -34,6 +34,12 @@ When there is more than one way to build something, Flywheel can test them inste
 
 The workflow card shows what every agent tried and how it checked the result. If you want to approve each team before it starts, set Workflows to **Ask**.
 
+### Review a session's changes
+
+Open **Review** or type `/review` to see the net Git changes from this chat and its agents, including unpublished edits. Review flags work it cannot separate from other sessions. Select lines on either side, save comments as drafts, then send them together. If the agent is busy, the message waits as a follow-up.
+
+**Viewed** folds a file on this device. **Finish review** saves the file versions you reviewed across devices. Next time, you see what changed since then. Choose **All changes** for the full session. Review never blocks a push.
+
 ### Keep going when an account hits its limit
 
 <p align="center"><img src="https://flywl.sh/media/usage.webp" alt="Flywheel's usage screen: one ChatGPT account has used all of its quota and resets in 3 hours, and a second account has used 18%" width="75%"></p>

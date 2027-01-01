@@ -14,9 +14,17 @@ const explanation = { kind: "text", id: "entry:1:lead", timestamp: 0, content: A
 
 async function withQuestion(blocks: AnyBlock[] = [explanation, { ...question, timestamp: 0 }]) {
   const t = await drawerTerminal({ settings: { reduceMotion: true }, prepare({ alpha }) {
+    // Unscripted reads never settle. Release the shared hydration slots as each chat comes to the front.
     const empty = ({ sessionIds }: { sessionIds: readonly string[] }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view: null })), snapshotPosition: 0 })
     alpha.queries.budgetSnapshot = empty
     alpha.queries.statusSnapshot = empty
+    alpha.queries.roleSnapshot = empty
+    alpha.queries.experimentViewSnapshot = () => ({ experimentView: null, snapshotPosition: 0 })
+    alpha.queries.persistentSnapshot = () => ({ mode: null, snapshotPosition: 0 })
+    const emptyView = () => ({ view: null, snapshotPosition: 0 })
+    alpha.queries.reviewSnapshot = emptyView
+    alpha.queries.sideQuestionSnapshot = emptyView
+    alpha.queries.sideQuestionRequestSnapshot = emptyView
     alpha.queries.questionSnapshot = ({ sessionIds }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view: sessionId === "older" ? question : null })), snapshotPosition: 0 })
   } })
   const history = { ...indexOutputBlocks(blocks), consistencyToken: "v1" }

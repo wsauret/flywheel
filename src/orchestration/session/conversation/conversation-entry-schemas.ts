@@ -6,7 +6,7 @@ import { StoredImagePartSchema } from "../../../infra/substrate/stored-images.js
 import { ToolStateReferenceSchema } from "../../../infra/substrate/session-content-schema.js";
 import { AccessProviderIdSchema } from "../../../infra/providers/llm/access/access-provider.js";
 import { ContentSubstitutionSchema } from "../../../infra/providers/llm/content-substitution.js";
-import { SessionRelationSchema } from "../../../infra/substrate/events/chat-input-schema.js";
+import { ChatReviewSchema, SessionRelationSchema } from "../../../infra/substrate/events/chat-input-schema.js";
 import { LLM_APIS, LLM_STOP_REASONS, MODEL_FAMILIES } from "../../../infra/providers/llm/conversation/messages.js";
 import { REASONING_EFFORTS } from "../../../infra/providers/llm/models/reasoning-effort.js";
 
@@ -303,6 +303,7 @@ function entrySchemas<P extends Schema.Codec<typeof CurrentProducerSchema.Type, 
      *  divider labeled `label` plus the optional raw `args`
      *  instead of the content. */
     invocation: Schema.optionalKey(Schema.Struct({ label: Schema.String, args: Schema.optionalKey(Schema.String) })),
+    review: Schema.optionalKey(ChatReviewSchema),
     submissionIds: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
     replyRequired: Schema.optionalKey(Schema.Literal(true)),
     runtimeNotice: Schema.optionalKey(Schema.Literal(true)),

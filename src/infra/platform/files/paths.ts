@@ -373,11 +373,14 @@ export const SCRATCH_BIN_DIR = "bin";
 /** The scratch child that holds the search shims that the shell puts on its PATH. */
 export const SCRATCH_SEARCH_SHIMS_DIR = "search-shims";
 
+/** Disposable, per-session caches written by the project's enabled modules. */
+export const SCRATCH_MODULES_DIR = "flywheel-modules";
+
 /** Runtime-owned managed command scripts and output spools in scratch share this namespace. */
 export const BACKGROUND_COMMAND_FILE_PREFIX = "flywheel-agent-bg-";
 
 const RUNTIME_SCRATCH_DIRS: ReadonlySet<string> = new Set([
-  SCRATCH_MUTATIONS_DIR, SCRATCH_MUTATION_GIT_DIR, SCRATCH_WORKFLOWS_DIR, SCRATCH_BIN_DIR, SCRATCH_SEARCH_SHIMS_DIR,
+  SCRATCH_MUTATIONS_DIR, SCRATCH_MUTATION_GIT_DIR, SCRATCH_WORKFLOWS_DIR, SCRATCH_BIN_DIR, SCRATCH_SEARCH_SHIMS_DIR, SCRATCH_MODULES_DIR,
 ]);
 
 /** Whether the top-level scratch entry `name` is one that the runtime writes and manages, not one that an agent

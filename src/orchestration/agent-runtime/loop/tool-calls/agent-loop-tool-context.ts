@@ -64,6 +64,7 @@ export function createAgentLoopToolContext(input: AgentLoopToolContextInput): Ag
     scratchDir: options.scratchDir,
     spawnOwned: options.launcher && backgroundLauncher(options.launcher).spawnOwned,
     moduleRuntimes: options.moduleRuntimes,
+    repositoryObservers: options.repositoryObservers,
     snapshotConversation,
     contextAdmission,
     turnHasVisibleText,

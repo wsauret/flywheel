@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { ChatInputLike } from "../../../../infra/substrate/events/chat-input.js"
-import { chatInputImages, normalizeChatInput } from "../../../../infra/substrate/events/chat-input.js"
+import { chatInputImages, chatInputText, normalizeChatInput } from "../../../../infra/substrate/events/chat-input.js"
 import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
 import { startupTrace } from "../../../../infra/diagnostics/startup-trace.js"
 import { createConversationTreeWriterController } from "../../../chat/tree-writer.js"
@@ -142,7 +142,7 @@ export function renderPreRunnerTurn(store: SessionStore, sessionId: string, inpu
     return
   }
   const images = chatInputImages(normalized)
-  store.appendPreRunnerOutput(sessionId, { kind: "userMessage", id: heldKey ?? randomUUID(), content: normalized.text, timestamp: Date.now(), ...state, ...(images.length ? { images } : {}) })
+  store.appendPreRunnerOutput(sessionId, { kind: "userMessage", id: heldKey ?? randomUUID(), content: chatInputText(normalized), timestamp: Date.now(), ...state, ...(images.length ? { images } : {}) })
 }
 
 /** Shows in the pre-runner transcript why an idle send's user turn was not

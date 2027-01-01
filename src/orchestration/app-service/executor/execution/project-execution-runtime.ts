@@ -1,4 +1,4 @@
-import { installedModules, workflowRunOwner, reconcileModuleDefinitions, shippedDefinitionBundles, type FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js";
+import { installedModules, repositoryObservers, workflowRunOwner, reconcileModuleDefinitions, shippedDefinitionBundles, type FirstPartyModuleComposition } from "../../../module-contract/module-catalog.js";
 import { composeRoleProtocolProjection } from "../../auth/models/role-protocol-projection.js"
 import { createModuleTransports, type ModuleTransports } from "./module-transports.js"
 import { resolve } from "node:path"
@@ -512,6 +512,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
   if (served) {
     scope.own("startup-recovery", queueStartupRecovery(served.recoverOrphanedRuns, log), (cancel) => { cancel() })
     scope.own("execution-environments", serveExecutionEnvironments({
+      repositoryObservers: () => repositoryObservers(moduleSelection(), moduleServices.services),
       addressName: served.addressName, directories, projectionReader, eventWriter, launcher: options.launcher, config: runtimeConfig, deliverNotification,
       adoptWorkspace: async sessionId => { await (await openChatRunner(sessionId))?.adoptHandedOver() },
     }, runtimeDefinitions), (environments) => environments?.dispose())
@@ -586,15 +587,14 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     manager,
     sessionStore,
     interruptSession: (sessionId) => runtimeSupervisor.interruptSession(sessionId, "person"),
-    definitions: runtimeDefinitions,
+    sendChat: runtimeSupervisor.sendChat, definitions: runtimeDefinitions,
     onStored: eventStore.onStored,
     publish: bus.publish,
     snapshotPosition: bus.snapshotPosition,
     hasLiveSession: projections.projection.hasLiveSession,
     openChatRunner,
     openCommandHost: async (sessionId) => await runtimeSupervisor.activateSession(sessionId, { forCommand: true }) ? sessionStore.get(sessionId)?.runner ?? undefined : undefined,
-    background: backgroundLane.moduleSnapshot,
-    backgroundQuery: backgroundLane.moduleQuery,
+    background: backgroundLane.moduleSnapshot, backgroundQuery: backgroundLane.moduleQuery,
     modules: workflowRunOwner().protocolServices({ modules: moduleServices.services, projectRoot, controller: workflows, auth: authRuntime.workflowAuth, authStatus: authRuntime.authStatusProjection, supervisor: runtimeSupervisor, deletion: manager, bus, hosts: workflowHosts, startedAgents }),
   }, () => moduleSelection().enabledModuleIds, options.notify !== undefined), (owned) => { owned.dispose() })
   startupTrace("runtime frontend projection created")

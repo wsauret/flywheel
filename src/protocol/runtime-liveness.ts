@@ -483,8 +483,10 @@
  *  older runtime rejects the query.
  *  Version 143: clients read and control watches and require the project's
  *  default PR stopping condition. Older peers lack those requests and values.
+ *  Version 144: Review adds a session cursor, Git reads, comment and checkpoint
+ *  mutations, and grouped review comments on chat input. Older peers lack these routes.
  */
-export const RUNTIME_PROTOCOL_VERSION = 143
+export const RUNTIME_PROTOCOL_VERSION = 144
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

@@ -310,6 +310,26 @@ describe("file change body protocol", () => {
     ])
   })
 
+  it("shows only the changed and kept lines of an edit with several hunks, blank lines, carriage returns, and no final newline", async () => {
+    const [file] = await diffModels({
+      version: 1,
+      files: [{
+        path: "a.ts",
+        change: "modified",
+        unifiedDiff: "Index: a.ts\n===================================================================\n--- a.ts\n+++ a.ts\n@@ -1,3 +1,2 @@\n \n-diff --git a b\r\n @@ -1 +1 @@\n@@ -30,2 +29,2 @@\n kept\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file\n",
+      }],
+      omissions: [],
+    }, true)
+    expect(file?.rows).toStrictEqual([
+      { id: "a.ts:0", partial: false, kind: "context", text: "", oldLine: 1, newLine: 1 },
+      { id: "a.ts:1", partial: false, kind: "remove", text: "diff --git a b\r", oldLine: 2 },
+      { id: "a.ts:2", partial: false, kind: "context", text: "@@ -1 +1 @@", oldLine: 3, newLine: 2 },
+      { id: "a.ts:3", partial: false, kind: "context", text: "kept", oldLine: 30, newLine: 29 },
+      { id: "a.ts:4", partial: false, kind: "remove", text: "old", oldLine: 31 },
+      { id: "a.ts:5", partial: false, kind: "add", text: "new", newLine: 30 },
+    ])
+  })
+
   it("selects each file head and counts producer and compact omissions", () => {
     const proposedDiff: ProvisionalDiff = { files: ["a", "b"].map((id) => ({
       id, path: `${id}.ts`, action: "update", movePath: `${id}-moved.ts`,

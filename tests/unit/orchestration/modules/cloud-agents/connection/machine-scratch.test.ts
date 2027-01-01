@@ -51,6 +51,7 @@ describe.skipIf(process.platform === "win32")("the scratch files that a machine 
     ["behind a link into the work tree", ".flywheel/sessions/agent-1/scratch/source/a.ts"],
     ["behind a link into the shell path", ".flywheel/sessions/agent-1/scratch/shims/bun"],
     ["in the shell path", ".flywheel/sessions/other/scratch/bin/bun"],
+    ["in the private Review cache", ".flywheel/sessions/agent-1/scratch/flywheel-modules/review/repo/config"],
     ["in the search shims", ".flywheel/sessions/agent-1/scratch/search-shims/hash/grep"],
     ["in a runtime folder in another case", ".flywheel/sessions/agent-1/scratch/BiN/git"],
     ["in a managed command log", ".flywheel/sessions/agent-1/scratch/FLYWHEEL-agent-bg-id.log"],

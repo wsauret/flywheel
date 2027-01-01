@@ -50,7 +50,14 @@ export function reportedPullRequests(raw: unknown): readonly string[] {
 
 const prefix = "Publication scope: "
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
-type Context = Pick<ToolContext, "executionCwd" | "spawnOwned" | "signal">
+type Context = Pick<ToolContext, "executionCwd" | "spawnOwned" | "signal" | "sessionId" | "repositoryObservers">
+
+async function observePublication(context: Context, scope: Target, result: { kind: "selected" | "failed" } | { kind: "verified"; commit: string }) {
+  const { sessionId, executionCwd } = context
+  if (!sessionId) return
+  const targetInfo = { sessionId, checkout: resolve(executionCwd, scope.repository), commonDir: scope.gitDirectory, files: scope.files }
+  await Promise.allSettled((context.repositoryObservers?.() ?? []).map(async observer => observer.publication?.({ ...targetInfo, ...result })))
+}
 
 function relativePath(path: string): boolean {
   return !isAbsolute(path) && !path.includes("\0") && !path.split(/[\\/]/).includes("..")
@@ -142,6 +149,7 @@ export async function publicationBrief(value: unknown, prompt: string, context: 
   const recorded = await Promise.all(items.map((item) => recordSelection({ ...item, files: item.files.map((file) => posix.normalize(file.split(sep).join("/"))) }, context)))
   const refusals = recorded.flatMap((item) => "refusal" in item ? [item.refusal] : [])
   if (refusals.length) return { refusal: `Publication refused before it started. ${refusals.join(" ")}` }
+  await Promise.all(recorded.map(item => "refusal" in item ? undefined : observePublication(context, item, { kind: "selected" })))
   return { brief: `${prefix}${JSON.stringify(recorded)}\n${prompt}` }
 }
 
@@ -215,6 +223,8 @@ export function publicationHandoff(scope: typeof targets.Type): HandoffToolSchem
         const claim = input.publications[i]
         return claim ? [checkPublication(item, claim, context)] : []
       }))
+      // SAFETY: the submission has one entry per scope, checked in order above.
+      await Promise.all(publications.map((claim, i) => observePublication(context, scope[i]!, claim.verified && claim.commit ? { kind: "verified", commit: claim.commit } : { kind: "failed" })))
       return { ok: true, payload: { publications, summary: input.summary, files_modified: input.files_modified }, repairs: [], notes: [] }
     },
   }

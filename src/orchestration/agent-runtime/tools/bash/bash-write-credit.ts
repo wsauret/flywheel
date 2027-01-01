@@ -12,7 +12,8 @@ import { settleFileMutationArtifact } from "../edit/file-mutation-artifact.js";
 import type { ToolContext } from "../types.js";
 import { MAX_NAMED_FILES, namedPaths } from "./bash-file-reads.js";
 import { classifyGitArgv } from "./git/bash-git-policy.js";
-import { gitSubcommand } from "./policy/bash-command-parts.js";
+import { expandShellWord } from "./policy/bash-write-words.js";
+import { gitSubcommand, gitSubcommandIndex } from "./policy/bash-command-parts.js";
 import { placedShellWrites, type ResolvedShellCommands } from "./policy/bash-command-policy.js";
 import { shellExecutable } from "./policy/bash-write-effects.js";
 
@@ -28,6 +29,25 @@ export function gitChanges(resolved: ResolvedShellCommands | undefined): (string
     const { name, args } = effective ?? written;
     return shellExecutable(name) === "git" && classifyGitArgv(args).kind !== "read" ? [gitSubcommand(args)] : [];
   }) ?? [];
+}
+
+/** Observe only literal Git locations. Commit arguments after the subcommand
+ *  do not determine the repository, but worktree arguments do. */
+export function repositoryCommands(command: string, resolved: ResolvedShellCommands | undefined) {
+  if (!resolved || resolved.hasError) return /\bworktree\s+add\b/.test(command) ? [undefined] : [];
+  return resolved.commands.flatMap<readonly string[] | undefined>(({ effective, cwd }) => {
+    if (!effective || shellExecutable(effective.name) !== "git" || classifyGitArgv(effective.args).kind === "read") return [];
+    const index = gitSubcommandIndex(effective.args);
+    if (index < 0 || cwd === null) return [undefined];
+    const args = cwd ? ["-C", cwd] : [];
+    const count = effective.args[index] === "worktree" ? effective.rawArgs.length : index + 1;
+    for (const raw of effective.rawArgs.slice(0, count)) {
+      const word = expandShellWord(raw, () => null, resolved.dialect ?? "bash");
+      if (!word || word.wildcard !== undefined) return [undefined];
+      args.push(word.value);
+    }
+    return [args];
+  });
 }
 
 /** Reads the files that `command` can write, and returns the settle that reads them again and passes each changed one

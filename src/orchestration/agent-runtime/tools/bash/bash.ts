@@ -14,7 +14,7 @@ import { SCRATCH_MUTATIONS_DIR } from "../../../../infra/platform/files/paths.js
 import { interceptBashCommand, type BashPolicyOptions, type ResolvedShellCommands } from "./policy/bash-command-policy.js";
 import type { ShellDialect } from "./policy/bash-write-words.js";
 import { recordShellFileReads, recordShownFileVersions } from "./bash-file-reads.js";
-import { gitChanges, observeWrittenFiles } from "./bash-write-credit.js";
+import { gitChanges, observeWrittenFiles, repositoryCommands } from "./bash-write-credit.js";
 import { hasShellBackgroundJob } from "./policy/bash-parser.js";
 import { bashToolSurface, type BashSurfaceOptions, type FileEditToolName } from "./bash-guidance.js";
 import { movedDataNotice, placedPathInput, resolveToolPath } from "../files/tool-paths.js";
@@ -391,10 +391,22 @@ export function createBashDefinition(options: BashAdvertisement & {
       ...(options.rankLines && !isNestedToolCall(context) ? { rankLines: options.rankLines } : {}),
     };
     const recordWorktrees = shell.worktrees.track(command, context.executionCwd);
+    const sessionId = context.sessionId;
+    const observers = sessionId && !mutates && !context.commandFiles && !context.executionEnvironment?.workCopy && /\bgit\b/i.test(command)
+      ? context.repositoryObservers?.() : undefined;
+    const settlements = sessionId && observers?.length ? await Promise.allSettled(observers.map(async observer => observer.checkout?.({
+      sessionId, cwd: context.executionCwd, commands: repositoryCommands(command, resolved),
+    }))) : [];
+    const onExited = async (code: number | null) => {
+      recordWorktrees?.();
+      await Promise.allSettled(settlements.map(async result => {
+        if (result.status === "fulfilled") await result.value?.(code);
+      }));
+    };
     const launch = (isolated?: MutationExecution): Promise<ToolResult> => shell.run({
       ...execution,
       ...isolated,
-      ...(recordWorktrees ? { onExited: recordWorktrees } : {}),
+      ...(recordWorktrees || settlements.length ? { onExited } : {}),
       ...(held ? { foreground: true as const, hold } : { foreground: false as const }),
       serverLaunch: backgroundCommands
         ? persistentProcesses && !context.commandFiles ? "persistent" : "background"
@@ -461,7 +473,12 @@ export function createBashDefinition(options: BashAdvertisement & {
       const shellCommand = bashShellCommand(input, context.executionCwd);
       if (!shellCommand) return undefined;
       const policy = shellPolicyOptions(context, shellCommand.cwd, platform, readOnly, await enforcedWriteGuard());
-      return (await interceptBashCommand(shellCommand.command, { ...policy, onResolved: resolved => resolvedCommands.set(input, resolved) }))?.message;
+      return (await interceptBashCommand(shellCommand.command, {
+        ...policy,
+        ...(!policy.scope && context.repositoryObservers && /\bgit\b/i.test(shellCommand.command)
+          ? { placement: { cwd: shellCommand.cwd, env: process.env, dialect: shellDialect(platform) } } : {}),
+        onResolved: resolved => resolvedCommands.set(input, resolved),
+      }))?.message;
     },
     prepareAdmission: async (input, context) => {
       if (input.needs_this_computer !== true && (input.input_files !== undefined || input.output_files !== undefined)) throw new Error("input_files and output_files require needs_this_computer=true.");

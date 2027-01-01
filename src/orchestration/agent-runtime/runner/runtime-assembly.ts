@@ -7,6 +7,7 @@
  * audit, event mapping, and lifecycle hooks.
  */
 
+import { repositoryObservers } from "../../module-contract/module-catalog.js";
 import { accountAuthDir } from "../../../infra/platform/files/paths.js";
 import { canonicalPathWithMissingTail } from "../../../infra/platform/files/canonical-path.js";
 import { executionEnvironmentOf } from "../tools/environment/local-environment.js";
@@ -143,6 +144,7 @@ export async function assembleRuntimeForTurn(input: AssembleInput): Promise<Agen
     protectedTraversalRoots,
     handoff: runtimeSurfaces.handoff,
     moduleRuntimes,
+    repositoryObservers: () => repositoryObservers(options.moduleSelection(), runtimeSurfaces.moduleServices),
     signal,
     disposalSignal: input.disposalSignal,
     background,

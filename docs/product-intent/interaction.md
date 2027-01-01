@@ -806,7 +806,7 @@ No client adds a file list or a count of changed files to a finished turn. A per
 
 ## PI-INTERACTION-056: A wide web pane docks the workspace beside the transcript
 
-On a web pane wide enough to keep the transcript column beside it, a panel docked at the right holds the agents list, a subagent, or Status. The list and Status show the selected session and stay open while the person moves between sessions. The panel closes with its own control or with Escape, and Escape in the prompt of a running subagent interrupts it instead. A narrower pane and the phone show the list and Status as sheets.
+On a web pane wide enough to keep the transcript column beside it, a panel docked at the right holds the agents list, a subagent, Status, or Review. The list, Status and Review show the selected session and stay open while the person moves between sessions. The panel closes with its own control or with Escape, and Escape in the prompt of a running subagent interrupts it instead. A narrower pane and the phone show the list, Status and Review as sheets.
 
 ## PI-INTERACTION-315: A subagent in the docked panel belongs to its parent session
 
@@ -1176,3 +1176,15 @@ A Flywheel that cannot reach the person's Flywheel folder, such as one in a cont
 ## PI-INTERACTION-260: The person starts the move of older project data
 
 Project data of an earlier release stays in the project directories, and that release can still open it, until the person starts the move. Flywheel says before the move that an earlier release can no longer open these projects. Then each project moves at its next open. One small file stays in its directory, so that an earlier release refuses it instead of starting without its sessions.
+
+## PI-INTERACTION-320: Review shows the net changes of a session
+
+Review shows the net Git changes of the session and its agents, including unpublished edits. The file tree combines folders up to each fork. The first visit shows all changes. After the person finishes a review, the next visit shows changes since then, with all changes still available. Finishing marks only the versions shown, across clients. Review identifies work it cannot separate and never counts it as the session's own. Review never delays publication.
+
+## PI-INTERACTION-318: Review comments reach the agent together
+
+A person comments on a line or span on either side of a diff. Drafts stay with the session across clients. Send delivers all drafts once as one message with their files, lines, quoted code and text. A busy agent receives it as a follow-up and replies in the session.
+
+## PI-INTERACTION-319: Review comments follow their lines
+
+A review comment follows its quoted lines when the code moves. When those lines are gone, the comment shows as outdated with its quote and never attaches to other code.

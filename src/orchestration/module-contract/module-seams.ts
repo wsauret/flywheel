@@ -46,6 +46,29 @@ import type { ToolInteractionContract } from "../agent-runtime/request/prompt/mo
 import type { AdvertisedTool, CapabilityAccess, RuntimeTool, RuntimeToolInput, ScriptFunction, ShellCommand } from "../agent-runtime/tools/types.js"
 import type { RuntimeToolExecution } from "../../infra/substrate/output/tools/types.js"
 
+/** A repository transition of an agent on the project computer. Observers
+ *  retain private evidence only. They must not reject an action or change
+ *  its result. The checkout callback settles at actual process exit. */
+export interface RepositoryObserver {
+  checkout?(input: {
+    readonly sessionId: string
+    readonly cwd: string
+    readonly commands: readonly (readonly string[] | undefined)[]
+  }): Promise<((code: number | null) => Promise<void>) | undefined>
+  publication?(input: {
+    readonly sessionId: string
+    readonly checkout: string
+    readonly commonDir: string | undefined
+    readonly files: readonly string[]
+  } & ({ readonly kind: "selected" | "failed" } | { readonly kind: "verified"; readonly commit: string })): Promise<void>
+  landing?(input: {
+    readonly sessionIds: readonly string[]
+    readonly conversationId: string
+    readonly applied: readonly string[]
+    readonly complete: boolean
+  }): Promise<void>
+}
+
 /** Installed run reads stay available when new workflow admission is disabled. */
 /** Where workflows sit in the session tree, for an owner that walks
  *  ancestors on every commit. */

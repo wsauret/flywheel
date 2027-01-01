@@ -9,6 +9,7 @@ import type { SettingLink } from "../../src/protocol/settings/setting-catalog.js
 import { pageDomainReader } from "./client/domains/module-domain-views.js"
 import type { ClientHost } from "./host.js"
 import type { ClientContextValue } from "./app/client-context.js"
+import type { WorkspacePlace } from "./app/screens/workspace-navigation.js"
 import type { PlacementLabels } from "./app/screens/screen-stack.js"
 import type { WebModuleClient, WebModuleClientHost } from "./web-module-client.js"
 
@@ -21,6 +22,7 @@ import type { WebModuleClient, WebModuleClientHost } from "./web-module-client.j
  *  module's own, which the app mounts beside its kernel sheets, or a focus
  *  inside the module's strip, which the module opens itself. */
 type WebSurface =
+  | { readonly id: string; readonly workspace: Component<{ readonly place: WorkspacePlace }> }
   | { readonly id: string; readonly sheet: Component<{ readonly argument?: string }>; readonly refusal?: (argument?: string) => string | undefined }
   | { readonly id: string; readonly open: () => void }
 

@@ -28,7 +28,7 @@ describe("the published command menu", () => {
       "Usage", "Effort", "Fast mode", "Models", "Authentication", "Settings", "Notifications", "Agents and commands",
       "Remote access", "MCP servers", "Status", "Active profile", "Doctor", "Stats", "Keyboard shortcuts",
     ])
-    expect(chat.map((command) => command.title)).toEqual(["New session", "Sessions", "Compact session", "Resume", "Attach files", "Find in transcripts", "Copy answer", "Close session"])
+    expect(chat.map((command) => command.title)).toEqual(["New session", "Sessions", "Compact session", "Resume", "Attach files", "Review", "Find in transcripts", "Copy answer", "Close session"])
     expect(more.map((command) => command.title)).toEqual(["Commands"])
     expect(chat.flatMap((command) => command.reading === undefined ? [] : [[command.title, command.reading]])).toEqual([["Compact session", "context-window"]])
   })

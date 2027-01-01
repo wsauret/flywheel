@@ -31,7 +31,7 @@ import type { ModuleProcessServices, ModuleServiceInstance, PortableModuleServic
 import type { AccountModuleService, AccountModuleServiceInputs, AccountModuleServiceOptions, AccountProjectModuleServices, ControlModuleServices } from "../app-service/account/projects/account-module-services.js"
 import type { ModuleConfigSection } from "../config/schema/config-section.js"
 import type { AuthProviderStatus } from "../../protocol/auth/auth-status-protocol-types.js"
-import type { CodeNamespace, DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleSessionRetention, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
+import type { RepositoryObserver, CodeNamespace, DefinitionContribution, DefinitionReconciliationInput, ToolDeclaration, ModuleChildSessionHistory, ModuleDefinitionReconciliation, ModuleMaintenanceInput, ManagedPackageWrites, MemoryContribution, ModuleChatObserver, ModuleChatObserverContext, ModuleSessionHistory, ModuleSessionAdmission, ModuleSessionDeletion, ModuleSessionRetention, ModuleChildSession, QuestionDecisionContribution, SessionHistoryRecoveryInput, SkillChildGrantContribution, WorkspaceMigration, ModuleRuntimeInvocationTool } from "./module-seams.js"
 import type { ModuleRetainedDiagnostics } from "./module-diagnostics.js"
 import type { ModuleAgentTasks } from "./module-agent-tasks.js"
 import type { ModuleExecutionEnvironments, ModuleMeasurements } from "./module-execution-environments.js"
@@ -438,7 +438,14 @@ interface WorkflowObserverContext extends ObservedAgent {
 
 type WorkflowObserverFactory = (context: WorkflowObserverContext) => BatchObserver
 
+/** Only observers in the live selection receive new transitions. */
+export function repositoryObservers(selection: FirstPartyModuleComposition, services: ModuleServices | undefined): readonly RepositoryObserver[] {
+  if (!services) return []
+  return selection.observers.flatMap(entry => entry.seam === "repository" ? entry.observer(services) ?? [] : [])
+}
+
 interface FirstPartyObserverMap {
+  readonly repository: (modules: ModuleServices) => RepositoryObserver | undefined
   readonly workflow: WorkflowObserverFactory
   readonly chat: (context: ModuleChatObserverContext) => ModuleChatObserver
   /** The notify seam: a kernel producer states a condition it observed, and the

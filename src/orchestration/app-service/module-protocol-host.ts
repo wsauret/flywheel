@@ -18,6 +18,7 @@ import type { SessionManager } from "../session/manager.js"
 import type { SessionKind } from "../session/metadata/types.js"
 import type { ResumeAnswer } from "../session/control/resume-deadline.js"
 import type { ChatRunner } from "../chat/runner-types.js"
+import type { RuntimeSupervisor } from "./supervisor/runtime-supervisor-types.js"
 
 /** What the runtime hands a module that serves protocol domains: the kernel
  *  authorities its projections read and publish through, and the module
@@ -33,6 +34,8 @@ export interface ModuleProtocolServices {
    *  (`RuntimeSupervisor.interruptSession`). Answers whether anything was
    *  interrupted. */
   readonly interruptSession: (sessionId: string) => Promise<boolean>
+  /** Submit a person's message through the chat actor, including its durable queue and receipt check. */
+  readonly sendChat?: RuntimeSupervisor["sendChat"]
   /** The project's definition registry, the same one every runner reads. */
   readonly definitions: ProjectDefinitionRegistry
   /** The store's post-commit broadcast. */

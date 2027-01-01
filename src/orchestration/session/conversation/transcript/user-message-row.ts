@@ -1,3 +1,4 @@
+import { reviewText } from "../../../../infra/substrate/events/chat-input.js";
 import { messageSenderOf, type AnyBlock } from "../../../../infra/substrate/events/output-blocks.js";
 import type { MessageEntry } from "../conversation-entry-types.js";
 
@@ -8,7 +9,7 @@ type PersistedContent = Extract<MessageEntry["message"], { kind: "user" }>["cont
 export function userMessageRow(id: string, message: Extract<MessageEntry["message"], { kind: "user" }>, timestamp: number): AnyBlock {
   const images = typeof message.content === "string" ? [] : message.content.flatMap((part) => part.type === "image" ? [{ mediaType: part.mediaType, data: part.data }] : []);
   const from = messageSenderOf(message.producer);
-  return { kind: "userMessage", id, content: contentText(message.content), timestamp, pending: false, injected: false, ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}), ...(images.length ? { images } : {}), ...(from ? { from } : {}) };
+  return { kind: "userMessage", id, content: message.review ? reviewText(message.review) : contentText(message.content), timestamp, pending: false, injected: false, ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}), ...(images.length ? { images } : {}), ...(from ? { from } : {}) };
 }
 
 /** A user message's transcript text: its words. The attachment blocks after

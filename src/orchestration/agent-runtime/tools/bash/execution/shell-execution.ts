@@ -142,12 +142,12 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
     }
   };
   const owned = await launch().catch(async (error: unknown) => {
+    await options.onExited?.(null);
     await context.commandFiles?.finish(false);
     await releaseSpool(false);
     throw error;
   });
   const commandEnded = foregroundHold?.running();
-  if (options.onExited) void owned.exited.then(options.onExited, options.onExited);
   const startedAtMs = Date.now();
   const toolUseId = context.toolUseId;
   const heldTime = options.heldTime(owned.token);
@@ -155,6 +155,7 @@ export async function runManagedShell(options: ManagedShellExecutionOptions & Ex
   // through the foreground hold, a transfer to the background, and later turns.
   const managed = startManagedCommand({
     source: { owned },
+    onExited: options.onExited,
     processId,
     description: options.personShell?.description ?? script,
     ...(options.summary === undefined ? {} : { summary: options.summary }),

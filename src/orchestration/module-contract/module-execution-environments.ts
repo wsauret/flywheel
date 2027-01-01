@@ -5,7 +5,7 @@ import type { ExecutionEnvironment } from "../agent-runtime/tools/environment/ex
 import type { RuntimeConfigOwner } from "../config/runtime-config-owner.js"
 import type { BackgroundWorkRegistry } from "../session/control/background-work/background-work.js"
 import type { FirstPartyModuleComposition } from "./module-catalog.js"
-import type { ParentNotificationDelivery } from "./module-seams.js"
+import type { ParentNotificationDelivery, RepositoryObserver } from "./module-seams.js"
 
 /** The agent that a launch opens an execution environment for, with the facts that decide where it works (PI-CLOUD-005).
  *  Its session exists already. */
@@ -70,6 +70,7 @@ export interface ModuleExecutionEnvironments {
 
 /** A project as the runtime that serves it gives it to the owner of its environments. */
 export interface ServedProject {
+  readonly repositoryObservers?: () => readonly RepositoryObserver[]
   /** The name of the project that a rename of its folder keeps (`ProjectRecord.address`). */
   readonly addressName: string
   readonly directories: Pick<ProjectDirectories, "projectRoot" | "stateDir" | "userDataRoot">

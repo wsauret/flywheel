@@ -276,7 +276,7 @@ export async function prepareSubagentDispatch(
     }
   }
   if (!continuation && publication) {
-    const shipBrief = await publicationBrief(input.publication, prompt, { ...context, executionCwd })
+    const shipBrief = await publicationBrief(input.publication, prompt, { ...context, sessionId: deps.sessionId, executionCwd })
     if ("refusal" in shipBrief) return { ok: false, error: { outcome: "error", content: shipBrief.refusal } }
     prompt = shipBrief.brief
   }

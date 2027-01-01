@@ -215,6 +215,9 @@ const SLEEP_RULE: ForbiddenRule = {
 
 /** One simple command of a parsed shell command. */
 interface ResolvedShellCommand {
+  readonly nodeId: number;
+  /** The write walk joins ambiguous working directories to null. */
+  cwd?: string | null;
   /** The command as written. */
   readonly written: ParsedCommand;
   /** The program that runs and its arguments once every supported wrapper is removed, or undefined when a
@@ -228,6 +231,7 @@ interface ResolvedShellCommand {
 /** Every simple command of one parse, in source order, which every bash rule reads. */
 export interface ResolvedShellCommands {
   readonly hasError: boolean;
+  readonly dialect?: WriteScope["dialect"];
   readonly commands: readonly ResolvedShellCommand[];
   readonly statusSource: ShellStatusSource;
 }
@@ -262,7 +266,7 @@ function resolveShellCommand(node: Node, onProgram?: (name: string) => void): Re
   const effective = resolution.kind === "command"
     ? { ...written, name: resolution.name, rawArgs: resolution.rawArgs, args: written.args.slice(written.args.length - resolution.rawArgs.length) }
     : undefined;
-  return { written, effective, literalWords: literalWords(node) };
+  return { nodeId: node.id, written, effective, literalWords: literalWords(node) };
 }
 
 const log = Log.create({ service: "bash-command-policy" });
@@ -316,6 +320,8 @@ export interface BashPolicyOptions {
   /** Present at execution, after the tool resolves its per-call cwd, unless
    *  the person turned the write guard off for a writing agent. */
   scope?: WriteScope;
+  /** Place commands even when write restrictions are off. */
+  placement?: Pick<WriteScope, "cwd" | "env" | "dialect">;
   /** Content-free correlation for the one refusal diagnostic. */
   ids?: { readonly sessionId?: string; readonly toolUseId?: string; readonly modelRequestId?: string };
   /** Receives the resolved commands of a command that parsed, so the caller reads this one parse. */
@@ -346,10 +352,21 @@ const refusedPlace = (refusal: WriteRefusal, { stateDir }: WriteScope): string =
 })[refusal];
 
 async function outsideWriteBlock(inspection: BashCommandInspection, options: BashPolicyOptions | undefined): Promise<BashInterception | null> {
-  if (!options?.scope) return null;
+  const placement = options?.scope ?? options?.placement;
+  if (!placement) return null;
   try {
-    const violation = await shellWriteViolation(inspection.tree.rootNode, scopeAdmission(options.scope));
-    if (!violation) return null;
+    const admission = options?.scope ? scopeAdmission(options.scope) : { ...placement, refusal: () => undefined };
+    const directories = new Map<number, string | null>();
+    const violation = await shellWriteViolation(inspection.tree.rootNode, admission, (id, cwd) => {
+      const previous = directories.get(id);
+      directories.set(id, previous === undefined || previous === cwd ? cwd : null);
+    });
+    for (const command of inspection.resolved.commands) {
+      if (command.effective?.name !== "git") continue;
+      const cwd = directories.get(command.nodeId);
+      if (cwd !== placement.cwd) command.cwd = cwd ?? null;
+    }
+    if (!options?.scope || !violation) return null;
     // A refused target that another working directory could also reach is as unknown as one that cannot be placed.
     const rule = violation.kind === "refused" && !violation.ambiguousCwd ? violation.refusal : "unplaceable";
     DebugLog.record({
@@ -384,7 +401,6 @@ export async function interceptBashCommand(command: string, options?: BashPolicy
   }
 
   try {
-    options?.onResolved?.(inspection.resolved);
     const commands = inspection.resolved.commands;
     const unsafe = treeSafetyBlock(command, commands);
     if (unsafe) return unsafe;
@@ -397,6 +413,7 @@ export async function interceptBashCommand(command: string, options?: BashPolicy
     return await outsideWriteBlock(inspection, options);
   } finally {
     inspection.close();
+    options?.onResolved?.({ ...inspection.resolved, dialect: (options.scope ?? options.placement)?.dialect });
   }
 }
 

@@ -155,6 +155,7 @@ export function createProjectAgents(served: ServedProject, lane: ServeLane, { aw
       return await shareFile(awsOf(place), bucketName(place.account, place.region), file)
     }
     const project: MachineProject = {
+      repositoryObservers: served.repositoryObservers,
       projectRoot, stateDir, landings, turns: conflicts, holds, ends, states: stores(owner), reader, awsOf, share, now, sleep, connection,
       imageOf(place) {
         if (installationOf(origin) !== installation) throw unverifiedOrigin()

@@ -91,6 +91,15 @@ test("workspace destinations dock only with room and other sheets remain modal o
       expect(navigation.sheet()).toBe("settings")
       navigation.closeSheet()
       expect(navigation.sheet()).toBeUndefined()
+      const registered = { moduleId: "experiments" as const, workspace: () => null }
+      navigation.open(registered)
+      expect(navigation.sheet()).toBe(registered)
+      expect(navigation.sheets()).toEqual([])
+      setCanDock(true)
+      navigation.closeSheet()
+      expect(panel()).toBe(registered)
+      navigation.open("status")
+      expect(panel()).toBe("status")
     } finally { dispose() }
   })
 })

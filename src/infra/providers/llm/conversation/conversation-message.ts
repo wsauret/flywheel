@@ -1,4 +1,4 @@
-import type { MessageProducer } from "../../../substrate/events/chat-input.js";
+import type { ChatInput, MessageProducer } from "../../../substrate/events/chat-input.js";
 import type { ContentSubstitution } from "../content-substitution.js";
 import type { AccessProviderId } from "../access/access-provider.js";
 import type { ModelFamily } from "../models/model-family.js";
@@ -42,6 +42,7 @@ export type ConversationMessage =
        *  divider labeled `label` plus the optional raw `args` instead of the
        *  content. Providers ignore this field. */
       invocation?: { label: string; args?: string };
+      readonly review?: ChatInput["review"];
       /** Durable client display correlation. Providers ignore these ids. */
       submissionIds?: readonly string[];
       /** In-flight recovery keys of queued human inputs this message carries.

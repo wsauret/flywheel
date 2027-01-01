@@ -313,25 +313,23 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     const first = this.nextTurn.shift();
     if (!first) return null;
     if (first !== this.owedControl) this.owedControl = undefined;
-    if (first.kind !== "message") return first;
-
-    // An invocation message never coalesces: its text is an expanded step
-    // prompt whose transcript rendering (divider + raw args) depends on the
-    // durable message staying exactly that prompt.
+    // An invocation or review has distinct model and transcript text.
+    // Joining it to plain text would lose the other message on one side.
+    if (first.kind !== "message" || first.invocation || first.review) return first;
     const texts = [first.text];
     const attachments: ChatAttachment[] = first.attachments ? [...first.attachments] : [];
     const dispatchIds: string[] = first.dispatchIds ? [...first.dispatchIds] : [];
     const submissionIds: string[] = first.submissionIds ? [...first.submissionIds] : [];
     const backgroundNotificationIds: string[] = first.backgroundNotificationIds ? [...first.backgroundNotificationIds] : [];
     while (
-      !first.invocation
       // A reserved input already owns a public row. Joining it would replace
       // several row identities with one conversation entry at the save point.
-      && !first.dispatchIds?.length
+      !first.dispatchIds?.length
       && !first.held
       && !first.backgroundNotificationIds?.length
       && this.nextTurn[0]?.kind === "message"
       && !this.nextTurn[0].invocation
+      && !this.nextTurn[0].review
       && !this.nextTurn[0].dispatchIds?.length
       && !this.nextTurn[0].held
       && !this.nextTurn[0].backgroundNotificationIds?.length
@@ -351,7 +349,6 @@ export class ChatTurnMailbox implements InputSource, HumanInputQueue {
     return messageInput({
       text: texts.join("\n\n"),
       ...(attachments.length > 0 ? { attachments } : {}),
-      ...(first.invocation ? { invocation: first.invocation } : {}),
       ...(dispatchIds.length > 0 ? { dispatchIds } : {}),
       ...(submissionIds.length > 0 ? { submissionIds } : {}),
       ...(first.producer ? { producer: first.producer } : {}),

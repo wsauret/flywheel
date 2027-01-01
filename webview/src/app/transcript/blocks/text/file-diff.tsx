@@ -12,7 +12,7 @@ import { writeSyntaxPresentation } from "./write-syntax.js"
 import type { WriteSyntaxThemeId } from "../../../../../../src/protocol/settings/write-syntax-theme.js"
 import type { MutationEvidenceHandle, MutationEvidenceReader, MutationFilesView } from "../../../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 
-function languageFromPath(path?: string): string | undefined {
+export function languageFromPath(path?: string): string | undefined {
   const fileName = path?.split(/[\\/]/).at(-1)
   const dot = fileName?.lastIndexOf(".") ?? -1
   return dot > 0 ? fileName?.slice(dot + 1).toLowerCase() : undefined

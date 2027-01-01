@@ -182,7 +182,7 @@ export function createAgentMachine({ project, sessionId, place, workTree, onWait
 
   const target = (): Pick<AgentWork, "directory" | "agent" | "record" | "attribution"> => ({
     directory: workTree, agent: sessionId, ...(credit ? { attribution: credit } : {}),
-    ...(conversationId === undefined ? {} : { record: { writer: project.writerOf(sessionId), conversationId, sessionIds: [...new Set([sessionId, ...known.keys()])] } }),
+    ...(conversationId === undefined ? {} : { record: { writer: project.writerOf(sessionId), repositoryObservers: project.repositoryObservers, conversationId, sessionIds: [...new Set([sessionId, ...known.keys()])] } }),
   })
 
   const identify = async (): Promise<void> => { conversationId ??= await project.conversationOf(sessionId) }

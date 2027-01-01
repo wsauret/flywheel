@@ -87,9 +87,8 @@ export type ManagedShellExecutionOptions = ShellCommandHold & {
   statusSource?: ShellStatusSource | undefined;
   /** How long settlement waits after the exit for the parent-side stderr to end. */
   postExitDrainGraceMs?: number;
-  /** Called once when the launched process exits, in the foreground or in
-   *  the background, before a foreground result exists. */
-  onExited?: () => void;
+  /** Called at actual exit in either mode, or with null on a failed launch. */
+  onExited?: (code: number | null) => Promise<void> | void;
   onForegroundSettled?: (settled: { readonly foreground: ForegroundView; readonly executionOutputTail: string }) => void;
 };
 

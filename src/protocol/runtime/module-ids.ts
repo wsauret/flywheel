@@ -59,6 +59,7 @@ export const MODULE_IDS = [
   "recall",
   "reclaim-storage",
   "remote",
+  "review",
   "side-question",
   "skills",
   "spotlight",

@@ -45,7 +45,8 @@ const SUBSCRIPTION: AuthProviderStatus = {
 }
 
 /** The sheets that modules register, by the id of their surface. */
-const MODULE_SHEETS = new Map(WEB_MODULES.flatMap((module: WebModule) => module.surfaces ?? []).flatMap((surface) => "sheet" in surface ? [[surface.id, surface.sheet]] : []))
+const MODULE_SHEETS = new Map(WEB_MODULES.flatMap((module: WebModule) => module.surfaces ?? []).flatMap((surface) => "sheet" in surface ? [[surface.id, surface.sheet] as const] :
+  "workspace" in surface ? [[surface.id, () => <surface.workspace place={{ docked: true, covered: false, onClose() {}, onBack: undefined }} />] as const] : []))
 
 /** Draws a surface that its module does not register. `followRun` hands over the detail of the workflow `run`, and again
  *  after each `publishRun`. */
@@ -111,6 +112,13 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         configSnapshot: () => later("configSnapshot", () => ({ snapshotPosition: 0, config: configView({ header: ["context", "money-spent", "time"] }) })),
         serverSuggestion: () => ({ address: null }),
         "provider_models.query": (request) => later("provider_models.query", () => catalog(request)),
+        reviewSnapshot: () => ({ snapshotPosition: 0, view: { revision: 0, checkpoint: null, comments: [] } }),
+        reviewFiles: ({ sessionId, scope = "all" }) => later("reviewFiles", () => ({ ok: true as const, value: {
+          snapshot: sessionId, scope, checkpoint: null, warnings: [],
+          repositories: [{ id: "repo", label: "Project", cut: false, folders: [], files: [
+            { id: "one", version: "first", path: `file-of-${sessionId}.ts`, status: "modified" as const, additions: 1, deletions: 0, binary: false },
+          ] }],
+        } })),
         promptSections: ({ sessionId }) => later("promptSections", answersOf(sessionId).sections),
         sessionBackgroundWork: ({ sessionId }) => later("sessionBackgroundWork", () => ({ snapshotPosition: 0, rows: [answersOf(sessionId).background()] })),
         sessionDetail: ({ sessionId }) => ({ view: detailView(catalogRow(sessionId), "c") }),
@@ -133,6 +141,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         "config.mutate": () => ({ kind: "committed", revision: 2 }),
         "model.save_effort": () => ({ label: "saved" }),
         "settings.set_module": () => ({ ok: true }),
+        "review.cancel": () => ({ ok: true }),
         "usage.open": () => usageOpenResult,
       },
     }, { ...lanes.client, subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } } })

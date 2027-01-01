@@ -76,6 +76,7 @@ function persistedMessage(message: ConversationMessage): MessageEntry["message"]
         ...(message.origin ? { origin: message.origin } : {}),
         ...(message.producer ? { producer: message.producer } : {}),
         ...(message.invocation ? { invocation: message.invocation } : {}),
+        ...(message.review ? { review: message.review } : {}),
         ...(message.submissionIds?.length ? { submissionIds: message.submissionIds } : {}),
         ...(message.replyRequired === true ? { replyRequired: true } : {}),
         ...(message.runtimeNotice === true ? { runtimeNotice: true } : {}),

@@ -42,6 +42,7 @@ Type a command at the start of the prompt, or choose it in the command palette (
 | `/report` |  |  | Send a bug report |
 | `/restart` |  |  | Restart Flywheel and keep running work |
 | `/resume` |  | `ctrl+r` | Continue an interrupted session |
+| `/review` |  |  | Read this session's changes and comment on lines |
 | `/sessions` |  | `ctrl+s` | Find, open, rename, or delete sessions |
 | `/settings` | `/config` |  | Change how Flywheel looks and works |
 | `/shortcuts` | `/hotkeys`, `/keybindings` |  | List keyboard shortcuts |

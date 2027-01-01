@@ -120,6 +120,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
     contributions: { cli: ["remote"], config: ["remote"], settings: ["remote", "remote-keep-awake"], commands: ["remote"] },
     settlesAfterAdmission: ["remote"],
   },
+  review: { contributions: { settings: ["review"], commands: ["review"] }, observers: ["repository"] },
   "side-question": { contributions: { settings: ["side-question"], commands: ["btw"] } },
   skills: {
     contributions: { tools: ["skill"], promptRosters: ["skills"], definitions: ["skills"], settings: ["skills"] },
@@ -154,6 +155,10 @@ async function observe(composition: FirstPartyModuleComposition): Promise<Capabi
     if (entry.seam === "workflow") {
       const notice = await entry.observer({ getBudgetInfo: async () => ({ remainingCalls: 4, remainingTokens: 9_999 }), getContextUse: async () => ({ promptTokens: 0, contextWindow: 0, resets: 0 }), capabilities: () => true }).onBatchSettled();
       if (notice !== null) messages.push(notice);
+      continue;
+    }
+    if (entry.seam === "repository") {
+      expect(entry.observer(NO_MODULE_SERVICES)).toBeUndefined();
       continue;
     }
     // The notify seam with no service built: a stated condition settles as a no-op.

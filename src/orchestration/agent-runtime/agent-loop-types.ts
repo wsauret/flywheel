@@ -1,3 +1,4 @@
+import type { RepositoryObserver } from "../module-contract/module-seams.js"
 import type { ProjectStateDir } from "../../infra/platform/files/project-state-directory.js";
 import type { ConnectionState } from "../../infra/substrate/events/output-blocks.js";
 import type { ChatInput } from "../../infra/substrate/events/chat-input.js";
@@ -323,6 +324,7 @@ export interface AgentLoopOptions {
   launcher?: LauncherScope;
   /** The runtimes of this runner's enabled modules, handed to the tool context. See ToolContext. */
   moduleRuntimes?: ModuleRuntimes;
+  repositoryObservers?: () => readonly RepositoryObserver[];
   persistentProcesses?: PersistentProcessClient | BridgedPersistentProcessClient;
   allowPersistentProcesses?: () => boolean | Promise<boolean>;
   afterToolCall?: AfterToolCallHook;

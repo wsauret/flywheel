@@ -6,6 +6,7 @@ import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiff, type ProvisionalDiffFile
 import type { FrontendToolEntry, FrontendToolStreamingText } from "../../../runtime/app-service-types.js"
 import type { HydratedOutputBlockBody } from "../../../transcript/transcript-protocol-types.js"
 import { MUTATION_FILE_PREVIEW_BYTES, type MutationFilesEntry } from "../../../session/mutation-evidence-protocol-types.js"
+import { parsePatch } from "../../../git/diff/patch.js"
 import { formatBytes } from "../attachments.js"
 import type { MutationFilesView, MutationPatchView } from "./mutation-evidence.js"
 import { isSkillChangeEntry } from "../../../transcript/notice-rows.js"
@@ -15,11 +16,6 @@ export type FileChangeBody =
   | { readonly kind: "advisory"; readonly message: string }
   | { readonly kind: "proposed"; readonly proposedDiff: ProvisionalDiff }
   | { readonly kind: "unavailable" }
-
-type UnifiedDiffRow =
-  | { readonly kind: "context"; readonly text: string; readonly oldLine: number; readonly newLine: number }
-  | { readonly kind: "remove"; readonly text: string; readonly oldLine: number }
-  | { readonly kind: "add"; readonly text: string; readonly newLine: number }
 
 interface FileDiffRow {
   readonly id: string
@@ -60,7 +56,7 @@ export function diffPreviewTruncated(source: number | Extract<MutationFilesEntry
   const { file, preview } = source
   if (file.patch.kind !== "retained" || file.retainedLines === 0) return false
   if (file.retainedLines > TOOL_PREVIEW_LINE_LIMIT || !preview) return true
-  if (parseUnifiedDiffRows(preview).length < file.retainedLines) return true
+  if (patchDiffRows(preview).length < file.retainedLines) return true
   // The byte bound drops incomplete rows except when it cuts the very first one.
   if (file.retainedLines !== 1 || preview.endsWith("\n")) return false
   // A JSON escape can leave up to five unused bytes when the next character does not fit.
@@ -302,34 +298,14 @@ export function removedDirectoryGroups(entries: readonly MutationFilesEntry[], f
   return { directories, ungrouped }
 }
 
-const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/
-
-/** Parses renderer-neutral rows from one file's canonical unified diff. */
-function parseUnifiedDiffRows(unifiedDiff: string): UnifiedDiffRow[] {
-  const rows: UnifiedDiffRow[] = []
-  let oldLine: number | undefined
-  let newLine: number | undefined
-  for (const line of unifiedDiff.split("\n")) {
-    const header = HUNK_HEADER.exec(line)
-    if (header !== null) {
-      oldLine = Number(header[1])
-      newLine = Number(header[2])
-      continue
-    }
-    if (oldLine === undefined || newLine === undefined) continue
-    if (line.startsWith("+")) {
-      rows.push({ kind: "add", text: line.slice(1), newLine })
-      newLine += 1
-    } else if (line.startsWith("-")) {
-      rows.push({ kind: "remove", text: line.slice(1), oldLine })
-      oldLine += 1
-    } else if (line.startsWith(" ")) {
-      rows.push({ kind: "context", text: line.slice(1), oldLine, newLine })
-      oldLine += 1
-      newLine += 1
-    }
-  }
-  return rows
+/** The rows of one file's canonical unified diff, without its hunk heads. */
+function patchDiffRows(unifiedDiff: string): Omit<FileDiffRow, "id" | "partial">[] {
+  return parsePatch(unifiedDiff).rows.flatMap((row) => row.kind === "hunk" ? [] : [{
+    kind: row.change === "same" ? "context" : row.change,
+    text: row.text,
+    ...(row.old === undefined ? {} : { oldLine: row.old }),
+    ...(row.new === undefined ? {} : { newLine: row.new }),
+  }])
 }
 
 /** Preserves producer row identities and unknown coordinates without inventing line numbers. */
@@ -381,7 +357,7 @@ export function fileDiffFiles(
       const isExpanded = typeof expanded === "function" ? expanded({ id: file.path, path: file.displayPath }) : expanded
       // A collapsed file shows its page preview, so it has its final rows before any patch read.
       const text = isExpanded ? expandedPatchText(patch?.text, entry.preview) : entry.preview
-      const allRows = text === undefined ? [] : parseUnifiedDiffRows(text)
+      const allRows = text === undefined ? [] : patchDiffRows(text)
       const selected = isExpanded ? allRows : allRows.slice(0, TOOL_PREVIEW_LINE_LIMIT)
       const readStatus = isExpanded ? patch?.status ?? "idle" as const : entry.preview === undefined ? "idle" as const : "ready" as const
       return [{

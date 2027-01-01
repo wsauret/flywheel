@@ -6,7 +6,7 @@ import { redactMessage } from "../../../session/conversation/redact-message.js";
 import { pairToolResultsForProvider } from "../../../session/conversation/tree/provider-tool-pairing.js";
 
 import type { AgentLoopOptions, AgentLoopPersistence, AgentLoopSeed, HistorySink } from "../../agent-loop-types.js";
-import type { UserInputProducer } from "../../../../infra/substrate/events/chat-input.js";
+import type { ChatInput, UserInputProducer } from "../../../../infra/substrate/events/chat-input.js";
 import type { AssistantProvenance } from "./assistant-message-settlement.js";
 import { executionEnvironmentOf } from "../../tools/environment/local-environment.js";
 import { toolResultMessages, type ToolResultEntry } from "./agent-state.js";
@@ -68,6 +68,7 @@ function createLoopUserWriter(
 /** The provenance and delivery ids that one loop input carries from its producer. */
 export interface LoopUserMetadata {
   readonly invocation?: { label: string; args?: string };
+  readonly review?: ChatInput["review"];
   readonly dispatchIds?: readonly string[];
   readonly backgroundNotificationIds?: readonly string[];
   readonly origin?: "human";
@@ -78,11 +79,12 @@ export interface LoopUserMetadata {
 
 /** Assembles one loop input while preserving the provenance and delivery ids of its producer. */
 function loopUserMessage(content: string | ContentBlock[], metadata: LoopUserMetadata): ConversationMessage {
-  const { invocation, dispatchIds, backgroundNotificationIds, origin, submissionIds, producer, runtimeNotice } = metadata;
+  const { invocation, review, dispatchIds, backgroundNotificationIds, origin, submissionIds, producer, runtimeNotice } = metadata;
   return {
     kind: "user", content,
     ...(origin ? { origin } : {}),
     ...(invocation ? { invocation } : {}),
+    ...(review ? { review } : {}),
     ...(submissionIds?.length ? { submissionIds } : {}),
     ...(producer ? { producer } : {}),
     ...(dispatchIds?.length ? { dispatchIds } : {}),

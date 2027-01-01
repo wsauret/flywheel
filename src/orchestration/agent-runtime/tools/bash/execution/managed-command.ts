@@ -85,6 +85,7 @@ type ManagedCommandSource =
   | { readonly observed: Promise<ManagedCommandEnd> };
 
 interface ManagedCommandInput {
+  readonly onExited?: (code: number | null) => Promise<void> | void;
   /** The handover owner retires evidence together with the durable row. */
   readonly handedOver?: boolean;
   readonly source: ManagedCommandSource;
@@ -480,6 +481,7 @@ export function startManagedCommand(input: ManagedCommandInput): ManagedCommand 
     }
     commandExited = true;
     clearDeadline();
+    if (input.onExited) await input.onExited(end.kind === "exited" ? end.code : null);
     // A launch that died before the script ran leaves its reason on the
     // parent-side stderr, which can still be in the pipe after the exit.
     await settleWithin(stderrDrained, input.postExitDrainGraceMs);

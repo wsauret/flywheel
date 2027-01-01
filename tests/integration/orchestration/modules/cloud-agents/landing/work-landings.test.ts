@@ -635,7 +635,11 @@ test("a landing leaves one record with the net change of each file, no file.chan
   // The session's store takes no more facts, which the landing states without another verdict.
   recorder.writer.dispose()
   agent.write("late.txt", "late\n")
-  const unrecorded = await agent.land({ record })
+  const observations: unknown[] = []
+  const unrecorded = await agent.land({
+    record: { ...record, repositoryObservers: () => [{ landing: async event => { observations.push(event) } }] },
+  })
+  expect(observations).toMatchObject([{ applied: [home.at("late.txt")], complete: false }])
   expect(unrecorded).toMatchObject({ kind: "landed", published: ["late.txt"], unrecorded: expect.any(String) })
   expect(unrecorded).not.toHaveProperty("evidence")
   expect(store.read({ sessionId: "a" })).toHaveLength(2)

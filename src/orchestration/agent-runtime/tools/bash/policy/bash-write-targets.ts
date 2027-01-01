@@ -116,7 +116,7 @@ const POWERSHELL_DIRECTORIES = new Map([
 
 /** Analyze every statement before spawning. Analyzer failures, including its
  * work budget, propagate to the shared fail-open, coalesced warning boundary. */
-export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission): Promise<WriteViolation | null> {
+export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission, place?: (id: number, cwd: string | null) => void): Promise<WriteViolation | null> {
   const dialect = scope.dialect ?? "bash";
   let remainingNodes = 100_000;
   const unplaceable = (effect: string, raw: string): never => { throw new RefusedWrite({ kind: "unplaceable", effect, raw }); };
@@ -197,6 +197,7 @@ export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission
         : extractShellCommand(node);
       const unwrapped = unwrapShellCommand(extracted, commandState, dialect, state);
       const { command, state: effective } = unwrapped;
+      if (depth === 0 && command.name === "git") place?.(node.id, effective.cwd);
       if (unwrapped.exhausted) return unplaceable("wrapper", extracted.name);
       if ("payload" in unwrapped) { state.absorbFilesystem(await payload(unwrapped.payload ?? null, extracted.rawArgs.join(" "), effective, depth)); return shellFlow(state); }
       if (["bash", "sh", "zsh", "dash", "ksh", "eval", "trap"].includes(command.name)) {

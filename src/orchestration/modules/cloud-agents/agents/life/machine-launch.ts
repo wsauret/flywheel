@@ -1,5 +1,6 @@
 /** Brings an agent a machine that has its files: the request, the connection, the tool host of this build, and the files. */
 
+import type { ServedProject } from "../../../../module-contract/module-execution-environments.js"
 import { randomUUID } from "node:crypto"
 import { Log } from "../../../../../infra/diagnostics/log.js"
 import type { ProjectStateDir } from "../../../../../infra/platform/files/project-state-directory.js"
@@ -35,6 +36,7 @@ const SILENT_MS = 2 * 60_000
 
 /** What the agents of one project share. */
 export interface MachineProject {
+  readonly repositoryObservers?: ServedProject["repositoryObservers"]
   readonly projectRoot: string
   readonly stateDir: ProjectStateDir
   readonly landings: WorkLandings

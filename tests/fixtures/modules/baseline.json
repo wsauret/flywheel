@@ -1558,6 +1558,13 @@
         "keybinding": null
       },
       {
+        "id": "review",
+        "title": "Review",
+        "description": "Read this session's changes and comment on lines",
+        "aliases": [],
+        "keybinding": null
+      },
+      {
         "id": "find",
         "title": "Find in transcripts",
         "description": "Search the text of this session or all sessions",
@@ -1999,6 +2006,7 @@
       "recall",
       "reclaim-storage",
       "remote",
+      "review",
       "side-question",
       "skills",
       "spotlight",

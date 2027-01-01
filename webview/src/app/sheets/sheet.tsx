@@ -150,7 +150,7 @@ export function Sheet(props: {
         <Show when={props.search}>{search => <div class="sheet-filter">{search()}</div>}</Show>
         <Show when={props.pane} fallback={
           <div class="sheet-body scroll-edges" ref={(el) => { body = el; scrollEdges(el) }} onScroll={remember}><div><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></div></div>
-        }>{props.children}</Show>
+        }><ReadingMarks.Provider value={addMark}>{props.children}</ReadingMarks.Provider></Show>
         <SheetNotUpdated marks={marks()} />
         <Show when={props.footer}>{(footer) => <footer class="sheet-footer">{footer()}</footer>}</Show>
       </section>

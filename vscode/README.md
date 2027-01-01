@@ -27,6 +27,10 @@ Select code and add it to your message, or attach files, symbols, and problems w
 
 Every action is also in the command palette under **Flywheel:**, such as **Flywheel: Open panel** and **Flywheel: Mention a project file**. To give one a key of your own, use VS Code's Keyboard Shortcuts.
 
+### Review the changes in a session
+
+Open **Review** to read the session's Git changes. Select a line or range on either side of a diff and save a draft. Send all drafts together to the agent. **Finish review** saves your place across clients, so you can return to just the new changes.
+
 ### Close the window while the work continues
 
 Agents work in a background service, so you can reload or close VS Code in the middle of a job. The panel shows the same session when you come back. If Flywheel crashes or updates, running work picks up again by itself.

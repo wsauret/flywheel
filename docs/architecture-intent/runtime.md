@@ -551,3 +551,7 @@ Interactive clients report project opens. The account service checks global cons
 
 The host owns the project and its cloud installation. Only the existing execution environment owns workspace tools and returns changes there.
 Because: A second coordinator would give one project two owners of its files and running commands.
+
+## ARCH-RUNTIME-113: Review reads diffs from Git on demand
+
+The Review module owns private session records of exclusive branch ownership, incorporated upstream revisions, publication commits and reviewed versions. Git is the only source of diffs. Review reads diffs only for an open review, in bounded and cancelable processes outside the executor thread. Shell timing does not determine commit ownership.

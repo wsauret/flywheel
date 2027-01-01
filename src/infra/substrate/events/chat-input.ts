@@ -1,3 +1,4 @@
+import { commentsText, type SentReview } from "./message-text.js"
 import type { SessionRelation } from "./chat-input-schema.js"
 
 /** One file that rides with a message: an image pasted or chosen on the
@@ -75,6 +76,8 @@ export interface ChatInput {
   readonly text: string
   readonly attachments?: readonly ChatAttachment[]
   readonly invocation?: ChatInvocation
+  /** A review replaces the display text with escaped comments for the model. */
+  readonly review?: readonly SentReview[]
   /** Client submissions represented by this input. They survive
    *  persistence and joins, and let a client replace its local row. A
    *  person's message with exactly one submission is also recorded under
@@ -97,8 +100,20 @@ export type ChatInputContentBlock =
 
 export type ChatInputLike = string | ChatInput
 
+/** The transcript and the sender show the same words, without the model's markup. */
+export function reviewText(review: readonly SentReview[]): string {
+  return review.map(({ root, comments }) => [
+    root,
+    ...comments.map(({ anchor: { path, line, endLine, side, quote }, body }) => {
+      const span = line === endLine ? `${line}` : `${line}-${endLine}`
+      return [`${path}:${span} (${side})`, ...quote.map(text => `> ${text}`), body].join("\n")
+    }),
+  ].join("\n\n")).join("\n\n")
+}
+
 export function chatInputText(input: ChatInputLike): string {
-  return typeof input === "string" ? input : input.text
+  if (typeof input === "string") return input
+  return input.review ? reviewText(input.review) : input.text
 }
 
 export function normalizeChatInput(input: ChatInputLike): ChatInput {
@@ -120,9 +135,10 @@ export function chatInputImages(input: ChatInputLike): readonly { readonly media
  *  become model content. */
 export function chatInputContent(input: ChatInputLike): string | ChatInputContentBlock[] {
   const normalized = normalizeChatInput(input)
-  if (!normalized.attachments || normalized.attachments.length === 0) return normalized.text
+  const text = normalized.review ? normalized.review.map(commentsText).join("\n\n") : normalized.text
+  if (!normalized.attachments || normalized.attachments.length === 0) return text
   return [
-    { type: "text", text: normalized.text },
+    { type: "text", text },
     ...normalized.attachments.map(attachmentBlock),
   ]
 }

@@ -1,3 +1,4 @@
+import type { RepositoryObserver } from "../../module-contract/module-seams.js"
 import type { Redacted } from "effect";
 import type { CapabilityAdmission, CapabilityGrant, CapabilityRequest, ModulePolicy } from "../../config/policy/module-policy.js";
 import type { ProjectStateDir } from "../../../infra/platform/files/project-state-directory.js";
@@ -550,6 +551,7 @@ export interface ToolContext {
   /** The runtimes of this runner's enabled modules, read by execution gates
    *  through their typed handles. Absent, every gate sees no runtime. */
   moduleRuntimes?: ModuleRuntimes;
+  repositoryObservers?: () => readonly RepositoryObserver[];
   /** Validated handoff capture and behavior. Present only when the handoff
    *  tool is available, so invalid partial configurations are unrepresentable. */
   handoff?: {

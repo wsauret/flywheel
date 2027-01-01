@@ -14,6 +14,21 @@ import { ownedCommandResult } from "../../../../../helpers/owned-command-fake.js
 import { capabilityAccessHolding, makeContext } from "../_fixtures.js";
 import { bashExecution, dispatchTool, makeMockOps, makeMockOwnedProcess, ownedSpawnProbe } from "./_bash-fixtures.js";
 
+import { repositoryCommands } from "../../../../../../src/orchestration/agent-runtime/tools/bash/bash-write-credit.js";
+import { interceptBashCommand, type ResolvedShellCommands } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
+
+it("observes literal Git placement independently of the commit message and redirections", async () => {
+  async function commands(command: string) {
+    let resolved: ResolvedShellCommands | undefined;
+    await interceptBashCommand(command, { onResolved: parsed => { resolved = parsed; } });
+    return repositoryCommands(command, resolved);
+  }
+  for (const message of ['-m "$msg"', '-m "$(cat <<EOF\nbody\nEOF\n)"', '-F - <<EOF\nbody\nEOF', '-m "title\nbody"']) {
+    expect((await commands(`git -C ../wt commit ${message}`))[0]?.slice(0, 3)).toEqual(["-C", "../wt", "commit"]);
+  }
+  expect(await commands('git -C "$dir" commit -m change')).toEqual([undefined]);
+  expect(await commands("git worktree add -b task ../wt 2>&1")).toEqual([["worktree", "add", "-b", "task", "../wt"]]);
+});
 beforeAll(async () => {
   await loadBashParser();
 });

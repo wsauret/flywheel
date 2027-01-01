@@ -104,6 +104,7 @@ export const RUNTIME_UI_PATCH_FIXTURES = {
   "reclaim_storage.changed": workspacePatch({ kind: "reclaim_storage.changed", storage: { usage: { storeBytes: 2048, reclaimableBytes: 1024 }, lastReclaim: null } }, "reclaim_storage"),
   "cloud_agents.changed": workspacePatch({ kind: "cloud_agents.changed", cloudAgents: runningView }, "cloud_agents"),
   "remote.changed": workspacePatch({ kind: "remote.changed", remote }, "remote"),
+  "review.changed": sessionPatch({ kind: "review.changed", view: { revision: 1, checkpoint: 1, comments: [] } }, "review_view"),
   "side-question.changed": {
     cursor: sideQuestionCursor("session-1"), position: 17, prevPosition: 11,
     payload: { kind: "side-question.changed", view: {

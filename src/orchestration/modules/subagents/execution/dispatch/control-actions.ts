@@ -40,6 +40,7 @@ export type SubagentLaunch = {
 } & ChildLaunch | { readonly ok: false; readonly error: SubagentResult }
 
 export interface SubagentContext {
+  readonly repositoryObservers?: ToolContext["repositoryObservers"]
   readonly assignment?: ChildAssignment
   spawnOwned?: ToolContext["spawnOwned"]
   executionCwd: string

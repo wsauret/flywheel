@@ -344,7 +344,7 @@ export function createConversationTreeWriterController(
   }
 
   /** Durable delivery of an accepted message: model-visible content plus the
-   *  invocation display metadata the transcript projector renders from. A
+   *  invocation or review metadata the transcript projector renders from. A
    *  message from another session keeps its producer and claims no human
    *  origin. The dispatch ids ride along so the committing append retires
    *  their cells. */
@@ -355,6 +355,7 @@ export function createConversationTreeWriterController(
       content: chatInputContent(input),
       ...(normalized.producer?.kind === "session" ? { producer: normalized.producer } : { origin: "human" as const }),
       ...(normalized.invocation ? { invocation: normalized.invocation } : {}),
+      ...(normalized.review ? { review: normalized.review } : {}),
       ...(normalized.submissionIds?.length ? { submissionIds: normalized.submissionIds } : {}),
       ...(normalized.dispatchIds && normalized.dispatchIds.length > 0 ? { dispatchIds: normalized.dispatchIds } : {}),
     }
@@ -393,6 +394,7 @@ export function createConversationTreeWriterController(
         text: cell.text,
         ...(cell.attachments?.length ? { attachments: cell.attachments } : {}),
         ...(cell.invocation ? { invocation: cell.invocation } : {}),
+        ...(cell.review ? { review: cell.review } : {}),
         ...(cell.submissionIds?.length ? { submissionIds: cell.submissionIds } : {}),
         ...(cell.producer ? { producer: cell.producer } : {}),
         dispatchIds: [cell.key],

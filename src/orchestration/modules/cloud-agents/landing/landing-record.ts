@@ -1,3 +1,4 @@
+import type { ServedProject } from "../../../module-contract/module-execution-environments.js"
 import { isUtf8 } from "node:buffer"
 import { Log } from "../../../../infra/diagnostics/log.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
@@ -15,6 +16,7 @@ const log = Log.create({ service: "cloud-machine-landing" })
 
 /** Where the record of a landing goes, and whose work it is. */
 export interface LandingRecordTarget {
+  readonly repositoryObservers?: ServedProject["repositoryObservers"]
   /** The writer of the agent's session. */
   readonly writer: Pick<FileMutationFactWriter, "stageSessionContentNodes" | "record">
   readonly conversationId: string
@@ -38,6 +40,8 @@ interface FileVersion { readonly content: Uint8Array; readonly sha256?: string |
 export class LandingRecord {
   /** The newest entry of each file of the work that the project holds. */
   readonly #held = new Map<string, MutationEvidenceEntry>()
+  // Publication survives a failure to stage or store its evidence.
+  readonly #applied = new Set<string>()
   readonly #notApplied: MutationEvidenceEntry[] = []
   readonly #budget = createMutationDiffBudget()
   readonly #stage: StageSessionContentNodes | undefined
@@ -63,6 +67,7 @@ export class LandingRecord {
    *  held of the file at `path`, and is not offered to attribution. */
   async holds(path: string, canonicalPath: string, before: FileVersion | undefined, after: FileVersion | undefined): Promise<void> {
     if (!this.#stage) return
+    this.#applied.add(canonicalPath)
     const versions = [before, after].flatMap(version => version ? [version.content] : [])
     // A name that is not UTF-8 has no exact text, and stored text must be exact.
     const file = { mutationId: `${this.id}:${this.#changes++}`, path: canonicalPath.toWellFormed(), displayPath: path.toWellFormed() }
@@ -93,8 +98,18 @@ export class LandingRecord {
    *  answered. */
   async settle(outcome: "landed" | "conflict" | "failed"): Promise<RecordOutcome> {
     publishFileMutationAttribution(this.#attributed())
-    if (!this.target || !this.#stage || (outcome !== "landed" && this.#held.size === 0 && this.#failure === undefined)) return {}
+    if (!this.target) return {}
     const { writer, conversationId, sessionIds } = this.target
+    const observers = this.target.repositoryObservers?.()
+    const observed = async (result: RecordOutcome) => {
+      if (observers?.length) {
+        const applied = [...this.#applied]
+        const complete = outcome === "landed" && this.#notApplied.length === 0 && !!result.evidence
+        await Promise.allSettled(observers.map(async observer => observer.landing?.({ sessionIds, conversationId, applied, complete })))
+      }
+      return result
+    }
+    if (!this.#stage || (outcome !== "landed" && this.#held.size === 0 && this.#failure === undefined)) return observed({})
     try {
       if (this.#failure !== undefined) throw new Error(this.#failure)
       const mutationEvidence = await buildMutationEvidence([...this.#held.values(), ...this.#notApplied], this.#stage)
@@ -103,11 +118,11 @@ export class LandingRecord {
         payload: { landingId: this.id, base: this.base, conversationId, sessionIds, outcome, mutationEvidence },
       }))
       if (!stored) throw new Error("the session's store refused the record")
-      return { evidence: mutationEvidence }
+      return observed({ evidence: mutationEvidence })
     } catch (error) {
       const unrecorded = errorMessage(error)
       log.warn("the record of a landing could not be written", { landingId: this.id, sessionId: sessionIds[0], error: unrecorded })
-      return { unrecorded }
+      return observed({ unrecorded })
     }
   }
 

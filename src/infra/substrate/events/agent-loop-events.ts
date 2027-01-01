@@ -6,7 +6,7 @@
  * "policy" that returns messages; producers own their predicates, and once a
  * predicate fires, the producer pushes into the input source directly.
  */
-import type { ChatAttachment, ChatInputLike, ChatInvocation, UserInputProducer } from "./chat-input.js";
+import type { ChatAttachment, ChatInput, ChatInputLike, ChatInvocation, UserInputProducer } from "./chat-input.js";
 import { chatInputText, normalizeChatInput } from "./chat-input.js";
 
 /** `human` is the person. `session` is another session: visible, but never
@@ -28,6 +28,7 @@ export type AgentLoopMessageInput = {
   /** Inline step/skill invocation display metadata, carried so the durable
    *  user message records how the transcript should render it. */
   invocation?: ChatInvocation;
+  readonly review?: ChatInput["review"];
   /** Client display correlation retained with the durable human message. */
   submissionIds?: readonly string[];
   /** In-flight recovery keys of the queued dispatches this input carries, so
@@ -65,6 +66,7 @@ export function messageInput(
     text: chatInputText(normalized),
     ...(normalized.attachments && normalized.attachments.length > 0 ? { attachments: normalized.attachments } : {}),
     ...(normalized.invocation ? { invocation: normalized.invocation } : {}),
+    ...(normalized.review ? { review: normalized.review } : {}),
     ...(normalized.submissionIds?.length ? { submissionIds: normalized.submissionIds } : {}),
     ...(normalized.dispatchIds && normalized.dispatchIds.length > 0 ? { dispatchIds: normalized.dispatchIds } : {}),
     ...(normalized.producer ? { producer: normalized.producer } : {}),

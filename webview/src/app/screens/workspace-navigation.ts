@@ -1,6 +1,12 @@
-import { batch, createSignal, type Accessor } from "solid-js"
+import { batch, createSignal, type Accessor, type Component } from "solid-js"
 import type { ClientSheetId } from "../../../../src/protocol/client/host/host-contract.js"
+import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
 import type { WebSheetFocus } from "../client-context.js"
+
+interface ModuleWorkspace {
+  readonly moduleId: ModuleId
+  readonly workspace: Component<{ readonly place: WorkspacePlace }>
+}
 
 interface Destination {
   readonly id: ClientSheetId
@@ -30,7 +36,7 @@ function keepsOrigin(origin: ClientSheetId | undefined, next: ClientSheetId) {
 /** Owns page-local workspace and modal destinations, independent of session selection. */
 export function createWorkspaceNavigation(canDock: Accessor<boolean>) {
   const [path, setPath] = createSignal<readonly Destination[]>([])
-  const [workspace, setWorkspace] = createSignal<"background" | "status">()
+  const [workspace, setWorkspace] = createSignal<"background" | "status" | ModuleWorkspace>()
   const docked = () => canDock() && workspace() !== undefined
   const nestedWorkspace = () => workspace() !== undefined && path().at(-1)?.id === workspace()
   const dockedFromSettings = () => docked() && nestedWorkspace()
@@ -49,7 +55,7 @@ export function createWorkspaceNavigation(canDock: Accessor<boolean>) {
     workspace,
     docked,
     /** The modal sheet in front. */
-    sheet: (): ClientSheetId | undefined => dockedFromSettings() ? undefined : path().at(-1)?.id ?? (docked() ? undefined : workspace()),
+    sheet: () => dockedFromSettings() ? undefined : path().at(-1)?.id ?? (docked() ? undefined : workspace()),
     /** The other mounted sheets, each over the one before it and all under the workspace destination. */
     sheets: () => path().flatMap(({ id }) => id === "status" || id === "background" ? [] : [id]),
     focus: (id: ClientSheetId) => path().find(destination => destination.id === id)?.focus,
@@ -71,11 +77,11 @@ export function createWorkspaceNavigation(canDock: Accessor<boolean>) {
       onClose: () => batch(() => { closePanel(); child.close() }),
       onBack: undefined,
     }),
-    open: (id: ClientSheetId, focus?: WebSheetFocus) => batch(() => {
+    open: (id: ClientSheetId | ModuleWorkspace, focus?: WebSheetFocus) => batch(() => {
       const origin = path().at(-1)?.id
-      if (id === "background" || id === "status") {
+      if (typeof id !== "string" || id === "background" || id === "status") {
         setWorkspace(id)
-        if (origin === "settings") setPath(current => [...current, { id, focus }])
+        if (typeof id === "string" && origin === "settings") setPath(current => [...current, { id, focus }])
         else clearModal()
       } else {
         // Without room to dock, the workspace destination is a sheet like any
