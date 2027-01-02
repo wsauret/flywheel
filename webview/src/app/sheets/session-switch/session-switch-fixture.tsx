@@ -116,7 +116,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         reviewTotalsSnapshot: () => ({ snapshotPosition: 0, totals: null }),
         reviewFiles: ({ sessionId, scope = "all" }) => later("reviewFiles", () => ({ ok: true as const, value: {
           snapshot: sessionId, scope, checkpoint: null, warnings: [],
-          repositories: [{ id: "repo", label: "Project", cut: false, folders: [], files: [
+          repositories: [{ id: "repo", label: "Project", cut: false, folders: [], others: [], files: [
             { id: "one", version: "first", path: `file-of-${sessionId}.ts`, status: "modified" as const, additions: 1, deletions: 0, binary: false },
           ] }],
         } })),

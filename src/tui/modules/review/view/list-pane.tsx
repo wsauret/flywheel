@@ -5,6 +5,7 @@ import { ControlledTextField } from "../../../components/controls/controlled-tex
 import { useHoverHighlight } from "../../../components/controls/use-hover-highlight.js"
 import { useTheme } from "../../../context/theme.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
+import { BOLD } from "../../../terminal/text-attributes.js"
 import { TOOLBAR_ROWS } from "../file-list.js"
 import { lineCountWords } from "../../../../protocol/git/diff/line-counts.js"
 import type { ReviewModel } from "../model.js"
@@ -33,7 +34,9 @@ export function ListPane(props: { readonly model: ReviewModel }) {
     </box>
     <box flexDirection="column" flexGrow={1} onMouseScroll={wheel}>
       <Show when={list().rows().length > 0} fallback={<text selectable={false} fg={theme.textMuted}>{list().filtered() ? " No matching files" : " No files"}</text>}>
-        <For each={shown(list().rows(), list().top(), list().fileRows())}>{(row) => <TreeRow model={props.model} row={row} />}</For>
+        <For each={shown(list().rows(), list().top(), list().fileRows())}>{(row) => row.kind === "heading"
+          ? <text selectable={false} height={1} flexShrink={0} wrapMode="none" fg={theme.textMuted} attributes={BOLD}>{truncateToWidth(` ${row.name}`, width())}</text>
+          : <TreeRow model={props.model} row={row} />}</For>
       </Show>
     </box>
   </box>
@@ -52,7 +55,7 @@ function useMark(props: { readonly model: ReviewModel }, key: () => string) {
   }
 }
 
-function TreeRow(props: { readonly model: ReviewModel; readonly row: FileListRow }) {
+function TreeRow(props: { readonly model: ReviewModel; readonly row: Exclude<FileListRow, { readonly kind: "heading" }> }) {
   const { theme } = useTheme()
   const mark = useMark(props, () => props.row.key)
   const row = untrack(() => props.row)
@@ -70,7 +73,7 @@ function TreeRow(props: { readonly model: ReviewModel; readonly row: FileListRow
   }
   return <box flexDirection="row" height={1} flexShrink={0} gap={1} paddingRight={1} selectable={false} backgroundColor={mark.background()} {...mark.handlers} onMouseDown={() => { props.model.list.open(row.key) }}>
     <text selectable={false} flexGrow={1} wrapMode="none" fg={color()}>
-      <span style={{ fg: mark.barColor() }}>{mark.bar()}</span>{indent()}<span style={{ fg: theme.textMuted }}>{row.kind === "folder" ? row.lazy || props.model.list.folded().has(row.path) ? "▸ " : "▾ " : "  "}</span>{name()}
+      <span style={{ fg: mark.barColor() }}>{mark.bar()}</span>{indent()}<span style={{ fg: theme.textMuted }}>{row.kind === "folder" ? row.lazy || props.model.list.folded().has(row.key) ? "▸ " : "▾ " : "  "}</span>{name()}
     </text>
     <Show when={drafts()}><text selectable={false} flexShrink={0} fg={theme.primary}>{drafts()}</text></Show>
     <Show when={viewed()}><text selectable={false} flexShrink={0} fg={theme.textMuted}>{viewed()}</text></Show>

@@ -1,318 +1,501 @@
 import { expect, setDefaultTimeout, test } from "bun:test"
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
-import { ownedCommandRunner } from "../../../../../src/infra/owned-command.js"
-import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
-import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
-import { repositoryCommands } from "../../../../../src/orchestration/agent-runtime/tools/bash/bash-write-credit.js"
-import { interceptBashCommand, type ResolvedShellCommands } from "../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js"
 import { LandingRecord } from "../../../../../src/orchestration/modules/cloud-agents/landing/landing-record.js"
 import { recordReview } from "../../../../../src/orchestration/modules/review/facts.js"
-import { sameGeneration } from "../../../../../src/orchestration/modules/review/generation.js"
-import { NOTHING_REVIEWED } from "../../../../../src/orchestration/modules/review/git/checkpoint.js"
-import { createReviewFrames } from "../../../../../src/orchestration/modules/review/git/frames.js"
-import { createReviewOwnership } from "../../../../../src/orchestration/modules/review/ownership.js"
-import { heldReview } from "../../../../../src/orchestration/modules/review/state.js"
-import { unclaimedWork } from "../../../../../src/orchestration/modules/review/unclaimed.js"
 import { createSessionFactWriter } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js"
-import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../../../fixtures/runtime-supervisor-fixtures.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
-import { unguardedSpawnOwned } from "../../../../helpers/real-process-fixture.js"
+import { COMMIT, fill, fixtureIn, record, REMOVE, WORKTREE, write } from "./_ownership-fixture.js"
 
 setDefaultTimeout(60_000)
 
-const temporary = temporaryDirectories()
-const editsIn = (checkout: string) => `project: The uncommitted edits in ${checkout} are not included. Review cannot tell who made them.`
-const commitOutside = (commit: string) => `project: Commit ${commit} is not included. Review cannot confirm that this session made it.`
+const fixture = fixtureIn(temporaryDirectories())
 
-async function fixture(cleanup: AsyncDisposableStack) {
-  const base = realpathSync(temporary("review-owner-"))
-  const root = join(base, "project")
-  const checkout = join(base, "wt")
-  mkdirSync(root)
-  const ctx = createSupervisorTestContext(join(base, "state"))
-  cleanup.defer(() => disposeSupervisorTestContext(ctx))
-  const sessionId = await ctx.manager.createChat({ name: "Owner" })
-  const reader = asAsyncEventReadSurface(ctx.store)
-  const writer = asAsyncEventWriter(ctx.store)
-  const launcher = { spawnOwned: unguardedSpawnOwned() }
-  const services = { directories: { projectRoot: root }, projectionReader: reader, eventWriter: writer, launcher }
-  const observer = createReviewOwnership(services)
-  cleanup.defer(() => observer.dispose())
-  const history = heldReview(reader, sessionId)
-  const frames = createReviewFrames({ reader, writer, stateDir: projectStateDir(ctx.baseDir), command: ownedCommandRunner(launcher), sameGeneration })
-  const execute = (raw: string) => Bun.$`${{ raw }}`.cwd(root).env({
-    ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@example.com", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@example.com",
-  }).quiet()
-  const shell = async (raw: string) => (await execute(raw)).text().trim()
-  await shell("git init -q -b main && git commit -q --allow-empty -m base")
-  const run = async (command: string, expectedExit = 0) => {
-    let resolved: ResolvedShellCommands | undefined
-    const placement = { cwd: root, env: process.env }
-    expect(await interceptBashCommand(command, { placement, onResolved: parsed => { resolved = parsed } })).toBeNull()
-    const settle = await observer.checkout({ sessionId, cwd: root, commands: repositoryCommands(command, resolved) })
-    const { exitCode } = await execute(command).nothrow()
-    expect(exitCode).toBe(expectedExit)
-    await settle?.(exitCode)
-  }
-  /** What Review says that it leaves out. */
-  const leftOut = async () => unclaimedWork(ownedCommandRunner(launcher), reader, await history.replay(), new AbortController().signal)
-  async function files(expectedWarnings: string[] = []) {
-    const { sources, warnings } = await history.replay()
-    const result = await frames.open(sessionId, sources, { checkpoint: null, ...NOTHING_REVIEWED }, undefined, new AbortController().signal)
-    if (!result.ok) throw new Error(result.error)
-    expect([...warnings, ...await leftOut(), ...result.value.warnings]).toEqual(expectedWarnings)
-    return result.value.repositories.flatMap(repo => repo.files.map(file => file.path))
-  }
-  const finish = () => recordReview(writer, sessionId, { type: "review.finished", payload: { files: [], packs: [] } })
-  const publish = async () => {
-    const commit = await shell("git -C ../wt rev-parse HEAD")
-    await observer.publication({ kind: "verified", sessionId, checkout, commonDir: join(root, ".git"), files: ["mine"], commit })
-  }
-  const mine = async () => {
-    writeFileSync(join(checkout, "mine"), "mine")
-    await run("git -C ../wt add mine && git -C ../wt commit -qm mine")
-  }
-  const commitOf = async (directory: string) => (await shell(`git -C ${directory} rev-parse HEAD`)).slice(0, 9)
-  async function foreignLanding(recorded: boolean) {
-    await observer.dispose()
-    const other = await ctx.manager.createChat({ name: "Other" })
-    const resumed = createReviewOwnership({ ...services, projectionReader: asAsyncEventReadSurface(ctx.store) })
-    cleanup.defer(() => resumed.dispose())
-    const foreignWriter = createSessionFactWriter({ writer, sessionId: other })
-    cleanup.defer(() => foreignWriter.dispose())
-    const landing = new LandingRecord("foreign", "snapshot", {
-      sessionIds: [other], conversationId: "other", repositoryObservers: () => [resumed],
-      writer: {
-        stageSessionContentNodes: foreignWriter.stageSessionContentNodes,
-        record(fact) {
-          if (!recorded) foreignWriter.dispose()
-          return foreignWriter.record(fact)
-        },
+test.each([
+  ["a new branch", "true", "git worktree add -q -b task ../wt"],
+  ["a new branch, named after the path", "true", "git worktree add -q ../wt -b task main 2>&1 | tail -2"],
+  ["an existing branch", "git branch task", "git worktree add -q ../wt task"],
+  ["no branch", "true", "git worktree add -q --detach ../wt"],
+  ["a path that only the shell knows", "true", "W=../wt; git worktree add -q -b task $W"],
+  ["a worktree from before the chat", "git worktree add -q -b task ../wt", "git -C ../wt add -A"],
+  ["a worktree from before the chat, without a branch", "git worktree add -q --detach ../wt", "git -C ../wt add -A"],
+  ["an add that failed first", "true", "git worktree add ../wt -b task absent || git worktree add -q ../wt -b task"],
+])("edits and commits of the chat count in a worktree with %s", async (_name, before, command) => {
+  await using cleanup = new AsyncDisposableStack()
+  const { person, run, checkout, files, other } = await fixture(cleanup)
+  await person(before)
+  await run(command)
+  write(checkout, "edit")
+  expect(await files()).toEqual(["edit"])
+  await run("cd ../wt && git add -A && git commit -qm edit")
+  write(checkout, "later")
+  expect(await files()).toEqual(["edit", "later"])
+  await run('d=$(cd ../wt && pwd); git -C "$d" add later && git -C "$d" commit -qm later')
+  expect(await files()).toEqual(["edit", "later"])
+  await run("git -C ../wt switch -q -C kept && git worktree remove ../wt")
+  expect(await files()).toEqual(["edit", "later"])
+  expect(await files(other)).toEqual([])
+})
+
+test("the edits of a worktree are nobody's own once two chats ran commands there, and the commits stay with the chat that made them", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, runOther, checkout, files, other } = await fixture(cleanup)
+  await run(WORKTREE)
+  write(checkout, "edit")
+  expect(await files()).toEqual(["edit", "mine"])
+  // A command that only reads is no work there.
+  await runOther("git -C ../wt log -1 && git -C ../wt status --short")
+  expect(await files()).toEqual(["edit", "mine"])
+  await runOther("git -C ../wt add edit")
+  expect(await files()).toEqual(["mine"])
+  await runOther("git -C ../wt commit -qm theirs")
+  expect([await files(), await files(other)]).toEqual([["mine"], ["edit"]])
+})
+
+test("the edits in the main checkout can be anybody's, but the chat's commits there are its own", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, root, files, withCommits } = await fixture(cleanup)
+  write(root, "mine")
+  await run("git add mine")
+  expect(await files()).toEqual([])
+  await run("git commit -qm mine")
+  write(root, "person")
+  expect(await files()).toEqual(["mine"])
+  await person("git add person && git commit -qm person")
+  expect(await files()).toEqual(["mine"])
+  write(root, "again")
+  await run("git add again && git commit -qm again")
+  expect(await files()).toEqual(["again", "mine"])
+  await run("git push -q origin main")
+  // The push brought the person's commit to the remote too.
+  expect(await files()).toEqual(["again", "mine", "person"])
+  expect(await withCommits()).toHaveLength(1)
+})
+
+test.each(["recorded", "unrecorded"])("files of another chat's agent that land in the worktree end the claim on its edits (%s)", async outcome => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, checkout, other, observer, writer, files } = await fixture(cleanup)
+  await run(WORKTREE)
+  const foreignWriter = createSessionFactWriter({ writer, sessionId: other })
+  cleanup.defer(() => foreignWriter.dispose())
+  const landing = new LandingRecord("foreign", "snapshot", {
+    sessionIds: [other], conversationId: "other", repositoryObservers: () => [observer],
+    writer: {
+      stageSessionContentNodes: foreignWriter.stageSessionContentNodes,
+      record(fact) {
+        if (outcome === "unrecorded") foreignWriter.dispose()
+        return foreignWriter.record(fact)
       },
-    }, undefined)
-    const path = join(checkout, "foreign")
-    const content = Buffer.from("foreign")
-    writeFileSync(path, content)
-    await landing.holds("foreign", path, undefined, { content })
-    const result = await landing.settle("landed")
-    if (recorded) expect(result.evidence).toBeDefined()
-    else expect(result.unrecorded).toContain("store refused the record")
+    },
+  }, undefined)
+  write(checkout, "foreign")
+  expect(await files()).toEqual(["foreign", "mine"])
+  await landing.holds("foreign", join(checkout, "foreign"), undefined, { content: Buffer.from("foreign\n") })
+  await landing.settle("landed")
+  expect([await files(), await files(other)]).toEqual([["mine"], []])
+})
+
+test.each([
+  ["in the command that also makes the worktree", [`${WORKTREE} && git push -q origin HEAD:main && ${REMOVE}`], ["mine"]],
+  ["in the command that commits", ["git worktree add -q -b task ../wt", `cd ../wt && ${COMMIT} && git push -q origin HEAD:main && ${REMOVE}`], ["mine"]],
+  ["in the command that amends", [WORKTREE, `cd ../wt && echo more > more && git add more && git commit -q --amend --no-edit && git push -q origin HEAD:main && ${REMOVE}`], ["mine", "more"]],
+])("the pushed commit of a worktree that is removed %s counts", async (_name, commands, expected) => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, checkout, files, history } = await fixture(cleanup)
+  for (const command of commands) await run(command)
+  expect(existsSync(checkout)).toBe(false)
+  expect(await files()).toEqual(expected)
+  expect((await history()).sources.filter(({ published }) => published)).toHaveLength(1)
+})
+
+test("a push that ends after its tool call returned counts, and one that the remote refused does not", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, start, mine, files } = await fixture(cleanup)
+  await person(WORKTREE)
+  await person("git clone -q ../remote ../elsewhere && cd ../elsewhere && git commit -q --allow-empty -m theirs && git push -q origin HEAD:main")
+  await run("git -C ../wt push -q origin task:main", 1)
+  expect(await files()).toEqual([])
+  const settle = await start(mine, "git -C ../wt push -q --force origin task:main")
+  // Other commands of the chat run while the push still does.
+  await run("git -C ../wt switch -q task")
+  await person("git -C ../wt push -q --force origin task:main")
+  expect(await files()).toEqual([])
+  await settle()
+  expect(await files()).toEqual(["mine"])
+})
+
+const REWRITES: readonly (readonly [string, readonly string[], readonly string[]])[] = [
+  ["an amend", ["echo two > mine && git add mine && git commit -q --amend --no-edit"], ["mine"]],
+  ["a squash", ["echo more > more && git add more && git commit -qm more", "git reset -q --soft HEAD~2 && git commit -qm both"], ["mine", "more"]],
+  ["a rebase", ["git -C ../project commit -q --allow-empty -m next", "git rebase -q main"], ["mine"]],
+]
+test.each(REWRITES.flatMap(([how, commands, expected]) => [[how, "", commands, expected] as const, [how, " of a pushed branch", commands, expected] as const]))("a commit shows once, in its last version, after %s%s", async (_how, pushed, commands, expected) => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, files, withCommits } = await fixture(cleanup)
+  await run(`${WORKTREE}${pushed ? " && git push -q origin task" : ""}`)
+  for (const command of commands) await run(`cd ../wt && ${command}`)
+  if (pushed) await run("git -C ../wt push -q --force origin task")
+  expect(await files()).toEqual([...expected])
+  const head = await person("git -C ../wt rev-parse HEAD")
+  expect((await withCommits()).filter(({ checkout }) => checkout.endsWith("wt"))).toMatchObject([{ head, commits: [head] }])
+  await run("git -C ../wt push -q origin HEAD:main")
+  expect(await files()).toEqual([...expected])
+  expect(await withCommits()).toMatchObject([{ head, published: true }])
+})
+
+test("a force push from another worktree replaces the version that was pushed before", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, files, withCommits } = await fixture(cleanup)
+  await run(`${WORKTREE} && git push -q origin task && ${REMOVE}`)
+  await run("git worktree add -q --detach ../again origin/task && cd ../again && git mv mine renamed && git commit -q --amend --no-edit && git push -q --force origin HEAD:task")
+  expect(await files()).toEqual(["renamed"])
+  expect(await withCommits()).toHaveLength(1)
+})
+
+test("a stopped rebase, a merge and a pull leave out what others made, and keep the chat's work", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, root, checkout, files } = await fixture(cleanup)
+  await run("git worktree add -q -b task ../wt")
+  write(root, "shared", "theirs")
+  await person("git add shared && git commit -qm theirs")
+  write(checkout, "shared", "mine")
+  await run("git -C ../wt add shared && git -C ../wt commit -qm mine && git -C ../wt rebase main", 1)
+  write(checkout, "shared", "both")
+  await run("git -C ../wt add shared && git -C ../wt -c core.editor=true rebase --continue")
+  expect(await files()).toEqual(["shared"])
+  write(root, "upstream")
+  await person("git add upstream && git commit -qm upstream")
+  await run("git -C ../wt merge -q --no-edit main")
+  write(checkout, "later")
+  await run("git -C ../wt add later && git -C ../wt commit -qm later")
+  expect(await files()).toEqual(["later", "shared"])
+  write(root, "pulled")
+  await person("git add pulled && git commit -qm pulled")
+  await run("git -C ../wt pull -q --rebase . main")
+  expect(await files()).toEqual(["later", "shared"])
+})
+
+test("work on several branches of one worktree all counts, also after the switch back", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, files } = await fixture(cleanup)
+  await run(WORKTREE)
+  await run("cd ../wt && git switch -q -c aside main && echo aside > aside && git add aside && git commit -qm aside && git switch -q task")
+  expect(await files()).toEqual(["aside", "mine"])
+  await run("cd ../wt && echo more > more && git add more && git commit -qm more")
+  expect(await files()).toEqual(["aside", "mine", "more"])
+  // Work that no branch has any more is discarded, or is in other commits.
+  await person("git branch -D aside")
+  expect(await files()).toEqual(["mine", "more"])
+})
+
+test("work that lands through the main checkout is one source, and the worktree goes on from there", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, root, checkout, files, withCommits } = await fixture(cleanup)
+  await run(WORKTREE)
+  await run("git merge -q --ff-only task && git push -q origin main")
+  expect(await withCommits()).toMatchObject([{ published: true }])
+  write(root, "theirs")
+  await person("git add theirs && git commit -qm theirs && git push -q origin main")
+  await run("git -C ../wt reset -q --keep origin/main")
+  write(checkout, "edit")
+  expect(await files()).toEqual(["edit", "mine"])
+  await run("git -C ../wt add edit && git -C ../wt commit -qm edit")
+  await run("git merge -q --no-ff --no-edit task && git push -q origin main")
+  expect(await files()).toEqual(["edit", "mine"])
+  expect(await withCommits()).toHaveLength(2)
+})
+
+test("a pushed branch stays the chat's work after the remote squashed it and the branch is gone", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, files } = await fixture(cleanup)
+  await run(`${WORKTREE} && git push -q origin task`)
+  await person("git clone -q ../remote ../elsewhere && cd ../elsewhere && git merge -q --squash origin/task && git commit -qm squashed && git push -q origin HEAD:main && git push -q origin --delete task")
+  await run("git -C ../wt fetch -q --prune && git -C ../wt switch -q --detach origin/main && git branch -D task")
+  expect(await files()).toEqual(["mine"])
+})
+
+test("commits that two chats can have made at the same moment are in the group of other work for both", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, start, person, mine, other, open, checkout } = await fixture(cleanup)
+  await run(WORKTREE)
+  const settles = [await start(mine, "git -C ../wt commit -qm a"), await start(other, "git -C ../wt commit -qm b")]
+  write(checkout, "anybody")
+  await person("git -C ../wt add anybody && git -C ../wt commit -qm anybody")
+  for (const settle of settles) await settle()
+  expect(await open()).toEqual({ files: ["mine"], others: ["anybody"] })
+  expect(await open(other)).toEqual({ files: [], others: ["anybody"] })
+})
+
+test("a push belongs to the chat whose checkout it came from, and to the group of other work when two chats push and the checkouts are gone", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { start, person, mine, other, open } = await fixture(cleanup)
+  await person(`${WORKTREE} && git worktree add -q -b theirs ../their main && cd ../their && echo theirs > theirs && git add theirs && git commit -qm theirs`)
+  const pushes = async (then: string) => {
+    const settles = [await start(mine, "git -C ../wt push -q origin task:main"), await start(other, "git -C ../their push -q origin theirs:main")]
+    await person(then)
+    for (const settle of settles) await settle()
+    return [await open(), await open(other)]
   }
-  return { shell, run, checkout, root, history, leftOut, commitOf, observer, sessionId, files, finish, publish, mine, foreignLanding }
-}
-
-test.each(["../wt -b feat/x main", "-b feat/x ../wt 2>&1 | tail -2"])("Review claims git worktree add %s", async args => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, checkout, files } = await fixture(cleanup)
-  await run(`git worktree add -q ${args}`)
-  writeFileSync(join(checkout, "mine"), "mine")
-  expect(await files()).toEqual(["mine"])
+  expect(await pushes("git -C ../wt push -q origin task:main")).toEqual([{ files: ["mine"], others: [] }, { files: [], others: [] }])
+  const removed = "git -C ../their rebase -q task && git -C ../their push -q origin theirs:main && git worktree remove ../their && git worktree remove ../wt && git branch -D task theirs"
+  expect(await pushes(removed)).toEqual([{ files: ["mine"], others: ["theirs"] }, { files: [], others: ["theirs"] }])
 })
 
-test("a clean registration survives a later failure in the same shell", async () => {
+test("a push that commands of two chats can both have made is in the group of other work, and one that only its own chat can have made is not", async () => {
   await using cleanup = new AsyncDisposableStack()
-  const { run, checkout, files } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt && cd ../wt && false", 1)
-  writeFileSync(join(checkout, "later"), "later")
-  expect(await files()).toEqual(["later"])
+  const { start, person, mine, other, open } = await fixture(cleanup)
+  await person("git worktree add -q -b task ../wt && cd ../wt && echo typed > typed && git add typed && git commit -qm typed")
+  const push = "git -C ../wt push -q origin task:main"
+  const settles = [await start(mine, push), await start(other, push)]
+  await person(push)
+  for (const settle of settles) await settle()
+  expect([await open(), await open(other)]).toEqual([{ files: [], others: ["typed"] }, { files: [], others: ["typed"] }])
 })
 
-test.each(["recorded", "unrecorded"])("foreign landing after restart stops live attribution but preserves confirmed commits (%s)", async outcome => {
+test.each([
+  ["the same push, which had nothing left to do", "sleep 0; git -C ../wt push -q origin task:main"],
+  ["a dry run", "git -C ../wt push -q --dry-run origin task:main"],
+  ["a push to another branch", "git -C ../wt push -q origin task:elsewhere"],
+  ["the removal of a branch", "git -C ../wt push -q origin :main"],
+])("what another chat commits and pushes in the same worktree during %s is not the chat's", async (_name, command) => {
   await using cleanup = new AsyncDisposableStack()
-  const { run, shell, checkout, mine, files, foreignLanding } = await fixture(cleanup)
+  const { start, person, runOther, mine, other, files } = await fixture(cleanup)
+  await person("git worktree add -q -b task ../wt")
+  const settle = await start(mine, command)
+  await runOther("cd ../wt && echo theirs > theirs && git add theirs && git commit -qm theirs && git push -q origin task:main")
+  await settle()
+  expect([await files(), await files(other)]).toEqual([[], ["theirs"]])
+})
+
+test.each([
+  ["a dry run", "git -C ../wt push -q --dry-run origin task:main"],
+  ["a push to another branch", "git -C ../wt push -q origin HEAD:elsewhere"],
+  ["a reset in a place that only the shell knows", 'd=$(cd ../wt && pwd); git -C "$d" reset --soft HEAD'],
+  ["a commit in a place that only the shell knows", 'd=$(cd ../wt && pwd); git -C "$d" commit -q --allow-empty -m empty'],
+  ["an add in a place that only the shell knows", 'd=$(cd .. && pwd); git worktree add -q -b new "$d/new"'],
+])("what the person pushes from a terminal during %s is not the chat's", async (_name, command) => {
+  await using cleanup = new AsyncDisposableStack()
+  const { start, person, mine, files } = await fixture(cleanup)
+  await person("git worktree add -q -b task ../wt")
+  await person("cd ../wt && echo typed > typed && git add typed && git commit -qm typed")
+  const settle = await start(mine, command)
+  await person("git -C ../wt push -q origin task:main")
+  await person(command)
+  await settle()
+  expect(await files()).toEqual([])
+})
+
+test.each(["the chat", "the other chat"])("a push from a place that only the shell knows is never another chat's, when the command of %s ends first", async first => {
+  await using cleanup = new AsyncDisposableStack()
+  const { start, person, mine, other, files } = await fixture(cleanup)
+  await person(WORKTREE)
+  const settles = [await start(mine, 'd=$(pwd); git -C "$d" commit -q -m nothing'), await start(other, 'd=$(cd ../wt && pwd); git -C "$d" push -q origin task:main')]
+  await person("git -C ../wt push -q origin task:main")
+  for (const settle of first === "the chat" ? settles : settles.toReversed()) await settle()
+  expect([await files(), await files(other)]).toEqual([[], ["mine"]])
+})
+
+test("a commit from a terminal is not the chat's when its command makes none there", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, start, person, mine, root, files } = await fixture(cleanup)
+  await person("git branch side && git switch -q side")
+  const settle = await start(mine, "git switch -q main && sleep 3")
+  await person("git switch -q main && echo typed > typed && git add typed && git commit -qm typed")
+  await settle()
+  expect(await files()).toEqual([])
   await run("git worktree add -q -b task ../wt")
-  await mine()
-  await foreignLanding(outcome === "recorded")
-  expect(await files([editsIn(checkout)])).toEqual(["mine"])
-  await shell("git -C ../wt clean -qf")
-  expect(await files()).toEqual(["mine"])
+  const unknown = 'cd "$(cd ../wt && pwd)" && echo own > own && git add own && git commit -qm own'
+  const settleUnknown = await start(mine, unknown)
+  write(root, "again")
+  await person("git add again && git commit -qm again")
+  await person(unknown)
+  await settleUnknown()
+  expect(await files()).toEqual(["own"])
 })
 
-test("a commit after cd remains visible after a later edit", async () => {
+test.each([
+  ["published", "live"], ["published", "filled"], ["unpublished", "live"], ["unpublished", "filled"],
+])("a record without commits (%s) hides no push that starts from its commit (%s)", async (state, path) => {
   await using cleanup = new AsyncDisposableStack()
-  const { run, checkout, files } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  writeFileSync(join(checkout, "mine"), "mine")
-  await run("cd ../wt && git add -A && git commit -qm mine")
-  writeFileSync(join(checkout, "later"), "later")
-  await run('git -C ../wt add later && git -C ../wt commit -m "title\nbody"')
-  expect(await files()).toEqual(["later", "mine"])
-})
-
-test.each(["pull", "pull -q --rebase . main"])("Review excludes upstream files after git %s", async pull => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, shell, root, mine, files } = await fixture(cleanup)
-  await run("git worktree add -q --track -b task ../wt main")
-  if (pull !== "pull") await mine()
-  writeFileSync(join(root, "other"), "other")
-  await shell("git add other && git commit -qm other")
-  await run(`git -C ../wt ${pull}`)
-  expect(await files()).toEqual(pull === "pull" ? [] : ["mine"])
-})
-
-test("Review follows a soft reset and a new commit but refuses a reset to an unrelated branch", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, shell, mine, files, history } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  await mine()
-  await run("git -C ../wt reset --soft HEAD~1")
-  await run("git -C ../wt commit -qm replacement")
-  expect(await files()).toEqual(["mine"])
-  expect((await history.replay()).sources[0]?.commits).toEqual([await shell("git -C ../wt rev-parse HEAD")])
-  await shell("git commit -q --allow-empty -m other")
-  await run("git -C ../wt reset --soft main")
-  await files(["project: The checkout changed or is missing. Only confirmed commits are included."])
-})
-
-test("reset to an updated remote after publication keeps the session changes and excludes upstream", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, mine, publish, shell, files, root } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  await mine()
-  await publish()
-  await shell("git merge --ff-only task")
-  writeFileSync(join(root, "other"), "other")
-  await shell("git add other && git commit -qm other && git update-ref refs/remotes/origin/main HEAD")
-  await run("git -C ../wt reset --keep origin/main")
-  expect(await files()).toEqual(["mine"])
-})
-test("publication, parent fast-forward and clean removal preserve the file without alerts", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, shell, mine, publish, files, commitOf, root } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  await mine()
-  await publish()
-  await run("git merge --ff-only task")
-  await run("git checkout -- mine")
-  expect(await files()).toEqual(["mine"])
-  await run("git worktree remove ../wt")
-  expect(await files()).toEqual(["mine"])
-  writeFileSync(join(root, "unowned"), "outside")
-  await run("git add unowned && git commit -qm unowned")
-  expect(await files([commitOutside(await commitOf("."))])).toEqual(["mine"])
-  await shell("git reset -q --hard HEAD~1")
+  const all = await fixture(cleanup)
+  const { person, root, mine, writer, run, files } = all
+  await person(COMMIT)
+  const head = await person("git rev-parse HEAD")
+  const commonDir = join(root, ".git")
+  await recordReview(writer, mine, { type: "review.source.recorded", payload: {
+    id: "old", ownerSessionId: mine, actorSessionId: mine, repositoryId: new Bun.CryptoHasher("sha256").update(commonDir).digest("hex"), label: "project", commonDir, checkout: join(root, "../gone"),
+    start: head, upstream: head, head, commits: [], published: state === "published",
+  } })
+  if (path === "live") await run("git push -q origin main")
+  else {
+    const before = Date.now() - 2000
+    await person("git push -q origin main")
+    await record(all, mine, "push", "git push origin HEAD:main", [before, Date.now() + 1000], `   0000000..${head.slice(0, 7)}  HEAD -> main`)
+    await fill(all)
+  }
   expect(await files()).toEqual(["mine"])
 })
 
 test.each([
-  ["a failed add before the right one", "git worktree add ../wt -b task .", 128, "git worktree add -q ../wt -b task"],
-  ["a detached checkout that stays clean", "git worktree add -q --detach ../spike main && git -C ../spike log -1", 0, "git worktree add -q -b task ../wt"],
-  ["a Git command that moves no branch", 'd=$(pwd); git -C "$d" fetch -q && git -C "$d" branch spare', 0, "git worktree add -q -b task ../wt"],
-  ["a commit in another repository", "d=$(mktemp -d) && git init -q $d && git -C $d commit -q --allow-empty -m x; rm -rf $d", 0, "git worktree add -q -b task ../wt"],
-  ["the removal of a checkout that is gone", "git worktree remove ../gone", 128, "git worktree add -q -b task ../wt"],
-  ["a checkout of a variable", "true", 0, "W=../wt; git worktree add -q -b task $W"],
-  ["an edit in the command that adds the checkout", "true", 0, "git worktree add -q -b task ../wt && echo early > ../wt/mine"],
-])("Review leaves nothing out after %s", async (_name, first, exit, add) => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, checkout, files } = await fixture(cleanup)
-  await run(first, exit)
-  await run(add)
-  writeFileSync(join(checkout, "mine"), "mine")
-  expect(await files()).toEqual(["mine"])
-})
-
-test("a commit in the command that adds the checkout belongs to the session", async () => {
+  ["two pushes", "&& git push -q origin main"],
+  ["one push", ""],
+])("a force push that takes commits back takes them out of the totals, after %s", async (_name, between) => {
   await using cleanup = new AsyncDisposableStack()
   const { run, files } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt && cd ../wt && echo mine > mine && git add mine && git commit -qm mine")
+  await run(`echo a > a && git add a && git commit -qm a ${between} && echo b > b && git add b && git commit -qm b && git push -q origin main`)
+  expect(await files()).toEqual(["a", "b"])
+  await run("git reset -q --keep HEAD~1 && git push -q --force origin main")
+  expect(await files()).toEqual(["a"])
+  await run("git reset -q --keep HEAD~1 && git push -q --force origin main")
+  expect(await files()).toEqual([])
+})
+
+test("a force push replaces the version of a worktree that still stands, and its edits still count", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, files, checkout } = await fixture(cleanup)
+  await run(`${WORKTREE} && git push -q origin task`)
+  await run("git worktree add -q --detach ../again origin/task && cd ../again && git mv mine renamed && git commit -q --amend --no-edit && git push -q --force origin HEAD:task")
+  expect(await files()).toEqual(["renamed"])
+  write(checkout, "edit")
+  expect(await files()).toEqual(["edit", "renamed"])
+})
+
+test("work that the remote squashed stays when the chat uses the branch again", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, person, files } = await fixture(cleanup)
+  await run(`${WORKTREE} && git push -q origin task`)
+  await person("git clone -q ../remote ../elsewhere && cd ../elsewhere && git merge -q --squash origin/task && git commit -qm squashed && git push -q origin HEAD:main")
+  await run("git -C ../wt fetch -q && git -C ../wt switch -q -C task origin/main")
+  await run("cd ../wt && echo next > next && git add next && git commit -qm next && git push -q --force origin task")
+  expect(await files()).toEqual(["mine", "next"])
+})
+
+test.each(["live", "filled"])("a push leaves out the commits that another chat made (%s)", async path => {
+  await using cleanup = new AsyncDisposableStack()
+  const all = await fixture(cleanup)
+  const { run, runOther, person, mine, other, files } = all
+  const commit = (name: string) => `echo ${name} > ${name} && git add ${name} && git commit -qm ${name}`
+  await person(commit("first"))
+  await runOther(commit("theirs"))
+  if (path === "live") {
+    await run(commit("last"))
+    await run("git push -q origin main")
+  } else {
+    await person(commit("last"))
+    const before = Date.now() - 2000
+    await person("git push -q origin main")
+    await record(all, mine, "push", "git push origin main", [before, Date.now() + 1000], `   0000000..${await person("git rev-parse --short HEAD")}  main -> main`)
+    await fill(all)
+  }
+  // The push brought the person's commit to the remote too.
+  expect([await files(), await files(other)]).toEqual([["first", "last"], ["theirs"]])
+})
+
+test("a push of a merge leaves out the branch of another chat, and keeps the chat's commits on both sides of it", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, runOther, other, files } = await fixture(cleanup)
+  await runOther("git worktree add -q -b theirs ../wt && cd ../wt && echo theirs > theirs && git add theirs && git commit -qm theirs")
+  await run("echo first > first && git add first && git commit -qm first && git merge -q --no-ff --no-edit theirs && echo last > last && git add last && git commit -qm last")
+  expect([await files(), await files(other)]).toEqual([["first", "last"], ["theirs"]])
+  await run("git push -q origin main")
+  expect([await files(), await files(other)]).toEqual([["first", "last"], ["theirs"]])
+})
+
+test("what the person commits or pushes in a terminal is not the chat's", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { run, start, person, root, mine, files } = await fixture(cleanup)
+  await person("git clone -q ../remote ../elsewhere && cd ../elsewhere && echo theirs > theirs && git add theirs && git commit -qm theirs && git push -q origin HEAD:main")
+  write(root, "person")
+  await person("git add person && git commit -qm person")
+  // The rebase makes the person's commit again.
+  await run("git pull -q --rebase origin main")
+  expect(await files()).toEqual([])
+  await run("git worktree add -q -b task ../wt")
+  await person("cd ../wt && echo typed > typed && git add typed && git commit -qm typed")
+  await run(`cd ../wt && ${COMMIT}`)
   expect(await files()).toEqual(["mine"])
-})
-
-test("a rebase that stops at a conflict keeps the session's branch", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, shell, root, checkout, files } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  writeFileSync(join(root, "shared"), "theirs")
-  await shell("git add shared && git commit -qm theirs")
-  writeFileSync(join(checkout, "shared"), "mine")
-  await run("git -C ../wt add shared && git -C ../wt commit -qm mine && git -C ../wt rebase main", 1)
-  writeFileSync(join(checkout, "shared"), "both")
-  await run("git -C ../wt add shared && git -C ../wt -c core.editor=true rebase --continue")
-  writeFileSync(join(checkout, "later"), "later")
-  await run("git -C ../wt add later && git -C ../wt commit -qm later")
-  expect(await files()).toEqual(["later", "shared"])
-})
-
-test("a commit that only the shell can place still follows the session's own branch", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, checkout, files } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  writeFileSync(join(checkout, "mine"), "mine")
-  await run('d=$(cd ../wt && pwd); git -C "$d" add mine && git -C "$d" commit -qm mine')
-  writeFileSync(join(checkout, "later"), "later")
-  await run("git -C ../wt add later && git -C ../wt commit -qm later")
-  expect(await files()).toEqual(["later", "mine"])
-})
-
-test.each(["../spike", '"$(cd ../spike && pwd)"'])("work in a detached checkout is named while it is there (%s)", async spike => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, root, leftOut, commitOf } = await fixture(cleanup)
-  const directory = join(root, "..", "spike")
-  await run("git worktree add -q --detach ../spike")
-  expect(await leftOut()).toEqual([])
-  writeFileSync(join(directory, "edit"), "edit")
-  expect(await leftOut()).toEqual([editsIn(directory)])
-  await run(`git -C ${spike} add edit && git -C ${spike} commit -qm edit`)
-  expect(await leftOut()).toEqual([commitOutside(await commitOf("../spike"))])
-  await run("git worktree remove ../spike")
-  expect(await leftOut()).toEqual([])
-})
-
-test("a checkout that only the shell can name is named when it holds work", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, root, leftOut } = await fixture(cleanup)
-  await run('n=$(echo spike); git worktree add -q -b "$n" "../$n" && echo edit > "../$n/edit"')
-  expect(await leftOut()).toEqual([editsIn(join(root, "..", "spike"))])
-})
-
-test("a commit on another branch of the session's checkout stays named after the switch back", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, mine, files, finish, commitOf } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  await mine()
-  await run("git -C ../wt switch -q -c aside && git -C ../wt commit -q --allow-empty -m aside")
-  const aside = await commitOf("../wt")
-  await run("git -C ../wt switch -q task")
-  expect(await files([commitOutside(aside)])).toEqual(["mine"])
-  await finish()
-  expect(await files()).toEqual(["mine"])
-  await run("git -C ../wt switch -q aside && git -C ../wt commit -q --allow-empty -m more")
-  const more = await commitOf("../wt")
-  await run("git -C ../wt switch -q task")
-  expect(await files([commitOutside(more)])).toEqual(["mine"])
-})
-
-test("a publication from a checkout without an owner is named, and a rebase onto new upstream work is not", async () => {
-  await using cleanup = new AsyncDisposableStack()
-  const { run, shell, checkout, root, observer, sessionId, leftOut, commitOf } = await fixture(cleanup)
-  await shell("git worktree add -q -b before ../wt")
-  const place = { sessionId, checkout, commonDir: join(root, ".git"), files: ["mine"] }
-  await shell("git commit -q --allow-empty -m upstream")
+  await person("git commit -q --allow-empty -m next")
   await run("git -C ../wt rebase -q main")
-  expect(await leftOut()).toEqual([])
-  writeFileSync(join(checkout, "mine"), "mine")
-  await observer.publication({ ...place, kind: "selected" })
-  expect(await leftOut()).toEqual([editsIn(checkout)])
-  await shell("git -C ../wt add mine && git -C ../wt commit -qm mine")
-  await observer.publication({ ...place, kind: "verified", commit: await shell("git -C ../wt rev-parse HEAD") })
-  expect(await leftOut()).toEqual([commitOutside(await commitOf("../wt"))])
+  expect(await files()).toEqual(["mine"])
+  // The person pushes during a long command of the chat that ends with a push of its own.
+  const settle = await start(mine, "git -C ../wt push -q origin task:later")
+  await person("git push -q origin main")
+  await settle()
+  expect(await files()).toEqual(["mine"])
 })
 
-test("forced removal of dirty work stays uncertain", async () => {
+test("a command in another repository, and one that makes nothing, leave no record", async () => {
   await using cleanup = new AsyncDisposableStack()
-  const { run, checkout, history } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  writeFileSync(join(checkout, "lost"), "lost")
-  await run("git worktree remove --force ../wt")
-  expect((await history.replay()).sources.at(-1)?.published).toBe(false)
+  const { run, history } = await fixture(cleanup)
+  await run("d=$(mktemp -d) && git init -q $d && git -C $d commit -q --allow-empty -m x; rm -rf $d")
+  await run('d=$(pwd); git -C "$d" fetch -q && git -C "$d" branch spare')
+  await run("git worktree remove ../gone", 128)
+  await run("git switch -q spare && git switch -q main")
+  expect((await history()).sources).toEqual([])
 })
-test("a clean removal retains confirmed commits", async () => {
+
+test("a publication that no command showed is credited once", async () => {
   await using cleanup = new AsyncDisposableStack()
-  const { run, mine, files } = await fixture(cleanup)
-  await run("git worktree add -q -b task ../wt")
-  await mine()
-  await run("git worktree remove ../wt")
+  const { person, root, checkout, mine, observer, files, withCommits } = await fixture(cleanup)
+  await person("git worktree add -q -b before ../wt")
+  const place = { sessionId: mine, checkout, commonDir: join(root, ".git"), files: ["mine"] }
+  await observer.publication({ ...place, kind: "selected" })
+  write(checkout, "mine")
+  expect(await files()).toEqual(["mine"])
+  await person("git -C ../wt add mine && git -C ../wt commit -qm mine")
+  const commit = await person("git -C ../wt rev-parse HEAD")
+  await person("git worktree remove ../wt && git branch -D before")
+  await observer.publication({ ...place, kind: "failed" })
+  expect(await files()).toEqual([])
+  for (let i = 0; i < 2; i++) await observer.publication({ ...place, kind: "verified", commit })
+  expect(await files()).toEqual(["mine"])
+  expect(await withCommits()).toHaveLength(1)
+})
+
+test("a command costs the same processes and reads with many worktrees, sources and commits as with a few", async () => {
+  const cost = async (count: number) => {
+    await using cleanup = new AsyncDisposableStack()
+    const { run, start, person, mine, take } = await fixture(cleanup)
+    await person(Array.from({ length: count }, (_, i) => `git worktree add -q -b other-${i} ../other-${i}`).join(" && "))
+    await run("git worktree add -q -b task ../wt")
+    for (let i = 0; i < count; i++) {
+      await run(`git -C ../other-${i} commit -q --allow-empty -m one`)
+      await run(`git -C ../wt commit -q --allow-empty -m ${i} && git -C ../wt push -q origin task:main`)
+    }
+    const costs = []
+    for (const command of [
+      "git -C ../wt add -A", "git -C ../wt commit -q --allow-empty -m last", "git -C ../wt push -q origin task:main",
+      'd=$(cd ../wt && pwd); git -C "$d" commit -q --allow-empty -m unknown', "git worktree add -q -b new ../new",
+      "git -C ../wt commit -q --allow-empty -m both && git -C ../other-0 commit -q --allow-empty -m both", 'd=$(cd ../wt && pwd); git -C "$d" push -q origin task:main',
+    ]) {
+      take()
+      const settle = await start(mine, command)
+      const before = take()
+      await person(command)
+      await settle()
+      costs.push({ command, before, after: take() })
+    }
+    return costs
+  }
+  const few = await cost(2)
+  // A command waits for one process for each checkout where it can move HEAD, and for one for each repository when only
+  // the shell knows the place.
+  expect(few.map(({ before }) => before.processes)).toEqual([0, 1, 0, 1, 0, 2, 0])
+  expect(await cost(12)).toEqual(few)
+})
+
+test("the records of development builds still read, and say nothing", async () => {
+  await using cleanup = new AsyncDisposableStack()
+  const { person, root, mine, writer, files } = await fixture(cleanup)
+  const commonDir = join(root, ".git")
+  const start = await person("git rev-parse HEAD")
+  await person(COMMIT)
+  const head = await person("git rev-parse HEAD")
+  await recordReview(writer, mine, { type: "review.source.recorded", payload: {
+    id: "old", ownerSessionId: mine, actorSessionId: mine, repositoryId: "repo", label: "project", commonDir, checkout: root, branch: "task", start, upstream: start, head, commits: [head], published: true,
+  } })
+  await recordReview(writer, mine, { type: "review.warning.recorded", payload: { warning: "Some agent files did not land in a checkout owned by this session." } })
+  await recordReview(writer, mine, { type: "review.commits.unclaimed", payload: { commonDir, checkout: root, commits: [head] } })
+  await recordReview(writer, mine, { type: "review.checkout.unclaimed", payload: { id: "old", commonDir, checkout: root, start } })
   expect(await files()).toEqual(["mine"])
 })

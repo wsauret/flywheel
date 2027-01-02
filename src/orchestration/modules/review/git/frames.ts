@@ -5,9 +5,10 @@ import type {
   ReviewAction, ReviewComment, ReviewFile, ReviewFinishRequest, ReviewFolder, ReviewFolderRequest, ReviewFrame,
   ReviewPatch, ReviewPatchRequest, ReviewRepository, ReviewResult, ReviewScope,
 } from "../../../../protocol/modules/review/index.js"
-import type { ReviewSource } from "../ownership.js"
+import type { ReviewSource } from "../facts.js"
 import type { Checkpoint, FinishedReview } from "./checkpoint.js"
-import { answer, compareRepositories, defaultScope, refused, type Comparison } from "./comparisons.js"
+import { compareRepositories, defaultScope, refused, type Comparison } from "./comparisons.js"
+import { answer, type ReviewRange } from "./git-reads.js"
 import type { FrameOptions } from "./trees.js"
 
 interface FrameCheckpoint extends Checkpoint {
@@ -16,7 +17,7 @@ interface FrameCheckpoint extends Checkpoint {
 
 interface Repository extends Comparison, Awaited<ReturnType<Comparison["listed"]>> {
   readonly folders: Map<string, string>
-  readonly files: Map<string, ReviewFile>
+  readonly files: Map<string, { readonly file: ReviewFile; readonly range: ReviewRange }>
 }
 interface Snapshot {
   readonly sessionId: string
@@ -32,14 +33,14 @@ type Location = Pick<ReviewPatchRequest, "sessionId" | "snapshot" | "repositoryI
 const FRAMES_MAX = 32
 const stale = { ok: false, kind: "stale", error: "This review is no longer available. Refresh and try again." } as const
 
-function admit(repositoryId: string, repository: Repository, files: readonly ChangedFile[]) {
+function admit(repositoryId: string, repository: Repository, files: readonly ChangedFile[], { range, versions }: Pick<Repository, "range" | "versions"> = repository) {
   return files.map(file => {
-    const version = repository.versions.get(file.path)
+    const version = versions.get(file.path)
     if (!version) throw new Error("Missing file version")
     const id = new Bun.CryptoHasher("sha256").update(JSON.stringify([repositoryId, file.path])).digest("hex")
-    const editorDirectory = repository.editors.get(file.path)
-    const admitted = { ...file, id, version, base: repository.range.from, ...(editorDirectory ? { editorDirectory } : {}) }
-    repository.files.set(id, admitted)
+    const editorDirectory = range === repository.range ? repository.editors.get(file.path) : undefined
+    const admitted = { ...file, id, version, base: range.from, ...(editorDirectory ? { editorDirectory } : {}) }
+    repository.files.set(id, { file: admitted, range })
     return admitted
   })
 }
@@ -64,20 +65,27 @@ export function createReviewFrames(options: FrameOptions) {
     const result = await compareRepositories(options, {
       sessionId, sources, checkpoint, scope, signal, warnings,
     }, async ({ id, label, compare }): Promise<ReviewRepository> => {
-      const comparison = await compare([...frames.values()].findLast(item => item.sessionId === sessionId)?.repositories.get(id)?.learned)
+      const comparison = await compare()
       try {
         const repository: Repository = { ...comparison, ...await comparison.listed(), files: new Map(), folders: new Map() }
         const changes = answer(await repository.reads.files(repository.root, repository.range, signal))
         const comments = checkpoint.comments?.filter(comment => comment.repositoryId === id) ?? []
-        outdated.push(...await comparison.outdated(comments, changes.files))
+        const inseparable = await comparison.inseparableFiles(repository.reads, repository.versions)
+        const apart = new Set(inseparable?.files.map(({ path }) => path))
+        outdated.push(...await comparison.outdated(repository.range, comments.filter(comment => !apart.has(comment.anchor.path)), changes.files))
         const files = admit(id, repository, changes.files)
+        let others: ReviewFile[] = []
+        if (inseparable) {
+          outdated.push(...await comparison.outdated(inseparable.range, comments.filter(comment => apart.has(comment.anchor.path)), inseparable.files))
+          others = admit(id, repository, inseparable.files, inseparable)
+        }
         const folders = changes.folders.map(item => {
           const folderId = crypto.randomUUID()
           repository.folders.set(folderId, item.path)
           return { ...item, id: folderId }
         })
         frame.repositories.set(id, repository)
-        return { id, label, files, folders, cut: changes.cut }
+        return { id, label, files, others, folders, cut: changes.cut }
       } catch (error) {
         await comparison.release()
         throw error
@@ -113,14 +121,14 @@ export function createReviewFrames(options: FrameOptions) {
 
   async function patch(request: ReviewPatchRequest, signal: AbortSignal): Promise<ReviewResult<ReviewPatch>> {
     const repository = find(request)
-    const file = repository?.files.get(request.fileId)
-    if (!repository || !file) return stale
+    const found = repository?.files.get(request.fileId)
+    if (!repository || !found) return stale
     while (patches.size >= 4) await Promise.race(patches)
     signal.throwIfAborted()
     const slot = Promise.withResolvers<void>()
     patches.add(slot.promise)
     try {
-      const result = await repository.reads.patch(repository.root, repository.range, file, signal, request.whole)
+      const result = await repository.reads.patch(repository.root, found.range, found.file, signal, request.whole)
       return { ok: true, value: answer(result) }
     } catch (error) {
       signal.throwIfAborted()
@@ -135,7 +143,7 @@ export function createReviewFrames(options: FrameOptions) {
     const { line, endLine, side } = action
     if (line < 1 || endLine < line || endLine - line >= QUOTE_LINES_MAX) return stale
     const request = { ...action, sessionId, requestId: action.id }
-    const file = find(request)?.files.get(action.fileId)
+    const file = find(request)?.files.get(action.fileId)?.file
     if (!file) return stale
     for (const whole of [false, true]) {
       const result = await patch({ ...request, whole }, signal)

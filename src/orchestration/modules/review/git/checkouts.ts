@@ -3,7 +3,7 @@ import { lstat, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import { readGitMetadata } from "../../../../infra/platform/git-metadata.js"
-import type { ReviewSource } from "../ownership.js"
+import { generationOf, type ReviewSource } from "../facts.js"
 import { COMMIT_ID } from "./git-reads.js"
 import { Git, LIST_MAX_BYTES, output } from "./git-run.js"
 
@@ -22,16 +22,17 @@ interface StatusEntry {
   readonly takes: "file" | "absence" | "nothing"
 }
 
-/** A live checkout of the session, still on the recorded branch and commit, as one status check found it. */
+/** A live checkout of the session, as one status check found it. */
 export interface CheckoutState {
   readonly git: Git
+  /** The commit that is checked out. It is not the recorded one when somebody moved the checkout since then. */
+  readonly head: string
   readonly merging: boolean
   readonly entries: readonly StatusEntry[]
 }
 
-/** The checkouts that can hold unpublished edits. A source whose checkout is gone or moved on has no state, and then
- *  only its commits count. */
-export type Checkouts = ReadonlyMap<ReviewSource, CheckoutState | undefined>
+/** The checkouts that can hold unpublished edits of the session, by the source that records each. */
+export type Checkouts = ReadonlyMap<ReviewSource, CheckoutState>
 
 // An entry names modes and blobs beside its path, so it is about three times as long as the path alone.
 const STATUS_MAX_BYTES = 3 * LIST_MAX_BYTES
@@ -65,24 +66,28 @@ async function check(options: CheckoutOptions, source: ReviewSource, signal: Abo
   if (!await options.sameGeneration(source)) return undefined
   const git = new Git(source.checkout, options.command, signal)
   const lines = (await output(git, STATUS, undefined, STATUS_MAX_BYTES)).split("\0").filter(Boolean)
-  if (!lines.includes(`# branch.oid ${source.head}`) || !lines.includes(`# branch.head ${source.branch}`)) return undefined
+  const head = lines.find(line => line.startsWith("# branch.oid "))?.slice("# branch.oid ".length)
+  if (!head || !COMMIT_ID.test(head)) return undefined
   // Git writes the index of a merge before the file that says so.
   const merging = isMerging(source)
-  return { git, merging, entries: lines.flatMap(line => line.startsWith("# ") ? [] : [entryOf(line, merging)]) }
+  return { git, head, merging, entries: lines.flatMap(line => line.startsWith("# ") ? [] : [entryOf(line, merging)]) }
 }
 
-/** One status check for each checkout whose latest source is not published. Only status reads the real index. */
+/** One status check for each checkout that stands and where only this session worked. Only status reads the real index. */
 export async function checkCheckouts(options: CheckoutOptions, sources: readonly ReviewSource[], signal: AbortSignal): Promise<Checkouts> {
-  const latest = new Map(sources.map(source => [source.id.split(":")[0], source]))
-  const checkouts = new Map<ReviewSource, CheckoutState | undefined>()
-  for (const source of latest.values()) if (!source.published) checkouts.set(source, await check(options, source, signal))
+  const latest = new Map(sources.map(source => [generationOf(source), source]))
+  const checkouts = new Map<ReviewSource, CheckoutState>()
+  for (const source of latest.values()) {
+    const state = source.published || source.othersWorked ? undefined : await check(options, source, signal)
+    if (state) checkouts.set(source, state)
+  }
   return checkouts
 }
 
-/** Whether the checkout stayed on its branch, commit and merge state since `state` was read. */
-export async function stayed(options: CheckoutOptions, source: ReviewSource, { git, merging }: CheckoutState): Promise<boolean> {
+/** Whether the checkout stayed on its commit and in its merge state since `state` was read. */
+export async function stayed(options: CheckoutOptions, source: ReviewSource, { git, head, merging }: CheckoutState): Promise<boolean> {
   return await options.sameGeneration(source) && isMerging(source) === merging
-    && (await output(git, ["rev-parse", "HEAD", "--symbolic-full-name", "HEAD"])).trim() === `${source.head}\nrefs/heads/${source.branch}`
+    && (await output(git, ["rev-parse", "HEAD"])).trim() === head
 }
 
 const STATS_AT_ONCE = 64
@@ -117,9 +122,9 @@ async function submoduleHead(directory: string): Promise<string | undefined> {
 export async function nameOf(checkouts: Checkouts, now: () => number): Promise<string | undefined> {
   const hash = new Bun.CryptoHasher("sha256")
   for (const [source, state] of checkouts) {
-    hash.update(JSON.stringify([source.id, state && [state.merging, await state.git.checkoutRules()]]))
+    hash.update(JSON.stringify([source.id, state.head, state.merging, await state.git.checkoutRules()]))
     const files = []
-    for (const { line, path, takes } of state?.entries ?? []) {
+    for (const { line, path, takes } of state.entries) {
       hash.update(`${line}\0`)
       if (takes !== "file") continue
       if (!line.startsWith("1 ") || line[5] !== "S") {

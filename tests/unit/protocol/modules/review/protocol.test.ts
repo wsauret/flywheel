@@ -12,7 +12,7 @@ const decodeQuery = Schema.decodeUnknownSync(RuntimeQuerySchema)
 
 it("reads only by frame and opaque IDs and returns lazy, versioned files", () => {
   const listing = { files: [{ id: "file", version: "blob", editorDirectory: "/repo", status: "added", path: "a", additions: 1, deletions: 0, binary: false }], cut: false }
-  const repository = { ...listing, id: "repo", label: "Project", folders: [{ id: "folder", path: "src", files: 100 }] }
+  const repository = { ...listing, id: "repo", label: "Project", folders: [{ id: "folder", path: "src", files: 100 }], others: listing.files }
   const frame = { outdated: ["draft"], snapshot: "frame", scope: "since", checkpoint: 7, repositories: [repository], warnings: [] }
   for (const [query, value] of [
     [{ type: "reviewFiles", ...request, scope: "since" }, frame],

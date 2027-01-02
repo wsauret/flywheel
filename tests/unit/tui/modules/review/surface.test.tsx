@@ -19,7 +19,7 @@ test("/review reads only while enabled and open, follows shared drafts and refre
       reads.push(sessionId)
       return { ok: true, value: {
         snapshot: "shown", checkpoint: null, scope: "all", warnings: [],
-        repositories: [{ id: "repo", label: "app", cut: false, folders: [], files: [
+        repositories: [{ id: "repo", label: "app", cut: false, folders: [], others: [], files: [
           { path: "example.ts", id: "f", version: "v", status: "added", binary: false, additions: 1, deletions: 0 },
         ] }],
       } }

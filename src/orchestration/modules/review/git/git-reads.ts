@@ -9,7 +9,6 @@ import { grouped, innermostOf, newFolderCandidates, underAny } from "./new-folde
  *  never answers an empty result for a read that failed. An aborted read ends its processes and rejects with the
  *  reason of the signal. */
 
-export const COMMITS_MAX = 200
 const FILES_MAX = 3_000
 export const PATCH_MAX_BYTES = 1024 * 1024
 
@@ -17,10 +16,19 @@ export type GitAnswer<Value> =
   | { readonly ok: true; readonly value: Value }
   | { readonly ok: false; readonly refusal: GitRefusal }
 
+/** The line counts of a change by the two versions of its file, which never change. A reader that keeps them counts only
+ *  the files that changed since its last read. */
+export type LineCounts = ReturnType<typeof numStats>
+
 /** The two immutable trees held by the session frame. */
 export interface ReviewRange {
   readonly from: string
   readonly to: string
+}
+
+export function answer<T>(result: GitAnswer<T>): T {
+  if (!result.ok) throw new GitRefused(result.refusal)
+  return result.value
 }
 
 interface FilePatch {
@@ -42,7 +50,7 @@ export interface GitReads {
   patch(root: string, range: ReviewRange, file: PatchedFile, signal: AbortSignal, whole?: boolean): Promise<GitAnswer<FilePatch>>
 }
 
-export function createGitReads(command: OwnedCommandRunner, isolated?: { readonly [name: string]: string }): GitReads {
+export function createGitReads(command: OwnedCommandRunner, isolated?: { readonly [name: string]: string }, counts: LineCounts = new Map()): GitReads {
   const read = async <Value>(cwd: string, signal: AbortSignal, run: (git: Git) => Promise<Value>): Promise<GitAnswer<Value>> => {
     try {
       return { ok: true, value: await run(new Git(cwd, command, signal, isolated)) }
@@ -52,8 +60,8 @@ export function createGitReads(command: OwnedCommandRunner, isolated?: { readonl
     }
   }
   return {
-    files: (root, range, signal, folder) => read(root, signal, (git) => filesOf(git, range, folder)),
-    totals: (root, range, signal) => read(root, signal, (git) => totalsOf(git, range)),
+    files: (root, range, signal, folder) => read(root, signal, (git) => filesOf(git, range, folder, counts)),
+    totals: (root, range, signal) => read(root, signal, (git) => totalsOf(git, range, counts)),
     patch: (root, range, file, signal, whole = false) => read(root, signal, (git) => patchOf(git, range, file, whole)),
   }
 }
@@ -71,27 +79,55 @@ function endsOf({ from, to }: ReviewRange) {
   return [from, to] as const
 }
 
-async function filesOf(git: Git, range: ReviewRange, folder: string | undefined): Promise<ChangedFiles> {
+const RAW_HEAD = /(?<=^|\0):\d{6} \d{6} ([0-9a-f]+) ([0-9a-f]+) ([A-Z]\d*)(?=\0)/g
+/** More paths than this cost more as arguments than a count of every file. */
+const NAMED_PATHS_MAX = 200
+
+/** The changed files of a range. Git compares the lines of only those files whose counts are not known yet. */
+async function changesIn(git: Git, range: ReviewRange, folder: string | undefined, counts: LineCounts) {
   const ends = endsOf(range)
-  const paths = folder === undefined ? [] : [folder]
-  const [statuses, counts] = await Promise.all([
-    listOf(git, [...DIFF, "--name-status", "-z", ...ends, "--", ...paths]),
-    listOf(git, [...DIFF, "--numstat", "-z", ...ends, "--", ...paths]),
-  ])
+  const within = folder === undefined ? [] : [folder]
+  const raw = await listOf(git, [...DIFF, "--raw", "--no-abbrev", "-z", ...ends, "--", ...within])
+  const versions = [...raw.text.matchAll(RAW_HEAD)].map(([, from = "", to = ""]) => `${from} ${to}`)
   // A cut list can end inside the record of a rename, before its new path.
-  const all = changedFiles(nameStatus(statuses.text), numStats(counts.text)).filter(file => file.path !== "")
+  const statuses = nameStatus(raw.text.replace(RAW_HEAD, "$3"))
+  const unknown = statuses.filter(({ path }, index) => path !== "" && !counts.has(versions[index] ?? ""))
+  let cut = raw.cut
+  let read: LineCounts = new Map()
+  if (unknown.length) {
+    const named = unknown.length > NAMED_PATHS_MAX ? within : unknown.flatMap(({ path, previous }) => previous === undefined ? [path] : [previous, path])
+    const listing = await listOf(git, [...DIFF, "--numstat", "-z", ...ends, "--", ...named])
+    cut ||= listing.cut
+    read = numStats(listing.text)
+  }
+  const known = new Map(statuses.flatMap(({ path }, index) => {
+    const version = versions[index] ?? ""
+    const count = counts.get(version) ?? read.get(path)
+    return count ? [[path, { version, count }] as const] : []
+  }))
+  // A file that left the range can come back, but what is kept must not grow with the history.
+  if (counts.size > 2 * (known.size + FILES_MAX)) counts.clear()
+  for (const { version, count } of known.values()) counts.set(version, count)
+  const files = changedFiles(statuses, new Map([...known].map(([path, { count }]) => [path, count]))).filter(file => file.path !== "")
+  return { files, cut }
+}
+
+async function filesOf(git: Git, range: ReviewRange, folder: string | undefined, counts: LineCounts): Promise<ChangedFiles> {
+  const { files: all, cut } = await changesIn(git, range, folder, counts)
   const { files, folders } = folder === undefined
-    ? grouped(all, await newFolders(git, ends[0], all))
+    ? grouped(all, await newFolders(git, range.from, all))
     : { files: all, folders: [] }
   return {
     files: files.slice(0, FILES_MAX),
     folders: folders.slice(0, FILES_MAX),
-    cut: files.length > FILES_MAX || folders.length > FILES_MAX || statuses.cut || counts.cut,
+    cut: files.length > FILES_MAX || folders.length > FILES_MAX || cut,
   }
 }
 
-/** Git leaves out a count that is zero, and prints nothing for equal trees. */
-async function totalsOf(git: Git, range: ReviewRange): Promise<ReviewTotals> {
+/** A list that is too long to read whole is counted by Git, which leaves out a count that is zero. */
+async function totalsOf(git: Git, range: ReviewRange, counts: LineCounts): Promise<ReviewTotals> {
+  const { files, cut } = await changesIn(git, range, undefined, counts)
+  if (!cut) return files.reduce((sum, file) => ({ files: sum.files + 1, additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { files: 0, additions: 0, deletions: 0 })
   const { stdout } = await git.run([...DIFF, "--shortstat", ...endsOf(range), "--"], 1024)
   const count = (unit: string) => Number(new RegExp(`(\\d+) ${unit}`).exec(stdout)?.[1] ?? 0)
   return { files: count("file"), additions: count("insertion"), deletions: count("deletion") }

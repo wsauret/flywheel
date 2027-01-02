@@ -27,17 +27,20 @@ it("observes literal Git placement independently of the commit message and redir
   for (const message of ['-m "$msg"', '-m "$(cat <<EOF\nbody\nEOF\n)"', '-F - <<EOF\nbody\nEOF', '-m "title\nbody"']) {
     expect((await commands(`git -C ../wt commit ${message}`))[0]?.slice(0, 3)).toEqual(["-C", "../wt", "commit"]);
   }
-  expect(await commands('git -C "$dir" commit -m change')).toEqual([undefined]);
+  expect(await commands('git -C "$dir" commit -m change')).toEqual([["-C", "", "commit"]]);
   expect(await commands("git worktree add -b task ../wt 2>&1")).toEqual([["worktree", "add", "-b", "task", "../wt"]]);
-  // Only a command that can change a checkout is observed, wherever it runs.
-  expect(await commands('git -C "$dir" restore . && git -C "$dir" push')).toEqual([]);
+  // Only a command that can change a checkout or a remote is observed, wherever it runs.
+  expect(await commands('git -C "$dir" log && git -C "$dir" status && git -C ../wt diff')).toEqual([]);
+  expect(await commands('git -C ../wt restore . && git -C ../wt push -q origin "$branch"')).toEqual([["-C", "../wt", "restore"], ["-C", "../wt", "push", "-q", "origin", ""]]);
 
   const root = fs.realpathSync(os.tmpdir());
   expect(await commands('W=wt; for n in a b; do git -C "$W" worktree add -b "task-$n" "../$n"; done', root)).toEqual(["a", "b"].map(name =>
     ["-C", root, "-C", "wt", "worktree", "add", "-b", `task-${name}`, `../${name}`]));
   // The directory may be missing when the command starts, so the commit can run in both places.
   expect(await commands("cd not-there; git commit -m change", root)).toEqual([path.join(root, "not-there"), root].map(cwd => ["-C", cwd, "commit"]));
-  expect(await commands("cd $(mktemp -d); git commit -m change", root)).toEqual([undefined]);
+  expect(await commands("cd $(mktemp -d); git commit -m change", root)).toEqual([["-C", "", "commit"]]);
+  // A command that does not parse still says which Git commands it holds, and no other word does.
+  expect(await commands('git commit -m "push" && git push && (')).toEqual([["-C", "", "commit"], ["-C", "", "push", ""]]);
 });
 beforeAll(async () => {
   await loadBashParser();

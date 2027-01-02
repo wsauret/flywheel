@@ -8,6 +8,7 @@ import { BOLD } from "../../../terminal/text-attributes.js"
 import { displayWidth, truncateToWidth } from "../../../terminal/text.js"
 import { plural } from "../comment.js"
 import { lineCountWords } from "../../../../protocol/git/diff/line-counts.js"
+import { OTHER_WORK_TITLE } from "../../../../protocol/modules/review/index.js"
 import { DiffPane } from "./diff-pane.js"
 import { ListPane } from "./list-pane.js"
 import type { Hint, ReviewModel } from "../model.js"
@@ -46,12 +47,18 @@ const width = (model: ReviewModel) => { const { beside, listWidth, diffWidth } =
 
 function Header(props: { readonly model: ReviewModel }) {
   const { theme } = useTheme()
-  const totals = createMemo(() => props.model.opened().files.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 }))
-  const files = () => props.model.opened().files.length
+  const own = createMemo(() => props.model.opened().files.filter(file => !file.other))
+  const totals = createMemo(() => own().reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 }))
+  const files = () => own().length
   const drafts = () => props.model.drafts().length
-  const viewed = () => `${props.model.viewedCount()}/${files()} viewed`
+  const onlyOthers = () => !files() && !props.model.opened().folders.length && props.model.opened().files.length > 0
+  const viewed = () => files() > 0 ? `${props.model.viewedCount()}/${files()} viewed` : ""
   const draftWords = () => drafts() > 0 ? plural(drafts(), "draft") : ""
-  const sums = () => { const { added, removed } = lineCountWords(totals().additions, totals().deletions); return [plural(files(), "file"), added, removed] }
+  const sums = () => {
+    if (onlyOthers()) return [`${OTHER_WORK_TITLE}: ${plural(props.model.opened().files.length, "file")}`, "", ""]
+    const { added, removed } = lineCountWords(totals().additions, totals().deletions)
+    return [plural(files(), "file"), added, removed]
+  }
   const compact = () => width(props.model) < 80
   const roomy = () => width(props.model) - 69 - viewed().length - draftWords().length - 4 > sums().join(" ").length + 3
   const locked = () => !!(props.model.target() || props.model.sheet() || props.model.busy())
@@ -66,7 +73,7 @@ function Header(props: { readonly model: ReviewModel }) {
     </box>
     <Show when={readingWords(props.model.reading())} fallback={<box flexDirection="row" gap={2} flexShrink={0}>
       <Show when={roomy()}><text selectable={false} wrapMode="none" fg={theme.textMuted}>{`${sums()[0]} `}<span style={{ fg: theme.diffAdded }}>{sums()[1]}</span>{" "}<span style={{ fg: theme.diffRemoved }}>{sums()[2]}</span></text></Show>
-      <Show when={files() > 0 && width(props.model) >= (drafts() ? 90 : 70)}><text selectable={false} wrapMode="none" fg={theme.textMuted}>{viewed()}</text></Show>
+      <Show when={viewed() && width(props.model) >= (drafts() ? 90 : 70)}><text selectable={false} wrapMode="none" fg={theme.textMuted}>{viewed()}</text></Show>
       <Show when={draftWords()}><box onMouseDown={() => { props.model.openSend() }}><text selectable={false} wrapMode="none" fg={theme.primary}>{draftWords()}</text></box></Show>
     </box>}>
       {(source) => <text selectable={false} wrapMode="none" fg={theme.textMuted}>{source()}</text>}

@@ -448,7 +448,7 @@ test("one file at a time past 100, with a selected file from a lazy folder", asy
   const asked: unknown[] = []
   const group = Array.from({ length: 101 }, (_, i) => added(`src/${i}.ts`, 2))
   using review = await open([], { width: 160, mode: "light", transport: {
-    files: async () => ({ ok: true, value: { ...frame([]), repositories: [{ id: "repo", label: "app", files: [], folders: [{ id: "lazy", path: "src", files: 101 }], cut: false }] } }),
+    files: async () => ({ ok: true, value: { ...frame([]), repositories: [{ id: "repo", label: "app", files: [], folders: [{ id: "lazy", path: "src", files: 101 }], others: [], cut: false }] } }),
     folder: async request => { asked.push(request); return { ok: true, value: { files: group, cut: false } } },
   } })
   expect(asked).toHaveLength(0)

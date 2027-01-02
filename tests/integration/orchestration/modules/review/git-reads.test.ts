@@ -6,7 +6,7 @@ import { createRuntimeEventStore } from "../../../../../src/infra/substrate/stor
 import { resolveSessionDir } from "../../../../../src/infra/platform/files/paths.js"
 import { ownedCommandRunner } from "../../../../../src/infra/owned-command.js"
 import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
-import type { ReviewSource } from "../../../../../src/orchestration/modules/review/ownership.js"
+import type { ReviewSource } from "../../../../../src/orchestration/modules/review/facts.js"
 import { parsePatch } from "../../../../../src/protocol/git/diff/patch.js"
 import { checkoutGeneration, sameGeneration } from "../../../../../src/orchestration/modules/review/generation.js"
 import { createReviewFrames } from "../../../../../src/orchestration/modules/review/git/frames.js"
@@ -71,7 +71,7 @@ describe("immutable session frames", () => {
     write(root, { "ours.txt": "ours\n" })
     const frame = await review.open()
     expect(frame.files.map(item => item.path)).toEqual(["ours.txt"])
-    expect(frame.warnings.length).toBeGreaterThan(0)
+    expect(frame.warnings).toEqual([])
     expect(await frame.finish()).toMatchObject({ ok: true, value: { files: [{ path: "ours.txt" }] } })
   })
 
@@ -167,7 +167,7 @@ describe("immutable session frames", () => {
     git(root, ["worktree", "add", "-b", "child", checkout])
     write(root, { parent: "new\n" })
     write(checkout, { child: "new\n" })
-    const sources = [review.source, { ...review.source, id: "child", checkout, branch: "child" }]
+    const sources = [review.source, { ...review.source, id: "child", checkout }]
     const frame = await review.open(sources)
     expect(frame.file("parent")).toMatchObject({ editorDirectory: root })
     expect(frame.file("child")).toMatchObject({ editorDirectory: checkout })
@@ -183,7 +183,7 @@ describe("immutable session frames", () => {
     const commonDir = join(root, ".git")
     git(root, ["worktree", "add", "-b", branch, checkout])
     const source = {
-      id: await checkoutGeneration(checkout, commonDir), repositoryId, checkout, commonDir, branch,
+      id: await checkoutGeneration(checkout, commonDir), repositoryId, checkout, commonDir,
       ownerSessionId: sessionId, actorSessionId: "child", label: "Files", start: base, upstream: base, head: base, commits: [], published: false,
     }
     git(checkout, ["mv", "first.txt", "last.txt"])
@@ -198,7 +198,7 @@ describe("immutable session frames", () => {
     const stateDir = projectStateDir(temporaryDirectory("review-state-"))
     const writer = createRuntimeEventStore(join(stateDir, "history.sqlite"))
     cleanup.defer(() => writer.close())
-    const options = { stateDir, command, sameGeneration, writer, reader: asAsyncEventReadSurface(writer) }
+    const options = { stateDir, command, sameGeneration, memory: new Map(), writer, reader: asAsyncEventReadSurface(writer) }
     const frames = createReviewFrames(options)
     const gone = { ...source, published: true, head: "f".repeat(base.length) }
     expect(await frames.open(sessionId, [gone], empty, undefined, signal))
@@ -362,15 +362,14 @@ describe("the changed files and patches", () => {
     expect((await review.open()).files).toMatchObject([{ path: "run.sh", status: "modified", additions: 0 }, { path: "sub", status: "modified", additions: 1 }])
   })
 
-  test("a nested repository is omitted with a warning", async () => {
+  test("a nested repository is left out", async () => {
     const root = repository()
     write(root, { "nested/a.txt": "one\n" })
     git(join(root, "nested"), ["init", "-q"])
     commit(join(root, "nested"), "Nested")
     using review = live(root)
     const frame = await review.open()
-    expect(frame.files).toEqual([])
-    expect(frame.warnings.length).toBeGreaterThan(0)
+    expect(frame).toMatchObject({ files: [], others: [], warnings: [] })
   })
 
   test("an edited file with Windows line endings shows only its edited line, with the rule in the system configuration", async () => {

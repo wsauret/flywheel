@@ -8,30 +8,33 @@ import { ensurePrivateDirectoryUnder } from "../../../../infra/platform/files/pr
 import { stateDirLocation, type ProjectStateDir } from "../../../../infra/platform/files/project-state-directory.js"
 import type { ChangedFile } from "../../../../protocol/git/diff/tree-model.js"
 import type { ReviewComment, ReviewScope } from "../../../../protocol/modules/review/index.js"
-import type { ReviewSource } from "../ownership.js"
+import type { ReviewSource } from "../facts.js"
 import { ancestryOf, type Ancestry } from "./ancestry.js"
 import { stayed, type CheckoutOptions, type Checkouts, type CheckoutState } from "./checkouts.js"
-import type { ReviewPoint, TreeVersion } from "./checkpoint.js"
-import { COMMIT_ID, createGitReads, type ReviewRange } from "./git-reads.js"
+import { isIntact, settledAs, type ReviewPoint, type TreeVersion } from "./checkpoint.js"
+import { answer, COMMIT_ID, createGitReads, type GitReads, type LineCounts, type ReviewRange } from "./git-reads.js"
 import { Git, GitRefused, LIST_MAX_BYTES, output } from "./git-run.js"
 import { environmentsOf, holdPrivateRepository, type PrivateRepository } from "./private-repository.js"
-import { DELETED, rawPath, replay, treeWith, versionsIn, versionsOf, type RawPath, type Step } from "./replay.js"
+import { changesOf, DELETED, heldIn, rawPath, replay, treeWith, versionsIn, versionsOf, pathText, type Omitted, type RawPath, type Step } from "./replay.js"
 
 export interface FrameOptions extends CheckoutOptions {
   readonly reader: SessionContentTextReader
   readonly writer: Pick<AsyncEventWriter, "stageSessionContentNodes">
   readonly stateDir: ProjectStateDir
+  /** What the readings of this process share, so that the totals and an open Review do the same work once. */
+  readonly memory: Memory
 }
 
 /** Hash exactly the paths of the status check in a disposable private index, without following directories. */
-async function freeze(git: Git, writer: Git, source: ReviewSource, state: CheckoutState, place: Place, options: FrameOptions, omit: Set<string>) {
-  const { checkout, head } = source
+async function freeze(git: Git, writer: Git, source: ReviewSource, state: CheckoutState, place: Place, options: FrameOptions) {
+  const { checkout } = source
+  const { head } = state
   const paths = new Set<string>()
   const deleted = new Set<string>()
-  for (const { path, takes } of state.entries) (takes === "nothing" ? omit : takes === "file" ? paths : deleted).add(path)
+  for (const { path, takes } of state.entries) if (takes !== "nothing") (takes === "file" ? paths : deleted).add(path)
   // Git lists an unignored replacement twice, once deleted and once untracked.
   for (const path of paths) deleted.delete(path)
-  if (!paths.size && !deleted.size) return head
+  if (!paths.size && !deleted.size) return undefined
   await place.repository.readTree(git, place.index, head)
   if (deleted.size) await output(git, ["update-index", "-z", "--index-info"], [...deleted].map(path => `0 ${"0".repeat(head.length)}\t${path}\0`).join(""))
   // Do not consult alternates for this write. A staged blob can otherwise disappear when the project collects garbage.
@@ -41,23 +44,19 @@ async function freeze(git: Git, writer: Git, source: ReviewSource, state: Checko
   return (await output(git, ["write-tree"])).trim()
 }
 
-/** Resolve every distinct endpoint once. Missing history must not look like a reversal of reviewed work. */
-async function endpointTrees(git: Git, ids: readonly string[], previous?: Learned["merges"]) {
-  // Scratch eviction also drops synthetic trees. Validate cached results in
-  // the same batch as the endpoints before reusing them.
-  const cached = previous ? [...previous] : []
-  const input = [...ids, ...cached.map(([, { tree }]) => tree)].map(revision => {
+/** The tree of each commit that exists. The synthetic trees of earlier comparisons are only in scratch, which can be
+ *  evicted, so `existing` has those of `trees` that are still there. */
+async function endpointTrees(git: Git, ids: readonly string[], trees: readonly string[]) {
+  const input = [...ids, ...trees].map(revision => {
     if (!COMMIT_ID.test(revision)) throw new GitRefused({ kind: "revision-gone", revision })
     return `${revision}^{tree}\n`
   }).join("")
   const lines = (await output(git, ["cat-file", "--batch-check=%(objectname)"], input)).split("\n")
-  const trees = new Map(ids.map((revision, index) => {
-    const tree = lines[index]
-    if (!tree || !COMMIT_ID.test(tree)) throw new GitRefused({ kind: "revision-gone", revision })
-    return [revision, tree] as const
-  }))
-  const reusable = new Map(cached.filter(([, { tree }], index) => lines[ids.length + index] === tree))
-  return { trees, reusable }
+  const treeAt = (index: number) => { const line = lines[index]; return line && COMMIT_ID.test(line) ? line : undefined }
+  return {
+    trees: new Map(ids.flatMap((id, index) => { const tree = treeAt(index); return tree ? [[id, tree] as const] : [] })),
+    existing: new Set(trees.filter((tree, index) => treeAt(ids.length + index) === tree)),
+  }
 }
 
 /** What the commits of the sources say. Git never changes what a commit id names, so it follows from `ends`. */
@@ -67,26 +66,59 @@ interface History {
   readonly ancestry: Ancestry
 }
 
+/** The state without the work of the session at one upstream commit. A later comparison adds only what came after that
+ *  commit, so its cost does not grow with the publications before. */
+interface Fold {
+  readonly tip: string
+  readonly from: string
+  /** The version before the session's work of each path that could not be separated. */
+  readonly omit: ReadonlyMap<string, string>
+  /** The ends of each source whose work is taken out, by its id. */
+  readonly settled: ReadonlyMap<string, string>
+}
+
 /** What one comparison learned that the next one of the same repository can reuse. */
 export interface Learned {
+  /** The last finished review at that time. */
+  readonly finished: number | null
   /** The result of each replay, by its inputs. */
-  readonly merges: ReadonlyMap<string, { readonly tree: string; readonly omit: ReadonlySet<string> }>
+  readonly merges: ReadonlyMap<string, { readonly tree: string; readonly omit: ReadonlyMap<string, Omitted> }>
   readonly history: History
+  /** Where that comparison started, if an earlier one had taken work out. */
+  readonly origin: Fold | undefined
+  readonly fold: Fold
   /** The ends with which the review point could not be used. */
   readonly refused: readonly string[] | undefined
 }
 
+interface Remembered {
+  learned?: Learned
+  readonly counts: LineCounts
+}
+export type Memory = Map<string, Remembered>
+
 const endsOf = (sources: readonly ReviewSource[], start: string | undefined) =>
   [...(start === undefined ? [] : [start]), ...sources.flatMap(source => [source.upstream, source.head])]
+const endsIn = ({ upstream, head }: ReviewSource) => `${upstream} ${head}`
+
+/** A source whose commits are gone holds nothing that can be read. History that is gone as a whole is refused, because it
+ *  must not look like a review without changes. */
+function present(sources: readonly ReviewSource[], trees: ReadonlyMap<string, string>) {
+  return sources.filter(({ upstream, head }) => trees.has(upstream) && trees.has(head))
+}
 
 async function historyOf(git: Git, sources: readonly ReviewSource[], start: string | undefined, previous: Learned | undefined) {
   const ends = endsOf(sources, start)
   const same = previous && isDeepStrictEqual(previous.history.ends, ends) ? previous.history : undefined
+  const synthetic = new Set(previous ? [...[...previous.merges.values()].map(({ tree }) => tree), previous.fold.from, ...(previous.origin ? [previous.origin.from] : [])] : [])
+  for (const tree of same?.trees.values() ?? []) synthetic.delete(tree)
   // Merged trees exist only in scratch, so their reuse always needs the check.
-  if (same && !previous?.merges.size) return { history: same, reusable: new Map<string, never>() }
-  const { trees, reusable } = await endpointTrees(git, [...new Set(ends)], previous?.merges)
-  const history: History = { ends, trees, ancestry: same?.ancestry ?? await ancestryOf(git, sources, start) }
-  return { history, reusable }
+  if (same && !synthetic.size) return { history: same, existing: new Set(same.trees.values()) }
+  const { trees, existing } = await endpointTrees(git, [...new Set(ends)], [...synthetic])
+  const found = present(sources, trees)
+  if (start === undefined ? !found.length : !trees.has(start)) throw new GitRefused({ kind: "revision-gone", revision: start ?? ends[0] ?? "" })
+  const history: History = { ends, trees, ancestry: same?.ancestry ?? await ancestryOf(git, found, start) }
+  return { history, existing: existing.union(new Set(trees.values())) }
 }
 
 const unlessGone = (error: unknown) => {
@@ -100,56 +132,103 @@ interface Segment {
   readonly head: string
   readonly related: boolean
   readonly incorporated: boolean
+  /** The work of a pushed branch reached the history in other commits, such as a squash on the remote. */
+  readonly landed: boolean
 }
 
-function segmentsOf(sources: readonly ReviewSource[], { trees, ancestry }: History): Segment[] {
-  // SAFETY: a history has the tree of every end, and one segment for each source.
-  return sources.map((source, index) => ({ source, base: trees.get(source.upstream)!, head: trees.get(source.head)!, ...ancestry.segments[index]! }))
+/** Git lists the heads of separate branches in any order, so a branch that is not merged is as old as the commit where it starts. */
+const ageOf = ({ incorporated, place, start }: Ancestry["segments"][number]) => incorporated ? place : start
+const agesApart = (a: number, b: number) => a === b ? 0 : b - a
+
+/** The segments from the oldest to the newest, in whatever order they were recorded. */
+async function segmentsOf(git: Git, sources: readonly ReviewSource[], { trees, ancestry }: History): Promise<Segment[]> {
+  // SAFETY: the ancestry has one segment for each source that is present, and both ends of those have a tree.
+  const segments = present(sources, trees).map((source, index) => ({ source, base: trees.get(source.upstream)!, head: trees.get(source.head)!, ...ancestry.segments[index]! }))
+    .toSorted((a, b) => agesApart(ageOf(a), ageOf(b)) || agesApart(a.place, b.place))
+  const branches = segments.filter(({ source, incorporated, base, head }) => source.pushed && !incorporated && base !== head)
+  // SAFETY: a history has the tree of its tip, which is one of its ends.
+  const tip = trees.get(ancestry.tip)!
+  // Later work can hide in the tip that a branch landed, so the next commit that the session built on counts too.
+  const starts = branches.length ? segments.filter(({ related }) => related).toSorted((a, b) => agesApart(a.start, b.start)) : []
+  const held = await heldIn(git, branches.map(({ base, head, start }) => {
+    const next = starts.find(other => other.start < start)
+    return { base, result: head, trees: [...new Set([tip, next?.base ?? tip])] }
+  }))
+  const landed = new Set(branches.filter((_, index) => held[index]))
+  return segments.map(segment => ({ ...segment, landed: landed.has(segment) }))
 }
 
-/** Takes the work of the segments that are part of the tip out of it, the newest first. */
-const undo = (segments: readonly Segment[]): Step[] =>
-  segments.filter(({ related, incorporated }) => related && incorporated).toReversed().map(({ base, head }) => ({ base: head, result: base }))
+/** Takes the work of the segments out, the newest first. Work that the tip does not have changes nothing in it. So this
+ *  also takes out what arrived there in another commit, such as a squash on the remote. */
+const undo = (segments: readonly Segment[]): Step[] => segments.toReversed().map(({ base, head, incorporated }) => ({ base: head, result: base, yields: !incorporated }))
 
-/** Use the newest incorporated upstream, not the moving branch tip. Undo already incorporated session segments
- * on the left, in reverse order. Apply only outstanding segments on the right.
+/** The version of each path that the steps cannot separate, as `choose` picks it. */
+const versionsAt = (omit: ReadonlyMap<string, Omitted>, choose: (versions: Omitted) => string) =>
+  [...omit].flatMap(([path, versions]) => versions.yielded ? [] : [[path, choose(versions)] as const])
+
+/** Use the newest incorporated upstream, not the moving branch tip. The left side is that commit without the work of the
+ * session. The right side also has the work that is not part of it yet.
  *
- * After a finished review, the left side starts at the review point. The segments inside it are then not read. */
-async function compare(git: Git, writer: Git, place: Place, options: FrameOptions, request: TreesRequest, ensureObjects: (files: readonly TreeVersion[]) => Promise<void>, previous?: Learned) {
-  const { scope, reviewed, point, checkouts, warnings } = request
-  let refused: readonly string[] | undefined
+ * The left side starts at the last comparison, or else after a finished review at the review point. The segments inside
+ * it are then not read. */
+async function compare(git: Git, writer: Git, place: Place, options: FrameOptions, request: TreesRequest, signal: AbortSignal, ensureObjects: (files: readonly TreeVersion[]) => Promise<void>, remembered: Learned | undefined) {
+  const { scope, finished, reviewed, point, checkouts } = request
+  const shared = request.sources.filter(source => source.shared)
+  const contested = scope === "all" ? shared : shared.filter(source => !point?.settled.has(settledAs(source)))
+  const own = shared.length < request.sources.length ? request.sources.filter(source => !source.shared) : shared.map(source => ({ ...source, upstream: source.head }))
+  const previous = remembered?.finished === finished ? remembered : undefined
+  let refused = previous?.refused
+  const intact = point && isIntact(point, own) ? point : undefined
+  const sinceReview = scope === "all" ? undefined : intact
+  const unreviewed = ({ settled }: ReviewPoint) => own.filter(source => !settled.has(settledAs(source)))
+  const unsettled = ({ settled }: Fold) => own.filter(({ id }) => !settled.has(id))
+
   async function sincePoint() {
-    if (scope === "all" || !point) return undefined
-    const sources = request.sources.filter(source => !point.settled.has(source.id))
-    refused = endsOf(sources, point.tip)
-    if (isDeepStrictEqual(previous?.refused, refused)) return undefined
-    const found = await historyOf(git, sources, point.tip, previous).catch(unlessGone)
+    if (!sinceReview) return undefined
+    const sources = unreviewed(sinceReview)
+    const ends = endsOf(sources, sinceReview.tip)
+    if (isDeepStrictEqual(refused, ends)) return undefined
+    refused = ends
+    const found = await historyOf(git, sources, sinceReview.tip, previous).catch(unlessGone)
     // A rebase can leave the tip of the point behind. The files of all finished reviews then say the same.
     if (!found?.history.ancestry.segments.every(({ related }) => related)) return undefined
     refused = undefined
-    return { ...found, sources, point }
+    return { ...found, sources, origin: undefined }
   }
-  const used = await sincePoint() ?? { ...await historyOf(git, request.sources, undefined, previous), sources: request.sources, point: undefined }
-  const { history, reusable } = used
-  const segments = segmentsOf(used.sources, history)
-  const frozen = new Map<string, string>()
-  const merges = new Map<string, { tree: string; omit: ReadonlySet<string> }>()
-  async function apply(reader: Git, onto: string, steps: readonly Step[], ...omits: Set<string>[]) {
+  async function sinceLast() {
+    if (!previous) return undefined
+    const { origin: started, history: { ends } } = previous
+    const again = isDeepStrictEqual(ends, started ? endsOf(unsettled(started), started.tip)
+      : sinceReview && !previous.refused ? endsOf(unreviewed(sinceReview), sinceReview.tip) : endsOf(own, undefined))
+    const origin = again ? started : previous.fold
+    if (!origin) return undefined
+    const recorded = new Map(own.map(source => [source.id, endsIn(source)]))
+    for (const [id, was] of origin.settled) if (recorded.get(id) !== was) return undefined
+    const sources = unsettled(origin)
+    const found = await historyOf(git, sources, origin.tip, previous).catch(unlessGone)
+    return found?.existing.has(origin.from) ? { ...found, sources, origin } : undefined
+  }
+  const { history, existing, sources, origin } = await sinceLast() ?? await sincePoint()
+    ?? { ...await historyOf(git, own, undefined, previous), sources: own, origin: undefined }
+  const pointUsed = refused ? undefined : sinceReview
+  const segments = await segmentsOf(git, sources, history)
+  const merges = new Map<string, { readonly tree: string; readonly omit: ReadonlyMap<string, Omitted> }>()
+  async function apply(reader: Git, onto: string, steps: readonly Step[]): Promise<{ readonly tree: string; readonly omit: ReadonlyMap<string, Omitted> }> {
     const left = steps.filter(step => "versions" in step || step.base !== step.result)
     // Steps that each start at the tree before them need no replay.
     let tree: string | undefined = onto
     for (const step of left) tree = "result" in step && step.base === tree ? step.result : undefined
-    if (tree !== undefined) return tree
-    const inputs = JSON.stringify([onto, ...left.map(step => [step.base, "versions" in step ? [...step.versions] : step.result])])
+    if (tree !== undefined) return { tree, omit: new Map() }
+    const inputs = JSON.stringify([onto, ...left.map(step => [step.base, "versions" in step ? [...step.versions] : step.result, step.yields])])
     const key = new Bun.CryptoHasher("sha256").update(inputs).digest("hex")
-    let merged = merges.get(key) ?? reusable.get(key)
+    const known = merges.get(key) ?? previous?.merges.get(key)
+    let merged = known && (merges.has(key) || existing.has(known.tree)) ? known : undefined
     if (!merged) {
-      const conflicts = new Set<string>()
-      merged = { tree: await replay(reader, onto, left, conflicts), omit: conflicts }
+      const omit = new Map<string, Omitted>()
+      merged = { tree: await replay(reader, onto, left, omit), omit }
     }
     merges.set(key, merged)
-    for (const omit of omits) for (const path of merged.omit) omit.add(path)
-    return merged.tree
+    return merged
   }
   // SAFETY: a history has the tree of its tip, which is one of its ends.
   const tip = history.trees.get(history.ancestry.tip)!
@@ -165,41 +244,47 @@ async function compare(git: Git, writer: Git, place: Place, options: FrameOption
       return { base: step.base, versions: await withoutLost(git, versions) }
     }))
   }
-  const omit = new Set<string>()
-  const included: Step[] = []
-  for (const { source, related, incorporated, base, head } of segments) {
-    if (!related) {
-      warnings.push(`${source.label}: Changes on a divergent branch are not included.`)
-      continue
+
+  /** The left side, and the version before the session's work of each path that cannot be separated there. */
+  async function withoutWork(): Promise<Pick<Fold, "from" | "omit">> {
+    if (!origin) {
+      const { tree, omit } = await apply(git, tip, [...undo(segments), ...scope === "all" ? [] : await finishedSteps(pointUsed)])
+      return { from: tree, omit: new Map(versionsAt(omit, ({ last }) => last)) }
     }
-    let current = head
-    const state = checkouts.get(source)
-    if (state) {
-      const taken = await freeze(git, writer, source, state, place, options, omit)
-      current = taken === source.head ? head : taken
-      frozen.set(source.checkout, current)
-    } else if (checkouts.has(source)) {
-      warnings.push(`${source.label}: The checkout changed or is missing. Only confirmed commits are included.`)
-    }
-    included.push({ base: incorporated ? head : base, result: current })
+    // What others did since the last comparison, with nothing of the session in it.
+    const theirs = await apply(git, tip, undo(segments))
+    // SAFETY: the start of a history is one of its ends.
+    const { tree, omit } = await apply(git, origin.from, [{ base: history.trees.get(origin.tip)!, result: theirs.tree }])
+    return { from: tree, omit: new Map([...versionsAt(theirs.omit, ({ last }) => last), ...versionsAt(omit, ({ onto }) => onto), ...origin.omit]) }
   }
-  const to = await apply(git, tip, included, omit)
-  const finishedBefore = scope === "all" ? [] : await finishedSteps(used.point)
-  let from = await apply(git, tip, [...undo(segments), ...finishedBefore], omit)
-  // Before the conflicting paths are hidden, because Finish marks them too.
-  const visible = from
-  const earlier = used.point?.omitted ?? []
-  const known = omit.size || earlier.length ? await versionsOf(git, visible, to) : undefined
-  if (known) {
-    // What a finished review could not separate is still missing, unless it changed again since then.
-    const missing = new Set([...omit, ...earlier.filter(path => !known.has(path))])
-    if (missing.size) warnings.push(`${missing.size} conflicting or nested paths could not be separated and are not included.`)
-    const hidden = [...omit].flatMap(path => {
-      const version = known.get(path)
-      return version ? [[rawPath(path), version] as const] : []
-    })
-    if (hidden.length) from = await treeWith(git, from, hidden)
+  const { from: visible, omit } = await withoutWork()
+
+  /** The tree of each checkout of the session as its files are now. */
+  const frozen = new Map<string, string>()
+  const edits: Step[] = []
+  for (const [source, state] of checkouts) {
+    const base = (state.head === source.head ? history.trees.get(source.head) : undefined) ?? (await output(git, ["rev-parse", "--verify", `${state.head}^{tree}`])).trim()
+    const result = await freeze(git, writer, source, state, place, options) ?? base
+    frozen.set(source.checkout, result)
+    edits.push({ base, result })
   }
+  // A commit can be an old version of work that the tip has in another one, so it never hides that work.
+  const commits = segments.flatMap(({ incorporated, landed, base, head }): Step[] => incorporated || landed ? [] : [{ base, result: head, yields: true }])
+  const added = await apply(git, tip, [...commits, ...edits])
+  const to = added.tree
+  // The next comparison starts here, so it must know what a finished review holds too.
+  const settledBefore = origin?.settled ?? (pointUsed ? own.filter(source => pointUsed.settled.has(settledAs(source))).map(source => [source.id, endsIn(source)] as const) : [])
+  const settled = segments.filter(({ source, incorporated, landed }) => landed || (incorporated && (source.published || source.pushed))).map(({ source }) => [source.id, endsIn(source)] as const)
+  const fold: Fold = { tip: history.ancestry.tip, from: visible, omit, settled: new Map([...settledBefore, ...settled]) }
+  const known = omit.size || added.omit.size ? await versionsOf(git, visible, to) : undefined
+  /** The version before the session's work of each path that the comparison leaves out. Finish marks these paths too. */
+  const inseparable = new Map([...[...added.omit].flatMap(([path, { first, yielded }]) => yielded && known?.has(path) ? [] : [[path, first] as const]), ...omit])
+  const hidden = [...inseparable.keys()].flatMap(path => {
+    const version = known?.get(path)
+    return version ? [[rawPath(path), version] as const] : []
+  })
+  const from = hidden.length ? await treeWith(git, visible, hidden) : visible
+
   /** The version of each changed path, and the checkout that holds exactly that version. */
   async function listed() {
     const versions = known ?? await versionsOf(git, visible, to)
@@ -213,44 +298,71 @@ async function compare(git: Git, writer: Git, place: Place, options: FrameOption
     return { versions, editors }
   }
 
+  /** The files that others also changed and that cannot be separated, each from before the session's work to its newest
+   *  state. Undefined without one. */
+  async function inseparableFiles(reads: GitReads, versions: ReadonlyMap<string, string>) {
+    const before = new Map([...inseparable].map(([path, version]) => [rawPath(path), version]))
+    const after = new Map<RawPath, string>()
+    if (contested.length) {
+      const { trees } = await endpointTrees(git, [...new Set(endsOf(contested, undefined))], [])
+      // SAFETY: a present source has the tree of both its ends.
+      const pairs = present(contested, trees).map(({ upstream, head }) => ({ base: trees.get(upstream)!, result: trees.get(head)! }))
+      for (const { path, before: first, after: last } of (await changesOf(git, pairs)).flat()) {
+        // The session's own change of the file is shown with its own files.
+        if (versions.has(pathText(path)) && !before.has(path)) continue
+        if (!before.has(path)) before.set(path, first)
+        after.set(path, last)
+      }
+      // The newest state is the one in the history that has the commits.
+      for (const [path, version] of await versionsIn(git, to, [...after.keys()])) if (version !== before.get(path)) after.delete(path)
+    }
+    if (!before.size) return undefined
+    const range = { from: await treeWith(git, to, before), to: after.size ? await treeWith(git, to, after) : to }
+    const { files, folders } = answer(await reads.files(git.cwd, range, signal))
+    const inside = await Promise.all(folders.map(async ({ path }) => answer(await reads.files(git.cwd, range, signal, path)).files))
+    return { range, versions: await versionsOf(git, range.from, range.to), files: [...files, ...inside.flat()].filter(({ path }) => before.has(rawPath(path))) }
+  }
+
   /** The point after the person finished all of this comparison, and the version of each path for a comparison that cannot
    *  start at the point. The reviewed state is `to` itself, so the same state compares as equal, also in a path that
    *  could not be separated. Finish can come from either scope, so this starts from the last point and not from what was
    *  shown. */
   async function finish(reader: Git) {
-    const last = used.point ?? (point && segments.every(({ source, related, incorporated }) => related && (incorporated || !point.settled.has(source.id))) ? point : undefined)
-    const rest = last ? segments.filter(({ source }) => !last.settled.has(source.id)) : segments
+    // A worktree that is gone by now can have moved the start of this comparison, so its tip counts as a source too.
+    // SAFETY: a comparison has at least one source.
+    const atTip: ReviewSource = { ...own[0]!, id: "", upstream: history.ancestry.tip, head: history.ancestry.tip, commits: [] }
+    const since = origin ? pointUsed ? { sources: unreviewed(pointUsed), start: pointUsed.tip } : { sources: own, start: undefined } : undefined
+    const current = since ? (await historyOf(reader, [...since.sources, atTip], since.start, undefined)).history : history
+    const all = since ? (await segmentsOf(reader, [...since.sources, atTip], current)).filter(({ source }) => source !== atTip) : segments
+    const last = pointUsed ?? (intact && all.every(({ source, related, incorporated, landed }) => related && (incorporated || landed || !intact.settled.has(settledAs(source)))) ? intact : undefined)
+    const rest = last ? all.filter(({ source }) => !last.settled.has(settledAs(source))) : all
     // Work below a branch that can still move must be taken out after it, so nothing later settles.
-    const moving = rest.findIndex(({ source, incorporated }) => incorporated && checkouts.has(source) && source.upstream !== source.head)
-    const settled = rest.filter(({ source, related, incorporated }, index) => related && incorporated && !checkouts.has(source) && (moving < 0 || index < moving))
-    const settledIds = new Set(settled.map(({ source }) => source.id))
-    const base = await apply(reader, tip, undo(rest.filter(({ source }) => !settledIds.has(source.id))))
-    const omitted = new Set(last?.omitted)
-    await apply(reader, base, undo(settled), omitted)
+    const moving = current.ancestry.tip === history.ancestry.tip ? rest.findIndex(({ source, incorporated }) => incorporated && !source.published && source.upstream !== source.head) : 0
+    const settledNow = rest.filter(({ source, related, incorporated, landed }, index) => related && (landed || (incorporated && source.published)) && (moving < 0 || index < moving))
+    const base = (await apply(reader, tip, undo(rest.filter(segment => !settledNow.includes(segment))))).tree
     const versions = new Map(known ?? await versionsOf(reader, visible, to))
-    for (const path of versions.keys()) if (!omit.has(path)) omitted.delete(path)
     // An edit that was taken back after its review is a change since that review, but none of the whole session.
     const back = scope === "all" ? reviewed.filter(({ path }) => !versions.has(path)) : []
     const now = await versionsIn(reader, to, back.map(({ path }) => rawPath(path)))
     for (const { path, version } of back) {
-      const current = now.get(rawPath(path))
-      if (current && current !== version) versions.set(path, current)
+      const standing = now.get(rawPath(path))
+      if (standing && standing !== version) versions.set(path, standing)
     }
-    const upstream = await withoutSession(reader)
+    const upstream = await withoutSession(reader, all)
     return {
-      point: { tip: history.ancestry.tip, base, reviewed: to, settled: [...settledIds], omitted: [...omitted], extends: last !== undefined },
+      point: { tip: history.ancestry.tip, base, reviewed: to, settled: [...settledNow.map(({ source }) => source), ...shared.filter(source => !last?.settled.has(settledAs(source)))].map(settledAs), extends: last !== undefined },
       files: [...versions].map(([path, version]) => ({ path, version, upstream })),
       trees: [upstream, base, to], tip,
     }
   }
 
   /** The tip without any work of the session. */
-  async function withoutSession(reader: Git) {
-    const whole = used.point && await historyOf(reader, request.sources, undefined, undefined).catch(unlessGone)
-    return apply(reader, tip, undo(whole?.history.ancestry.tip === history.ancestry.tip ? segmentsOf(request.sources, whole.history) : segments))
+  async function withoutSession(reader: Git, work: readonly Segment[]) {
+    const whole = pointUsed && await historyOf(reader, own, undefined, undefined).catch(unlessGone)
+    return (await apply(reader, tip, undo(whole?.history.ancestry.tip === history.ancestry.tip ? await segmentsOf(reader, own, whole.history) : work))).tree
   }
-  const learned: Learned = { merges, history, refused }
-  return { range: { from, to }, finish, listed, learned }
+  const learned: Learned = { finished, merges, history, origin, fold, refused }
+  return { range: { from, to }, finish, listed, inseparableFiles, learned }
 }
 
 const PACK = "application/x-git-packed-objects"
@@ -350,18 +462,22 @@ interface TreesRequest {
   /** One repository's sources, at least one. */
   readonly sources: readonly ReviewSource[]
   readonly scope: ReviewScope
+  /** The last finished review, or null without one. */
+  readonly finished: number | null
   readonly reviewed: readonly TreeVersion[]
   readonly point: ReviewPoint | undefined
   readonly checkouts: Checkouts
-  readonly warnings: string[]
 }
 
 /** Frames share immutable objects but never an index, even when two clients open concurrently. The caller releases the
  *  answer when it reads it no more. Only then can its objects go. */
-export async function reviewTrees(options: FrameOptions, request: TreesRequest, signal: AbortSignal, previous?: Learned) {
+export async function reviewTrees(options: FrameOptions, request: TreesRequest, signal: AbortSignal) {
   const { sources } = request
   // SAFETY: reviewTrees receives one nonempty repository group from Map.groupBy.
   const first = sources[0]!
+  const key = JSON.stringify([first.ownerSessionId, first.repositoryId, request.scope])
+  const remembered: Remembered = options.memory.get(key) ?? { counts: new Map() }
+  options.memory.set(key, remembered)
   const home = reviewHome(options.stateDir, first.ownerSessionId, first.repositoryId)
   const repository = await holdPrivateRepository(options.command, home, first.head.length === 64 ? "sha256" : "sha1", signal)
   const { root } = repository
@@ -370,7 +486,8 @@ export async function reviewTrees(options: FrameOptions, request: TreesRequest, 
   const git = new Git(root, options.command, signal, all)
   try {
     const ensureObjects = (files: readonly TreeVersion[]) => restore(git, new Git(root, options.command, signal, reviewedEnv), first.ownerSessionId, files, options.reader)
-    const comparison = await compare(git, new Git(root, options.command, signal, own), { repository, index }, options, request, ensureObjects, previous)
+    const comparison = await compare(git, new Git(root, options.command, signal, own), { repository, index }, options, request, signal, ensureObjects, remembered.learned)
+    remembered.learned = comparison.learned
     const finish = async (stop: AbortSignal) => {
       const reader = new Git(root, options.command, stop, all)
       const { point, files, trees, tip } = await comparison.finish(reader)
@@ -381,22 +498,22 @@ export async function reviewTrees(options: FrameOptions, request: TreesRequest, 
         const saved = await reader.run([...SMALL_DELTAS, "pack-objects", "--revs", "--stdout", ...filter], LIST_MAX_BYTES, [0], wanted)
         if (saved.cut) continue
         const bytes = Buffer.from(saved.bytes)
-        const answer = { files, points: [{ repositoryId: first.repositoryId, ...point }] }
-        if (bytes.readUInt32BE(8) === 0) return { ...answer, packs: [] }
+        const review = { files, points: [{ repositoryId: first.repositoryId, ...point }] }
+        if (bytes.readUInt32BE(8) === 0) return { ...review, packs: [] }
         // The next process then reads them without a restore.
         if (filter.length) {
           await mkdir(dirname(reviewedPacks), { recursive: true })
           await output(reader, ["pack-objects", "--revs", "--quiet", "--window=0", "--compression=0", reviewedPacks], wanted)
         } else await keepPack(new Git(root, options.command, stop, reviewedEnv), bytes)
-        return { ...answer, packs: await stageStoredAttachments(options.writer, first.ownerSessionId, [{
+        return { ...review, packs: await stageStoredAttachments(options.writer, first.ownerSessionId, [{
           marker: first.repositoryId, mediaType: filter.length ? PARTIAL_PACK : PACK, data: bytes.toString("base64"),
         }]) }
       }
       return undefined
     }
-    const outdated = (comments: readonly Pick<ReviewComment, "id" | "anchor">[], files: readonly ChangedFile[]) =>
-      outdatedComments(git, comparison.range, comments, files)
-    return { ...comparison, outdated, root, reads: createGitReads(options.command, all), finish, release: () => repository.release() }
+    const outdated = (range: ReviewRange, comments: readonly Pick<ReviewComment, "id" | "anchor">[], files: readonly ChangedFile[]) =>
+      outdatedComments(git, range, comments, files)
+    return { ...comparison, outdated, root, reads: createGitReads(options.command, all, remembered.counts), finish, release: () => repository.release() }
   } catch (error) {
     // Scratch eviction can have removed a part of the private repository.
     if (error instanceof GitRefused) repository.retire()

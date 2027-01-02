@@ -7,22 +7,39 @@ import { prepareSessionFactAppend } from "../../session/persistence/session-fact
 
 const actor = Schema.Literal("flywheel")
 const id = Schema.NonEmptyString
+/** One run of commits that the session made or pushed, or a checkout where it works. */
 const source = Schema.Struct({
   id, ownerSessionId: id, actorSessionId: id, repositoryId: id, label: Schema.String,
-  commonDir: id, checkout: id, branch: id, start: id, upstream: id, head: id,
-  commits: Schema.Array(id), published: Schema.Boolean,
+  commonDir: id, checkout: id, start: id, upstream: id, head: id,
+  commits: Schema.Array(id),
+  /** The commits are on a line that others build on, so they never change. */
+  published: Schema.Boolean,
+  /** The commits are on a remote branch that the session can still rewrite. */
+  pushed: Schema.optionalKey(Schema.Boolean),
+  /** Another session can have made the commits as well. */
+  shared: Schema.optionalKey(Schema.Boolean),
+  /** The sources whose commits this one has now. */
+  replaces: Schema.optionalKey(Schema.Array(id)),
+  /** Only in the facts of development builds before the first release with Review. */
+  branch: Schema.optionalKey(id),
 })
+/** The pushes of the chat are among its sources: all of them, or those since the time `since`, in milliseconds. */
+const coverage = Schema.Struct({ since: Schema.optionalKey(Schema.Number) })
 const file = Schema.Struct({ repositoryId: id, path: id, version: id, upstream: id })
 /** Absent for a repository whose point an earlier build found too large to keep with the fact. */
 const point = Schema.Struct({
-  repositoryId: id, tip: id, base: id, reviewed: id, settled: Schema.Array(id), omitted: Schema.Array(id), extends: Schema.Boolean,
+  repositoryId: id, tip: id, base: id, reviewed: id, settled: Schema.Array(id), extends: Schema.Boolean,
+  /** Only in the facts of development builds before the first release with Review. */
+  omitted: Schema.optionalKey(Schema.Array(id)),
 })
+// Development builds before the first release with Review recorded these three types to say what Review left out. They must still parse.
 const unclaimedCheckout = Schema.Struct({ id, commonDir: id, checkout: id, start: id })
 const unclaimedCommits = Schema.Struct({ commonDir: id, checkout: id, commits: Schema.NonEmptyArray(id) })
 const { anchor, body, revision } = ReviewCommentSchema.fields
 
 export const ReviewFactSchemas = [
   defineFact({ type: "review.source.recorded", version: 1, actor, payload: source }),
+  defineFact({ type: "review.filled", version: 1, actor, payload: coverage }),
   defineFact({ type: "review.warning.recorded", version: 1, actor, payload: Schema.Struct({ warning: Schema.NonEmptyString }) }),
   defineFact({ type: "review.checkout.unclaimed", version: 1, actor, payload: unclaimedCheckout }),
   defineFact({ type: "review.commits.unclaimed", version: 1, actor, payload: unclaimedCommits }),
@@ -41,27 +58,25 @@ export type ReviewChange = {
   [Type in ReviewFact["type"]]: Pick<Extract<ReviewFact, { type: Type }>, "type" | "payload">
 }[ReviewFact["type"]]
 
+export type ReviewSource = Extract<ReviewChange, { type: "review.source.recorded" }>["payload"] & {
+  /** Another session worked in the checkout too, so its uncommitted edits can be anybody's. A reader sets this. */
+  readonly othersWorked?: boolean
+}
+
 /** Validate a single transition at the installed session history boundary before it enters the store. */
 export async function recordReview(writer: Pick<AsyncEventWriter, "append">, sessionId: string, change: ReviewChange): Promise<void> {
   await writer.append(prepareSessionFactAppend(sessionId, { ...change, actor: "flywheel", version: 1 }))
 }
 
-/** Retire a shared checkout, and keep it as one that nobody owns in the same commit. */
-export async function retireSharedSource(writer: AsyncEventWriter, value: typeof source.Type): Promise<void> {
-  const { commonDir, checkout, head: start } = value
-  await writer.appendBatch([
-    prepareSessionFactAppend(value.ownerSessionId, { type: "review.source.recorded", version: 1, actor: "flywheel", payload: { ...value, published: true } }),
-    prepareSessionFactAppend(value.ownerSessionId, { type: "review.checkout.unclaimed", version: 1, actor: "flywheel", payload: { id: generationOf(value), commonDir, checkout, start } }),
-  ])
-}
+/** The checkout that a source is of. A source after the first one of a checkout also names where it starts. */
+export const generationOf = (of: Pick<ReviewSource, "id">): string => of.id.split(":")[0] ?? of.id
 
-/** The id of a source after its first publication also names where the next segment starts. */
-export const generationOf = (value: Pick<typeof source.Type, "id">): string => value.id.split(":")[0] ?? value.id
-
-/** A generation keeps its id through publication. A later checkout gets a different id. */
-export async function recordSource(writer: Pick<AsyncEventWriter, "append">, sessionId: string, value: typeof source.Type | string): Promise<void> {
-  if (typeof value !== "string" && value.ownerSessionId !== sessionId) throw new Error("The checkout belongs to another session.")
-  await recordReview(writer, sessionId, typeof value === "string"
-    ? { type: "review.warning.recorded", payload: { warning: value } }
-    : { type: "review.source.recorded", payload: value })
+/** Records sources, and with `filled` which pushes of a chat are among them, in one commit. */
+export async function recordSources(writer: Pick<AsyncEventWriter, "appendBatch">, sources: readonly ReviewSource[], filled?: { readonly sessionId: string; readonly since?: number }): Promise<void> {
+  const { sessionId, ...covered } = filled ?? {}
+  const facts = [
+    ...sources.map(payload => prepareSessionFactAppend(payload.ownerSessionId, { type: "review.source.recorded", version: 1, actor: "flywheel", payload })),
+    ...(sessionId === undefined ? [] : [prepareSessionFactAppend(sessionId, { type: "review.filled", version: 1, actor: "flywheel", payload: covered })]),
+  ]
+  if (facts.length) await writer.appendBatch(facts)
 }

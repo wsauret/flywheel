@@ -47,6 +47,35 @@ test("the file tree combines paths only through single directories in the filter
   } finally { mounted.dispose() }
 })
 
+test("files that other work also changed stand in their own group after the chat's files, in no count, and keep their rows", async () => {
+  const mounted = mountReview(replaced)
+  const file = (path: string, version = "v1") => ({ path, patch: replaced, version })
+  try {
+    mounted.show([file("src/a.ts")], [file("src/both.ts"), file("docs/both.md")])
+    await mounted.settle()
+    assert.deepEqual(mounted.treeRows(), [[0, "src"], [1, "a.ts"], [0, "docs"], [1, "both.md"], [0, "src"], [1, "both.ts"]])
+    assert.match(mounted.tree(), /a\.ts.*Also changed by other work.*both\.md.*both\.ts/s)
+    assert.match(mounted.text(), /Files changed 1.*0 of 1 viewed/s)
+    const row = mounted.row("both.ts")
+    const diff = mounted.diff("src/both.ts")
+    assert.match(mounted.diffText("src/both.ts"), /Also changed by other work.*TWO/s, "its diff opens as any other")
+    assert.doesNotMatch(mounted.diffText("src/a.ts"), /Also changed by other work/)
+    mounted.show([file("src/a.ts"), file("src/b.ts")], [file("src/both.ts", "v2")])
+    await mounted.settle()
+    assert.equal(mounted.row("both.ts"), row)
+    assert.equal(mounted.diff("src/both.ts"), diff)
+    assert.match(mounted.text(), /0 of 2 viewed/)
+    mounted.show([file("src/a.ts"), file("src/both.ts", "v3")])
+    await mounted.settle()
+    assert.equal(mounted.diff("src/both.ts"), diff, "the diff stays when its file changes group")
+    assert.doesNotMatch(mounted.text(), /Also changed by other work/)
+    mounted.show([], [file("src/both.ts"), file("docs/both.md")])
+    await mounted.settle()
+    assert.doesNotMatch(mounted.text(), /No changes to review/)
+    assert.match(mounted.text(), /^Also changed by other work 2Also changed by other work 2UnifiedSplit/, "the toggle and the title name the only group")
+  } finally { mounted.dispose() }
+})
+
 test("a scope change keeps the draft and a new file version reopens a viewed diff", async () => {
   const mounted = mountReview(replaced)
   const file = { path: "src/a.ts", patch: replaced, version: "v1" }
@@ -289,7 +318,7 @@ test("saved comments do not say Outdated while loading or after Finish to empty"
     queries: {
       reviewFiles: ({ scope = "all" }) => ({ ok: true, value: {
         snapshot: scope, scope, checkpoint: scope === "since" ? 2 : null, warnings: [], outdated: [],
-        repositories: [{ id: "project", label: "Repo", cut: false, folders: [], files: scope === "since" ? [] : [file] }],
+        repositories: [{ id: "project", label: "Repo", cut: false, folders: [], others: [], files: scope === "since" ? [] : [file] }],
       } }),
       reviewPatch: () => ({ ok: true, value: { text: replaced, cut: false } }),
     },
@@ -319,8 +348,8 @@ test("one press of Finish names the whole review that is open, and needs no file
       reviewFiles: ({ scope = "all" }) => ({ ok: true, value: {
         snapshot, scope, checkpoint: scope === "since" ? 1 : null, warnings: [],
         repositories: scope === "since" ? [] : [
-          { id: "repo", label: "Repo", cut: true, folders: [], files: [file] },
-          { id: "other", label: "Other", cut: false, folders: [{ id: "folder", path: "generated", files: 40 }], files: [] },
+          { id: "repo", label: "Repo", cut: true, folders: [], others: [], files: [file] },
+          { id: "other", label: "Other", cut: false, folders: [{ id: "folder", path: "generated", files: 40 }], others: [], files: [] },
         ],
       } }),
       reviewPatch: () => { throw new Error("No file is on the screen") },
@@ -344,8 +373,8 @@ test("one press of Finish names the whole review that is open, and needs no file
 test("live Review keeps drafts on refusal, and follows changes from other clients", async () => {
   jest.useFakeTimers()
   const file = { id: "one", version: "v1", editorDirectory: "/nested/project", path: "src/a.ts", status: "modified" as const, additions: 1, deletions: 1, binary: false }
-  const frame = { outdated: ["gone"], snapshot: "first", scope: "all" as const, checkpoint: null, warnings: ["Uncertain changes excluded."],
-    repositories: [{ id: "project", label: "Repo", cut: false, folders: [], files: [file, { ...file, id: "large", path: "large", additions: 2001 }, { ...file, id: "ahead", path: "ahead" }] }] }
+  const frame = { outdated: ["gone"], snapshot: "first", scope: "all" as const, checkpoint: null, warnings: ["Could not read Repo."],
+    repositories: [{ id: "project", label: "Repo", cut: false, folders: [], others: [], files: [file, { ...file, id: "large", path: "large", additions: 2001 }, { ...file, id: "ahead", path: "ahead" }] }] }
   const earlier = { id: "gone", repositoryId: "project", revision: 1, resolved: false, sent: false, body: "From a phone",
     anchor: { path: "gone.ts", side: "new" as const, line: 3, endLine: 3, quote: ["missing line"] } }
   const initial = { revision: 1, comments: [earlier], checkpoint: null }
@@ -366,7 +395,7 @@ test("live Review keeps drafts on refusal, and follows changes from other client
   }, initial)
   try {
     await page.settle()
-    assert.match(page.text(), /Uncertain changes excluded/)
+    assert.match(page.text(), /Could not read Repo/)
     assert.match(page.text(), /gone\.ts.*Outdated.*missing line.*From a phone/s)
     page.files().at(-1)!.properties.rectTop = 900
     page.scroll()
@@ -478,7 +507,7 @@ test("opening a counted folder reads it once and only the picked file requests a
     queries: {
       reviewFiles: () => ({ ok: true, value: {
         snapshot: "one", scope: "all", checkpoint: null, warnings: [],
-        repositories: [{ id: "project", label: "Repo", cut: false, folders: [{ id: "folder", path: "src/pages", files: 101 }], files: [] }],
+        repositories: [{ id: "project", label: "Repo", cut: false, folders: [{ id: "folder", path: "src/pages", files: 101 }], others: [], files: [] }],
       } }),
       reviewFolder: () => ({ ok: true, value: { files, cut: false } }),
       reviewPatch: () => ({ ok: true, value: { text: added(["hello"]), cut: false } }),

@@ -8,7 +8,7 @@ import type { ModuleProtocolServices } from "../../app-service/module-protocol-h
 import { conversationPersonMessage } from "../../session/control/messaging/person-message-ledger.js"
 import { personMessageKey } from "../../session/conversation/queued-user-inputs.js"
 import { recordReview } from "./facts.js"
-import type { ReviewSource } from "./ownership.js"
+import type { ReviewSource } from "./facts.js"
 
 const log = Log.create({ service: "review" })
 

@@ -31,22 +31,27 @@ export function gitChanges(resolved: ResolvedShellCommands | undefined): (string
   }) ?? [];
 }
 
-/** The Git commands that can move the HEAD of a checkout, or add or remove one. */
-const CHECKOUT_COMMANDS = ["am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "worktree"];
-const NAMES_CHECKOUT_COMMAND = new RegExp(`\\b(?:${CHECKOUT_COMMANDS.join("|")})\\b`);
+/** The Git commands that can move the HEAD of a checkout or the branch of a remote, or add or remove a checkout. */
+const CHECKOUT_COMMANDS = ["am", "checkout", "cherry-pick", "commit", "merge", "pull", "push", "rebase", "reset", "revert", "switch", "worktree"];
+/** The Git commands that change only the files or the index of a checkout. */
+const FILE_COMMANDS = new Set(["add", "apply", "clean", "mv", "restore", "rm", "stash"]);
+const CHECKOUT_COMMAND = new RegExp(`\\bgit\\b[^\\n;&|]*?\\s(${CHECKOUT_COMMANDS.join("|")})\\b`, "g");
 
 /** The arguments of each Git command of a call that can change a checkout, after a `-C` for its directory, once for each
- *  way that it can run. Undefined stands for a command whose place only the shell knows. Words after the subcommand do
- *  not determine the repository, but those of `worktree` do. */
-export function repositoryCommands(command: string, resolved: ResolvedShellCommands | undefined): (readonly string[] | undefined)[] {
-  if (!resolved || resolved.hasError) return NAMES_CHECKOUT_COMMAND.test(command) ? [undefined] : [];
-  const commands = resolved.commands.flatMap(({ effective, placements }) => {
-    if (!effective || shellExecutable(effective.name) !== "git" || classifyGitArgv(effective.args).kind === "read") return [];
-    const name = gitSubcommand(effective.args);
-    if (name !== null && /^[\w-]+$/.test(name) && !CHECKOUT_COMMANDS.includes(name)) return [];
-    const ways = placements ?? [{ cwd: undefined, args: effective.rawArgs.map(raw => literalWord(raw, resolved.dialect ?? "bash")) }];
-    return ways.length ? ways.map(placedGitCommand) : [undefined];
-  });
+ *  way that it can run. An empty word stands for one that only the shell knows, also for the directory. Words after the
+ *  subcommand do not determine the repository, but those of `worktree` do, and those of `push` say what it publishes. */
+export function repositoryCommands(command: string, resolved: ResolvedShellCommands | undefined): (readonly string[])[] {
+  const commands = !resolved || resolved.hasError
+    ? [...command.matchAll(CHECKOUT_COMMAND)].map(([, name = ""]) => ["-C", "", name, ...(name === "push" ? [""] : name === "worktree" ? ["add", ""] : [])])
+    : resolved.commands.flatMap(({ effective, placements }) => {
+      if (!effective || shellExecutable(effective.name) !== "git" || classifyGitArgv(effective.args).kind === "read") return [];
+      const name = gitSubcommand(effective.args);
+      if (name !== null && /^[\w-]+$/.test(name) && !FILE_COMMANDS.has(name) && !CHECKOUT_COMMANDS.includes(name)) return [];
+      const args = effective.rawArgs.map(raw => literalWord(raw, resolved.dialect ?? "bash"));
+      // The walk that finds the places can end before the command.
+      const ways = placements?.length ? placements : [{ cwd: placements && null, args }];
+      return ways.map(placedGitCommand);
+    });
   return [...new Map(commands.map(args => [JSON.stringify(args), args])).values()];
 }
 
@@ -55,12 +60,11 @@ function literalWord(raw: string, dialect: ShellDialect): string | null {
   return word && word.wildcard === undefined ? word.value : null;
 }
 
-function placedGitCommand({ cwd, args }: { readonly cwd: string | null | undefined; readonly args: readonly (string | null)[] }): readonly string[] | undefined {
-  if (cwd === null) return undefined;
-  const subcommand = gitSubcommandIndex(args.map(arg => arg ?? ""));
-  const read = args[subcommand] === "worktree" ? args : args.slice(0, subcommand + 1);
-  const known = read.filter(arg => arg !== null);
-  return subcommand < 0 || known.length < read.length ? undefined : [...(cwd === undefined ? [] : ["-C", cwd]), ...known];
+function placedGitCommand({ cwd, args }: { readonly cwd: string | null | undefined; readonly args: readonly (string | null)[] }): readonly string[] {
+  const words = args.map(arg => arg ?? "");
+  const subcommand = gitSubcommandIndex(words);
+  const isWhole = words[subcommand] === "worktree" || words[subcommand] === "push";
+  return [...(cwd === undefined ? [] : ["-C", cwd ?? ""]), ...(isWhole ? words : words.slice(0, subcommand + 1))];
 }
 
 /** Reads the files that `command` can write, and returns the settle that reads them again and passes each changed one

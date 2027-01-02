@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js"
 import { treeOf, type TreeNode } from "../../../protocol/git/diff/tree-model.js"
 import type { ReviewClient } from "../../../protocol/modules/review/client.js"
-import type { ReviewFile as ListedFile, ReviewFrame, ReviewFolder, ReviewPatch, ReviewRepository, ReviewResult } from "../../../protocol/modules/review/index.js"
+import { OTHER_WORK_TITLE, type ReviewFile as ListedFile, type ReviewFrame, type ReviewFolder, type ReviewPatch, type ReviewRepository, type ReviewResult } from "../../../protocol/modules/review/index.js"
 
 export interface ReviewFile extends ListedFile {
   readonly repositoryId: string
@@ -11,36 +11,46 @@ export interface ReviewFile extends ListedFile {
   readonly error?: string
   readonly missing?: boolean
   readonly held?: boolean
+  /** Other work also changed the file, so it is in no count. */
+  readonly other?: boolean
 }
 
 type Folder = ReviewRepository["folders"][number] & { readonly repositoryId: string }
+export const fileKey = (path: string): string => `file:${path}`
+
 export type FileListRow = {
   readonly key: string
   readonly depth: number
   readonly name: string
   readonly path: string
-} & ({ readonly kind: "folder"; readonly lazy?: Folder } | { readonly kind: "file"; readonly file: ReviewFile })
+} & ({ readonly kind: "folder"; readonly lazy?: Folder } | { readonly kind: "file"; readonly file: ReviewFile } | { readonly kind: "heading" })
 
+/** The files in the order of the list, with those that other work also changed in their own group at the end. */
 export function inOrder(files: readonly ReviewFile[], folders: readonly Folder[]) {
   const byPath = new Map(files.map(file => [file.path, file]))
   const lazy = new Map(folders.map(folder => [folder.path, folder]))
   const ordered: ReviewFile[] = []
   const tree: FileListRow[] = []
-  const visit = (nodes: readonly TreeNode[], depth: number) => {
+  const visit = (nodes: readonly TreeNode[], depth: number, group = "") => {
     for (const node of nodes) {
       const { name, path } = node
       if (node.kind === "file") {
         // SAFETY: treeOf returns the paths of the same files that keyed byPath.
         const file = byPath.get(path)!
         ordered.push(file)
-        tree.push({ kind: "file", key: `file:${path}`, name, path, depth, file })
+        tree.push({ kind: "file", key: fileKey(path), name, path, depth, file })
       } else {
-        tree.push({ kind: "folder", key: `folder:${path}`, name, path, depth, lazy: lazy.get(path) })
-        if (node.kind === "folder") visit(node.children, depth + 1)
+        tree.push({ kind: "folder", key: `folder:${group}${path}`, name, path, depth, lazy: lazy.get(path) })
+        if (node.kind === "folder") visit(node.children, depth + 1, group)
       }
     }
   }
-  visit(treeOf({ files, folders, cut: false }, undefined), 0)
+  const others = files.filter(file => file.other)
+  visit(treeOf({ files: files.filter(file => !file.other), folders, cut: false }, undefined), 0)
+  if (others.length > 0) {
+    tree.push({ kind: "heading", key: "others", name: OTHER_WORK_TITLE, path: "", depth: 0 })
+    visit(treeOf({ files: others, folders: [], cut: false }, undefined), 0, "others:")
+  }
   return { files: ordered, folders, tree }
 }
 export type OrderedReview = ReturnType<typeof inOrder>
@@ -74,8 +84,9 @@ export function createSource(client: ReviewClient, frame: Accessor<ReviewFrame |
       const warnings = [...current?.warnings ?? []]
       for (const repo of current?.repositories ?? []) {
         const show = (path: string) => displayPath(current, repo.id, path)
-        const add = (file: ListedFile) => files.push({ ...file, repositoryId: repo.id, rawPath: file.path, path: show(file.path) })
+        const add = (file: ListedFile, other = false) => files.push({ ...file, repositoryId: repo.id, rawPath: file.path, path: show(file.path), other })
         for (const file of repo.files) add(file)
+        for (const file of repo.others) add(file, true)
         if (repo.cut) warnings.push(`Only part of ${repo.label} is shown.`)
         for (const folder of repo.folders) {
           const path = show(folder.path)

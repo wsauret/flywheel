@@ -1,4 +1,4 @@
-import type { ReviewSource } from "../ownership.js"
+import type { ReviewSource } from "../facts.js"
 import { output, type Git } from "./git-run.js"
 import { HISTORY_MAX_BYTES } from "./replay.js"
 
@@ -12,6 +12,10 @@ export interface Ancestry {
     readonly related: boolean
     /** `tip` contains its head. */
     readonly incorporated: boolean
+    /** Falls from the oldest head to the newest. */
+    readonly place: number
+    /** The same for its upstream. */
+    readonly start: number
   }[]
 }
 
@@ -40,7 +44,7 @@ export async function ancestryOf(git: Git, sources: readonly Pick<ReviewSource, 
   // SAFETY: a comparison without a start has at least one source.
   let tip = start ?? sources[0]!.upstream
   const ids = new Set([tip, ...sources.flatMap(({ upstream, head }) => [upstream, head])])
-  if (ids.size === 1) return { tip, segments: sources.map(() => ({ related: true, incorporated: true })) }
+  if (ids.size === 1) return { tip, segments: sources.map(() => ({ related: true, incorporated: true, place: 0, start: 0 })) }
   const turn = pacer()
   const before = (await output(git, ["rev-parse", `${tip}^@`])).split("\n").filter(Boolean)
   const revisions = [...ids, ...before.map(id => `^${id}`)].join("\n") + "\n"
@@ -96,5 +100,5 @@ export async function ancestryOf(git: Git, sources: readonly Pick<ReviewSource, 
     const place = places.get(id)
     return place === undefined || states[place] === CONTAINED
   }
-  return { tip, segments: sources.map(({ upstream, head }) => ({ related: inTip(upstream), incorporated: inTip(head) })) }
+  return { tip, segments: sources.map(({ upstream, head }) => ({ related: inTip(upstream), incorporated: inTip(head), place: places.get(head) ?? Infinity, start: places.get(upstream) ?? Infinity })) }
 }

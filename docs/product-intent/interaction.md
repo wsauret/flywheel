@@ -1223,7 +1223,11 @@ Project data of an earlier release stays in the project directories, and that re
 
 ## PI-INTERACTION-320: Review shows the net changes of a session
 
-Review shows the net Git changes of the session and its agents, including unpublished edits. The file tree combines folders up to each fork. The first visit shows all changes. After the person finishes a review, the next visit shows changes since then, with all changes still available. One press of Finish review marks every change of the open review as reviewed, on every client, also in files that were not displayed. Only changes made after it was opened are left. Review identifies work it cannot separate and never counts it as the session's own. Review never delays publication.
+Review shows the net Git changes of the session and its agents, including unpublished edits. The file tree combines folders up to each fork. The first visit shows all changes. After the person finishes a review, the next visit shows changes since then, with all changes still available. One press of Finish review marks every change of the open review as reviewed, on every client, also in files that were not displayed. Only changes made after it was opened are left. Review never delays publication.
+
+## PI-INTERACTION-338: Review credits commits to the session that made or pushed them
+
+A commit belongs to the session whose command made or pushed it. Files that other work also changed are listed in their own group and not counted. Review shows no messages about its own tracking.
 
 ## PI-INTERACTION-329: A chat with changes to review says so
 

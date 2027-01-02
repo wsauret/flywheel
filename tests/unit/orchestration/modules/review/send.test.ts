@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorWithRunner, type SupervisorTestContext } from "../../../../fixtures/runtime-supervisor-fixtures.js"
 import { createReviewState, heldReview } from "../../../../../src/orchestration/modules/review/state.js"
-import { recordSource } from "../../../../../src/orchestration/modules/review/facts.js"
+import { recordSources } from "../../../../../src/orchestration/modules/review/facts.js"
 import { holdQueuedUserInput, QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../../src/orchestration/session/conversation/queued-user-inputs.js"
 import { tryOpenConversationTree } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
 import type { ReviewResult, ReviewViewState } from "../../../../../src/protocol/modules/review/index.js"
@@ -35,13 +35,13 @@ async function setup() {
     commonDir: join(ctx.baseDir, repositoryId, ".git"), checkout: join(ctx.baseDir, "branch"), branch: "topic",
     start: "base", upstream: "base", head: "base", commits: [], published: false,
   })
-  await recordSource(eventWriter, sessionId, source("one"))
+  await recordSources(eventWriter, [source("one")])
   return { services, sessionId, conversationId: session.conversationId, supervisor, source, state: createReviewState(services) }
 }
 
 test("simultaneous sends deliver one message across repositories; a stale edit cannot resurrect either draft", async () => {
   const { services, sessionId, conversationId, state, source, supervisor } = await setup()
-  await recordSource(services.eventWriter, sessionId, source("two"))
+  await recordSources(services.eventWriter, [source("two")])
   const first = view(await state.comment(sessionId, add("a"), anchor))
   expect(first.comments).toHaveLength(1)
   const second = view(await state.comment(sessionId, add("b", "two"), anchor))
@@ -118,18 +118,16 @@ test("finish compares the checkpoint inside the lane, keeps the versions of earl
   const { state, sessionId, source, services } = await setup()
   const first = { repositoryId: "one", path: "a", version: "one", upstream: "base" }
   const second = { ...first, path: "b" }
-  const point = { repositoryId: "one", tip: "tip", base: "base", reviewed: "tree", settled: ["first"], omitted: [], extends: false }
+  const point = { repositoryId: "one", tip: "tip", base: "base", reviewed: "tree", settled: ["first"], extends: false }
   const request = { type: "review.finish", sessionId, snapshot: "first", checkpoint: null } as const
   const [finished, stale] = await Promise.all([state.finish(request, { files: [first, second], packs: [], points: [point] }), state.finish(request, { files: [first, second], packs: [] })])
   expect(stale).toMatchObject({ ok: false, kind: "stale" })
   const changed = { ...first, version: "two" }
   view(await state.finish({ ...request, snapshot: "next", checkpoint: view(finished).checkpoint }, { files: [changed], packs: [], points: [{ ...point, tip: "next", settled: ["second"], extends: true }] }))
   const published = { ...source("one"), published: true, commits: ["tip"], head: "tip" }
-  await recordSource(services.eventWriter, sessionId, published)
-  await recordSource(services.eventWriter, sessionId, "Missing history")
+  await recordSources(services.eventWriter, [published])
   const saved = await heldReview(asAsyncEventReadSurface(ctx.store), sessionId).replay()
   expect(saved.reviewed).toEqual([changed, second])
-  expect([...saved.points]).toEqual([["one", { tip: "next", base: "base", reviewed: "tree", settled: new Set(["first", "second"]), omitted: [] }]])
+  expect([...saved.points]).toEqual([["one", { tip: "next", base: "base", reviewed: "tree", settled: new Set(["first", "second"]) }]])
   expect(saved.sources).toEqual([published])
-  expect(saved.warnings).toEqual(["Missing history"])
 })

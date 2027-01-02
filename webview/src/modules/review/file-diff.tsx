@@ -10,7 +10,7 @@ import { rowMarkup } from "./line-markup.js"
 import { displayRows, placeSpan, readPatchLines, spanBetween, spanLabel, spanText, type LineSpan, type PatchLines, type PlacedSpan } from "./patch-lines.js"
 import type { ReadingHold } from "./reading-hold.js"
 
-import type { ReviewComment, ReviewFile, ReviewPatch, ReviewResult } from "../../../../src/protocol/modules/review/index.js"
+import { OTHER_WORK_TITLE, type ReviewComment, type ReviewFile, type ReviewPatch, type ReviewResult } from "../../../../src/protocol/modules/review/index.js"
 
 export interface FileActions extends CommentActions {
   readonly snapshot: string
@@ -69,6 +69,8 @@ export function FileDiff(props: {
   readonly holdChange: () => void
   readonly actions: FileActions
   readonly missing: boolean
+  /** The diff can hold the work of others. */
+  readonly other: boolean
   readonly model: ReturnType<typeof createReviewFile>
   readonly split?: boolean
   readonly hidden?: boolean
@@ -392,6 +394,7 @@ export function FileDiff(props: {
         <Show when={shown()?.patch.cut}><p role="alert" class="review-file-note">Only part of this diff is available.</p></Show>
         <Show when={limit()}><p role="alert" class="review-file-note">Choose at most {QUOTE_LINES_MAX} lines.</p></Show>
       </Show>
+      <Show when={!props.missing && props.other}><p hidden={folded()} class="review-note review-file-note">{OTHER_WORK_TITLE}</p></Show>
       <Show when={!props.missing && fresh() && summary().note}>{note => <p hidden={folded()} class="review-note review-file-note">{note()}</p>}</Show>
       <div class="review-scroll" hidden={folded()} onScroll={event => {
         event.currentTarget.style.setProperty("--review-x", `${-event.currentTarget.scrollLeft}px`)

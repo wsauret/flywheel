@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from "node:util"
 import type { ReviewResult, ReviewTotals } from "../../../../protocol/modules/review/index.js"
-import type { ReviewSource } from "../ownership.js"
+import type { ReviewSource } from "../facts.js"
 import { nameOf } from "./checkouts.js"
 import type { Checkpoint, ReviewedFile, ReviewPoint } from "./checkpoint.js"
-import { answer, compareRepositories, defaultScope } from "./comparisons.js"
-import type { FrameOptions, Learned } from "./trees.js"
+import { compareRepositories, defaultScope } from "./comparisons.js"
+import { answer } from "./git-reads.js"
+import type { FrameOptions } from "./trees.js"
 
 /** All that the totals of one repository rest on. */
 interface Inputs {
@@ -16,7 +17,6 @@ interface Inputs {
 
 interface Reading {
   readonly inputs: Inputs
-  readonly learned: Learned
   readonly totals: ReviewTotals
 }
 
@@ -37,10 +37,10 @@ export function createGitTotals(options: FrameOptions, now = Date.now) {
       // Named before the comparison reads a file, so that an edit during it is a change for the next reading.
       const inputs: Inputs = { sources: repository.sources, reviewed: repository.reviewed, point: repository.point, checkouts: await nameOf(repository.checkouts, now) }
       if (last && inputs.checkouts !== undefined && isDeepStrictEqual(last.inputs, inputs)) return last.totals
-      const { root, range, reads, learned, release } = await repository.compare(last?.learned)
+      const { root, range, reads, release } = await repository.compare()
       try {
         const totals = answer(await reads.totals(root, range, signal))
-        readings.set(key, { inputs, learned, totals })
+        readings.set(key, { inputs, totals })
         return totals
       } finally {
         await release()

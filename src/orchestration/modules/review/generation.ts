@@ -2,7 +2,7 @@ import { lstat, readFile, realpath } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { decodeGitDirectory } from "../../../infra/platform/git-metadata.js"
 import { generationOf } from "./facts.js"
-import type { ReviewSource } from "./ownership.js"
+import type { ReviewSource } from "./facts.js"
 
 /** A branch and a path can both be reused. Bind the claim to the linked
  *  registration and the link that Git created for that incarnation. */

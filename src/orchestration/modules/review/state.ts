@@ -5,45 +5,40 @@ import type { AsyncEventStateReadSurface, StoredFact } from "../../../infra/subs
 import type { ReviewAnchor } from "../../../protocol/modules/review/anchors.js"
 import type { ReviewAction, ReviewComment, ReviewFinishRequest, ReviewResult, ReviewViewState } from "../../../protocol/modules/review/index.js"
 import type { ModuleProtocolServices } from "../../app-service/module-protocol-host.js"
-import { parseReviewFact, recordReview, reviewFactTypes, type ReviewChange } from "./facts.js"
+import { parseReviewFact, recordReview, reviewFactTypes, type ReviewChange, type ReviewSource } from "./facts.js"
 import { afterReview, NOTHING_REVIEWED, type Checkpoint, type FinishedReview } from "./git/checkpoint.js"
-import type { ReviewSource } from "./ownership.js"
 import { deliverDrafts } from "./send.js"
-import type { Unclaimed } from "./unclaimed.js"
 
 interface ReviewHistory extends Pick<Checkpoint, "reviewed" | "points"> {
   readonly sources: readonly ReviewSource[]
-  readonly warnings: readonly string[]
-  /** Where this session may have worked without owning the checkout. What of it Review leaves out is read from Git. */
-  readonly unclaimed: Unclaimed
+  /** The pushes from before Review observed any are among the sources. */
+  readonly filled: boolean
+  /** When Review observed the first push command of the chat, in milliseconds. Infinity before that. */
+  readonly observedSince: number
   readonly view: ReviewViewState
   /** A delayed retry of Add must not recreate a removed comment. */
   readonly removed: ReadonlySet<string>
 }
 
-/** Development builds of 2027-01-01 recorded this sentence without what it was about, and mostly when nothing was left
- *  out. `unclaimed` holds that now. */
-const RETIRED_WARNING = "Some Git changes could not be isolated to this session."
-
 function advance(history: ReviewHistory, event: StoredFact): ReviewHistory {
   const fact = parseProjectionFact(event, parseReviewFact)
-  const { view, sources, warnings, unclaimed } = history
+  const { view, sources } = history
   const revision = view.revision + 1
   const withComments = (comments: readonly ReviewComment[]) => ({ ...history, view: { ...view, revision, comments } })
   switch (fact.type) {
     case "review.source.recorded": {
-      const updated = new Map(sources.map(source => [source.id, source]))
-      updated.set(fact.payload.id, fact.payload)
-      return { ...history, sources: [...updated.values()] }
+      const { replaces, ...source } = fact.payload
+      const gone = new Set([source.id, ...replaces ?? []])
+      return { ...history, sources: [...sources.filter(({ id }) => !gone.has(id)), source] }
     }
+    case "review.filled":
+      return fact.payload.since === undefined ? { ...history, filled: true } : { ...history, observedSince: fact.payload.since }
     case "review.warning.recorded":
-      return fact.payload.warning === RETIRED_WARNING || warnings.includes(fact.payload.warning) ? history : { ...history, warnings: [...warnings, fact.payload.warning] }
     case "review.checkout.unclaimed":
-      return { ...history, unclaimed: { ...unclaimed, checkouts: [...unclaimed.checkouts.filter(({ id }) => id !== fact.payload.id), fact.payload] } }
     case "review.commits.unclaimed":
-      return { ...history, unclaimed: { ...unclaimed, commits: [...unclaimed.commits, fact.payload] } }
+      return history
     case "review.finished":
-      return { ...history, ...afterReview(history, fact.payload), unclaimed: { ...unclaimed, finished: unclaimed.commits.length }, view: { ...view, revision, checkpoint: revision } }
+      return { ...history, ...afterReview(history, fact.payload), view: { ...view, revision, checkpoint: revision } }
     case "review.comment.added":
       return withComments([...view.comments, { ...fact.payload, revision, sent: false, resolved: false }])
     case "review.comment.edited":
@@ -63,7 +58,7 @@ export function heldReview(reader: AsyncEventStateReadSurface, sessionId: string
   const key = `review:${sessionId}`
   return heldProjection(reader, key, () => createEventProjection<ReviewHistory>(reader, {
     name: key, aggregateId: `session:${sessionId}`, factTypes: reviewFactTypes,
-    initialState: () => ({ sources: [], warnings: [], unclaimed: { checkouts: [], commits: [], finished: 0 }, ...NOTHING_REVIEWED, removed: new Set(), view: { revision: 0, checkpoint: null, comments: [] } }),
+    initialState: () => ({ sources: [], filled: false, observedSince: Infinity, ...NOTHING_REVIEWED, removed: new Set(), view: { revision: 0, checkpoint: null, comments: [] } }),
     reduce: advance,
   }))
 }

@@ -55,6 +55,7 @@ export const AGGREGATE_READ_ALLOWLIST: readonly AggregateReadAllowance[] = [
   { file: "src/orchestration/session/command-handover.ts", scope: "readHandovers", rule: LOOP, reason: "the background index passes one session; a successor reads all sessions once at command adoption" },
 
   // One lifecycle event of one session or workflow.
+  { file: "src/orchestration/modules/review/fill.ts", scope: "pushCommands", rule: FULL, reason: "once per chat, when a client first needs its changes: it finds the push commands from before Review observed any, in pages that give way, and the recorded review.filled fact ends it for good" },
   { file: "src/orchestration/modules/subagents/execution/session-authority.ts", scope: "publish", rule: FULL, reason: "one child-session publication verifies its prompt" },
   { file: "src/orchestration/session/manager.ts", scope: "appendChildPublication", rule: LOOP, reason: "one create, fork, or context publication, per destination and parent guard" },
   { file: "src/orchestration/modules/workflows/history/tool-summary.ts", scope: "readFinalActivity", rule: FULL, reason: "the computation of a final workflow card (completed or canceled, so no turn moves it), once per final workflow when a client first draws its card: the entry it records serves every later pass, and the projection fold cache keeps it across restarts" },

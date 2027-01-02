@@ -106,7 +106,7 @@ export function createReviewState(host: ReviewHost) {
 
   const currentPath = createMemo(() => pathOf(place.cursorKey()))
   const drafts = createMemo(() => comments().filter(({ sent }) => !sent))
-  const viewedCount = createMemo(() => opened().files.filter(column.viewedFile).length)
+  const viewedCount = createMemo(() => opened().files.filter(file => !file.other && column.viewedFile(file)).length)
 
   const boxKey = () => { const editing = box(); return editing && `${editing.anchor.path}\0${editing.requestId}` }
   const boxItem = () => { const key = boxKey(); return key === undefined ? undefined : column.column().get(key) }

@@ -3,7 +3,7 @@ import { firstReadWords } from "../../../protocol/runtime/reading.js"
 import { parsePatch, type DiffRow, type ParsedPatch } from "../../../protocol/git/diff/patch.js"
 import { placeComments, type ReviewAnchor } from "../../../protocol/modules/review/anchors.js"
 import { composerBodyGeometry, PROMPT_LEFT_INSET } from "../../components/composer/frame/composer-frame.js"
-import type { ReviewComment } from "../../../protocol/modules/review/index.js"
+import { OTHER_WORK_TITLE, type ReviewComment } from "../../../protocol/modules/review/index.js"
 import { lineKey, openedLines, patchEntries, wholeEntries, type Entry, type GapEntry } from "./file-rows.js"
 import { Column, entryItems, gutterColumns, proseLines, sectionOf, type Item, type Section } from "./layout.js"
 import { closedReason, type ReviewFile } from "./source.js"
@@ -124,6 +124,7 @@ export function createFileColumn(input: ColumnInput) {
       const notes = noteWords(file, patch.notes, list).map((text, index): Item => ({ kind: "note", key: `${id}note${index}`, text, height: 1 }))
       return sectionOf(id, [
         header,
+        ...(file.other ? [{ kind: "note", key: `${id}other`, text: OTHER_WORK_TITLE, height: 1 } as const] : []),
         ...(list.length === 0 ? notes : []),
         ...entryItems(id, list, codeWidth(), (index) => (at.get(index) ?? []).map((comment) => block(comment, false))),
         ...(list.length === 0 ? [] : notes),

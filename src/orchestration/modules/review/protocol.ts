@@ -3,7 +3,7 @@ import { reviewDomain, reviewTotalsDomain, type reviewProtocol, type ReviewResul
 import { sessionDomainCursor } from "../../../protocol/runtime/runtime-ui-protocol-types.js"
 import type { ModuleProtocolRuntime, ModuleProtocolServices } from "../../app-service/module-protocol-host.js"
 import { reviewService, type createReviewService } from "./service.js"
-import { createReviewState, heldReview } from "./state.js"
+import { createReviewState } from "./state.js"
 
 type Services = Parameters<typeof createReviewState>[0] & Pick<ModuleProtocolServices, "modules" | "onStored" | "onSelectionChanged" | "snapshotPosition" | "publish">
 type Service = ReturnType<typeof createReviewService>
@@ -72,12 +72,9 @@ export function createReviewProtocol(services: Services): ModuleProtocolRuntime<
       },
       reviewFiles: request => read(request, async (service, signal) => {
         const { sessionId, scope } = request
-        const history = await heldReview(services.projectionReader, sessionId).replay()
-        const { sources, warnings, reviewed, points, view } = history
+        const { sources, reviewed, points, view } = await service.historyOf(sessionId, signal)
         signal.throwIfAborted()
-        const result = await service.frames.open(sessionId, sources, { reviewed, points, checkpoint: view.checkpoint, comments: view.comments }, scope, signal)
-        if (!result.ok) return result
-        return { ok: true, value: { ...result.value, warnings: [...warnings, ...await service.unclaimed(history, signal), ...result.value.warnings] } }
+        return service.frames.open(sessionId, sources, { reviewed, points, checkpoint: view.checkpoint, comments: view.comments }, scope, signal)
       }),
       reviewPatch: request => read(request, (service, signal) => service.frames.patch(request, signal)),
       reviewFolder: request => read(request, (service, signal) => service.frames.folder(request, signal)),

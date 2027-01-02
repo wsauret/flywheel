@@ -107,13 +107,19 @@ const file: Schema.Codec<ReviewFile> = Schema.Struct({
 const folder = Schema.Struct({ files: Schema.Array(file), cut: Schema.Boolean })
 export type ReviewFolder = typeof folder.Type
 const lazyFolder: Schema.Codec<NewFolder & { readonly id: string }> = Schema.Struct({ id, path: Schema.NonEmptyString, files: count })
-const repository = Schema.Struct({ id, label: Schema.String, ...folder.fields, folders: Schema.Array(lazyFolder) })
+const repository = Schema.Struct({
+  id, label: Schema.String, ...folder.fields, folders: Schema.Array(lazyFolder),
+  /** The files that other work also changed and that cannot be separated. They are in no total and not in `files`. */
+  others: Schema.Array(file),
+})
+/** The heading over the files of `others`, on every client. */
+export const OTHER_WORK_TITLE = "Also changed by other work"
 export type ReviewRepository = typeof repository.Type
 
 const frame = Schema.Struct({ snapshot: id, outdated: Schema.optionalKey(Schema.Array(id)), scope, checkpoint, repositories: Schema.Array(repository), warnings: Schema.Array(Schema.String) })
 export type ReviewFrame = typeof frame.Type
 /** Whether Finish has something to mark. */
-export const hasChanges = ({ repositories }: ReviewFrame) => repositories.some(({ files, folders }) => files.length > 0 || folders.length > 0)
+export const hasChanges = ({ repositories }: ReviewFrame) => repositories.some(({ files, folders, others }) => files.length > 0 || folders.length > 0 || others.length > 0)
 const patch = Schema.Struct({ text: Schema.String, cut: Schema.Boolean })
 export type ReviewPatch = typeof patch.Type
 

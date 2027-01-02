@@ -7,24 +7,40 @@ export const DELETED = "deleted"
 /** One character for each byte of a path, because Git allows a path that is not UTF-8. */
 export type RawPath = string
 export const rawPath = (path: string): RawPath => Buffer.from(path).toString("latin1")
-const text = (path: RawPath) => Buffer.from(path, "latin1").toString()
+export const pathText = (path: RawPath) => Buffer.from(path, "latin1").toString()
 
 /** A change of the tree `base`: to another tree, or to exact versions of some paths. */
-export type Step =
-  | { readonly base: string; readonly result: string }
-  | { readonly base: string; readonly versions: ReadonlyMap<RawPath, string> }
+export type Step = {
+  readonly base: string
+  /** The tree may not have the base of the step. In a path where the step conflicts, only the step is left out, and the
+   *  steps after it still count there. */
+  readonly yields?: boolean
+} & ({ readonly result: string } | { readonly versions: ReadonlyMap<RawPath, string> })
+
+/** The versions of a path that could not be separated. */
+export interface Omitted {
+  /** In the tree that the steps were applied to. */
+  readonly onto: string
+  /** Before the first step that changes it. */
+  readonly first: string
+  /** After the last step that changes it. */
+  readonly last: string
+  /** Only steps that yield were left out. */
+  readonly yielded?: boolean
+}
 
 interface Change {
   readonly path: RawPath
   readonly before: string
   readonly after: string
+  readonly yields?: boolean | undefined
 }
 
 /** One comparison reads the changes of all the session's segments at once. */
 export const HISTORY_MAX_BYTES = 64 * 1024 * 1024
 
 /** The changes of each pair of trees. */
-async function changesOf(git: Git, pairs: readonly { readonly base: string; readonly result: string }[]): Promise<Change[][]> {
+export async function changesOf(git: Git, pairs: readonly { readonly base: string; readonly result: string }[]): Promise<Change[][]> {
   if (!pairs.length) return []
   const input = pairs.map(({ base, result }) => `${base} ${result}\n`).join("")
   const raw = await git.run(["diff-tree", "--stdin", "-r", "--raw", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-abbrev", "-z"], HISTORY_MAX_BYTES, [0], input)
@@ -50,7 +66,7 @@ async function changesOf(git: Git, pairs: readonly { readonly base: string; read
 export async function versionsOf(git: Git, from: string, to: string) {
   const versions = new Map<string, string>()
   for (const { path, after } of (await changesOf(git, [{ base: from, result: to }])).flat()) {
-    const name = text(path)
+    const name = pathText(path)
     if (name.includes("\uFFFD")) throw new Error("Cannot read all Git paths.")
     versions.set(name, after)
   }
@@ -148,10 +164,34 @@ function* foldersOf(path: RawPath) {
   for (let end = path.lastIndexOf("/"); end > 0; end = path.lastIndexOf("/", end - 1)) yield path.slice(0, end)
 }
 
+/** Whether one of `trees` has the whole change of each step already, because it changes nothing there. The number of
+ *  processes does not grow with the steps. */
+export async function heldIn(git: Git, steps: readonly { readonly base: string; readonly result: string; readonly trees: readonly string[] }[]): Promise<boolean[]> {
+  const changes = await changesOf(git, steps)
+  const places = steps.flatMap(({ trees }, step) => trees.map(tree => ({ step, tree, changes: changes[step] ?? [] })))
+  const found = (await onTrees(git, places.map(({ tree, changes: paths }) => ({ tree, commands: paths.map(({ path }) => look(path)).join("") })))).values()
+  const held = steps.map(() => false)
+  const merges = places.flatMap(({ step, changes: paths }) => {
+    const overlaps = paths.flatMap(({ before, after }) => {
+      const ours = versionIn(found.next().value)
+      return ours === after ? [] : [{ ours, base: before, theirs: after }]
+    })
+    if (!overlaps.length) held[step] = true
+    return overlaps.every(({ ours, base, theirs }) => ours !== base && [ours, base, theirs].every(isFile)) ? [{ step, overlaps }] : []
+  }).filter(({ step }) => !held[step])
+  const merged = (await mergeContents(git, merges.flatMap(({ overlaps }) => overlaps))).values()
+  for (const { step, overlaps } of merges) {
+    const same = overlaps.map(({ ours }) => merged.next().value === ours)
+    if (same.every(Boolean)) held[step] = true
+  }
+  return held
+}
+
 interface Path {
   /** The version in the tree that the steps are applied to. */
   readonly before: string
   now: string
+  readonly omitted: Omitted
   /** What the steps did to the path, and is not applied yet. */
   changes: Change[]
   /** That tree has a file at a folder of this path, or other files in a folder at this path, and no step touches them. */
@@ -189,14 +229,16 @@ async function touchedPaths(git: Git, onto: string, steps: readonly Step[]): Pro
   const versions = new Map([...touched].map(path => [path, versionIn(next())]))
   const files = new Set([...folders].filter(() => versionIn(next()) !== DELETED))
   const occupied = await foldersWithOthers(git, onto, [...added].filter(() => isFolder(next())), versions)
-  const paths = new Map([...versions].map(([path, before]): [RawPath, Path] => [path, {
-    before, now: before, changes: [],
-    blocked: occupied.has(path) || (files.size > 0 && foldersOf(path).some(folder => files.has(folder))),
-  }]))
-  for (const step of steps) {
-    for (const change of ("result" in step ? pairs.shift() : known.shift()) ?? []) paths.get(change.path)?.changes.push(change)
-  }
-  return paths
+  const changes = Map.groupBy(steps.flatMap(step =>
+    (("result" in step ? pairs.shift() : known.shift()) ?? []).map((change): Change => ({ ...change, yields: step.yields }))), ({ path }) => path)
+  return new Map([...versions].map(([path, before]): [RawPath, Path] => {
+    const own = changes.get(path) ?? []
+    return [path, {
+      before, now: before, changes: own,
+      omitted: { onto: before, first: own[0]?.before ?? before, last: own.at(-1)?.after ?? before },
+      blocked: occupied.has(path) || (files.size > 0 && foldersOf(path).some(folder => files.has(folder))),
+    }]
+  }))
 }
 
 /** Applies the change of each step to the tree `onto`, in order, as a merge without rename detection does.
@@ -205,32 +247,36 @@ async function touchedPaths(git: Git, onto: string, steps: readonly Step[]): Pro
  *  changed needs Git, which merges all such files together. So the number of processes grows with the number of overlaps
  *  in one file, never with the number of steps. A path that cannot be separated stays as `onto` has it and goes to
  *  `omit`. That includes each path that the steps cannot add beside a file or a folder of the same name. */
-export async function replay(git: Git, onto: string, steps: readonly Step[], omit: Set<string>): Promise<string> {
+export async function replay(git: Git, onto: string, steps: readonly Step[], omit: Map<string, Omitted>): Promise<string> {
   const paths = await touchedPaths(git, onto, steps)
   const leaveOut = (path: RawPath, file: Path) => {
     file.now = file.before
     file.changes = []
-    omit.add(text(path))
+    omit.set(pathText(path), file.omitted)
+  }
+  const refuse = (path: RawPath, file: Path, yields: boolean | undefined) => {
+    if (yields) omit.set(pathText(path), { ...file.omitted, yielded: true })
+    else leaveOut(path, file)
   }
   for (let open = [...paths]; open.length;) {
     const overlaps = open.flatMap(([path, file]) => {
       for (let change = file.changes.shift(); change; change = file.changes.shift()) {
-        const { before, after } = change
+        const { before, after, yields } = change
         const [next] = file.changes
         // A change that the next step reverses must not touch what others did to the file since.
-        if (file.now === file.before && next?.before === after && next.after === before) file.changes.shift()
+        if (!yields && file.now === file.before && next?.before === after && next.after === before) file.changes.shift()
         else if (file.now === before) file.now = after
         else if (file.now === after) continue
-        else if ([file.now, before, after].every(isFile)) return [{ path, file, ours: file.now, base: before, theirs: after }]
-        else leaveOut(path, file)
+        else if ([file.now, before, after].every(isFile)) return [{ path, file, yields, ours: file.now, base: before, theirs: after }]
+        else refuse(path, file, yields)
       }
       return []
     })
     const merged = await mergeContents(git, overlaps)
-    for (const [index, { path, file }] of overlaps.entries()) {
+    for (const [index, { path, file, yields }] of overlaps.entries()) {
       const version = merged[index]
       if (version) file.now = version
-      else leaveOut(path, file)
+      else refuse(path, file, yields)
     }
     open = overlaps.map(({ path, file }) => [path, file])
   }

@@ -53,7 +53,8 @@ export interface RepositoryObserver {
   checkout?(input: {
     readonly sessionId: string
     readonly cwd: string
-    readonly commands: readonly (readonly string[] | undefined)[]
+    /** The arguments of each Git command. An empty word stands for one that only the shell knows. */
+    readonly commands: readonly (readonly string[])[]
   }): Promise<((code: number | null) => Promise<void>) | undefined>
   publication?(input: {
     readonly sessionId: string

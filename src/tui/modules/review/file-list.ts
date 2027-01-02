@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, on, type Accessor } from "solid-js"
 import type { ListModalKeyEvent } from "../../components/modal/select/modal-list-keys.js"
 import { createControlledTextEditor, SINGLE_LINE_TEXT_ENTRY_POLICY } from "../../terminal/keymap/text-entry.js"
-import { inOrder, type OrderedReview, type ReviewFile } from "./source.js"
+import { fileKey, inOrder, type OrderedReview, type ReviewFile } from "./source.js"
 
 const STATUS = { added: "Added", modified: "Modified", deleted: "Deleted", renamed: "Renamed", copied: "Copied", typechange: "New type" } as const
 export const TOOLBAR_ROWS = 4
@@ -16,8 +16,6 @@ interface FileListInput {
   readonly openFile: (path: string) => void
   readonly expand: (folder: OrderedReview["folders"][number]) => void
 }
-
-const fileKey = (path: string): string => `file:${path}`
 
 /** The filtered tree shares the cursor with the diff until the list takes focus. */
 export function createFileList(input: FileListInput) {
@@ -50,13 +48,13 @@ export function createFileList(input: FileListInput) {
     let hidden = Infinity
     return matches().filter((row) => {
       if (row.depth > hidden) return false
-      hidden = row.kind === "folder" && folded().has(row.path) ? row.depth : Infinity
+      hidden = row.kind === "folder" && folded().has(row.key) ? row.depth : Infinity
       return true
     })
   })
   const fileRows = createMemo(() => Math.max(1, input.height() - TOOLBAR_ROWS))
   const top = createMemo(() => Math.max(0, Math.min(start(), rows().length - fileRows())))
-  const stops = createMemo(() => rows().map(row => row.key))
+  const stops = createMemo(() => rows().flatMap(row => row.kind === "heading" ? [] : [row.key]))
   // A filter can hide the chosen file. The first file that matches then takes the cursor.
   const cursor = createMemo(() => {
     if (!focused()) return fileKey(input.currentPath())
@@ -66,8 +64,8 @@ export function createFileList(input: FileListInput) {
   const into = (row: number, from: number, size: number) => Math.max(row - size + 1, Math.min(from, row))
   const reveal = (key: string) => {
     const row = rows().findIndex((found) => found.key === key)
-    // The folder of a file comes into view with it.
-    if (row >= 0) setStart(into(row, into(rows()[row - 1]?.kind === "folder" ? row - 1 : row, top(), fileRows()), fileRows()))
+    // The folder or the heading of a file comes into view with it.
+    if (row >= 0) setStart(into(row, into((rows()[row - 1]?.kind ?? "file") !== "file" ? row - 1 : row, top(), fileRows()), fileRows()))
   }
   createEffect(on([cursor, input.height, rows], ([key]) => { reveal(key) }))
   const moveTo = (key: string | undefined) => { if (key !== undefined) setChosen(key) }
@@ -79,10 +77,10 @@ export function createFileList(input: FileListInput) {
     if (!input.canFocus()) return
     const row = rows().find(found => found.key === key)
     if (row?.kind === "file") input.openFile(row.path)
-    else if (row?.lazy) input.expand(row.lazy)
-    else if (row) {
+    else if (row?.kind === "folder" && row.lazy) input.expand(row.lazy)
+    else if (row?.kind === "folder") {
       const next = new Set(folded())
-      if (!next.delete(row.path)) next.add(row.path)
+      if (!next.delete(row.key)) next.add(row.key)
       setChosen(key)
       setFiltering(false)
       setFocused(true)

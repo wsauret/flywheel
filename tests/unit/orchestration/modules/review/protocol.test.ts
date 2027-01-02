@@ -4,7 +4,7 @@ import { composeModuleServices } from "../../../../../src/infra/definitions/modu
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
-import { recordReview, recordSource } from "../../../../../src/orchestration/modules/review/facts.js"
+import { recordReview } from "../../../../../src/orchestration/modules/review/facts.js"
 import { createReviewProtocol } from "../../../../../src/orchestration/modules/review/protocol.js"
 import { createReviewService } from "../../../../../src/orchestration/modules/review/service.js"
 import type { RuntimeUiPatch } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
@@ -47,7 +47,7 @@ test("a Review cursor publishes only its chat's committed view, without a Git re
   const snapshot = () => runtime.serve.reviewSnapshot({ type: "reviewSnapshot", sessionId })
   const open = (id: string) => runtime.serve.reviewFiles({ type: "reviewFiles", sessionId: id, requestId: "same" })
 
-  await recordSource(store, sessionId, "Missing ownership evidence")
+  await recordReview(store, sessionId, { type: "review.warning.recorded", payload: { warning: "Recorded by an earlier build" } })
   expect((await snapshot()).view?.comments).toEqual([])
   expect(patches).toEqual([])
   await recordReview(store, sessionId, { type: "review.finished", payload: {
@@ -62,7 +62,7 @@ test("a Review cursor publishes only its chat's committed view, without a Git re
   const pending = open(sessionId)
   await runtime.mutate["review.cancel"]({ type: "review.cancel", sessionId, requestId: "same" })
   expect(await pending).toMatchObject({ ok: false, kind: "stale" })
-  expect(await open(sessionId)).toMatchObject({ ok: true, value: { warnings: expect.arrayContaining(["Missing ownership evidence"]) } })
+  expect(await open(sessionId)).toMatchObject({ ok: true, value: { warnings: [], repositories: [] } })
   enabled = false
   expect((await snapshot()).view).toBeNull()
   expect(await open(sessionId)).toMatchObject({ ok: false, kind: "unavailable" })
@@ -164,4 +164,25 @@ test("a finished review and a recorded source read only their own shown session 
     expect(factsRead(large[change])).toBe(factsRead(small[change]))
   }
   expect(large.unseen.length).toBe(small.unseen.length)
+})
+
+test("the pushes from before tracking are filled in once, for a chat that a client shows, from its own sessions alone", async () => {
+  await using resources = new AsyncDisposableStack()
+  const { take, live, store, counter, settled } = await totalsRuntime(resources)
+  const fills = (sessionId: string) => store.read({ aggregateId: `session:${sessionId}` }).filter(({ type }) => type === "review.filled").length
+  const reads = () => counter.take().flatMap(({ aggregateId }) => aggregateId ?? [])
+  await recordReview(store, "hidden", finished)
+  await settled()
+  expect(fills("hidden")).toBe(0)
+  counter.take()
+  await take("chat")
+  expect(fills("chat")).toBe(1)
+  expect(reads().filter(id => id !== "session:chat")).toEqual([])
+  await recordReview(store, "chat", finished)
+  await settled()
+  await take("chat")
+  expect(fills("chat")).toBe(1)
+  live.enabled = false
+  await take("other")
+  expect(fills("other")).toBe(0)
 })

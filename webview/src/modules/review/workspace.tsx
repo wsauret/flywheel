@@ -69,9 +69,9 @@ function SessionReview(props: {
   // Disappearing repositories still own their unsaved forms and their saved quotes.
   const repositories = createMemo<readonly ReviewRepository[]>(previous => {
     const result = new Map(props.frame.repositories.map(repo => [repo.id, repo]))
-    for (const repo of previous) if (!result.has(repo.id)) result.set(repo.id, { ...repo, files: [], folders: [], cut: false })
+    for (const repo of previous) if (!result.has(repo.id)) result.set(repo.id, { ...repo, files: [], folders: [], others: [], cut: false })
     for (const { repositoryId } of props.comments) if (!result.has(repositoryId)) {
-      result.set(repositoryId, { id: repositoryId, label: "Earlier changes", files: [], folders: [], cut: false })
+      result.set(repositoryId, { id: repositoryId, label: "Earlier changes", files: [], folders: [], others: [], cut: false })
     }
     return [...result.values()]
   }, [])
@@ -143,7 +143,7 @@ function SessionReview(props: {
           return () => { active = false; props.review.cancelPatch(id, file.id) }
         },
       }
-      return <ReviewPane files={files()} hidden={selected()?.id !== id} actions={actions}
+      return <ReviewPane files={files()} others={repo().others} hidden={selected()?.id !== id} actions={actions}
         folders={repo().folders.filter(folder => !folders().has(key(folder.id)))} openFolder={path => { void openFolder(path) }}
         comments={props.comments.filter(comment => comment.repositoryId === id)} empty={empty()} />
     }}</Key>

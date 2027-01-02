@@ -8,8 +8,8 @@ import type { ReviewAction, ReviewFile as ListedFile, ReviewFrame, ReviewComment
 
 type ReviewFile = ListedFile & { patch: string }
 const listed = ({ patch: _patch, ...metadata }: ReviewFile): ListedFile => metadata
-export const frame = (files: readonly ReviewFile[], scope: ReviewFrame["scope"] = "all"): ReviewFrame => ({
-  scope, snapshot: "shown", checkpoint: 1, warnings: [], repositories: [{ id: "repo", label: "app", files: files.map(listed), folders: [], cut: false }],
+export const frame = (files: readonly ReviewFile[], scope: ReviewFrame["scope"] = "all", others: readonly ReviewFile[] = []): ReviewFrame => ({
+  scope, snapshot: "shown", checkpoint: 1, warnings: [], repositories: [{ id: "repo", label: "app", files: files.map(listed), folders: [], others: others.map(listed), cut: false }],
 })
 const { testRender } = await import("../../../../helpers/tui-render.js")
 const { useTerminalSize } = await import("../../../../../src/tui/context/terminal-size.js")

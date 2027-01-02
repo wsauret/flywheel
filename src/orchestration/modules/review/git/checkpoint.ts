@@ -1,4 +1,5 @@
 import type { StoredAttachment } from "../../../../infra/substrate/stored-images.js"
+import type { ReviewSource } from "../facts.js"
 
 /** One version of a path, with the upstream tree that it belongs to. */
 export interface TreeVersion {
@@ -22,11 +23,19 @@ export interface ReviewPoint {
   readonly base: string
   /** The state of the session when the person finished: the tip with all its work. */
   readonly reviewed: string
-  /** The sources whose work is part of `base` and can never change. */
+  /** The sources that no later comparison reads, as `settledAs` names them: their work is part of `base`, or others can
+   *  have done it and the person saw it. */
   readonly settled: ReadonlySet<string>
-  /** The paths whose settled work could not be separated from that of others, and so was never shown. */
-  readonly omitted: readonly string[]
   readonly pack?: StoredAttachment
+}
+
+/** How a point names a source. The session can rewrite a branch that it pushed, so that name also holds its commits. */
+export const settledAs = ({ id, upstream, head, published, shared }: ReviewSource) => published || shared ? id : `${id} ${upstream} ${head}`
+
+/** Whether the session still has each pushed branch as it was when it settled. `base` holds the work of those branches. */
+export function isIntact({ settled }: Pick<ReviewPoint, "settled">, sources: readonly ReviewSource[]): boolean {
+  const names = new Set(sources.map(settledAs))
+  return [...settled].every(name => !name.includes(" ") || names.has(name))
 }
 
 /** What the person finished reviewing. */

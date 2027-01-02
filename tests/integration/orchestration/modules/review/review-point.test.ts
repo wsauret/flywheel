@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { resolveSessionDir } from "../../../../../src/infra/platform/files/paths.js"
 import type { Checkpoint } from "../../../../../src/orchestration/modules/review/git/checkpoint.js"
 import { NEW_FOLDER_FILES } from "../../../../../src/orchestration/modules/review/git/new-folders.js"
-import type { ReviewSource } from "../../../../../src/orchestration/modules/review/ownership.js"
+import type { ReviewSource } from "../../../../../src/orchestration/modules/review/facts.js"
 import type { ReviewScope } from "../../../../../src/protocol/modules/review/index.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { commit, empty, finished, git, reviewRepositories, sessionId, write } from "./_review-repository.js"
@@ -37,7 +37,7 @@ function branch(root: string, source: ReviewSource, name: string): ReviewSource 
   const checkout = join(temporaryDirectory("review-branch-"), name)
   git(root, ["worktree", "add", "-q", "-b", name, checkout])
   const upstream = git(root, ["rev-parse", "HEAD"])
-  return { ...source, id: name, checkout, branch: name, start: upstream, upstream, head: upstream }
+  return { ...source, id: name, checkout, start: upstream, upstream, head: upstream }
 }
 
 const committed = (source: ReviewSource, head: string): ReviewSource => ({ ...source, head, commits: [...source.commits, head] })
@@ -150,14 +150,14 @@ describe("the changes since a finished review", () => {
     expect(await shows(review, sources, checkpoint)).toEqual(["a.txt"])
   })
 
-  test("hold a new change of a file that the finished review could not separate, and still say so without one", async () => {
+  test("hold a new change of a file that the finished review could not separate", async () => {
     const root = repository()
     using review = live(root)
     const mine = commit(root, "Mine", { "a.txt": "mine\n", "b.txt": "mine\n" })
     const upstream = commit(root, "Theirs", { "a.txt": "theirs\n" })
     const sources = [{ ...committed(review.source, mine), published: true }, { ...review.source, id: "main:live", upstream, head: upstream }]
     const checkpoint = await finish(review, sources, empty)
-    expect(await review.open(sources, checkpoint)).toMatchObject({ files: [], warnings: [expect.stringMatching(/^1 conflicting/)] })
+    expect(await review.open(sources, checkpoint)).toMatchObject({ files: [], others: [], warnings: [] })
     write(root, { "a.txt": "mine again\n" })
     const next = await review.open(sources, checkpoint)
     expect(next).toMatchObject({ files: [{ path: "a.txt" }], warnings: [] })
@@ -206,7 +206,7 @@ describe("the changes since a finished review", () => {
         git(root, ["switch", "-q", "--orphan", "other"])
         const head = commit(root, "Apart", { "apart.txt": "mine\n" })
         git(root, ["switch", "-q", "main"])
-        sources.push({ ...review.source, id: "other", branch: "other", start: head, upstream: head, head, published: true })
+        sources.push({ ...review.source, id: "other", start: head, upstream: head, head, published: true })
       }
       write(root, { "a.txt": "mine\n", "b.txt": "mine\n" })
       const first = await finish(review, sources, empty)
@@ -284,6 +284,73 @@ describe("the changes since a finished review", () => {
     expect(await shows(review, [moved], checkpoint)).toEqual(["a.txt"])
   })
 
+  test.each([false, true])("hold no commit that two sessions can have made once it was reviewed, while all changes still do (beside own work: %p)", async beside => {
+    const root = repository()
+    using review = live(root)
+    const anybody = (path: string): ReviewSource => {
+      const upstream = git(root, ["rev-parse", "HEAD"])
+      const head = commit(root, "Anybody", { [path]: "anybody\n" })
+      return { ...review.source, id: `shared:${head}`, upstream, head, commits: [head], shared: true }
+    }
+    const others = async (sources: readonly ReviewSource[], checkpoint: Checkpoint, scope?: ReviewScope) =>
+      (await review.open(sources, checkpoint, scope)).others.map(file => file.path)
+    const sources: ReviewSource[] = []
+    if (beside) {
+      const head = commit(root, "Mine", { "mine.txt": "mine\n" })
+      sources.push({ ...committed(review.source, head), published: true })
+    }
+    sources.push(anybody("one.txt"))
+    expect(await others(sources, empty)).toEqual(["one.txt"])
+    let checkpoint = await finish(review, sources, empty)
+    expect(await review.open(sources, checkpoint)).toMatchObject({ files: [], others: [] })
+    expect(await others(sources, checkpoint, "all")).toEqual(["one.txt"])
+    sources.push(anybody("two.txt"))
+    expect(await others(sources, checkpoint)).toEqual(["two.txt"])
+    checkpoint = await finish(review, sources, checkpoint)
+    expect(await others(sources, checkpoint)).toEqual([])
+    // A history that does not hold the point, whose next point does not extend it.
+    git(root, ["switch", "-q", "--orphan", "other"])
+    const apart = commit(root, "Apart", { "apart.txt": "theirs\n" })
+    const moved = [{ ...review.source, id: "other", start: apart, upstream: apart, head: apart }, ...sources]
+    expect(await others(moved, checkpoint)).toEqual([])
+    checkpoint = await finish(review, moved, checkpoint)
+    expect(await others(moved, checkpoint)).toEqual([])
+    expect(await others(moved, checkpoint, "all")).toEqual(["one.txt", "two.txt"])
+  })
+
+  test("do not read squashed branches from before the point again, and show a branch that was rewritten since then without its reviewed work", async () => {
+    const reading = async (count: number) => {
+      const root = repository()
+      using review = live(root)
+      const sources: ReviewSource[] = []
+      for (let i = 0; i < count; i++) {
+        const upstream = git(root, ["rev-parse", "HEAD"])
+        git(root, ["switch", "-q", "-c", `task${i}`])
+        const head = commit(root, "Mine", { "again.txt": `${i}\n`, [`mine${i}.txt`]: "mine\n" })
+        git(root, ["switch", "-q", "main"])
+        git(root, ["merge", "-q", "--squash", `task${i}`])
+        commit(root, "Squashed")
+        sources.push({ ...review.source, id: `task:${i}`, upstream, head, commits: [head], pushed: true })
+      }
+      const upstream = commit(root, "Theirs", { "theirs.txt": "theirs\n" })
+      sources.push({ ...review.source, id: "task:live", upstream, head: upstream })
+      const checkpoint = await finish(review, sources, empty)
+      review.spent()
+      expect((await review.restarted()(sessionId, sources, checkpoint, signal))).toMatchObject({ ok: true, value: { files: 0 } })
+      const started = review.spent()
+      const last = sources[count - 1]!
+      git(root, ["switch", "-q", `task${count - 1}`])
+      const head = commit(root, "More", { "more.txt": "more\n" })
+      git(root, ["switch", "-q", "main"])
+      const rewritten = sources.with(count - 1, committed(last, head))
+      expect(await shows(review, rewritten, checkpoint)).toEqual(["more.txt"])
+      const next = await finish(review, rewritten, checkpoint)
+      expect(await shows(review, rewritten, next)).toEqual([])
+      return started
+    }
+    expect(await reading(20)).toEqual(await reading(3))
+  })
+
   test("cost the same for any number of reviews and publications before the point, also after a restart of the service", async () => {
     const cost = async (reviews: number, publications: number) => {
       const root = repository()
@@ -319,5 +386,6 @@ describe("the changes since a finished review", () => {
     expect(small.edit.answer).toMatchObject({ ok: true, value: { files: 1 } })
     expect(await cost(40, 3)).toEqual(small)
     expect(await cost(1, 100)).toEqual(small)
-  })
+  // The history of 100 publications takes more than a minute to make on a Mac.
+  }, 240_000)
 })

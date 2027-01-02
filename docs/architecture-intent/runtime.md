@@ -554,4 +554,8 @@ Because: A second coordinator would give one project two owners of its files and
 
 ## ARCH-RUNTIME-113: Review reads diffs from Git on demand
 
-The Review module owns private session records of exclusive branch ownership, incorporated upstream revisions, publication commits and each repository's last reviewed state. Git is the only source of diffs. Review reads diffs only for an open review. For a session that a client shows, it also reads the totals of the same comparison in the background. It does so when the session's view is taken, a turn ends, its recorded branch changes, or a review is finished, never on a timer. Every read runs in bounded and cancelable processes outside the executor thread. Shell timing does not determine commit ownership.
+The Review module owns private session records of commit ownership, incorporated upstream revisions, publication commits and each repository's last reviewed state. Git is the only source of diffs. Review reads diffs only for an open review. For a session that a client shows, it also reads the totals of the same comparison in the background. It does so when the session's view is taken, a turn ends, its recorded branch changes, or a review is finished, never on a timer. Every read runs in bounded and cancelable processes outside the executor thread.
+
+## ARCH-RUNTIME-114: A commit belongs to the session whose Git command made or pushed it
+
+A commit belongs to a session when that session's Git command made it in the command's worktree, or pushed it, and no other session's Git command could have. Timing alone never decides.

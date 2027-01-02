@@ -31,34 +31,37 @@ export function mountReview(patch: string, pointer: "fine" | "coarse" = "fine") 
   const page = createRoot(dispose => {
     const root = createElement("root")
     const [files, setFiles] = createSignal<readonly FileInput[]>([{ path: "src/a.ts", patch }])
+    const [others, setOthers] = createSignal<readonly FileInput[]>([])
+    const all = () => [...files(), ...others()]
     const [comments, setComments] = createSignal<readonly ReviewComment[]>([])
     const saved: Pick<ReviewComment, "anchor" | "body">[] = []
     withPointer(pointer, () => {
       insert(root, createComponent(ReviewPane, {
         get files() { return files().map(asFile) },
+        get others() { return others().map(asFile) },
         get comments() { return comments() },
         folders: [], openFolder() {},
         actions: {
           snapshot: "shown", repositoryId: "repo", writing: false, locked: false,
           outdated: () => false,
           load(file, _whole, accept) {
-            accept({ ok: true, value: { text: files().find(f => f.path === file.path)!.patch, cut: false } })
+            accept({ ok: true, value: { text: all().find(f => f.path === file.path)!.patch, cut: false } })
             return () => {}
           },
           comment(action, done) {
             if (action.kind !== "add") throw new Error(action.kind)
             const { side, line, endLine, fileId: path, body } = action
-            const rows = parsePatch(files().find(f => f.path === path)!.patch).rows
+            const rows = parsePatch(all().find(f => f.path === path)!.patch).rows
             const quote = rows.flatMap(row => row.kind === "line" && (row[side] ?? 0) >= line && (row[side] ?? 0) <= endLine ? [row.text] : [])
             const comment = { anchor: { path, side, line, endLine, quote }, body }
             saved.push(comment)
-            setComments(all => [...all, { ...comment, id: action.id, revision: 1, repositoryId: "repo", resolved: false, sent: false }])
+            setComments(before => [...before, { ...comment, id: action.id, revision: 1, repositoryId: "repo", resolved: false, sent: false }])
             done()
           },
         },
       }))
     })
-    return { root, setFiles, saved, dispose }
+    return { root, setFiles, setOthers, saved, dispose }
   })
   const { root } = page
   const withClass = (name: string) => nodes(root).filter(node => node.properties.class === name)
@@ -100,8 +103,11 @@ export function mountReview(patch: string, pointer: "fine" | "coarse" = "fine") 
   return {
     saved: page.saved, settle, scrollTo, dispose: page.dispose,
     tree: () => textContent(one("review-list")),
-    show: (files: readonly FileInput[]) => { layout(); page.setFiles(files) },
+    show: (files: readonly FileInput[], others: readonly FileInput[] = []) => { layout(); page.setFiles(files); page.setOthers(others) },
     treeRows: () => withClass("review-jump").map(node => [pixels(node.properties.style, "--depth"), textContent(node)]),
+    row: (name: string) => withClass("review-jump").find(node => textContent(node) === name),
+    diff: (path: string) => withClass("review-file").find(node => node.properties["aria-label"] === path),
+    diffText: (path: string) => withClass("review-file").filter(node => node.properties["aria-label"] === path).map(textContent).join(""),
     search: (value: string) => {
       const onInput = nodes(root).find(node => node.tag === "input")?.properties.onInput
       if (typeof onInput !== "function") throw new TypeError("Missing file search")

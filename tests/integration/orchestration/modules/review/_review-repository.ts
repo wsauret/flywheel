@@ -8,7 +8,7 @@ import { afterReview, NOTHING_REVIEWED, type Checkpoint, type FinishedReview } f
 import { createReviewFrames } from "../../../../../src/orchestration/modules/review/git/frames.js"
 import { createGitTotals } from "../../../../../src/orchestration/modules/review/git/totals.js"
 import type { FrameOptions } from "../../../../../src/orchestration/modules/review/git/trees.js"
-import type { ReviewSource } from "../../../../../src/orchestration/modules/review/ownership.js"
+import type { ReviewSource } from "../../../../../src/orchestration/modules/review/facts.js"
 import type { ReviewResult, ReviewScope } from "../../../../../src/protocol/modules/review/index.js"
 import { unguardedSpawnOwned } from "../../../../helpers/real-process-fixture.js"
 
@@ -70,12 +70,14 @@ export function reviewRepositories(temporaryDirectory: (prefix: string) => strin
     const writer = createRuntimeEventStore(join(stateDir, "history.sqlite"))
     const run = ownedCommandRunner({ spawnOwned: unguardedSpawnOwned() })
     let calls = 0
+    let given = 0
     const started: string[] = []
     const hook: CommandHook = {}
     const options: FrameOptions = {
-      stateDir, writer, reader: asAsyncEventReadSurface(writer), sameGeneration: async () => true,
+      stateDir, writer, reader: asAsyncEventReadSurface(writer), sameGeneration: async () => true, memory: new Map(),
       command: (command, settings) => {
         calls++
+        given += command.join(" ").length + (settings?.stdin?.length ?? settings?.stdinBytes?.length ?? 0)
         const subcommand = subcommandOf(command)
         started.push(subcommand)
         hook.before?.(subcommand)
@@ -84,11 +86,12 @@ export function reviewRepositories(temporaryDirectory: (prefix: string) => strin
     }
     const frames = createReviewFrames(options)
     // No time counts as recent for a clock that runs ahead.
-    const restarted = () => createGitTotals(options, () => Date.now() + 60_000)
-    const totals = restarted()
+    const totals = createGitTotals(options, () => Date.now() + 60_000)
+    /** The totals of the next process of the service, which knows nothing of this one. */
+    const restarted = () => createGitTotals({ ...options, memory: new Map() }, () => Date.now() + 60_000)
     const base = git(root, ["rev-parse", "HEAD"])
     const source = {
-      id: "main", repositoryId, checkout: root, commonDir: join(root, ".git"), branch: "main",
+      id: "main", repositoryId, checkout: root, commonDir: join(root, ".git"),
       ownerSessionId: sessionId, actorSessionId: sessionId, label: "Files", start: base, upstream: base, head: base, commits: [], published: false,
     }
     async function open(sources: readonly ReviewSource[] = [source], checkpoint: Parameters<typeof frames.open>[2] = empty, scope?: ReviewScope) {
@@ -99,7 +102,7 @@ export function reviewRepositories(temporaryDirectory: (prefix: string) => strin
       const listing = repositories[0]!
       const request = { sessionId, snapshot, repositoryId, requestId: "read" }
       const file = (path: string) => {
-        const found = listing.files.find(item => item.path === path)
+        const found = [...listing.files, ...listing.others].find(item => item.path === path)
         if (!found) throw new Error(`Missing ${path}`)
         return found
       }
@@ -115,7 +118,9 @@ export function reviewRepositories(temporaryDirectory: (prefix: string) => strin
     }
     /** The Git subcommands that started since the last call. */
     const spent = () => started.splice(0)
-    return { frames, totals, restarted, options, hook, spent, source, open, stateDir, [Symbol.dispose]: () => writer.close() }
+    /** How many characters Git was given since the last call: each commit, tree and path that it has to look at. */
+    const told = () => { const all = given; given = 0; return all }
+    return { frames, totals, restarted, options, hook, spent, told, source, open, stateDir, [Symbol.dispose]: () => writer.close() }
   }
 
   return { repository, live }
