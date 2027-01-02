@@ -23,7 +23,7 @@ export const MUTATION_DIFF_RENDERED_LINE_LIMIT = 1_000;
 
 /** The most that a bounded diff compares: the bytes of both sides, which also bound the patch that it keeps, their
  * lines, and the lines that differ. The search for a diff grows with the product of the last two. At this bound it takes
- * less than one task slice, where two texts of 2,000 lines with nothing in common take half a second. */
+ * less than one task slice, where two texts with the same 2,000 lines in another order take a third of a second. */
 export const MUTATION_DIFF_BOUND = { bytes: 256 * 1024, lines: 10_000, edits: 250 } as const;
 
 /** Lines of unchanged context each patch hunk keeps. */

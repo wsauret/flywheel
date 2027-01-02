@@ -76,7 +76,7 @@ describe("release legal payload", () => {
     const packages = await productionNpmPackages(ROOT);
     expect(packages.has("highlight.js@11.13.0")).toBe(true);
     expect(packages.has("string-width@7.2.0")).toBe(true);
-    expect(packages.has("marked@18.4.2")).toBe(true);
+    expect(packages.has("marked@18.4.5")).toBe(true);
     expect(packages.has("zod@4.6.7")).toBe(true);
     expect([...packages].some((entry) => entry.startsWith("@types/bun@"))).toBe(false);
   });
