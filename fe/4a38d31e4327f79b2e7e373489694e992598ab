@@ -1,0 +1,58 @@
+src/orchestration/workflow-host/execution/injection-queue.ts
+  h_4b47e9e4a8b456 65-69,117,162-194
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 391,395-399
+src/orchestration/modules/subagents/execution/control/run-interrupts.ts
+  h_4b47e9e4a8b456 1-43
+src/orchestration/session/control/messaging/session-input-delivery.ts
+  h_4b47e9e4a8b456 206-224
+src/orchestration/workflow-host/execution/member-inputs.ts
+  h_4b47e9e4a8b456 27
+tests/unit/orchestration/workflow-host/_workflow-agent-interruption-fixture.ts
+  h_4b47e9e4a8b456 28,62-63,71-72,125,190-194,251,263-273,281
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 55,226,228-231,259,314-316,318,323,462,480,671
+docs/product-intent/cloud-machines.md
+  h_4b47e9e4a8b456 43
+tests/unit/orchestration/modules/subagents/subagent-child-controls.test.ts
+  h_4b47e9e4a8b456 505,517
+tests/unit/orchestration/workflow-host/workflow-agent-interruption.test.ts
+  h_4b47e9e4a8b456 2-5,8,452-573
+src/orchestration/modules/subagents/execution/run-inputs.ts
+  h_4b47e9e4a8b456 75-77,109,118,123,138
+docs/architecture-intent/sessions.md
+  h_4b47e9e4a8b456 87,90-94
+src/orchestration/session/control/live-session-control.ts
+  h_4b47e9e4a8b456 36-39,72-73,117,128-132
+src/orchestration/workflow-host/execution/agent-inputs.ts
+  h_4b47e9e4a8b456 7,15-16,35-36,43-44,46-53,68-72,110-111,115,141-144,196,253-263,314-329,400-403,446-447,531-536,540,542-546,552,559-563,570,576-579,586,627
+tests/unit/orchestration/workflow-host/worker-execution-environment.test.ts
+  h_4b47e9e4a8b456 297-324
+src/orchestration/workflow-host/execution/agent-callback.ts
+  h_4b47e9e4a8b456 304,406-407,556,584,621-622,659
+tests/unit/orchestration/agent-runtime/runner/unattended-recovery.test.ts
+  h_4b47e9e4a8b456 478-498
+docs/terminology.md
+  h_4b47e9e4a8b456 87
+src/orchestration/workflow-host/execution/turn-interruptions.ts
+  h_4b47e9e4a8b456 1-2,5,12-17,39-51,60-71,77-78
+tests/unit/orchestration/modules/subagents/subagent-pause.test.ts
+  h_4b47e9e4a8b456 2,14,16-30,142-435
+src/orchestration/agent-runtime/runner/unattended-recovery.ts
+  h_4b47e9e4a8b456 131-134,208,245,283-287,412
+src/orchestration/session/control/messaging/turn-cut.ts
+  h_4b47e9e4a8b456 1-87
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 336
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "fe4a38d31e4327f79b2e7e373489694e992598ab",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
