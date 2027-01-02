@@ -158,6 +158,25 @@ describe("transcript store: opening around a chat entry", () => {
     }
   })
 
+  // Thinking has no row while Show thinking is off, so a landing on it would never end.
+  test("a message that starts with thinking opens at its text, also when the window ends between the two", async () => {
+    const thinking = (id: string): FrontendOutputBlock => ({ kind: "thinking", id, content: "private", status: "completed", timestamp: 1 })
+    const fake = fakeConnection({ windows: [
+      { blocks: [textBlock("e4")], startBlockIndex: 5, totalBlocks: 6, hasBefore: true },
+      { blocks: [thinking("e1:0"), textBlock("e1:1"), thinking("e2:0")], startBlockIndex: 0, totalBlocks: 6, hasAfter: true },
+      { blocks: [thinking("e2:0"), textBlock("e2:1"), textBlock("e3")], startBlockIndex: 2, totalBlocks: 6, hasBefore: true, hasAfter: true },
+    ] })
+    const store = createTranscriptStore({ connection: fake.connection, sessionId: SESSION })
+    try {
+      await settle()
+      expect(await store.openAround("e1")).toBe("text:e1:1")
+      expect(await store.openAround("e1:0"), "Find names a shown thought by its own id").toBe("thinking:e1:0")
+      expect(fake.windowCalls).toBe(2)
+      expect(await store.openAround("e2")).toBe("text:e2:1")
+      expect(fake.windowAnchors.at(-1)).toEqual({ kind: "around", entryId: "e2" })
+    } finally { store.dispose() }
+  })
+
   test("an entry the runtime cannot place lands on the tail and names nothing", async () => {
     const fake = fakeConnection({ windows: [
       { blocks: [textBlock("e8"), textBlock("e9")], startBlockIndex: 8, totalBlocks: 10, hasBefore: true },

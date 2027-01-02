@@ -17,9 +17,11 @@ export function totalAfterDelta(view: TranscriptView, { delta, before }: WindowD
   return before + Math.max(view.totalBlocks, end)
 }
 
-/** The identity of the block among `blocks` that a chat entry produced. */
+/** The identity of the first block among `blocks` that a chat entry produced.
+ *  Thinking has no row unless a person shows it, so it answers only to its own
+ *  id, never for the message that it starts. */
 function holding(blocks: readonly FrontendOutputBlock[], entryId: string): string | undefined {
-  const block = blocks.find((candidate) => blockEntryKeys(blockIdentity(candidate)).includes(entryId))
+  const block = blocks.find((candidate) => candidate.kind === "thinking" ? candidate.id === entryId : blockEntryKeys(blockIdentity(candidate)).includes(entryId))
   return block === undefined ? undefined : blockIdentity(block)
 }
 
