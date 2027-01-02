@@ -1,0 +1,46 @@
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 23,28-32,34,37-44,47-51,139-144,155-161,295,298,304-305,308,330-337,341,345-348,350-354,356-358,362,365
+tests/helpers/checkpoint-save.ts
+  h_4b47e9e4a8b456 1-9
+tests/unit/orchestration/agent-runtime/context/loop-finite-wait.test.ts
+  h_4b47e9e4a8b456 1,331
+tests/unit/orchestration/agent-runtime/context/loop-interruption-barrier.test.ts
+  h_4b47e9e4a8b456 1,248
+tests/unit/orchestration/agent-runtime/context/loop-outgoing-context.test.ts
+  h_4b47e9e4a8b456 1,261,341
+tests/unit/orchestration/agent-runtime/context/loop-person-turn-surface.test.ts
+  h_4b47e9e4a8b456 1,33
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 1,48,79-99,107,249,279,286-290,294-297,305,312-313,316-325,327-329,333,377,382,384,467,531,600
+tests/unit/orchestration/agent-runtime/context/loop-tool-behavior.test.ts
+  h_4b47e9e4a8b456 1,24
+tests/unit/orchestration/agent-runtime/context/notes-capability.test.ts
+  h_4b47e9e4a8b456 1,89,167-169,171-175,177-178,194,199,201
+tests/unit/orchestration/agent-runtime/context/notes-only-compaction.test.ts
+  h_4b47e9e4a8b456 185-186,188-189
+tests/unit/orchestration/app-service/chat-turn-stop.test.ts
+  h_4b47e9e4a8b456 4,222
+tests/unit/orchestration/chat/_chat-session-agent-runtime-fixtures.ts
+  h_4b47e9e4a8b456 1,363
+tests/unit/orchestration/chat/chat-compact.test.ts
+  h_4b47e9e4a8b456 1,70,160,221
+tests/unit/orchestration/chat/chat-session-agent-runtime-resume.test.ts
+  h_4b47e9e4a8b456 1,493
+tests/unit/orchestration/modules/context-view/reader.test.ts
+  h_4b47e9e4a8b456 22,51
+tests/unit/orchestration/workflow-host/workflow-interruption.test.ts
+  h_4b47e9e4a8b456 1,592
+tests/unit/orchestration/workflow-host/workflow-runner.test.ts
+  h_4b47e9e4a8b456 1,512-514
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "be7c6886cf358176f64c79964f983b28bced9fab",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
