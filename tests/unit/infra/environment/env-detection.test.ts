@@ -42,7 +42,7 @@ function gitAnswers(files: readonly string[]) {
 
 describe("environment detection", () => {
   test("detects shell and repository ancestry", () => {
-    expect(detectShell()).toBe(process.env.SHELL ?? process.env.ComSpec ?? process.env.COMSPEC ?? "unknown");
+    expect(detectShell()).toBe(process.env.SHELL ?? process.env.ComSpec ?? process.env.COMSPEC ?? (process.platform === "win32" ? "unknown" : "bash"));
     expect(heldGitStatus(join(import.meta.dir, "../../../..")).repository).toBe(true);
     const nested = join(repoDirectory(), "nested", "deep");
     mkdirSync(nested, { recursive: true });
