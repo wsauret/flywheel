@@ -246,7 +246,7 @@ export interface ShellSignals {
 
 export interface ShellServices {
   /** Starts the readings that wait for the first frame and runtime
-   *  readiness: the foreground session's background index. */
+   *  readiness: the background indexes of the foreground session and the open tabs. */
   startDeferredReadings: () => void
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   seedSessionCatalogRow: (row: SessionCatalogRow) => void
@@ -403,8 +403,8 @@ export function createShellState(deps: {
   /** Project identity from the startup selection, which seeds the display until
    *  the runtime reports the project root it opened (ARCH-DIRECTORIES-009). */
   projectRoot: string
-  /** This project's part of the terminal's one front. */
-  place: Pick<ProjectPlace, "target" | "revision" | "setTarget">
+  /** This project's part of the terminal's tabs and front. */
+  place: Pick<ProjectPlace, "target" | "targets" | "revision" | "setTarget">
   showToast: (opts: { message: string; variant: "info" | "warning" | "error" | "success"; duration?: number }) => void
   /** Override the transcript recovery retry schedule at the composition boundary. */
   transcriptRecoveryBackoff?: BackoffOptions
@@ -424,6 +424,7 @@ export function createShellState(deps: {
     const target = foregroundTarget()
     return target?.kind === "session" ? target.sessionId : undefined
   })
+  const tabIds = createMemo(() => deps.place.targets().flatMap((target) => target.kind === "session" ? [target.sessionId] : []))
   function setForegroundId(value: string | undefined): void {
     setForegroundTarget(value === undefined ? undefined : { kind: "session", sessionId: value })
   }
@@ -447,7 +448,7 @@ export function createShellState(deps: {
   const moduleIntakes = createModuleDomainIntakes({ appService: deps.appService, hydration })
   const sessionCatalog = createSessionCatalog({ appService: deps.appService, projectRoot: deps.projectRoot, attachedIdentity: deps.attachedIdentity })
   const intake = {
-    background: createBackgroundIndexFollower({ client: deps.appService, foregroundId }),
+    background: createBackgroundIndexFollower({ client: deps.appService, hydration, foregroundId, tabIds }),
     session: sessionCatalog,
     // ONE output store: the same transcript cache owns the live delta intake and the
     // derived-history range reads. There is no separate projector and no cross-store bridge --

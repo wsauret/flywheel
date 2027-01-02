@@ -255,7 +255,7 @@ Notifications reach clients as a durable-resnapshot workspace domain that carrie
 
 ## ARCH-PROTOCOL-069: The background domain publishes held index rows
 
-The background domain publishes the rows of each session's background index. The runtime holds the index of each session that a client follows, builds it once from durable facts, and advances it per change by the rows that the change touches. It publishes each changed row whole, or its removal. A client follows the background index of the session it views.
+The background domain publishes the rows of each session's background index. The runtime holds the index of each session that a client follows, builds it once from durable facts, and advances it per change by the rows that the change touches. It publishes each changed row whole, or its removal. A client follows the index of each session it shows or keeps ready to show: the terminal its open tabs, its foreground session and its viewers' sessions, and the web client its resident sessions.
 
 ## ARCH-PROTOCOL-047: Session detail is held, never polled
 

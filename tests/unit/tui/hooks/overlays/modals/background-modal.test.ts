@@ -6,11 +6,12 @@ import type { BackgroundIndexState } from "../../../../../../src/protocol/client
 import type { RoleAssignmentView } from "../../../../../../src/protocol/auth/role-protocol-types.js"
 import { useBackgroundModal } from "../../../../../../src/tui/hooks/overlays/modals/use-background-modal.js"
 import { createBackgroundIndexFollower, type BackgroundIndexView } from "../../../../../../src/tui/hooks/state/create-background-index.js"
+import { withSnapshotHydrationLimit } from "../../../../../../src/tui/hooks/state/sessions/snapshot-hydration-limit.js"
 import type { TranscriptSnapshot } from "../../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
 import type { ShellServices } from "../../../../../../src/tui/hooks/state/shell-state.js"
 import { createModalStack } from "../../../../../../src/tui/components/modal-stack.js"
 import { buildCommandCatalog } from "../../../../../helpers/command-catalog.js"
-import { fakeLanes } from "../../../../../helpers/fake-lanes.js"
+import { fakeLanes, LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 import { countStateRequests } from "../../../../../helpers/state-requests.js"
 
@@ -269,7 +270,9 @@ describe("useBackgroundModal", () => {
           subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
           onLane: lanes.onLane,
         },
+        hydration: { query: (request) => counter.reader.query(request) },
         foregroundId: () => "chat-1",
+        tabIds: () => [],
       })
       const fixture = createModal({ index })
       fixture.modal.openBackgroundModal()
@@ -308,7 +311,9 @@ describe("useBackgroundModal", () => {
           subscribe: () => () => {},
           onLane: lanes.onLane,
         },
+        hydration: { query: (request) => counter.reader.query(request) },
         foregroundId: () => "chat-1",
+        tabIds: () => [],
       })
       index.start()
       const closeFirst = index.follow("child-1")
@@ -330,6 +335,39 @@ describe("useBackgroundModal", () => {
       expect(released).toEqual(["child-1"])
       expect(index.state("child-1")).toEqual({ status: "loading" })
       expect(index.state("chat-1")).toEqual({ status: "ready", rows: ROWS })
+      dispose()
+    })
+  })
+
+  it("reads the chat in front at the start and on a new lane while the reads of the tabs behind wait", async () => {
+    const lanes = fakeLanes()
+    const listeners = new Set<(event: FrontendEvent) => void>()
+    const reads: string[] = []
+    const client = {
+      query: runtimeQuery({ sessionBackgroundWork: ({ sessionId }) => {
+        reads.push(sessionId)
+        return sessionId === "front" ? Promise.resolve({ snapshotPosition: 1, rows: ROWS }) : new Promise<never>(() => {})
+      } }),
+      dispatch: runtimeDispatch({ "background.release": async () => ({ ok: true }) }),
+      subscribe: (listener: (event: FrontendEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+      onLane: lanes.onLane,
+    }
+    await createRoot(async (dispose) => {
+      const index = createBackgroundIndexFollower({
+        client, hydration: withSnapshotHydrationLimit(client, 2),
+        foregroundId: () => "front", tabIds: () => ["tab-1", "tab-2", "tab-3", "front"],
+      })
+      index.start()
+      await flush()
+      expect(reads).toEqual(["front", "tab-1", "tab-2"])
+      expect(index.state("front").status).toBe("ready")
+
+      lanes.end()
+      for (const listener of listeners) listener(LANE_BREAK)
+      reads.length = 0
+      lanes.open()
+      await flush()
+      expect(reads).toEqual(["front"])
       dispose()
     })
   })

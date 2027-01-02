@@ -5,13 +5,14 @@ import { EventReaderService } from "../../../../../src/infra/substrate/store/eve
 import type { SessionManager, SessionMetadataChange } from "../../../../../src/orchestration/session/manager"
 import { createRuntimeUiPatchSequencer } from "../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer"
 import type { ChildSessionRow, FrontendEvent, SessionCatalogRow } from "../../../../../src/protocol/runtime/app-service-types"
+import { backgroundCursor, type BackgroundPatchPayload, type BackgroundWorkRow } from "../../../../../src/protocol/session/background-index-protocol-types"
 import type { RuntimeConfigView } from "../../../../../src/protocol/settings/runtime-config-protocol-types"
 import { createShellState } from "../../../../../src/tui/hooks/state/shell-state"
 import { fakeLanes } from "../../../../helpers/fake-lanes.js"
 import { runtimeDispatch, runtimeQuery } from "../../../../helpers/runtime-dispatch.js"
 import { configView, detailView } from "../../../../helpers/runtime-views.js"
 import { catalogRow, snapshotResult } from "../../../../helpers/session-catalog.js"
-import { onePlace } from "../../../../helpers/terminal-places.js"
+import { chat, onePlace, PROJECT } from "../../../../helpers/terminal-places.js"
 import { rangeOk, textBlock } from "../_output-transcript-cache-fixtures.js"
 import {
   attachChat,
@@ -371,6 +372,78 @@ describe("Shell state derived memos", () => {
         dispose()
       }
     })
+  })
+
+  it("counts the work of every open tab, so a switch shows the counts at once with no read, and a closed tab lets its index go", async () => {
+    const work = (id: string, kind: BackgroundWorkRow["kind"], status: BackgroundWorkRow["status"]): BackgroundWorkRow => ({ id, kind, title: id, status, startedAtMs: 0, cardToolUseId: id })
+    const indexes = new Map<string, readonly BackgroundWorkRow[]>([["front", [work("agent-f", "subagent", "running")]], ["behind", [work("tool-b", "command", "running")]]])
+    const listeners = new Set<(event: FrontendEvent) => void>()
+    const positions = new Map<string, number>()
+    const patch = (sessionId: string, payload: BackgroundPatchPayload) => {
+      const prevPosition = positions.get(sessionId) ?? 1
+      positions.set(sessionId, prevPosition + 1)
+      for (const listener of listeners) listener({ type: "patch", patch: { cursor: backgroundCursor(sessionId), position: prevPosition + 1, prevPosition, payload } })
+    }
+    const reads: string[] = []
+    const released: string[] = []
+    await createRoot(async (dispose) => {
+      try {
+        const { places, place } = onePlace(chat("front"))
+        place.open(chat("front"))
+        place.open(chat("behind"))
+        const { signals, services } = createShellState({
+          appService: {
+            query: runtimeQuery({ sessionBackgroundWork: async ({ sessionId }) => { reads.push(sessionId); return { snapshotPosition: 1, rows: indexes.get(sessionId) ?? [] } } }),
+            dispatch: runtimeDispatch({ "background.release": async ({ sessionId }) => { released.push(sessionId); return { ok: true } } }),
+            subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } }, ...fakeLanes().client,
+          },
+          runtimeConfig: { view: () => undefined, settlePublication: async () => false },
+          now: () => 0, projectRoot: "/scratch/project", place, showToast: () => {},
+        })
+        const counts = () => ({ agents: signals.agentsHeader(), commands: signals.runningCommands() })
+        await Promise.resolve()
+        expect(reads).toEqual([])
+        services.startDeferredReadings()
+        await waitForAssertion(() => expect(counts()).toEqual({ agents: { working: 1, label: "1 working" }, commands: 0 }))
+        let frontChanges = 0
+        createRenderEffect(() => { signals.backgroundIndex.state(signals.foregroundId() ?? ""); frontChanges += 1 })
+        frontChanges = 0
+
+        // Work ends and starts behind the tab in front.
+        patch("behind", { kind: "background.row.updated", row: work("tool-b", "command", "completed") })
+        patch("behind", { kind: "background.row.updated", row: work("tool-c", "command", "running") })
+        patch("behind", { kind: "background.row.updated", row: work("tool-d", "command", "running") })
+        patch("behind", { kind: "background.row.updated", row: work("agent-b", "subagent", "running") })
+        patch("behind", { kind: "background.row.updated", row: work("agent-c", "subagent", "running") })
+        expect(frontChanges).toBe(0)
+        patch("front", { kind: "background.row.updated", row: work("tool-f", "command", "completed") })
+        expect(frontChanges).toBe(1)
+        signals.setForegroundId("behind")
+        expect(counts()).toEqual({ agents: { working: 2, label: "2 working" }, commands: 2 })
+
+        // A chat of another project in front changes nothing of what this project follows.
+        places.setFront({ project: "/scratch/other", target: chat("other") })
+        patch("front", { kind: "background.row.updated", row: work("agent-f", "subagent", "completed") })
+        signals.setForegroundId("front")
+        expect(counts()).toEqual({ agents: { working: 0, label: "Agents" }, commands: 0 })
+        // The tab in front was read first, and each tab once.
+        await Bun.sleep(1)
+        expect([reads, released]).toEqual([["front", "behind"], []])
+
+        // A chat whose tab closes while it is in front stays followed until it leaves the front.
+        place.close("front")
+        await Bun.sleep(1)
+        expect([released, counts().agents?.label]).toEqual([[], "Agents"])
+        places.setFront({ project: PROJECT, target: chat("behind") })
+        await Bun.sleep(1)
+        expect([reads, released]).toEqual([["front", "behind"], ["front"]])
+        expect(signals.backgroundIndex.state("front")).toEqual({ status: "loading" })
+      } finally {
+        dispose()
+      }
+    })
+    await Bun.sleep(1)
+    expect(released).toEqual(["front", "behind"])
   })
 
   it("uses display defaults until config loads and returns to them on disposal", () => {

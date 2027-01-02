@@ -550,6 +550,10 @@ The Commands tab groups its rows under Working and Finished, with the headings a
 
 The web header and the terminal prompt bar show how many agents work, including nested and waiting agents, never commands. Choosing the count opens the list on Agents. The control stays visible while the session has agents, without a number when none work, regardless of the chosen readings or whether a prompt shows. In the terminal it sits before the model name at the top of the prompt bar. While commands run, their own count directly after it opens Commands. The terminal shows “Waiting” for the model and “Waiting on work” for background work. Reply waits keep their own labels.
 
+## PI-INTERACTION-332: A terminal tab switch shows current work counts at once
+
+The terminal keeps the counts of working agents and running commands current for every open tab, also while another tab or another open project is in front. Switching to a tab shows its own counts at once. After the terminal starts or reconnects, it reads the session in front without waiting for the tabs behind it. A project that is not open in the terminal is not opened to count its work.
+
 ## PI-INTERACTION-311: The agents list opens where the person left it
 
 The background command opens the agents list on every client, and the web command menu offers it while the session has agents or commands. The list opens on Agents the first time, then on the tab that the person used last on that client. Changing the tab keeps the rows, the selection and the open output of each tab.
