@@ -17,6 +17,7 @@ import { ProjectChip } from "./project-chip.js"
 import { arriving, firstReadWords, hold, IDLE, READING, shownOf, standsIn, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { ProjectHeading, type SessionBrowser } from "./session-browser.js"
 import type { FeedProjectChats } from "../../../../src/protocol/client/session/account-feed-reader.js"
+import type { AccountFeedChat } from "../../../../src/protocol/rpc/account-feed.js"
 import { RunButton, SessionButtons } from "./preview/session-preview.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { showsUnread, stopWords } from "../../../../src/protocol/client/session/row-marks.js"
@@ -283,7 +284,7 @@ export function SessionList(props: {
             selected={local() && row().session.id === selected()} shown={props.shown !== false} revealSelected={revealSelected}
             reveal={revealOf(key)} dragging={draggingOf(key)} actions={actions()} dismissTray={dismissTray}
             unread={row().unread} placed={controlled()} gone={item().gone} onOpen={() => { dismissTray(); actions().onSelect(row().session.id) }}
-            foreign={id !== undefined && !own()} resumable={item().resumable} projectId={id} rowKey={id === undefined ? undefined : key}>
+            foreign={id !== undefined && !own()} offered={item().offered} projectId={id} rowKey={id === undefined ? undefined : key}>
             <SessionBody row={row()} project={item().named ? item().project : undefined} placed={controlled()} />
           </RowFrame>
         </>
@@ -359,7 +360,7 @@ function RowFrame(props: {
   /** The group that files the row, which chooses its tier. A row outside the groups is flat. */
   readonly group?: SessionListGroup | undefined
   readonly foreign?: boolean
-  readonly resumable?: boolean | undefined
+  readonly offered?: AccountFeedChat["control"]
   readonly rowKey?: string | undefined
   readonly projectId?: string | undefined
   readonly now: () => number
@@ -437,7 +438,7 @@ function RowFrame(props: {
       <span class="session-row-actions">
         <Show when={props.actions.onPreview}>
           <Show when={props.shown && (props.reveal > 0 || hovered() || focused()) && props.actions.onRun} keyed>
-            {run => <RunButton session={session()} run={run} foreign={props.foreign} resumable={props.resumable} dismissTray={props.dismissTray} />}
+            {run => <RunButton session={session()} run={run} foreign={props.foreign} offered={props.offered} dismissTray={props.dismissTray} />}
           </Show>
           <button class="row-action preview-action" title="Preview" aria-label={`Preview ${session().title}`} onClick={event => {
             event.stopPropagation()

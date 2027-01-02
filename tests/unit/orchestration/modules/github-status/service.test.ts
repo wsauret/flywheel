@@ -22,7 +22,7 @@ const failed: GithubReading = { kind: "commit", pullRequest: null, checks: { sta
 const empty = (reason: Extract<GithubReading, { kind: "empty" }>["reason"]): GithubReading => ({ kind: "empty", reason })
 
 const status = (activity: StatusView["activity"]): StatusView => ({
-  activity, activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+  activity, activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
   activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
   accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
 })

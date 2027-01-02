@@ -36,7 +36,6 @@ export function entryRuntimeDefaults(
     connectionState: "connected",
     notices: [],
     compactionStartedAt: null,
-    activeSubagents: new Set<string>(),
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: [],
     awaitedWork: [],

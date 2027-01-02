@@ -8,7 +8,7 @@ import { statusCursor, type StatusView } from "../../../../../src/protocol/sessi
 const settled = () => new Promise<void>(resolve => setImmediate(resolve))
 const size = (files: number): ReviewTotals => ({ files, additions: files * 10, deletions: files })
 const status = (activity: StatusView["activity"]): StatusView => ({
-  activity, activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+  activity, activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
   activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
   accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
 })

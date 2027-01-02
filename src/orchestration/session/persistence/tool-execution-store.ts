@@ -24,11 +24,6 @@ interface SessionToolExecutionStoreDeps {
    *  the calls then fold once for both. */
   projection?: EventProjection<ToolExecutionState>
   emitter?: EmitFn
-  /** Invoked after every apply where the projection-derived active-subagent
-   *  set changed. The set is the source of truth for the parent's "busy"
-   *  signal; consumers push it onto the session entry so the tab spinner
-   *  reflects only invisible child work (subagents), never workflow launches. */
-  onActiveSubagentsChanged?: (ids: ReadonlySet<string>) => void
 }
 
 export function createSessionToolExecutionStore(
@@ -37,29 +32,23 @@ export function createSessionToolExecutionStore(
   const { sessionId, emitter } = deps
   const projection = deps.projection ?? createToolExecutionProjection(deps.projectionReader, sessionId)
   let disposed = false
-  let reportedActiveSubagentRevision: number | undefined
 
   async function applyStoredFact(stored: StoredFact): Promise<void> {
     if (disposed) return
     // Only a tool fact needs a fold and a trace. The projection reads for no
     // other fact.
-    if (!TOOL_EXECUTION_EVENT_TYPE_SET.has(stored.type)) {
-      reportedActiveSubagentRevision ??= projection.getState().activeSubagentRevision
-      return
-    }
+    if (!TOOL_EXECUTION_EVENT_TYPE_SET.has(stored.type)) return
     // Whether the fold already holds this fact, decided before the fold
     // awaits: another holder of the shared projection can fold the fact
     // meanwhile, and the state after would then hide the transition this
     // fact makes. Facts fold in position order. Every tool fact names its
     // call, and the fold rejects one that does not.
     const foldedBefore = projection.getPosition() >= stored.position
-    reportedActiveSubagentRevision ??= projection.getState().activeSubagentRevision
     const toolUseId = stored.payload.toolUseId
     // The fact is committed: a fold that meets a failed page folds the facts
     // again through it, and the trace still follows (ARCH-SUBSTRATE-037).
     const entry = await recoverProjectionPages(async () => {
       const after = await projection.apply(stored)
-      if (deps.onActiveSubagentsChanged) notifyActiveSubagents(after)
       return typeof toolUseId === "string" ? after.tools[toolUseId] : undefined
     })
     if (!emitter || !entry || foldedBefore) return
@@ -88,18 +77,8 @@ export function createSessionToolExecutionStore(
   async function loadTimeline(scope?: "unfinished"): Promise<ToolExecutionEntry[]> {
     return recoverProjectionPages(async () => {
       const state = await projection.replay()
-      const timeline = toolExecutionTimelineFromProjection(state, scope)
-      // Historical replay establishes the baseline, not newly started child work.
-      reportedActiveSubagentRevision ??= state.activeSubagentRevision
-      if (deps.onActiveSubagentsChanged) notifyActiveSubagents(state)
-      return timeline
+      return toolExecutionTimelineFromProjection(state, scope)
     })
-  }
-
-  function notifyActiveSubagents(state: ReturnType<typeof projection.getState>): void {
-    if (reportedActiveSubagentRevision === state.activeSubagentRevision) return
-    reportedActiveSubagentRevision = state.activeSubagentRevision
-    deps.onActiveSubagentsChanged?.(new Set(state.activeSubagentToolUseIds))
   }
 
   function emitTraceStarted(entry: ToolExecutionEntry): void {

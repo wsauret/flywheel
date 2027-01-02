@@ -89,7 +89,6 @@ export function entry(overrides: Partial<ChatSessionEntry> = {}): ChatSessionEnt
     connectionState: "connected",
     compactionStartedAt: null,
     notices: [],
-    activeSubagents: new Set(),
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: [],
     awaitedWork: [],

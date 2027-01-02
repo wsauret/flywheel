@@ -99,7 +99,7 @@ describe("the executor's blocker question", () => {
     const store = fakeSessionStore(new Map([["chat-1", chatEntry({ runnerState: "streaming" })]]))
     const manager = managerWithSessions([durableRow("chat-1", { label: "Streaming" }), durableRow("chat-cold", { label: "Cold" })])
     const projections = fakeProjections()
-    const thinking = { activity: "thinking", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: 0, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] } as const
+    const thinking = { activity: "thinking", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: 0, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] } as const
     const service = createFlywheelAppService({
       projectRoot: FIXTURE_EXECUTION_CWD,
       projection: createFrontendProjection({ sessionStore: store, manager, projectRoot: FIXTURE_EXECUTION_CWD }),

@@ -29,7 +29,7 @@ function statusView(activity: StatusView["activity"], keptCommand = false): Stat
     settledOutputPosition: null,
     activityStartedAt: null,
     connectionState: "connected",
-    activeSubagentCount: 0,
+    workingChildCount: 0,
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: keptCommand ? [{ id: "command", description: "command", toolUseId: "tool", startedAtMs: 1 }] : [],
     activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],

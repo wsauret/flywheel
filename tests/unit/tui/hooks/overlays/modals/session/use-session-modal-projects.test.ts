@@ -305,7 +305,7 @@ describe("the Sessions list of several projects", () => {
   it.each([
     { state: "asleep", connected: false }, { state: "open", connected: false }, { state: "open", connected: true },
   ] as const)("acts on the chat of the selected row in its own project, $state, connected=$connected", async ({ state, connected }) => {
-    const working = feedChat("busy", { working: true, active: true, lastActiveAt: 5 })
+    const working = feedChat("busy", { working: true, control: "interrupt", active: true, lastActiveAt: 5 })
     const unread = feedChat("fresh", { unread: true, lastActiveAt: 4 })
     // The same ids live in the project in front, as after a copy of its folder.
     const projects = [feedProject("a", [working, unread, feedChat("rest")], { state: { kind: "open" } }), feedProject("b", [working, unread, feedChat("rest")], { state: { kind: state } })]

@@ -66,7 +66,8 @@ export function RunButton(props: {
   session: SessionSummary
   run: NonNullable<SessionListActions["onRun"]>
   foreign?: boolean | undefined
-  resumable?: boolean | undefined
+  /** The control that the account feed states for a foreign session. */
+  offered?: AccountFeedChat["control"]
   dismissTray?: () => void
   control?: ReturnType<typeof createRunControl>
 }) {
@@ -74,7 +75,7 @@ export function RunButton(props: {
   const id = props.session.id
   // A foreign hint only chooses the request. Its destination checks admission.
   const primary: () => "interrupt" | "resume" | null = props.foreign
-    ? () => props.session.working ? "interrupt" : props.resumable ? "resume" : null
+    ? () => props.offered ?? null
     : (props.control ?? createRunControl(id)).primary
   const run = (event: MouseEvent) => {
     event.stopPropagation()
@@ -237,7 +238,7 @@ export function PreviewSheet(props: { id: string; projectId?: string | undefined
       </div>
       <Show when={live()}><BesideSteps id={id} projectId={projectId} label={project()?.label} /></Show>
       <div class="peek-actions">
-        <Show when={actions.onRun}>{run => <RunButton session={session()} run={run()} foreign resumable={row().resumable} />}</Show>
+        <Show when={actions.onRun}>{run => <RunButton session={session()} run={run()} foreign offered={row().control} />}</Show>
         <SessionButtons session={session()} unread={row().unread || !!row().stopped} actions={actions} dismiss={dismiss} />
       </div>
     </Sheet>

@@ -70,7 +70,7 @@ describe("the count of working agents", () => {
   it.each([false, true])("distinguishes model and background waits with the same three working agents (parked: %s)", async (waitingOnBackgroundWork) => {
     const t = await terminal(({ alpha }) => {
       alpha.queries.sessionBackgroundWork = async () => ({ snapshotPosition: 0, rows: [agent("a", "running"), agent("b", "running"), agent("c", "running"), command] })
-      const view = { ...IDLE, activity: waitingOnBackgroundWork ? IDLE.activity : "waiting" as const, activeSubagentCount: 3, waitingOnBackgroundWork }
+      const view = { ...IDLE, activity: waitingOnBackgroundWork ? IDLE.activity : "waiting" as const, workingChildCount: 3, waitingOnBackgroundWork }
       alpha.queries.statusSnapshot = ({ sessionIds }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view })), snapshotPosition: 0 })
     })
     await waitUntil(t, "3 working")

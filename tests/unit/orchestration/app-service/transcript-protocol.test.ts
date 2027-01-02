@@ -50,7 +50,6 @@ function chatEntry(overrides: Partial<ChatSessionEntry> = {}): ChatSessionEntry 
     accumulatedActiveMs: 3,
     connectionState: "connected",
     compactionStartedAt: null,
-    activeSubagents: new Set<string>(),
     ...overrides,
   }
 }

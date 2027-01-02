@@ -129,7 +129,7 @@ function detail(id: string): Extract<RuntimeSessionDetailView, { kind: "chat" }>
     row: catalogRow(id, id), budget: null,
     status: {
       activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected",
-      activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [],
+      workingChildCount: 0, waitingOnBackgroundWork: false, replyWaits: [],
       activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
       startedAt: 0, streamingStartedAt: null,
       accumulatedActiveMs: 0, compactionStartedAt: null,
@@ -454,18 +454,37 @@ describe("headless chat settlement", () => {
     const fixture = channelFixture((sessionIds) => runningChildSessionIds(reader, sessionIds), liveWorkOwners(reader))
     const childWork = trackSubagent(fixture)
     const unregister = registerChild(reader, childWork, async () => "waiting_on_work")
-    fixture.statuses.set("root", { ...detail("root").status, activeSubagentCount: 1 })
+    fixture.statuses.set("root", { ...detail("root").status, workingChildCount: 1 })
     try {
       const replyWaits: ReplyWaitDeps = { projectionReader: reader, eventWriter: asAsyncEventWriter(context.store), addresseeState: async () => "running", lineage: async (sessionId) => [sessionId] }
       expect(await (await openReplyWait(replyWaits, { waiter: { sessionId: "child", tasks: childWork }, addressee: { sessionId: "root", name: "Root" }, toolUseId: "ask-parent" })).accepted()).toBe(true)
       // The root chat can still answer its subagent, so the subagent runs on.
       expect(await fixture.workSettlement.read("root")).toBe("busy")
       fixture.questions.set("root", { kind: "question", toolUseId: "ask", questions: [], timestamp: 0 })
-      fixture.statuses.set("root", { ...detail("root").status, activity: "awaiting_user", activeSubagentCount: 1 })
+      fixture.statuses.set("root", { ...detail("root").status, activity: "awaiting_user", workingChildCount: 1 })
       // Only the person's answer moves the root chat, and only its reply moves the subagent.
       expect(await fixture.workSettlement.read("root")).toBe("input_required")
       expect(await runChannel(fixture, { input: [OPEN], write: fixture.write })).toBe("input_required")
       expect(childWork.holdsWait("ask-parent")).toBe(true)
+    } finally {
+      unregister()
+      suspendReplyWaits(reader)
+      await disposeSupervisorTestContext(context)
+    }
+  })
+
+  it("reports input required when the background subagent whose reply the root chat waits for asks the person", async () => {
+    const context = createSupervisorTestContext()
+    const reader = asAsyncEventReadSurface(context.store)
+    const fixture = channelFixture((sessionIds) => runningChildSessionIds(reader, sessionIds), liveWorkOwners(reader))
+    const unregister = registerChild(reader, trackSubagent(fixture), async () => "running")
+    fixture.statuses.set("root", { ...detail("root").status, waitingOnBackgroundWork: true, workingChildCount: 1 })
+    try {
+      const replyWaits: ReplyWaitDeps = { projectionReader: reader, eventWriter: asAsyncEventWriter(context.store), addresseeState: async () => "running", lineage: async (sessionId) => [sessionId] }
+      expect(await (await openReplyWait(replyWaits, { waiter: { sessionId: "root", tasks: fixture.registries.get("root")! }, addressee: { sessionId: "child", name: "Child" }, toolUseId: "ask-child" })).accepted()).toBe(true)
+      expect(await fixture.workSettlement.read("root")).toBe("busy")
+      fixture.questions.set("child", { kind: "question", toolUseId: "ask", questions: [], timestamp: 0 })
+      expect(await fixture.workSettlement.read("root")).toBe("input_required")
     } finally {
       unregister()
       suspendReplyWaits(reader)
@@ -480,7 +499,7 @@ describe("headless chat settlement", () => {
     const unregister = registerChild(reader, trackSubagent(fixture), async () => "running")
     try {
       fixture.questions.set("root", { kind: "question", toolUseId: "ask", questions: [], timestamp: 0 })
-      fixture.statuses.set("root", { ...detail("root").status, activity: "awaiting_user", activeSubagentCount: 1 })
+      fixture.statuses.set("root", { ...detail("root").status, activity: "awaiting_user", workingChildCount: 1 })
       expect(await fixture.workSettlement.read("root")).toBe("busy")
     } finally {
       unregister()

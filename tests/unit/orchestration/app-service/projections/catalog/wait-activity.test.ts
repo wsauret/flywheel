@@ -100,6 +100,32 @@ describe("wait activity", () => {
     waits.dispose()
   })
 
+  test("the row of an interrupted session names only the agents that still work, and a parent that waits names each child it waits on", async () => {
+    const awaitedWork: SessionEntry["awaitedWork"] = [{ kind: "agent", name: "Held", sessionId: "held", interrupted: true }, { kind: "agent", name: "Audit", sessionId: "works" }, { kind: "workflow", name: "Review", workflowId: "workflow", interrupted: true }]
+    const entries = new Map<string, SessionEntry>([
+      ["parent", chatEntry({ ...parked, awaitedWork })],
+      ["works", subagentEntry({ step: "Reading the feed encoder" })], ["held", subagentEntry({ step: "An old step" })], ["member", workflowEntry()],
+    ])
+    const store = fakeSessionStore(entries)
+    const waits = createWaitActivity({ sessionStore: store, stepIntervalMs: 0 })
+    expect(waits.step("parent")).toStartWith("3 agents: ")
+    // The interrupt changes only the turn.
+    entries.get("parent")!.waitingOnBackgroundWork = false
+    store.emitChange("parent")
+    expect(waits.step("parent")).toBe("1 agent: Reading the feed encoder")
+    entries.get("held")!.step = "A late step"
+    store.emitChange("held")
+    expect(waits.step("parent")).toBe("1 agent: Reading the feed encoder")
+    // The Resume of a child changes the list alone.
+    entries.get("parent")!.awaitedWork = [awaitedWork[1]!, { kind: "workflow", name: "Review", workflowId: "workflow" }]
+    store.emitChange("parent")
+    expect(waits.step("parent")).toBe("2 agents: Reading the feed encoder")
+    entries.get("parent")!.awaitedWork = [awaitedWork[0]!]
+    store.emitChange("parent")
+    expect(waits.step("parent")).toBeUndefined()
+    waits.dispose()
+  })
+
   test("a row that said Thinking after its wait drops the words when the chat comes to rest without another turn", async () => {
     const entries = new Map<string, SessionEntry>([["parent", chatEntry({ ...parked, awaitedWork: [{ kind: "command" }] })]])
     const store = fakeSessionStore(entries)

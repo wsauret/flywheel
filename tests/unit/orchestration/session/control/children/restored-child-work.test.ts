@@ -66,7 +66,7 @@ test("a restored parent waits on each child that a person interrupted until it r
     // A restored interrupt settles as a live child's does, after its promise.
     await Bun.sleep(0)
     expect(tasks.liveWorkReferences()).toEqual([{ kind: "session", sessionId: "person-child" }, { kind: "workflow", workflowId: "person-flow" }])
-    expect(named).toEqual([{ kind: "agent", name: "person-child", sessionId: "person-child" }, { kind: "workflow", name: "fixture-workflow", workflowId: "person-flow" }])
+    expect(named).toEqual([{ kind: "agent", name: "person-child", sessionId: "person-child", interrupted: true }, { kind: "workflow", name: "fixture-workflow", workflowId: "person-flow", interrupted: true }])
     expect(tasks.awaitedTaskCount()).toBe(2)
     expect(notices).toEqual([])
 

@@ -342,7 +342,7 @@ const testStatusView: StatusView = {
   activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
   waitingOnBackgroundWork: false,
   replyWaits: [],
-  activeSubagentCount: 0,
+  workingChildCount: 0,
   startedAt: 0,
   streamingStartedAt: null,
   accumulatedActiveMs: 0,

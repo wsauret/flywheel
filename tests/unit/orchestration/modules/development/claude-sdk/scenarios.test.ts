@@ -22,7 +22,7 @@ function status(working: boolean, bash: readonly string[] = []): StatusView {
   return {
     activity: working ? (bash.length > 0 ? "executing_tools" : "generating") : "idle", settledOutputPosition: null, connectionState: "connected",
     activityStartedAt: 0,
-    activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [], activeBackgroundCommands: [], activeForegroundBashToolCallIds: bash, processorHeldToolCallIds: [],
+    workingChildCount: 0, waitingOnBackgroundWork: false, replyWaits: [], activeBackgroundCommands: [], activeForegroundBashToolCallIds: bash, processorHeldToolCallIds: [],
     startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null,
   };
 }

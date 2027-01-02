@@ -323,7 +323,7 @@ test("foreign run requests use the destination and block repeat taps until a fai
     assert.match(mounted.text(), /Reading…/)
     assert.doesNotMatch(mounted.text(), /Loading/)
     assert.doesNotMatch(mounted.text(), /No sessions yet/)
-    const chat = feedChat("front", { title: "Elsewhere", working: true })
+    const chat = feedChat("front", { title: "Elsewhere", working: true, control: "interrupt" })
     mounted.setProjects([feedProject("remote", [chat])])
     const row = mounted.elements().find(node => node.properties.role === "option")
     const enter = row?.properties.onPointerEnter
@@ -341,9 +341,11 @@ test("foreign run requests use the destination and block repeat taps until a fai
     const sheet = mounted.sheet()
     assert.ok(sheet)
     assert.match(sheet.textContent, /Interrupt/)
-    mounted.setProjects([feedProject("remote", [{ ...chat, working: false }])])
+    mounted.setProjects([feedProject("remote", [{ ...chat, working: false, control: undefined }])])
     assert.doesNotMatch(mounted.text(), /Resume|Interrupt/)
-    mounted.setProjects([feedProject("remote", [{ ...chat, working: false, resumable: true }])])
+    // The turn is cut, and an agent that it started works on.
+    mounted.setProjects([feedProject("remote", [{ ...chat, working: true, control: "resume" }])])
+    assert.doesNotMatch(mounted.text(), /Interrupt/)
     assert.ok(mounted.sheet() === sheet && mounted.elements().includes(row))
     assert.match(sheet.textContent, /Resume/)
     assert.match(row.textContent, /Resume/)

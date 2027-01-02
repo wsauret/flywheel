@@ -62,7 +62,7 @@ function runtime(initial: LoadedWorkflowView) {
   const answer = runtimeQuery({
     sessionDetail: () => ({ view: {
       source: "durable", id: "scout-session", kind: "workflow-agent", conversationId: "conversation", budget: null, row: memberRow, status: {
-        activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+        activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
         activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
         accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
       },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { sessionLoadFailure } from "../../../../../../src/tui/hooks/state/sessions/session-load-failure"
+import { sessionLoadFailure } from "../../../../src/tui/adapters/session-load-failure"
 
 describe("sessionLoadFailure", () => {
   it("does not report a missing session while the foreground has a catalog row", () => {

@@ -39,7 +39,7 @@ interface Status {
 
 function statusView({ activity, shells = [], background = [] }: Status): StatusView {
   return {
-    activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false,
+    activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false,
     replyWaits: [], activeBackgroundCommands: background, activeForegroundBashToolCallIds: shells, processorHeldToolCallIds: [],
     startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null,
   }

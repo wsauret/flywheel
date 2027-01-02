@@ -13,24 +13,39 @@ export type WorkReference =
  *  any text, so it takes the bound of a step (`intentLine`), and blank
  *  text gives no name. An agent names
  *  its session and a workflow its id, so a reader can join the live sessions
- *  that do the work. */
+ *  that do the work. `interrupted` marks a child that a person interrupted:
+ *  the run still waits for it, but it does not work until its Resume
+ *  (PI-AGENT-025). */
 export type AwaitedWorkItem =
-  | { readonly kind: "agent"; readonly name?: string; readonly sessionId?: string }
-  | { readonly kind: "workflow"; readonly name?: string; readonly workflowId: string }
+  | { readonly kind: "agent"; readonly name?: string; readonly sessionId?: string; readonly interrupted?: true }
+  | { readonly kind: "workflow"; readonly name?: string; readonly workflowId: string; readonly interrupted?: true }
   | { readonly kind: "command"; readonly name?: string }
   | { readonly kind: "reply" };
 
-/** Tells `tell` the awaited work of a registry, in the order it started, each time that list changes, and nothing while it stays the same. */
-export function awaitedWorkPublisher(tell: (work: readonly AwaitedWorkItem[]) => void): (awaited: readonly { readonly meta: BackgroundWorkMeta; readonly wait: boolean; readonly startedAtMs: number }[]) => void {
+/** Whether the item is a subagent or a workflow that works now. */
+export function isWorkingChild(item: AwaitedWorkItem): boolean {
+  return (item.kind === "agent" || item.kind === "workflow") && item.interrupted === undefined;
+}
+
+interface AwaitedEntry {
+  readonly meta: BackgroundWorkMeta;
+  readonly wait: boolean;
+  readonly startedAtMs: number;
+}
+
+/** Tells `tell` the awaited work of a registry, in the order it started, each time that list changes, and nothing while it stays the same. `interrupted` says which children a person interrupted. */
+export function awaitedWorkPublisher<Entry extends AwaitedEntry>(tell: (work: readonly AwaitedWorkItem[]) => void, interrupted: (entry: Entry) => boolean): (awaited: readonly Entry[]) => void {
   let published = "[]";
   return (awaited) => {
     // An adopted command and a child that a person interrupted come after work that started later.
-    const work = awaited.toSorted((a, b) => a.startedAtMs - b.startedAtMs).map(({ meta, wait }): AwaitedWorkItem => {
+    const work = awaited.toSorted((a, b) => a.startedAtMs - b.startedAtMs).map((entry): AwaitedWorkItem => {
+      const { meta, wait } = entry;
       if (wait) return { kind: "reply" };
       const name = intentLine(meta.summary ?? "");
       const named = name ? { name } : {};
-      if (meta.type === "subagent") return { kind: "agent", ...named, ...(meta.roleSessionId === undefined ? {} : { sessionId: meta.roleSessionId }) };
-      if (meta.type === "workflow") return { kind: "workflow", ...named, workflowId: meta.id };
+      const held = interrupted(entry) ? { interrupted: true as const } : {};
+      if (meta.type === "subagent") return { kind: "agent", ...named, ...(meta.roleSessionId === undefined ? {} : { sessionId: meta.roleSessionId }), ...held };
+      if (meta.type === "workflow") return { kind: "workflow", ...named, workflowId: meta.id, ...held };
       return { kind: "command", ...named };
     });
     const key = JSON.stringify(work);

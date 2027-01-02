@@ -74,7 +74,7 @@ describe("createSessionSurface", () => {
         id: "chat", source: "durable", kind: "chat", conversationId: "conv",
         budget: null, row: catalogRow("chat", "Original"), status: {
           activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected",
-          activeSubagentCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
+          workingChildCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
           waitingOnBackgroundWork: false, startedAt: 0,
           streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
         },
@@ -130,7 +130,7 @@ describe("createSessionSurface", () => {
     createRoot((dispose) => {
       const [now, setNow] = createSignal(1_000_000)
       const running: StatusView = {
-        activity: "thinking", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+        activity: "thinking", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
         activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0,
         // The episode began after the display clock's last tick.
         streamingStartedAt: 1_000_400, accumulatedActiveMs: 58_700, compactionStartedAt: null, replyWaits: [],
@@ -175,7 +175,7 @@ describe("createSessionSurface", () => {
           activity: "idle", activityStartedAt: 0,
           settledOutputPosition: null,
           connectionState: "connected",
-          activeSubagentCount: 0,
+          workingChildCount: 0,
           activeBackgroundCommands: [],
           activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
           waitingOnBackgroundWork: false,
@@ -214,7 +214,7 @@ describe("createSessionSurface", () => {
         const transcript = transcriptCache()
         const [childStatus, setChildStatus] = createSignal<StatusView | undefined>()
         const status = (activity: StatusView["activity"]): StatusView => ({
-          activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+          activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
           activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
           accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
         })
@@ -278,7 +278,7 @@ describe("createSessionSurface", () => {
       await createRoot(async (dispose) => {
         const [chatStatus, setChatStatus] = createSignal<StatusView | undefined>()
         const status = (reading: Pick<StatusView, "activity" | "waitingOnBackgroundWork">): StatusView => ({
-          ...reading, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+          ...reading, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
           activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null,
           accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
         })
@@ -387,7 +387,7 @@ describe("createSessionSurface", () => {
       await createRoot(async (dispose) => {
         const view: RuntimeSessionDetailView = {
           id: "chat", source: "durable", kind: "chat", conversationId: "conv", budget: null, row: catalogRow("chat", "Recovered"), status: {
-            activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+            activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
             activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
             accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
           },
@@ -426,7 +426,7 @@ describe("createSessionSurface", () => {
         lastUpdated: "2026-01-01T00:00:00.000Z", executionCwd: "/repo", totalsLoading: true,
       }
       const view: RuntimeSessionDetailView = { id: "wf", source: "durable", kind: "workflow-agent", conversationId: "conv-wf", budget: null, row: { ...listed, admittedActions: ["session.delete"], stoppedBy: "person" }, status: {
-        activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+        activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
         activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
         accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
       } }
@@ -451,7 +451,7 @@ describe("a surface across a reattach", () => {
   /** The status of a turn whose clock runs from `since` after `accumulated`. */
   function turnStatus(activity: StatusView["activity"], accumulated: number, since: number | null): StatusView {
     return {
-      activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+      activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
       activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0,
       streamingStartedAt: since, accumulatedActiveMs: accumulated, compactionStartedAt: null, replyWaits: [],
     }

@@ -177,7 +177,7 @@ test("selected session recovers an opaque settlement barrier before its view all
   const gate = Promise.withResolvers<void>()
   const entered = Promise.withResolvers<void>()
   let recovering = false
-  const status: StatusView = { activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] }
+  const status: StatusView = { activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] }
   const query = runtimeQuery({
     statusSnapshot: async (request) => ({ snapshotPosition: 0, views: request.sessionIds.map(sessionId => ({ sessionId, view: status })) }),
     outputWindow: async () => {
@@ -250,7 +250,7 @@ test("only the client missing final public output recovers a numeric idle barrie
     sessionId: "cold-chat", activity: "generating", transcriptAvailable: true, atTail: true,
     settledOutputPosition: null, appliedOutputPosition: 0, transcriptText: "Old answer",
   })
-  const status: StatusView = { activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] }
+  const status: StatusView = { activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] }
   const clients = [false, true].map((losesOutput) => {
     const base = selectionConnection()
     const listeners = new Set<(event: FrontendEvent) => void>()

@@ -81,13 +81,12 @@ describe("migrated session-domain signals are driven by the app-service patch ca
         expect(signals.outputTranscript().visibleRange()).toBeUndefined()
         signals.setForegroundId("chat-status-budget")
 
-        sessionStore.updateChatEntry("chat-status-budget", { runnerState: "streaming", streamingStartedAt: 4_000, accumulatedActiveMs: 1_000, activeSubagents: new Set(["sub-1"]), tokens: 10, cost: 0.2, billedCost: 0.2, contextPercent: 50, contextPromptTokens: 1_000 })
+        sessionStore.updateChatEntry("chat-status-budget", { runnerState: "streaming", streamingStartedAt: 4_000, accumulatedActiveMs: 1_000, tokens: 10, cost: 0.2, billedCost: 0.2, contextPercent: 50, contextPromptTokens: 1_000 })
 
         await waitForAssertion(() => {
           expect(signals.sessionState()).toBe("active")
           expect(signals.sessionKind()).toBe("chat")
           expect(signals.agentState()).toBe("active")
-          expect(signals.activeSubagentCount()).toBe(1)
           expect(signals.elapsed()).toBe(2_000)
           expect(signals.budgetView("chat-status-budget")).toEqual({ totalsLoading: false, tokens: 10, cost: 0.2, billedCost: 0.2, priceUnavailable: false, contextPercent: 50, contextPromptTokens: 1_000 })
         })

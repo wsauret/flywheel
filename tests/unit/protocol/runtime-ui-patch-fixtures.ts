@@ -8,7 +8,7 @@ const sessionRow = {
   totalsLoading: true,
 } as const
 const status = {
-  activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+  activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0,
   activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
   startedAt: 1, streamingStartedAt: null, accumulatedActiveMs: 0,
   compactionStartedAt: null, replyWaits: [],

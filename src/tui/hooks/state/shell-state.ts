@@ -51,7 +51,7 @@ import { createRuntimeHealth } from "./runtime/create-runtime-health.js"
 import { createRuntimeStartupStatus } from "./runtime/create-runtime-startup-status.js"
 import { createBackgroundHydration } from "../transcript/create-background-hydration.js"
 import { RESIDENT_BLOCK_BUDGET } from "../../transcript/transcript-store/output-transcript-cache-types.js"
-import { sessionLoadFailure } from "./sessions/session-load-failure.js"
+import { sessionLoadFailure } from "../../adapters/session-load-failure.js"
 import { withSnapshotHydrationLimit } from "./sessions/snapshot-hydration-limit.js"
 import { createTranscriptVisibilityRefresh } from "../transcript/create-transcript-visibility-refresh.js"
 import { createSettingsStore, type SettingsStore } from "./create-settings-store.js"
@@ -96,7 +96,6 @@ export interface ShellSignals {
    *  a running turn or agent, or a park on background work. Escape, the
    *  prompt hint, and every Interrupt control read this one rule. */
   interruptible: Accessor<boolean>
-  activeSubagentCount: Accessor<number>
   /** True while the foreground runner is parked waiting on background work
    *  (an explicit wait on a backgrounded command, or subagents at park time).
    *  A working agent alone does not signal a park. */
@@ -671,7 +670,6 @@ export function createShellState(deps: {
 
 
   const agentState = foregroundSurface.agentState
-  const activeSubagentCount = foregroundSurface.activeSubagentCount
   const waitingOnBackgroundWork = foregroundSurface.waitingOnBackgroundWork
   const foregroundIndex = () => { const id = foregroundId(); return id === undefined ? undefined : intake.background.state(id) }
   const runningCommands = createMemo(() => runningCommandCount(foregroundIndex()))
@@ -706,7 +704,6 @@ export function createShellState(deps: {
     spinnerStatusSource,
     agentState,
     interruptible: foregroundSurface.interruptible,
-    activeSubagentCount,
     waitingOnBackgroundWork,
     runningCommands,
     agentsHeader: foregroundAgents,

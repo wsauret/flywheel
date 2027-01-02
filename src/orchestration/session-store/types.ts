@@ -125,12 +125,6 @@ export interface SessionEntryBase {
   /** Wall-clock start of an in-flight compaction, null when idle. Drives the
    *  footer spinner; chat-window doesn't render compaction as a tool entry. */
   compactionStartedAt: number | null
-  /** Subagent tool calls whose only viewport is this session and which are
-   *  still in flight, keyed by toolUseId. Maintained through the
-   *  runner's onActiveSubagentsChanged callback.
-   *  Drives the tab's "busy" signal alongside `runnerState`. Workflow
-   *  launches do NOT appear here; they have their own viewport. */
-  activeSubagents: ReadonlySet<string>
   /** True while the runner is parked in its input reservation waiting on background
    *  work: subagents still running, or an explicit wait on a backgrounded
    *  command. False when the park waits on the user, even if a long-lived
@@ -140,8 +134,8 @@ export interface SessionEntryBase {
   waitingOnBackgroundWork: boolean
   /** Live, stoppable background commands projected from the owning registry. */
   activeBackgroundCommands: readonly ActiveBackgroundCommandDescriptor[]
-  /** The background work that the session's run waits for now, in the order it started, from the owning registry. A list of the
-   *  same identity is the same work. Only a chat's registry reports it. */
+  /** The background work that the session's run waits for now, in the order it started, from the owning registry, which keeps
+   *  it through an interrupt of the turn. A list of the same identity is the same work. Only a chat's registry reports it. */
   awaitedWork: readonly AwaitedWorkItem[]
   /** Live foreground Bash tool calls that can be transferred to background execution. */
   activeForegroundBashToolCallIds: readonly string[]

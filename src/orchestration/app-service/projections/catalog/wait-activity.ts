@@ -1,5 +1,7 @@
 import { awaitedWorkStep } from "./working-step.js"
 import type { Unsubscribe } from "../../../../protocol/runtime/app-service-types.js"
+import { isTurnAtRest } from "../../../../protocol/runtime/app-service-types.js"
+import { entryActivity } from "../../../session-store/activity.js"
 import type { SessionEntry, SessionStoreReader } from "../../../session-store/types.js"
 
 /** A row of the session list is read at a glance, so the words of a waiting
@@ -11,7 +13,9 @@ const STEP_INTERVAL_MS = 1_000
  *  (`awaitedWorkStep`). It joins a chat's awaited work, which the chat's
  *  registry writes to its store entry, to the store entries of the agents
  *  that do the work, and follows only the store's change signal: it reads
- *  nothing durable. */
+ *  nothing durable. A turn that waits names each child it waits on. A turn at
+ *  rest, such as an interrupted one, waits on none, so its words leave out the
+ *  children that a person interrupted: they do no work. */
 export interface WaitActivity {
   /** The words of the chat's awaited work, or nothing when it waits on none. */
   step(sessionId: string): string | undefined
@@ -27,7 +31,10 @@ interface WaitActivityDeps {
 }
 
 interface Waiter {
-  /** The entry's list, whose identity tells a change of the awaited work. */
+  /** The entry's list, whose identity tells a change of the awaited work, and whether the entry's turn was at rest. */
+  listed: SessionEntry["awaitedWork"]
+  atRest: boolean
+  /** The part of the list that the words name. */
   work: SessionEntry["awaitedWork"]
   /** The step of each awaited agent that shows one. The agent whose step changed last is last. */
   readonly steps: Map<string, string>
@@ -106,17 +113,20 @@ export function createWaitActivity(deps: WaitActivityDeps): WaitActivity {
 
   function chatChanged(sessionId: string, entry: SessionEntry): void {
     const held = waiters.get(sessionId)
-    if (held?.work === entry.awaitedWork) return
-    if (entry.awaitedWork.length === 0) {
+    const listed = entry.awaitedWork
+    if (listed.length === 0) {
       if (held) drop(sessionId, held)
       return
     }
+    const atRest = isTurnAtRest({ activity: entryActivity(entry), waitingOnBackgroundWork: entry.waitingOnBackgroundWork })
+    if (held?.listed === listed && held.atRest === atRest) return
     if (held) unlink(sessionId, held)
-    const waiter: Waiter = held ?? { work: entry.awaitedWork, steps: new Map(), step: undefined, publishedAt: -Infinity, timer: undefined }
-    waiter.work = entry.awaitedWork
+    const work = atRest ? listed.filter((item) => !("interrupted" in item)) : listed
+    const waiter: Waiter = held ?? { listed, atRest, work, steps: new Map(), step: undefined, publishedAt: -Infinity, timer: undefined }
+    Object.assign(waiter, { listed, atRest, work })
     waiters.set(sessionId, waiter)
     const awaited = new Set<string>()
-    for (const item of entry.awaitedWork) {
+    for (const item of work) {
       if (item.kind === "agent" && item.sessionId !== undefined) {
         waiterOf.set(`session:${item.sessionId}`, sessionId)
         awaited.add(item.sessionId)
@@ -130,7 +140,7 @@ export function createWaitActivity(deps: WaitActivityDeps): WaitActivity {
       const step = sessionStore.get(agent)?.step
       if (step !== undefined && !waiter.steps.has(agent)) waiter.steps.set(agent, step)
     }
-    // The awaited work changes only when work starts or ends, so its count is never paced.
+    // The named work changes only when work or the turn starts or ends, so its count is never paced.
     publish(sessionId, waiter)
   }
 

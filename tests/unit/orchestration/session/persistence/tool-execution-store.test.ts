@@ -132,37 +132,6 @@ describe("tool execution store", () => {
     })
   })
 
-  it("does not let out-of-order irrelevant facts keep completed subagents active", async () => {
-    const sessionId = "subagent-active-out-of-order"
-    const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
-    const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
-    const activeChanges: string[][] = []
-
-    const toolStore = createSessionToolExecutionStore({
-      sessionId,
-      projectionReader: asAsyncEventReadSurface(store),
-      onActiveSubagentsChanged: (ids) => activeChanges.push([...ids].sort()),
-    })
-
-    const called = await writer.record(toolCalledFact("sub-1", "subagent", {
-      description: "review",
-      prompt: "check it",
-    }))
-    const completed = await writer.record(toolCompletedFact("sub-1", "done"))
-    const ignored = await writer.record({ type: "agent.error.observed", version: 1, actor: "flywheel", payload: { data: {} } })
-    if (!called || !completed || !ignored) throw new Error("expected stored events")
-
-    await toolStore.applyStoredFact(called)
-    await toolStore.applyStoredFact(ignored)
-    await toolStore.applyStoredFact(completed)
-
-    toolStore.dispose()
-    writer.dispose()
-    store.close()
-
-    expect(activeChanges).toEqual([["sub-1"], []])
-  })
-
   it("repairs crash-orphaned in-flight tool calls at runner start with input identity", async () => {
     const sessionId = "subagent-orphan-repair"
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
@@ -182,11 +151,9 @@ describe("tool execution store", () => {
     }))
     await writer.record(toolCalledFact("ask-pending", "ask_user", {}))
 
-    const activeChanges: string[][] = []
     const toolStore = createSessionToolExecutionStore({
       sessionId,
       projectionReader: asAsyncEventReadSurface(store),
-      onActiveSubagentsChanged: (ids) => activeChanges.push([...ids].sort()),
     })
     const repaired: SessionRuntimeFact[] = []
     const repairWriter = {
@@ -207,7 +174,6 @@ describe("tool execution store", () => {
       type: "tool.result.recorded",
       payload: { parentToolUseId: "outer-code", modelRequestId: "request-1" },
     })
-    expect(activeChanges).toEqual([[]])
 
     await repairInterruptedToolExecutions(toolStore, writer)
 
@@ -217,12 +183,11 @@ describe("tool execution store", () => {
     store.close()
   })
 
-  it("establishes history silently and publishes each awaited live transition once", async () => {
+  it("establishes history silently and traces each awaited live transition once", async () => {
     const sessionId = "subagent-history-baseline"
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
     await writer.record(toolCalledFact("historical", "subagent", {}))
-    const activeChanges: string[][] = []
     const events: FlywheelEvent[] = []
     const bus = new EventBus()
     bus.subscribe((event) => events.push(event))
@@ -230,25 +195,20 @@ describe("tool execution store", () => {
       sessionId,
       projectionReader: asAsyncEventReadSurface(store),
       emitter: createEmit(bus),
-      onActiveSubagentsChanged: (ids) => activeChanges.push([...ids]),
     })
     try {
       await toolStore.loadTimeline()
       await toolStore.loadTimeline()
-      expect(activeChanges).toEqual([])
       expect(events).toEqual([])
       const called = await writer.record(toolCalledFact("live", "subagent", { description: "write tests", prompt: "add coverage" }))
       if (!called) throw new Error("expected stored input")
       await toolStore.applyStoredFact(called)
-      expect(activeChanges).toEqual([["historical", "live"]])
       await toolStore.applyStoredFact(called)
       const completed = await writer.record(toolCompletedFact("live", "done"))
       if (!completed) throw new Error("expected stored result")
       await toolStore.applyStoredFact(completed)
-      expect(activeChanges).toEqual([["historical", "live"], ["historical"]])
       await toolStore.applyStoredFact(completed)
       await toolStore.loadTimeline()
-      expect(activeChanges).toHaveLength(2)
       expect(await bus.drain()).toEqual({ kind: "drained" })
       expect(events).toHaveLength(2)
       expect(events).toMatchObject([
@@ -263,15 +223,13 @@ describe("tool execution store", () => {
     }
   })
 
-  it("updates active subagents without scanning the tools index per fact", async () => {
+  it("folds facts without scanning the tools index per fact", async () => {
     const sessionId = "subagent-active-scale"
     const store = createSqliteEventStore(resolveEventStoreDbFile(projectStateDir(tmpDir)))
     const writer = createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
-    const activeChanges: ReadonlySet<string>[] = []
     const toolStore = createSessionToolExecutionStore({
       sessionId,
       projectionReader: asAsyncEventReadSurface(store),
-      onActiveSubagentsChanged: (ids) => activeChanges.push(ids),
     })
     const state = createToolExecutionProjection(asAsyncEventReadSurface(store), sessionId).getState()
     let toolsIndexScans = 0
@@ -300,8 +258,6 @@ describe("tool execution store", () => {
     }
 
     expect(toolsIndexScans).toBeLessThan(10)
-    expect(activeChanges.map((ids) => [...ids])).toEqual([["sub-scale"], []])
-    expect(activeChanges[0]).not.toBe(activeChanges[1])
   })
 
   it("reopens and repairs only unfinished calls without reading settled history or repeating a trace", async () => {
@@ -322,10 +278,8 @@ describe("tool execution store", () => {
     const bus = new EventBus()
     const events: FlywheelEvent[] = []
     bus.subscribe((event) => events.push(event))
-    const changes: string[][] = []
     const tools = createSessionToolExecutionStore({
       sessionId, projectionReader: counter.reader, projection, emitter: createEmit(bus),
-      onActiveSubagentsChanged: (ids) => changes.push([...ids]),
     })
     try {
       const history = Array.from({ length: 500 }, (_, i) => [
@@ -342,7 +296,6 @@ describe("tool execution store", () => {
       expect(state.tools["done-0"]?.contentPreview).toBe("first")
       expect(state.toolCount).toBe(502)
       expect(state.completedCount).toBe(500)
-      expect([...state.activeSubagentToolUseIds]).toEqual(["open"])
       let scans = 0
       state.tools = new Proxy(state.tools, {
         ownKeys(target) {
@@ -351,7 +304,6 @@ describe("tool execution store", () => {
         },
       })
       await repairInterruptedToolExecutions(tools, writer, new Set(["protected"]))
-      expect(changes).toEqual([["open"], []])
       expect(state.tools.open?.status).toBe("interrupted")
       expect(state.tools.protected?.status).toBe("called")
       await recordFact(writer, tools, toolCalledFact("next", "read", {}))

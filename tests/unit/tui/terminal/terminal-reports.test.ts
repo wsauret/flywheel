@@ -24,7 +24,7 @@ const detailView = (sessionId: string): RuntimeSessionDetailView => ({
   id: sessionId, source: "durable", kind: "chat", conversationId: "conv", budget: null, row: catalogRow(sessionId, `Session ${sessionId}`),
   status: {
     activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected",
-    activeSubagentCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
+    workingChildCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
     waitingOnBackgroundWork: false, startedAt: 0,
     streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
   },

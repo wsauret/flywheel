@@ -18,6 +18,7 @@ import { createSessionContinuation } from "./session-continuation.js"
 import { finalizeDisposition, prepareDeactivation, prepareDisposition, shouldTombstone } from "./session-runtime-disposition.js"
 import type { ActorLifecycle, DispatchOutcome, DispatchResult, RunnerStartup, SessionMutation, SessionRuntimeActor, SessionRuntimeActorContext } from "./session-runtime-actor-types.js"
 import { loadAgentInputProjection } from "../../../session/agent-input/agent-input-projection.js"
+import { isWorkingChild } from "../../../session/control/background-work/background-work-progress.js"
 import { holdChildReconciliationIndex } from "../../../session/control/children/child-reconciliation-index.js"
 import { createBackgroundNotificationDelivery } from "../session-background-notifications.js"
 import { chatRunnerStartCwd, MissingExecutionDirectoryError, missingCurrentExecutionCwd, requireSessionExecutionCwd } from "../../../session/metadata/session-execution-directory.js"
@@ -256,15 +257,19 @@ export function createSessionRuntimeActor(sessionId: string, ctx: SessionRuntime
     } finally { ctx.forget(sessionId) }
   }
 
-  /** A start that failed and has settled is at rest: its input already
-   *  committed waits in the conversation, not in a turn, until the next
-   *  activation or message starts the runner again. */
+  /** Whether the runner can end without cutting work. A start that failed
+   *  and has settled is at rest: its input already committed waits in the
+   *  conversation, not in a turn, until the next activation or message starts
+   *  the runner again. The subagents, the workflows and the background
+   *  commands of an interrupted turn go on in the runner
+   *  (PI-INTERACTION-043, PI-INTERACTION-082). */
   function turnAtRest(): boolean {
     const entry = ctx.sessionStore.get(sessionId)
     if (entry?.kind !== "chat" || startup.kind === "failed") return true
     // A person's command holds the host without putting the agent in a wait.
     return pending.length === 0 && isTurnAtRest({ activity: entryActivity(entry), waitingOnBackgroundWork: entry.waitingOnBackgroundWork })
       && !entry.activeBackgroundCommands.some(({ toolUseId }) => isPersonShellId(toolUseId))
+      && !entry.awaitedWork.some((work) => work.kind === "command" || isWorkingChild(work))
   }
 
   /** No client shows the chat any more (ARCH-RUNTIME-023). Its runner ends now when

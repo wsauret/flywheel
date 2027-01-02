@@ -13,7 +13,7 @@ function status(overrides: Partial<StatusView> = {}): StatusView {
     settledOutputPosition: 0,
     activityStartedAt: 0,
     connectionState: "connected",
-    activeSubagentCount: 0,
+    workingChildCount: 0,
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: [],
     activeForegroundBashToolCallIds: [],

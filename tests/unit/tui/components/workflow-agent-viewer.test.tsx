@@ -222,7 +222,7 @@ describe("workflow agent viewer", () => {
 
   it("renders the selected member's live status in the ordinary border with its color and no blinking", async () => {
     const [status, setStatus] = createSignal<StatusView>({
-      activity: "thinking", activityStartedAt: Date.now(), settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+      activity: "thinking", activityStartedAt: Date.now(), settledOutputPosition: null, connectionState: "connected", workingChildCount: 0,
       activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, 
       startedAt: Date.now(), streamingStartedAt: Date.now(), accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
     })

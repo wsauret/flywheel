@@ -167,7 +167,7 @@ const StatusViewSchema = Schema.Struct({
   activityStartedAt: Schema.NullOr(Schema.Number),
   settledOutputPosition: Schema.NullOr(Schema.Union([RuntimePositionSchema, Schema.Struct({ recovery: Schema.String })])),
   connectionState: ConnectionStateSchema,
-  activeSubagentCount: Schema.Number,
+  workingChildCount: Schema.Number,
   activeBackgroundCommands: Schema.Array(ActiveBackgroundCommandSchema),
   activeForegroundBashToolCallIds: Schema.Array(Schema.String),
   processorHeldToolCallIds: Schema.Array(Schema.String),
