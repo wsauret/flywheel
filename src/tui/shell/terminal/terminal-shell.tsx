@@ -238,7 +238,8 @@ export function TerminalShell(props: Pick<ProjectShellHost, "directories" | "app
   /* eslint-enable solid/reactivity */
   // The readings belong to the chat in front, so a preview shows without them.
   const readings = () => drawer.previews() ? undefined : frontView()
-  const tabsColumns = () => readings()?.tabsColumns() ?? Math.max(0, drawer.chat().width - 2 * HEADER_MARGIN)
+  // The header measures its readings again every second. Only a changed width lays the tabs out and draws them again.
+  const tabsColumns = createMemo(() => readings()?.tabsColumns() ?? Math.max(0, drawer.chat().width - 2 * HEADER_MARGIN))
 
   return (
     <>

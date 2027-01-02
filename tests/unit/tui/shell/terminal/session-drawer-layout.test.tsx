@@ -265,6 +265,14 @@ describe("session drawer layout and motion", () => {
     let now = 0
     const { createDrawerSlide } = drawer
     using _clock = spyOn(drawer, "createDrawerSlide").mockImplementation((renderer) => createDrawerSlide(renderer, () => now))
+    // The clock of the terminal ticks every second. Each tick here is one that the test makes, so the rest holds one for certain.
+    const seconds: (() => void)[] = []
+    const { setInterval } = globalThis
+    using _ticks = spyOn(globalThis, "setInterval").mockImplementation(Object.assign((handler: () => void, ms?: number, ...args: []) => {
+      if (ms !== 1000) return setInterval(handler, ms, ...args)
+      seconds.push(handler)
+      return setInterval(() => {}, 2 ** 31 - 1)
+    }, setInterval))
     const t = await drawerTerminal()
     t.renderer.on("frame", () => { now += 16 })
     await t.open()
@@ -291,6 +299,8 @@ describe("session drawer layout and motion", () => {
     let frames = 0
     t.renderer.on("frame", () => { frames += 1 })
     expect(t.renderer.isRunning).toBe(false)
+    expect(seconds.length).toBeGreaterThan(0)
+    for (const second of seconds) second()
     await Bun.sleep(25)
     expect(frames).toBe(0)
     widths.length = 0
