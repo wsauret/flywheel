@@ -1,0 +1,16 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 137-140
+webview/src/styles/agent-line.css
+  h_4b47e9e4a8b456 22-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "82e93a7dbc8d8733a44a1c08f0b4b93652905c66",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
