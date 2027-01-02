@@ -1,0 +1,24 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 258
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 553-556
+src/tui/hooks/state/create-background-index.ts
+  h_4b47e9e4a8b456 13-14,30-34,37-40,42-43,49-50,52-57,71,73
+src/tui/hooks/state/shell-state.ts
+  h_4b47e9e4a8b456 250,407-408,428,452
+tests/unit/tui/hooks/overlays/modals/background-modal.test.ts
+  h_4b47e9e4a8b456 9,14,273,275,314,316,342-374
+tests/unit/tui/hooks/state/shell-state-memos.test.ts
+  h_4b47e9e4a8b456 8,15,377-448
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7cdc14088783888cf92e25529ada8448d3ccb60e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
