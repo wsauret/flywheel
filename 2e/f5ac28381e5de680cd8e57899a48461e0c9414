@@ -1,0 +1,18 @@
+bun.lock
+  h_4b47e9e4a8b456 64
+vscode/package.json
+  h_4b47e9e4a8b456 5
+vscode/src/runtime/runtime-resolver.ts
+  h_4b47e9e4a8b456 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2ef5ac28381e5de680cd8e57899a48461e0c9414",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
