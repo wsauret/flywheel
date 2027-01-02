@@ -45,7 +45,7 @@ describe("createOutputTranscriptCache streamed character count", () => {
       const cache = createOutputTranscriptCache({ appService: { ...fake.client, ...lanes.client } })
       const status: StatusView = {
         activity: "generating", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected",
-        activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [], activeBackgroundCommands: [],
+        workingChildCount: 0, waitingOnBackgroundWork: false, replyWaits: [], activeBackgroundCommands: [],
         activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null,
       }
       const source: SpinnerStatusSource = {

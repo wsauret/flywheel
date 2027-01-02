@@ -17,7 +17,7 @@ test("follows the subagent's index while open, opens it on Commands and Agents f
   const command: BackgroundWorkRow = { id: "bash-bg", kind: "command", title: "Background proof", startedAtMs: 1, cardToolUseId: "bash-bg", status: "running" }
   const [rows, setRows] = createSignal<readonly BackgroundWorkRow[]>([command])
   const status: StatusView = {
-    activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+    activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0,
     activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: true,
     startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0,
     compactionStartedAt: null, replyWaits: [],

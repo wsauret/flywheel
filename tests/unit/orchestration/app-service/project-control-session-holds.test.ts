@@ -12,7 +12,9 @@ import { projectSessionCatalogRow } from "../../../../src/orchestration/session/
 import { durableRow } from "./_frontend-projection-fixtures.js"
 import { fixture, privateExecutor } from "./_project-control-client-fixture.js"
 import { fixture as generationsFixture, servedAfter, settle } from "./_executor-generations-fixture.js"
+import { statusCursor } from "../../../../src/protocol/session/status-protocol-types.js"
 import { canonicalTestDirectory, temporaryDirectories } from "../../../helpers/directories.js"
+import { statusView } from "../../../helpers/runtime-views.js"
 import { recordedDispatch, runtimeDispatch, runtimeQuery } from "../../../helpers/runtime-dispatch.js"
 
 const directory = temporaryDirectories()
@@ -134,7 +136,7 @@ describe("account project control client session holds", () => {
       const row = projectSessionCatalogRow(metadata)
       if (row.kind !== "subagent") throw new Error("Expected child detail")
       return { view: { id: sessionId, kind: "subagent", source: "durable", conversationId: "conv-child", budget: null, row, status: {
-        activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+        activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
         activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
         accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
       } } }
@@ -559,7 +561,7 @@ describe("account project control client session holds", () => {
       if (listed.kind !== "chat") throw new Error("Expected chat detail")
       const row: Extract<SessionRow, { kind: "chat" }> = { ...listed, admittedActions: interrupted ? ["chat.interrupt", "chat.resume", "session.delete"] : ["chat.interrupt", "session.delete"] }
       return { view: { id: sessionId, kind: "chat", source: "durable", conversationId: "conv-1", budget: null, row, status: {
-        activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+        activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
         activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
         accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
       } } }
@@ -585,6 +587,37 @@ describe("account project control client session holds", () => {
     await client.close()
   })
 
+  test("an interrupted chat that no client shows lists its Resume while its agents publish steps, until its turn runs again", async () => {
+    const executor = holdingExecutor()
+    const f = fixture(executor.client)
+    f.metadata.set("chat", durableRow("chat"))
+    const listed = projectSessionCatalogRow(durableRow("chat"))
+    if (listed.kind !== "chat") throw new Error("Expected chat detail")
+    const idle = { ...statusView("idle"), workingChildCount: 1 }
+    const row: Extract<SessionRow, { kind: "chat" }> = { ...listed, admittedActions: ["chat.interrupt", "chat.resume", "session.delete"] }
+    executor.client.query = runtimeQuery({ sessionDetail: async () => ({ view: { id: "chat", kind: "chat", source: "durable", conversationId: "conv-1", budget: null, row, status: idle } }) })
+    const client = createProjectControlClient(f.options)
+    const terminal = new Rpc.ServerClient(1)
+    const status = async (view: typeof idle) => { executor.bus.publish({ cursor: statusCursor("chat"), payload: { kind: "status.updated", status: view } }); await settled() }
+    const resumes = async (step: string) => {
+      executor.bus.publish({ cursor: sessionCursor("chat"), payload: { kind: "session.updated", row: { ...listed, step, admittedActions: ["chat.interrupt", "session.delete"] } } })
+      await settled()
+      return (await client.query({ type: "snapshot" })).rows.find(({ id }) => id === "chat")?.admittedActions?.includes("chat.resume")
+    }
+    await client.dispatch({ type: "session.activate", sessionId: "chat" }, terminal)
+    await status(idle)
+    expect(await resumes("1 agent: Reading the feed")).toBe(true)
+    await client.dispatch({ type: "session.release", sessionId: "chat" }, terminal)
+    await settled()
+    expect(await resumes("1 agent: Running the tests")).toBe(true)
+    await status({ ...statusView("generating"), workingChildCount: 1 })
+    await status(idle)
+    expect(await resumes("1 agent: Writing the report")).toBe(false)
+    expect(f.failures).toEqual([])
+    await client.close()
+    await executor.bus.clear()
+  })
+
   test("a connection that lets go of a chat's read detail keeps the chat's runner and the Resume its row lists", async () => {
     const executor = holdingExecutor()
     const f = fixture(executor.client)
@@ -594,7 +627,7 @@ describe("account project control client session holds", () => {
     const interrupted: Extract<SessionRow, { kind: "chat" }> = { ...listed, admittedActions: ["chat.interrupt", "chat.resume", "session.delete"] }
     // The account asks this executor only for the detail of the chat it holds.
     executor.client.query = runtimeQuery({ sessionDetail: async () => ({ view: { id: "chat", kind: "chat", source: "durable", conversationId: "conv-1", budget: null, row: interrupted, status: {
-      activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+      activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
       activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
       accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
     } } }) })

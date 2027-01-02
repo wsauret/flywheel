@@ -54,10 +54,21 @@ describe("the awaited work that a registry tells", () => {
     expect(told.at(-1)).toEqual([review, build, ...rest]);
     expect(told).toHaveLength(7);
 
-    // A child that a person interrupted stays the owner's work, in its place (PI-AGENT-025).
+    // A child that a person interrupted stays the owner's work, in its place (PI-AGENT-025), and the list says that it does not work.
     agent.resolve({ status: "interrupted", content: "", interruptedBy: "person" });
     await Bun.sleep(5);
     expect(registry.processRecord("a")?.status).toBe("interrupted");
+    const held = { interrupted: true } as const;
+    expect(told.at(-1)).toEqual([{ ...review, ...held }, build, ...rest]);
+    interruptedBy = "person";
+    interruptionChanged();
+    expect(told.at(-1)).toEqual([{ ...review, ...held }, { ...build, ...held }, ...rest]);
+
+    // The Resume of each child makes it work again.
+    interruptedBy = undefined;
+    interruptionChanged();
+    expect(told.at(-1)).toEqual([{ ...review, ...held }, build, ...rest]);
+    registry.track({ done: pending, startedAtMs: 10, meta: { id: "a", type: "subagent", description: "Review the feed", summary: "Review the feed", roleSessionId: "session-a", model: "test-model" } });
     expect(told.at(-1)).toEqual([review, build, ...rest]);
   });
 });

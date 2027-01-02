@@ -257,7 +257,7 @@ function projectLiveHistorySessionView(
       activityStartedAt: view.activity === "idle" || view.activity === "absent" ? displayedReplyWait(replyWaits, (wait) => wait.isParent)?.openedAtMs ?? view.activityStartedAt : view.activityStartedAt,
       settledOutputPosition: null,
       connectionState: view.connectionState,
-      activeSubagentCount: 0,
+      workingChildCount: 0,
       activeBackgroundCommands: [],
       activeForegroundBashToolCallIds: metadata.lifecycleState === "active" ? shell.activeForegroundBashToolCallIds : [],
       processorHeldToolCallIds: metadata.lifecycleState === "active" ? shell.processorHeldToolCallIds : [],
@@ -358,7 +358,7 @@ async function projectDurableHistorySessionView(sessionId: string, session: Sess
       activity: "absent" as const,
       settledOutputPosition: null,
       connectionState: "connected" as const,
-      activeSubagentCount: 0,
+      workingChildCount: 0,
       // A command handed to the session that the executor's keeper holds
       // shows with its Stop, which the keeper answers.
       activeBackgroundCommands: await keptCommandsOf(deps.reader, sessionId),

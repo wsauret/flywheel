@@ -14,7 +14,7 @@ import { durableRow } from "./_frontend-projection-fixtures.js"
 import { fixture, privateExecutor } from "./_project-control-client-fixture.js"
 
 const RESTING: StatusView = {
-  activity: "idle", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+  activity: "idle", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0,
   activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
   startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
 }

@@ -36,7 +36,7 @@ import { loadingSummaries } from "../../../../../helpers/session-detail-projecti
 import { projectStateDir } from "../../../../../../src/infra/platform/files/project-state-directory.js"
 
 const RESTING: StatusView = {
-  activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+  activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0,
   activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
   startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
 }

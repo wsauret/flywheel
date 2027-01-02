@@ -12,7 +12,7 @@ function statusView(overrides: Partial<StatusView> = {}): StatusView {
     activityStartedAt: null,
     settledOutputPosition: null,
     connectionState: "connected",
-    activeSubagentCount: 0,
+    workingChildCount: 0,
     waitingOnBackgroundWork: false,
     replyWaits: [],
     activeBackgroundCommands: [],
@@ -224,7 +224,7 @@ describe("spinner status", () => {
     const realNow = Date.now
     Date.now = () => 0
     const deps = createDeps({ activity: "thinking", agentState: "active", streamingChars: 0 })
-    deps.source.status = () => statusView({ activity: "thinking", activeSubagentCount: 1 })
+    deps.source.status = () => statusView({ activity: "thinking", workingChildCount: 1 })
     try {
       const { spinner, dispose } = createRoot((innerDispose) => ({ spinner: createSpinnerStatus(deps), dispose: innerDispose }))
       expect(spinner.status()?.verb.trim()).toBe("Thinking")

@@ -291,7 +291,7 @@ describe("running work reads as running", () => {
       activity: { name: "Edited", detail: "3 files" },
     }
     const processes = { activeBackgroundCommands: [{ id: "process", toolUseId: "reshape", description: "Shell", startedAtMs: 0 }], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [] }
-    const childStatus: StatusView = { ...processes, activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null }
+    const childStatus: StatusView = { ...processes, activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, replyWaits: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null }
     const live = renderBlock(card, { childStatus, now: 5_000 })
     assert.match(textOf(live), /Generate ·\sgpt-6-astra high.*Edited 3 files/)
     assert.match(textOf(renderBlock(card, { childStatus: { ...childStatus, environmentLabel: "cloud" }, now: 5_000 })), /Generate ·\sgpt-6-astra high.*cloud · Edited 3 files/)

@@ -15,7 +15,7 @@ const detailView = (sessionId: string, title: string): RuntimeSessionDetailView 
   id: sessionId, source: "durable", kind: "chat", conversationId: "conv", budget: null, row: catalogRow(sessionId, title),
   status: {
     activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected",
-    activeSubagentCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
+    workingChildCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
     waitingOnBackgroundWork: false, startedAt: 0,
     streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
   },

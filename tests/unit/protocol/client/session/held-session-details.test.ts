@@ -26,7 +26,7 @@ function view(id: string, title = id, current = row(id, title)): RuntimeSessionD
     id, source: "durable" as const, conversationId: `conv-${id}`, budget: null,
     status: {
       activity: "absent" as const, activityStartedAt: null, settledOutputPosition: null, connectionState: "connected" as const,
-      activeSubagentCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
+      workingChildCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
       startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
     },
   }

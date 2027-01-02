@@ -429,7 +429,8 @@ export function createBackgroundWorkRegistry(opts: RegistryOptions): BackgroundW
 
   // Standing work owes no result, so no wait parks on it (ARCH-SESSIONS-023).
   const awaited = (entry: ActiveEntry): boolean => !entry.standing && ownedWork(entry);
-  const publishAwaited = opts.onAwaitedWorkChanged && awaitedWorkPublisher(opts.onAwaitedWorkChanged);
+  // A live workflow stays tracked through an interrupt and reports it itself. Any other interrupted child left `active`.
+  const publishAwaited = opts.onAwaitedWorkChanged && awaitedWorkPublisher(opts.onAwaitedWorkChanged, (entry: ActiveEntry) => interruptedByPerson.has(entry.meta.id) || entry.interruption?.interruptedBy() !== undefined);
 
   const activeSubagentCount = (): number => parentWork().filter((entry) => entry.meta.type === "subagent").length;
 

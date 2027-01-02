@@ -4,6 +4,8 @@ import { createModal, LIST_PROJECT, pressCtrl, rowLabels, rowOf, session } from 
 import type { UnreadChatsView } from "../../../../../../../src/protocol/session/unread-protocol-types.js"
 import type { StatusView } from "../../../../../../../src/protocol/session/status-protocol-types.js"
 import { statusView } from "../../../../../../helpers/runtime-views.js"
+import { feedChat, feedProject } from "../../../../../../helpers/feed-projects.js"
+import { withList } from "./_session-project-list.js"
 
 describe("useSessionModal catalog lifecycle", () => {
   it("keeps the selected session through prepend and a minute tick past row 200", () => {
@@ -42,6 +44,15 @@ describe("useSessionModal catalog lifecycle", () => {
         setStatuses(new Map([["busy", statusView("idle")]]))
         expect(rowLabels(hook)).toEqual(["Recent", "busy", "rest"])
       } finally { dispose() }
+    })
+  })
+  it("offers Resume, not Interrupt, for an interrupted chat of another project whose agents still work", async () => {
+    const cut = feedChat("cut", { working: true, control: "resume", active: true })
+    await withList({ projects: [feedProject("a", [feedChat("rest")]), feedProject("b", [cut], { state: { kind: "open" } })], connected: ["a"] }, async (t) => {
+      t.hook.openSessionsModal()
+      t.select("b/cut")
+      expect(t.keys()).toContain("ctrl+r resume")
+      expect(t.keys()).not.toContain("ctrl+g interrupt")
     })
   })
   it("keeps every chat reachable in large Needs you and Recent groups", () => {

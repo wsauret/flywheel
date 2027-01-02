@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test"
+import type { PausedBy } from "../../../../../../src/infra/substrate/events/output-blocks.js"
+import type { BackgroundWorkResult } from "../../../../../../src/orchestration/session/control/background-work/background-work-types.js"
+import { isWorkingStatus } from "../../../../../../src/protocol/session/status-protocol-types.js"
+import { processSettled } from "../../../../../helpers/process-settled.js"
 import { createStatusProjection } from "../../../../../../src/orchestration/app-service/projections/catalog/status-projection.js"
 import { entry, flush, NOTHING_OWED, sink, store } from "../../_status-projection-fixtures.js"
 import { registerLiveSessionControl, savingInterrupt } from "../../../../../../src/orchestration/session/control/live-session-control.js"
@@ -78,5 +82,63 @@ test("a workflow agent's status reads interrupted from its cut, while the store 
     held.resolve()
     projection.dispose()
     unregister()
+  }
+})
+
+// The interrupt left the session idle and parked on nothing (PI-INTERACTION-331). Only its store entry changes from here on.
+test.each(["stored", "still saving"] as const)("an interrupted session works while a subagent or a workflow of it works, and for no other background work (cut %s)", async (cut) => {
+  const s = store({ "chat-1": entry() })
+  const out = sink()
+  const saving = Promise.withResolvers<void>()
+  const projection = createStatusProjection({
+    sessionStore: s.store, publish: out.publish, flushOutput: async () => {}, outputPosition: out.outputPosition, ...NOTHING_OWED,
+    savingInterrupt: () => cut === "stored" ? undefined : saving.promise,
+  })
+  const tasks = createBackgroundWorkRegistry({ kind: "chat", enqueueNotification: () => {}, onAwaitedWorkChanged: (awaitedWork) => s.set("chat-1", entry({ awaitedWork })) })
+  const pending = new Promise<never>(() => {})
+  const opened = projection.snapshot("chat-1")
+  const works = async () => {
+    await flush()
+    const payload = out.patches.at(-1)?.payload
+    // A change that publishes nothing leaves the clients on the snapshot.
+    const status = payload?.kind === "status.updated" ? payload.status : await opened
+    expect(status).toMatchObject({ activity: "idle", waitingOnBackgroundWork: false })
+    return isWorkingStatus(status ?? undefined)
+  }
+  const subagent = (done: Promise<BackgroundWorkResult>) => { tasks.track({ done, meta: { id: "run", type: "subagent", description: "Review", roleSessionId: "child", model: "test-model" } }) }
+  let interruptedBy: PausedBy | undefined
+  let interruptionChanged = () => {}
+  try {
+    await opened
+    tasks.track({ done: pending, meta: { id: "server", type: "background_command", description: "bun run dev" } })
+    tasks.track({ done: pending, meta: { id: "reply", type: "reply_wait", description: "Waiting on Reviewer" }, wait: true })
+    expect(await works()).toBe(false)
+
+    const [first, resumed] = [Promise.withResolvers<BackgroundWorkResult>(), Promise.withResolvers<BackgroundWorkResult>()]
+    subagent(first.promise)
+    expect(await works()).toBe(true)
+    first.resolve({ status: "interrupted", content: "", interruptedBy: "person" })
+    expect(await processSettled(tasks, "run")).toBe(true)
+    expect(await works()).toBe(false)
+    subagent(resumed.promise)
+    expect(await works()).toBe(true)
+
+    const workflow = Promise.withResolvers<BackgroundWorkResult>()
+    tasks.track({ done: workflow.promise, meta: { id: "workflow", type: "workflow", description: "Build" }, interruption: { interruptedBy: () => interruptedBy, observe: (listener) => { interruptionChanged = listener; return () => {} } } })
+    resumed.resolve({ status: "completed", content: "" })
+    expect(await processSettled(tasks, "run")).toBe(true)
+    expect(await works()).toBe(true)
+    interruptedBy = "person"
+    interruptionChanged()
+    expect(await works()).toBe(false)
+    interruptedBy = undefined
+    interruptionChanged()
+    expect(await works()).toBe(true)
+    workflow.resolve({ status: "completed", content: "" })
+    expect(await processSettled(tasks, "workflow")).toBe(true)
+    expect(await works()).toBe(false)
+  } finally {
+    saving.resolve()
+    projection.dispose()
   }
 })

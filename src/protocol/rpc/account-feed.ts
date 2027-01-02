@@ -72,8 +72,10 @@ export const AccountFeedChatSchema = Schema.Struct({
   active: Schema.Boolean,
   /** Whether the service still owes the chat work, by the rule of `isWorkingStatus`. */
   working: Schema.Boolean,
-  /** A hint from the open project's catalog. Only the destination admits the action. */
-  resumable: Schema.optionalKey(Schema.Literal(true)),
+  /** The control of the chat's own turn, by the rule of `offeredSessionControls`, which `working` alone
+   *  does not tell: an interrupted chat whose agents work offers Resume. Absent while the open project
+   *  cannot say. It is a hint, and only the destination admits the action. */
+  control: Schema.optionalKey(Schema.Literals(["interrupt", "resume"])),
   /** What the chat does or waits on while it works (`workingStep`), without tool command detail. */
   step: Schema.optionalKey(Schema.String),
   /** A live error notice, without its contents. */

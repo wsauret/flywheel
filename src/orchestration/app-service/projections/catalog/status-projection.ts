@@ -4,6 +4,7 @@ import { Log } from "../../../../infra/diagnostics/log.js"
 import { recordBackgroundFailure } from "../../../../infra/diagnostics/operation-log.js"
 import type { SessionEntry, SessionStoreReader } from "../../../session-store/types.js"
 import { isBackgroundScript } from "../../../session/control/background-work/background-scripts.js"
+import { isWorkingChild } from "../../../session/control/background-work/background-work-progress.js"
 import { entryActivity } from "../../../session-store/activity.js"
 import { createSessionViewProjection } from "./session-view-projection.js"
 import { agentEnvironmentReading, statusCursor, type StatusView } from "../../../../protocol/session/status-protocol-types.js"
@@ -286,7 +287,7 @@ function unheldStatus(turn: Pick<StatusView, "activity" | "waitingOnBackgroundWo
     activityStartedAt,
     settledOutputPosition: null,
     connectionState: "connected",
-    activeSubagentCount: 0,
+    workingChildCount: 0,
     activeBackgroundCommands: handedOver,
     activeForegroundBashToolCallIds: [],
     processorHeldToolCallIds,
@@ -309,6 +310,9 @@ function statusView(sessionId: string, entry: SessionEntry, outputPosition: Stat
   }
 }
 
+// A streaming run reads its status for each token update, so the count is read once for each list.
+const workingChildren = new WeakMap<SessionEntry["awaitedWork"], number>()
+
 // The store keeps all work for settlement and replacement. Reuse the client list
 // across token updates: statusInputs compares the array by identity.
 const clientCommands = new WeakMap<SessionEntry["activeBackgroundCommands"], StatusView["activeBackgroundCommands"]>()
@@ -319,9 +323,14 @@ function entryStatus(entry: SessionEntry): Omit<StatusView, "activity" | "waitin
     commands = entry.activeBackgroundCommands.filter(command => !isBackgroundScript(command.id))
     clientCommands.set(entry.activeBackgroundCommands, commands)
   }
+  let children = workingChildren.get(entry.awaitedWork)
+  if (children === undefined) {
+    children = entry.awaitedWork.filter(isWorkingChild).length
+    workingChildren.set(entry.awaitedWork, children)
+  }
   return {
     connectionState: entry.connectionState,
-    activeSubagentCount: entry.activeSubagents.size,
+    workingChildCount: children,
     activeBackgroundCommands: commands,
     activeForegroundBashToolCallIds: entry.activeForegroundBashToolCallIds,
     startedAt: entry.startedAt,
@@ -347,7 +356,7 @@ function sameStatus(a: StatusView, b: StatusView): boolean {
     && a.activityStartedAt === b.activityStartedAt
     && a.settledOutputPosition === b.settledOutputPosition
     && a.connectionState === b.connectionState
-    && a.activeSubagentCount === b.activeSubagentCount
+    && a.workingChildCount === b.workingChildCount
     && a.waitingOnBackgroundWork === b.waitingOnBackgroundWork
     && sameBackgroundCommands(a.activeBackgroundCommands, b.activeBackgroundCommands)
     && sameIds(a.activeForegroundBashToolCallIds, b.activeForegroundBashToolCallIds)

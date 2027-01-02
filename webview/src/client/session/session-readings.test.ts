@@ -20,7 +20,7 @@ import { configView, modulesView } from "../../../../tests/helpers/runtime-views
 import { recordedQuery, runtimeQuery } from "../../../../tests/helpers/runtime-dispatch.js"
 
 function status(activity: StatusView["activity"]): StatusView {
-  return { activity, activityStartedAt: 0, settledOutputPosition: activity === "idle" ? 0 : null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] }
+  return { activity, activityStartedAt: 0, settledOutputPosition: activity === "idle" ? 0 : null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] }
 }
 
 function budget(tokens: number, averageGenerationTokensPerSecond?: number): Extract<BudgetView, { readonly totalsLoading: false }> {

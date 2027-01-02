@@ -88,7 +88,7 @@ describe("FlywheelAppService", () => {
     let live = false
     const latestStatus = {
       activity: "generating" as const, activityStartedAt: 2000, settledOutputPosition: null, connectionState: "connected" as const,
-      activeSubagentCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
+      workingChildCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
       startedAt: 0, streamingStartedAt: 2000, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
     }
     const service = createFlywheelAppService({
@@ -128,7 +128,7 @@ describe("FlywheelAppService", () => {
               settledOutputPosition: null,
               activityStartedAt: 1000,
               connectionState: "connected",
-              activeSubagentCount: 0,
+              workingChildCount: 0,
               activeBackgroundCommands: [],
               activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
               waitingOnBackgroundWork: false,

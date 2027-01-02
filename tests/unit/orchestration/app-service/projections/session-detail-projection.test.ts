@@ -65,7 +65,6 @@ function entry(activeForegroundBashToolCallIds: readonly string[]): ChatSessionE
     connectionState: "connected",
     notices: [],
     compactionStartedAt: null,
-    activeSubagents: new Set(),
     waitingOnBackgroundWork: false,
     activeBackgroundCommands: [],
     awaitedWork: [],

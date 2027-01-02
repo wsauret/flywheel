@@ -14,7 +14,7 @@ import type { ChatMark } from "../../../../src/tui/components/notices/chat-marks
 import { createTerminalPlaces } from "../../../../src/tui/terminal/terminal-places.js"
 import { chat, onePlace, opening, placed } from "../../../helpers/terminal-places.js"
 
-type Status = Pick<StatusView, "activity" | "activeSubagentCount" | "waitingOnBackgroundWork">
+type Status = Pick<StatusView, "activity" | "workingChildCount" | "waitingOnBackgroundWork">
 interface StatusesById { [id: string]: Status }
 
 type LoadingCatalogRow = Extract<SessionCatalogRow, { readonly totalsLoading: true }>
@@ -78,8 +78,8 @@ describe("createTabState", () => {
     createRoot((dispose) => {
       const [marks, setMarks] = createSignal<ReadonlyMap<string, ChatMark>>(new Map([["a", "unread"], ["b", "question"], ["c", "stopped"]]))
       const [statuses, setStatuses] = createStore<StatusesById>({})
-      setStatuses("a", { activity: "generating", activeSubagentCount: 0, waitingOnBackgroundWork: false })
-      setStatuses("b", { activity: "awaiting_user", activeSubagentCount: 0, waitingOnBackgroundWork: false })
+      setStatuses("a", { activity: "generating", workingChildCount: 0, waitingOnBackgroundWork: false })
+      setStatuses("b", { activity: "awaiting_user", workingChildCount: 0, waitingOnBackgroundWork: false })
 
       const tabs = openTabs({
         sessions: () => [catalogRow({ id: "a" }), catalogRow({ id: "b" }), catalogRow({ id: "c" })],
@@ -94,9 +94,9 @@ describe("createTabState", () => {
         ["c", false, "stopped"],
       ])
       setMarks(new Map())
-      setStatuses("a", { activity: "idle", activeSubagentCount: 1, waitingOnBackgroundWork: false })
-      setStatuses("b", { activity: "idle", activeSubagentCount: 0, waitingOnBackgroundWork: false })
-      setStatuses("c", { activity: "idle", activeSubagentCount: 0, waitingOnBackgroundWork: true })
+      setStatuses("a", { activity: "idle", workingChildCount: 1, waitingOnBackgroundWork: false })
+      setStatuses("b", { activity: "idle", workingChildCount: 0, waitingOnBackgroundWork: false })
+      setStatuses("c", { activity: "idle", workingChildCount: 0, waitingOnBackgroundWork: true })
       expect(tabs().map((t) => [t.id, t.isBusy, t.mark])).toEqual([
         ["a", true, undefined],
         ["b", false, undefined],

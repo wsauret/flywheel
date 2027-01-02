@@ -18,7 +18,7 @@ import { asAsyncEventReadSurface } from "../../../../src/infra/substrate/store/e
 import { inMemoryEventReader } from "../../../helpers/in-memory-event-reader.js"
 
 const status: StatusView = {
-  activity: "idle", activityStartedAt: 0, settledOutputPosition: 0, connectionState: "connected", activeSubagentCount: 0,
+  activity: "idle", activityStartedAt: 0, settledOutputPosition: 0, connectionState: "connected", workingChildCount: 0,
   waitingOnBackgroundWork: false, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
   startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0,
   compactionStartedAt: null,

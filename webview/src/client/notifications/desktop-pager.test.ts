@@ -46,7 +46,7 @@ function agentDetail(sessionId: string): RuntimeSessionDetailView {
       workflowMembership: { kind: "attempt", workflowId: "workflow", attemptId: "attempt" }, lastUpdated: "2026-09-06T00:00:00.000Z", executionCwd: "/workspace", totalsLoading: true,
     },
     status: {
-      activity: "idle", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false, replyWaits: [],
+      activity: "idle", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, replyWaits: [],
       activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null,
     },
   }

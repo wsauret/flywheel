@@ -179,7 +179,6 @@ async function createChatRunnerInner(deps: ChatRunnerDeps): Promise<ChatRunner> 
           emitter: emit,
           eventBus,
           projectionReader: deps.projectionReader,
-          onActiveSubagentsChanged: (ids) => updateEntry({ activeSubagents: ids }),
         }),
       ),
     )

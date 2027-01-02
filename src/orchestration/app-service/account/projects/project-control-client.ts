@@ -214,7 +214,7 @@ export function createProjectControlClient(options: ProjectControlClientOptions)
       if (git.directoryOf(sessionId) !== held) places.changed()
       admit(sessionId, row)
     },
-    onReleased: (sessionId) => { rows.forgetAdmission(sessionId); git.releaseSession(sessionId); totals.hide(sessionId) },
+    onReleased: (sessionId) => { rows.detailReleased(sessionId); git.releaseSession(sessionId); totals.hide(sessionId) },
     releaseAuth: toExecutor(async (client, sessionId) => { await client.dispatch({ type: "session_detail.release", sessionId }) }),
   })
   const totals = createAccountTotals({ projectRoot: options.directories.projectRoot, state, history: options.history, fromHistory, present: unreadChats.present })

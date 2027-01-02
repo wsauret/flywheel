@@ -41,7 +41,7 @@ function subagentDetail(id: string): RuntimeSessionDetailView {
   const row = { ...viewerSurface("subagent").summary()!, id }
   if (row.kind !== "subagent") throw new Error("expected a subagent row")
   return { id, source: "durable", kind: "subagent", conversationId: "conversation", budget: null, row, status: {
-    activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+    activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
     activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
     accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
   } }
@@ -232,7 +232,7 @@ describe("child session viewer", () => {
       detail: () => null, loadResult: () => undefined, transcript, outputView: () => undefined,
       status: () => undefined, budget,
       pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
-      agentState: () => "idle", interruptible: () => false, activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
+      agentState: () => "idle", interruptible: () => false, waitingOnBackgroundWork: () => false,
       sessionKind: () => "subagent", sessionState: () => "active",
       elapsed: () => 65_000, pageOutput: () => {}, retry: () => {},
     }
@@ -455,7 +455,7 @@ describe("child session viewer", () => {
       settledOutputPosition: null,
       activityStartedAt: 0,
       connectionState: "connected",
-      activeSubagentCount: 0,
+      workingChildCount: 0,
       waitingOnBackgroundWork: false,
       activeBackgroundCommands: [],
       activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
@@ -486,7 +486,6 @@ describe("child session viewer", () => {
       streamingOutputChars,
       agentState: () => activity() === "idle" ? "idle" : "active",
       interruptible: () => activity() !== "idle",
-      activeSubagentCount: () => 0,
       waitingOnBackgroundWork: () => false,
       sessionKind: () => "subagent",
       sessionState: () => "active",
@@ -548,7 +547,7 @@ describe("child session viewer", () => {
       detail: () => null, loadResult: () => undefined, transcript: transcriptOf([]), outputView: () => undefined,
       status: () => undefined, budget: () => undefined,
       pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
-      agentState, interruptible: () => agentState() === "active", activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
+      agentState, interruptible: () => agentState() === "active", waitingOnBackgroundWork: () => false,
       sessionKind: () => kind, sessionState: () => "active",
       elapsed: () => 0, pageOutput: () => {}, retry: () => {},
     }
@@ -613,7 +612,7 @@ describe("child session viewer", () => {
 
   it("names the session a parked child waits on in its status", async () => {
     const status: StatusView = {
-      activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: true,
+      activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: true,
       activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null,
       accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [{ sessionId: "parent", name: "Design chat" }],
     }

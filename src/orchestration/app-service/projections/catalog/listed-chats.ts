@@ -4,7 +4,7 @@ import type { UnreadChatsProjection } from "../unread-chats-projection.js"
 import type { WaitingSessionsProjection } from "../waiting-sessions-projection.js"
 
 /** What a session list takes from a chat's metadata and its recorded work. */
-export interface ChatTitleRow extends Pick<AccountFeedChat, "diffStats" | "usage" | "step" | "error" | "resumable"> {
+export interface ChatTitleRow extends Pick<AccountFeedChat, "diffStats" | "usage" | "step" | "error" | "control"> {
   readonly title: string
   readonly shortTitle?: string
   readonly active: boolean
@@ -73,7 +73,7 @@ export function createListedChats<Connection>(inputs: ListedChatsInputs<Connecti
       lastActiveAt: read.turnAt ?? title.createdAt,
       active: title.active,
       working: works,
-      ...(!works && title.resumable ? { resumable: true } : {}),
+      ...(title.control === undefined ? {} : { control: title.control }),
       ...(works && title.step !== undefined ? { step: title.step } : {}),
       ...(title.error ? { error: true } : {}),
       unread: read.unread,

@@ -34,7 +34,7 @@ export function viewerSurface(kind: "subagent" | "workflow-agent", overrides: Pa
     detail: () => null, loadResult: () => undefined, transcript: transcriptOf([]), retry: () => {}, outputView: () => undefined,
     status: () => undefined, budget: () => undefined,
     pendingQuestion: () => undefined, streamingToolText: () => ({}), streamingOutputChars: () => 0,
-    agentState: () => "idle", interruptible: () => false, activeSubagentCount: () => 0, waitingOnBackgroundWork: () => false,
+    agentState: () => "idle", interruptible: () => false, waitingOnBackgroundWork: () => false,
     sessionKind: () => kind, sessionState: () => "active",
     elapsed: () => 0, pageOutput: () => {},
     ...overrides,

@@ -151,8 +151,8 @@ describe("view state sessions", () => {
   })
 
   test("a selected session waiting on background work is interruptible though not busy", () => {
-    const waiting = statusView({ activeSubagentCount: 1, waitingOnBackgroundWork: true })
-    const settled = statusView({ activeSubagentCount: 1 })
+    const waiting = statusView({ workingChildCount: 1, waitingOnBackgroundWork: true })
+    const settled = statusView({ workingChildCount: 1 })
 
     const frame = createViewProjection()(session({ sessionId: "a", workspace: { sessions: [row("a")], statuses: new Map([["a", waiting]]) } }))
     assert.equal(frame.busy, false)

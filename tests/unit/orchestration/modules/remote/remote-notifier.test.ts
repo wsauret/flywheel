@@ -19,7 +19,7 @@ const status = (activity: StatusView["activity"]): StatusView => ({
   activityStartedAt: 0,
   settledOutputPosition: activity === "idle" ? 0 : null,
   connectionState: "connected",
-  activeSubagentCount: 0,
+  workingChildCount: 0,
   activeBackgroundCommands: [],
   activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
   waitingOnBackgroundWork: false,

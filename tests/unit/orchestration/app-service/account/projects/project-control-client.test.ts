@@ -18,7 +18,7 @@ import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 
 /** The status the executor publishes for a session it holds at rest. */
 const idleStatus: StatusView = {
-  activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, waitingOnBackgroundWork: false,
+  activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false,
   activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null,
   accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
 }

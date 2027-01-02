@@ -46,7 +46,10 @@ export interface StatusView extends AgentEnvironmentReading {
    * tail read by this client. Null means there is no settlement barrier. */
   readonly settledOutputPosition: RuntimePosition | { readonly recovery: string } | null
   readonly connectionState: FrontendConnectionState
-  readonly activeSubagentCount: number
+  /** The subagents and workflows that the session started and that work now,
+   *  also after an interrupt of the session's own turn. A child that a person
+   *  interrupted does not work until its Resume. */
+  readonly workingChildCount: number
   readonly waitingOnBackgroundWork: boolean
   /** The sessions this session waits on for a reply, in the order its waits
    *  opened. A reply wait is background work, so it is no background command. */
@@ -68,12 +71,15 @@ export interface StatusView extends AgentEnvironmentReading {
  *  it: the terminal's tab bar, the terminal's session picker, and the web
  *  client's session rows all take this one rule, so a session cannot spin in
  *  one place and rest in another. A session remains working while its runner
- *  is parked on background work, even when no model request is active. */
+ *  is parked on background work, even when no model request is active, and
+ *  while a subagent or a workflow that it started works, even when a person
+ *  interrupted its own turn (PI-INTERACTION-331). Working does not say that
+ *  the turn can be interrupted: `isInterruptible` says that. */
 export function isWorkingStatus(
-  status: Pick<StatusView, "activity" | "activeSubagentCount" | "waitingOnBackgroundWork"> | undefined,
+  status: Pick<StatusView, "activity" | "workingChildCount" | "waitingOnBackgroundWork"> | undefined,
 ): boolean {
   return isActiveActivity(status?.activity)
-    || (status?.activeSubagentCount ?? 0) > 0
+    || (status?.workingChildCount ?? 0) > 0
     || status?.waitingOnBackgroundWork === true
 }
 

@@ -43,7 +43,6 @@ export interface SessionSurface {
   readonly agentState: Accessor<"idle" | "active">
   /** Whether an Interrupt has something to cut now (`isInterruptible`). */
   readonly interruptible: Accessor<boolean>
-  readonly activeSubagentCount: Accessor<number>
   readonly waitingOnBackgroundWork: Accessor<boolean>
   readonly sessionKind: Accessor<"chat" | "subagent" | "workflow-agent" | null>
   readonly sessionState: Accessor<SessionLifecycleState | null>
@@ -160,7 +159,6 @@ export function createSessionSurface(deps: SessionSurfaceDeps, sessionId: Access
     streamingOutputChars: transcript.streamingOutputChars,
     agentState,
     interruptible: () => isInterruptible(status()),
-    activeSubagentCount: () => status()?.activeSubagentCount ?? 0,
     waitingOnBackgroundWork: () => status()?.waitingOnBackgroundWork ?? false,
     sessionKind,
     sessionState: () => summary()?.lifecycleState ?? null,

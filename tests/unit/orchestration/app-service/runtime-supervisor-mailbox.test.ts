@@ -200,6 +200,23 @@ describe("RuntimeSupervisor actor mailbox", () => {
     expect(ctx.sessionStore.get(sessionId)).toBeUndefined()
   })
 
+  test.each([
+    ["release", "subagent", { kind: "agent", sessionId: "works" }], ["close of its tab", "subagent", { kind: "agent", sessionId: "works" }],
+    ["release", "command", { kind: "command" }], ["close of its tab", "command", { kind: "command" }],
+  ] as const)("the %s of an interrupted chat waits for a %s that still runs, and for no interrupted subagent", async (departure, _kind, work) => {
+    const supervisor = supervisorWithRunner(ctx, async (deps) => mockRunner(deps.sessionId))
+    const sessionId = await supervisor.openSessionRuntime()
+    await supervisor.activateSession(sessionId)
+    ctx.sessionStore.updateChatEntry(sessionId, { runnerState: "idle", awaitedWork: [work, { kind: "agent", sessionId: "held", interrupted: true }] })
+    if (departure === "release") await supervisor.releaseSession(sessionId)
+    else await supervisor.closeChat(sessionId, true)
+    await settled()
+    expect(ctx.sessionStore.get(sessionId)).toBeDefined()
+    ctx.sessionStore.updateChatEntry(sessionId, { awaitedWork: [{ kind: "agent", sessionId: "held", interrupted: true }] })
+    await settled()
+    expect(ctx.sessionStore.get(sessionId)).toBeUndefined()
+  })
+
   test("a tab's close ends no work while the turn waits on background work, and closes the chat once the turn comes to rest", async () => {
     const stops: string[] = []
     const runner = mockRunner("pending", { prepareForShutdown: (by) => { stops.push(by) } })

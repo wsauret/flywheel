@@ -136,7 +136,7 @@ describe("runtime session protocol contract", () => {
         id: sessionId, kind: "chat", source: "durable", conversationId: "conv", budget: null,
         row,
         status: { activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected",
-          activeSubagentCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
+          workingChildCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
           waitingOnBackgroundWork: false, startedAt: 0,
           streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [] },
       }
@@ -217,7 +217,7 @@ describe("runtime session protocol contract", () => {
       view: {
         source: "durable", id: row.id, kind: "subagent", conversationId: "conv-child", budget: null, row,
         status: {
-          activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+          activity: "absent", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0,
           activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false,
           startedAt: 1, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
         },

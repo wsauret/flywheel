@@ -72,13 +72,6 @@ export interface ToolExecutionState {
   tools: StringMap<ToolExecutionEntry>
   /** Calls without terminal evidence, in first-seen order. */
   readonly unfinished: ReadonlySet<string>
-  /** Tool-use ids of in-flight child agents whose only viewport is this session:
-   *  no inline tools, settled entries, or workflow launches, whose persisted
-   *  `childHasOwnViewport` flag gives them their own tab. A non-empty set marks
-   *  the parent busy. The projection mutates this index in place, so a reader
-   *  that hands it on copies it first. */
-  activeSubagentToolUseIds: ReadonlySet<string>
-  activeSubagentRevision: number
 }
 
 export interface SessionToolExecutionStore {

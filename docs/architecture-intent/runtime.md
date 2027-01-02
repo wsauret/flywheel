@@ -176,7 +176,7 @@ Runtime event subscriptions select their event types before queue admission, and
 
 ## ARCH-RUNTIME-023: Client holds decide a session runner's lifetime
 
-Each client connection holds the sessions it shows, and the account service orders each session's activations and releases on one lane, so the executor learns once when the last hold ends. The executor then ends the runner only when its turn is at rest, and a new activation cancels that end. A release alone never closes, renames, removes, or changes the lifecycle of a session. When a chat's tab closes, the executor closes the chat once its turn is at rest, unless a new activation cancels that close.
+Each client connection holds the sessions it shows, and the account service orders each session's activations and releases on one lane, so the executor learns once when the last hold ends. The executor then ends the runner only when its turn is at rest and no subagent, workflow or background command of the session runs, and a new activation cancels that end. A release alone never closes, renames, removes, or changes the lifecycle of a session. When a chat's tab closes, the executor closes the chat at that same rest, unless a new activation cancels that close.
 Not: Ending a runner when its surface closes while a turn is in flight.
 
 ## ARCH-RUNTIME-024: Project holds decide whether a stop is a restart or a close

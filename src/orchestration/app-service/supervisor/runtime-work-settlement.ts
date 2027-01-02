@@ -194,8 +194,6 @@ export function createRuntimeWorkSettlement(deps: SettlementDeps): RuntimeWorkSe
       // not tracked. A question or an interrupt parks the model, not sibling
       // commands in the same session, but a notification of ended work cannot
       // commit until the person releases the turn, so it does not hold the park.
-      // A subagent is such tracked work, so its count alone holds only a
-      // session that no person holds.
       const awaitsWork = async (sessionId: string): Promise<boolean> => {
         const work = deps.backgroundWork(sessionId)
         if (!work) return false
@@ -206,7 +204,6 @@ export function createRuntimeWorkSettlement(deps: SettlementDeps): RuntimeWorkSe
       }
       const holdsWork = async (sessionId: string, view: StatusView): Promise<boolean> =>
         view.activeForegroundBashToolCallIds.length > 0 || isActiveActivity(view.activity)
-        || !personHeld.has(sessionId) && view.activeSubagentCount > 0
         || (await awaitsWork(sessionId) || !personHeld.has(sessionId) && view.waitingOnBackgroundWork)
           && (personHeld.has(sessionId) || await progresses({ kind: "session", sessionId }))
       const busyChildren = (await Promise.all(children.map((sessionId) => progresses({ kind: "session", sessionId })))).some(Boolean)
@@ -241,7 +238,7 @@ export function createRuntimeWorkSettlement(deps: SettlementDeps): RuntimeWorkSe
 }
 
 function workSignature(status: StatusView): string {
-  return JSON.stringify([status.activity, status.activeSubagentCount, status.waitingOnBackgroundWork,
+  return JSON.stringify([status.activity, status.workingChildCount, status.waitingOnBackgroundWork,
     status.activeBackgroundCommands.map((command) => command.id), status.activeForegroundBashToolCallIds,
     status.replyWaits.map((wait) => wait.sessionId)])
 }

@@ -426,10 +426,9 @@ export function useSessionModal(deps: SessionModalDeps, contentSearchDelayMs?: n
   /** The catalog row of a connected project says what it admits, by the same
    *  rule as the prompt hint and the phase line. A held status also says
    *  whether the chat waits on background work, which the row's activity
-   *  alone does not. For any other chat only its work is known, so it offers
-   *  Interrupt and never Resume. */
+   *  alone does not. The feed states the control of any other chat. */
   function primaryControl({ project, chat, catalog }: PickerChatRow): "interrupt" | "resume" | null {
-    if (catalog === undefined) return chat.working ? "interrupt" : null
+    if (catalog === undefined) return chat.control ?? null
     const status = deps.connected().get(project.id)?.statusView(chat.id)
     return offeredSessionControls(catalog, status ? isInterruptible(status) : isActiveActivity(catalog.activity)).primary
   }

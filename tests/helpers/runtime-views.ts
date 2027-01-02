@@ -10,7 +10,7 @@ import type { OutputWindowSnapshot } from "../../src/protocol/transcript/transcr
 /** A session's status with `activity` and nothing else running. */
 export function statusView(activity: StatusView["activity"] = "idle"): StatusView {
   return {
-    activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0,
+    activity, activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0,
     waitingOnBackgroundWork: false, replyWaits: [], activeBackgroundCommands: [], activeForegroundBashToolCallIds: [],
     processorHeldToolCallIds: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null,
   }

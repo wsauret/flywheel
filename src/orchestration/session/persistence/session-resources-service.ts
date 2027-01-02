@@ -43,10 +43,6 @@ export interface AcquireSessionResourcesDeps {
   eventBus?: EventBus
   budgetLimits?: BudgetLimits
   projectionReader: AsyncEventStateReadSurface
-  /** Forwarded to `createSessionToolExecutionStore`: invoked when the
-   *  projection-derived active-subagent set changes. Consumers push it onto
-   *  their session entry to drive the tab "busy" signal. */
-  onActiveSubagentsChanged?: (ids: ReadonlySet<string>) => void
   /** Factory overrides for testing; production callers omit these. */
   factories?: {
     createSessionBudgetStore?: typeof defaultCreateSessionBudgetStore
@@ -149,7 +145,6 @@ export function acquireSessionResources(
         sessionId,
         projectionReader: deps.projectionReader,
         emitter: deps.emitter,
-        onActiveSubagentsChanged: deps.onActiveSubagentsChanged,
       })),
       (store) => Effect.sync(() => { if (!projectionsDisposed) store.dispose() }),
     )

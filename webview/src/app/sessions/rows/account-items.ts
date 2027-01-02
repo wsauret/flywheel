@@ -10,9 +10,9 @@ import { layoutSessionRows, type SessionRow } from "./session-rows.js"
 
 export type ListItem = { /** What the item showed left the list, and its empty place stays until the list files its rows again. */ gone?: true } & (
   /** `more` says that the project holds sessions that its preview leaves out. */
-  | { key: string; kind: "project"; project: FeedProjectChats; more: boolean; row?: never; named?: never; resumable?: never }
+  | { key: string; kind: "project"; project: FeedProjectChats; more: boolean; row?: never; named?: never; offered?: never }
   /** Only a row that the account feed named has a project. */
-  | { key: string; kind: "chat"; project: FeedProjectChats | undefined; row: SessionRow; named: boolean; resumable: boolean; more?: never })
+  | { key: string; kind: "chat"; project: FeedProjectChats | undefined; row: SessionRow; named: boolean; offered: AccountFeedChat["control"]; more?: never })
 
 const chatKey = (listed: string) => `chat:${listed}`
 
@@ -21,7 +21,7 @@ const chatKey = (listed: string) => `chat:${listed}`
  *  patches the row in place when it arrives. */
 export function attachedItem(row: SessionRow, projectId: string | undefined): ListItem {
   const { id } = row.session
-  return { key: projectId === undefined ? id : chatKey(`${projectId}/${id}`), kind: "chat", project: undefined, row, named: false, resumable: false }
+  return { key: projectId === undefined ? id : chatKey(`${projectId}/${id}`), kind: "chat", project: undefined, row, named: false, offered: undefined }
 }
 
 /** Feed rows have no authority to admit a run action or to name a transcript. */
@@ -135,7 +135,7 @@ function chatItem(groups: AccountGroups, entry: AccountListedChat, heading: stri
     session: feedSummary(chat), group, heading, stopped, lastActiveAt, unread: chat.unread,
     error: chat.error,
   }
-  const item = { key: chatKey(entry.key), kind: "chat" as const, project, row, named, resumable: chat.resumable === true }
+  const item = { key: chatKey(entry.key), kind: "chat" as const, project, row, named, offered: chat.control }
   groups.rows.set(chat, row)
   groups.chats.set(entry, item)
   return item
@@ -166,7 +166,7 @@ export function keepPlaces(shown: readonly ListItem[], next: readonly ListItem[]
     if (is.named === was.named && is.row.heading === heading && is.row.group === group) return [is]
     // An unchanged chat keeps its item, so that a publication draws only the rows that changed.
     const { session, stopped, unread, lastActiveAt } = was.row
-    if (!was.gone && was.project === is.project && was.resumable === is.resumable && session === is.row.session && stopped === is.row.stopped && unread === is.row.unread && lastActiveAt === is.row.lastActiveAt) return [was]
+    if (!was.gone && was.project === is.project && was.offered === is.offered && session === is.row.session && stopped === is.row.stopped && unread === is.row.unread && lastActiveAt === is.row.lastActiveAt) return [was]
     return [{ ...is, named: was.named, row: { ...is.row, heading, group } }]
   })
   // A row outside the sequence stands below all of it, so nothing new may come above that row.

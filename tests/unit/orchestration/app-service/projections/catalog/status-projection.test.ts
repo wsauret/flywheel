@@ -312,14 +312,14 @@ describe("status projection", () => {
     const payload = out.patches.at(-1)?.payload
     expect(payload).toMatchObject({
       kind: "status.updated",
-      status: { activity: "idle", settledOutputPosition: 0, activeSubagentCount: 0, activeBackgroundCommands: [{ toolUseId: "toolu_bg" }] },
+      status: { activity: "idle", settledOutputPosition: 0, workingChildCount: 0, activeBackgroundCommands: [{ toolUseId: "toolu_bg" }] },
     })
     expect(payload).toEqual(Schema.decodeUnknownSync(RuntimeUiPatchPayloadSchema, { onExcessProperty: "error" })(payload))
     projection.dispose()
   })
 
   test("schema round-trips status snapshot/patch and rejects budget fields", () => {
-    const status: StatusView = { activity: "thinking", activityStartedAt: 2, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 1, activeBackgroundCommands: [{ id: "subagent", description: "review", toolUseId: "toolu_sub", startedAtMs: 1, model: "claude-opus-4-6", effort: "xhigh", roleSessionId: "child-review" }, { id: "bg", description: "server", toolUseId: "toolu_bg", startedAtMs: 2 }], activeForegroundBashToolCallIds: ["toolu_fg"], processorHeldToolCallIds: ["toolu_bg"], waitingOnBackgroundWork: false, startedAt: 1, streamingStartedAt: 2, accumulatedActiveMs: 3, compactionStartedAt: null, replyWaits: [{ sessionId: "parent", name: "Design chat" }] }
+    const status: StatusView = { activity: "thinking", activityStartedAt: 2, settledOutputPosition: null, connectionState: "connected", workingChildCount: 1, activeBackgroundCommands: [{ id: "subagent", description: "review", toolUseId: "toolu_sub", startedAtMs: 1, model: "claude-opus-4-6", effort: "xhigh", roleSessionId: "child-review" }, { id: "bg", description: "server", toolUseId: "toolu_bg", startedAtMs: 2 }], activeForegroundBashToolCallIds: ["toolu_fg"], processorHeldToolCallIds: ["toolu_bg"], waitingOnBackgroundWork: false, startedAt: 1, streamingStartedAt: 2, accumulatedActiveMs: 3, compactionStartedAt: null, replyWaits: [{ sessionId: "parent", name: "Design chat" }] }
     const snapshot = { snapshotPosition: 1, views: [{ sessionId: "s1", view: status }] }
     const patch: StatusPatchPayload = { kind: "status.updated", status }
 

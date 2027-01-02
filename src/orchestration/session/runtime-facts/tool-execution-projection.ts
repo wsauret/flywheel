@@ -35,13 +35,12 @@ export type ToolEvidenceFact = Extract<SessionRuntimeFact | ToolContentReference
 
 interface ToolExecutionProjectionState extends ToolExecutionState {
   providerAliasByIdentity: Map<string, string>
-  activeSubagentToolUseIds: Set<string>
   unfinished: Set<string>
 }
 
 function executionSummary(state: ToolExecutionState) {
-  const { toolCount, completedCount, failedCount, validationFailureCount, activeSubagentRevision } = state
-  return { toolCount, completedCount, failedCount, validationFailureCount, activeSubagentRevision }
+  const { toolCount, completedCount, failedCount, validationFailureCount } = state
+  return { toolCount, completedCount, failedCount, validationFailureCount }
 }
 
 export function createToolExecutionProjection(
@@ -53,13 +52,12 @@ export function createToolExecutionProjection(
     factTypes: TOOL_EXECUTION_FACT_TYPES,
     initialState,
     pages: {
-      version: 3,
+      version: 4,
       open(pages) {
         return {
           ...(pages.manifest<ReturnType<typeof executionSummary>>() ?? initialState()),
           tools: pages.record<ToolExecutionEntry>("tools"),
           providerAliasByIdentity: pages.map<string>("aliases"),
-          activeSubagentToolUseIds: pages.set("active"),
           unfinished: pages.set("unfinished"),
         }
       },
@@ -263,9 +261,7 @@ function initialState(): ToolExecutionProjectionState {
     validationFailureCount: 0,
     tools: {},
     providerAliasByIdentity: new Map(),
-    activeSubagentToolUseIds: new Set(),
     unfinished: new Set(),
-    activeSubagentRevision: 0,
   }
 }
 
@@ -639,19 +635,7 @@ function upsertTool(
   state.tools[toolUseId] = next
   if (!current && status === "called") state.unfinished.add(toolUseId)
   else if (current?.status === "called" && status !== "called") state.unfinished.delete(toolUseId)
-
-  const wasActiveSubagent = current ? isActiveSubagent(current) : false
-  const isNowActiveSubagent = isActiveSubagent(next)
-  if (wasActiveSubagent !== isNowActiveSubagent) {
-    if (isNowActiveSubagent) state.activeSubagentToolUseIds.add(toolUseId)
-    else state.activeSubagentToolUseIds.delete(toolUseId)
-    state.activeSubagentRevision += 1
-  }
   return state
-}
-
-function isActiveSubagent(entry: ToolExecutionEntry): boolean {
-  return entry.status === "called" && entry.traceKind === "subagent" && !entry.childHasOwnViewport
 }
 
 function firstTimestamp(entry: ToolExecutionEntry): number {

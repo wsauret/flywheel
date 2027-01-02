@@ -604,6 +604,10 @@ A session open in a tab is always served. After a runtime restart it returns on 
 
 A running turn of a session has one way to stop, which is interrupt, and a session offers no terminal stop. Every surface's control interrupts the turn, and so does Escape in the message prompt when no question waits. Interrupting cuts the turn at once, including a tool call or a wait that it is in, keeps everything already committed, and leaves the session idle. Subagents, workflows, background commands, and background scripts that the turn started keep running. Each subagent and workflow has its own Cancel, and each command has its own Stop. Only the agent stops a background script.
 
+## PI-INTERACTION-331: An interrupted session works while its agents work
+
+An interrupted session stays listed under Working while a subagent or a workflow that it started still works. Every session list, tab and command that says which sessions work follows this. Its row says what those agents do now, and the session offers Resume, not Interrupt. It leaves Working when the last of them ends or a person interrupts it, and returns when a Resume continues that agent. Background commands and waits for a reply alone do not keep an interrupted session under Working. A session that needs the person stays under Needs you.
+
 ## PI-INTERACTION-101: Interrupted work says who interrupted it
 
 An interrupted session shows whether a person, its parent, Flywheel, or an unexpected exit interrupted it. It reads Interrupted, Interrupted by the parent, Interrupted by Flywheel, or Interrupted by an unexpected exit. Continued work reads Resumed, and no surface calls interrupted work paused.
@@ -1131,7 +1135,7 @@ The terminal, desktop web, phone, and editor offer every command under the same 
 
 ## PI-INTERACTION-082: Leaving a session ends no work, and Close session ends it now
 
-Closing a session's tab in the terminal, or opening another session on the web, only stops showing the session. Its running turn, its background commands, its subagents, and its workflows go on, and the session shows as working while they do. A used session left on the web stays open, and an unused one goes away (PI-INTERACTION-012). One whose tab closed closes when its turn comes to rest, unless the person opens it again before then. Close session is the one action that ends a session's work now, and in the terminal it also removes the session's tab.
+Closing a session's tab in the terminal, or opening another session on the web, only stops showing the session. Its running turn, its background commands, its subagents, and its workflows go on, and the session shows as working while they do. A used session left on the web stays open, and an unused one goes away (PI-INTERACTION-012). One whose tab closed closes when its turn, agents and commands end, unless the person opens it again before then. Close session is the one action that ends a session's work now, and in the terminal it also removes the session's tab.
 
 ## PI-INTERACTION-119: Close session interrupts the turn and leaves workflows running
 

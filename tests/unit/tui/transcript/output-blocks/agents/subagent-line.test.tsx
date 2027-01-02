@@ -278,7 +278,7 @@ it("dispatches admitted Interrupt and person Resume, preserving the held detail 
         id: "child", source: "durable", kind: "subagent", conversationId: "conversation", budget: null, row: row(),
         status: {
           activity: "idle", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected",
-          activeSubagentCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
+          workingChildCount: 0, activeBackgroundCommands: [], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [],
           waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
           accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
         },

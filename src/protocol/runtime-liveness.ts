@@ -491,8 +491,12 @@
  *  what Review shows. An older runtime rejects the query.
  *  Version 147: the background row of a subagent that works carries `activeTime`, its active
  *  time so far. An older runtime sends only its start, which counts waits too.
+ *  Version 148: a session status counts its working subagents and workflows in
+ *  `workingChildCount`, in place of `activeSubagentCount`, and a chat of the account
+ *  feed names the control that it offers in `control`, in place of `resumable`. An
+ *  older peer rejects the status.
  */
-export const RUNTIME_PROTOCOL_VERSION = 147
+export const RUNTIME_PROTOCOL_VERSION = 148
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

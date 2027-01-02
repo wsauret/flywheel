@@ -186,7 +186,7 @@ export const NOTIFICATIONS: RuntimeModulesView = {
 }
 
 export const IDLE: StatusView = {
-  activity: "idle", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", activeSubagentCount: 0, activeBackgroundCommands: [],
+  activity: "idle", activityStartedAt: null, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, activeBackgroundCommands: [],
   activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [], waitingOnBackgroundWork: false, startedAt: 0, streamingStartedAt: null,
   accumulatedActiveMs: 0, compactionStartedAt: null, replyWaits: [],
 }
