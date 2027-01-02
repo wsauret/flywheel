@@ -1,0 +1,169 @@
+tests/unit/tui/shell/terminal/session-drawer-questions.test.tsx
+  h_4b47e9e4a8b456 26
+webview/src/web-module.ts
+  h_4b47e9e4a8b456 97-99
+tests/unit/orchestration/modules/review/totals.test.ts
+  h_4b47e9e4a8b456 1-133
+tests/unit/tui/hooks/state/domains/create-module-domain-intakes.test.ts
+  h_4b47e9e4a8b456 5,7,99-129
+webview/src/modules/review/totals-row.tsx
+  h_4b47e9e4a8b456 1-33
+  h_4b47e9e4a8b456 34
+webview/src/test-support/rows/module-rows.test.tsx
+  h_4b47e9e4a8b456 31
+src/orchestration/modules/review/service.ts
+  h_4b47e9e4a8b456 5,10-11,13-14,24-39,48-50,55
+  h_4b47e9e4a8b456 44,46,51,56,58,90,92
+webview/src/app/sheets/session-switch/session-switch-fixture.tsx
+  h_4b47e9e4a8b456 116
+webview/src/app/composer/composer.tsx
+  h_4b47e9e4a8b456 31,45-46,591-592,692,731
+src/tui/components/composer/frame/composer-border-labels.tsx
+  h_4b47e9e4a8b456 143,145
+src/orchestration/modules/review/git/trees.ts
+  h_4b47e9e4a8b456 13-15,37,49,80-89,92-101,110,112-115,118-123,125-139,145-146,152-158,160,162-166,169-170,174,176-179,184,186-187,256-258,260-261
+  h_4b47e9e4a8b456 3,11,16-19,36,38,41,45,48,50-51,55,59,69,73-77,90-91,102-109,111,116-117,140,142-144,147-151,159,161,167-168,171-173,185,188-190,192,194-204,206-207,209,211-244,246-255,276-278,285,289-290,330-349,352-354,356-357,359-382,384,388-393,395
+docs/product-intent/remote-access.md
+  h_4b47e9e4a8b456 19,107
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 29,656
+tests/unit/tui/components/composer/frame/prompt-border-layout.test.ts
+  h_4b47e9e4a8b456 4-6,21,23,25,36,40-66,70,76,115-116,122,124,131,133,135,138,142,145,147,153,157-158,275-279
+src/protocol/protocol-module.ts
+  h_4b47e9e4a8b456 151-152,154,267
+webview/src/modules/review/review-fixture.tsx
+  h_4b47e9e4a8b456 4,7,11-13,167-185
+src/protocol/modules.ts
+  h_4b47e9e4a8b456 219-221
+webview/src/modules/review/index.ts
+  h_4b47e9e4a8b456 4,8
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 107
+tests/integration/orchestration/modules/review/totals.test.ts
+  h_4b47e9e4a8b456 1-234
+  h_4b47e9e4a8b456 235-454
+src/orchestration/modules/review/git/git-run.ts
+  h_4b47e9e4a8b456 29,145-151
+  h_4b47e9e4a8b456 90,97-100,105-107
+src/tui/hooks/state/domains/create-module-domain-intakes.ts
+  h_4b47e9e4a8b456 92
+src/orchestration/modules/review/git/frames.ts
+  h_4b47e9e4a8b456 9-10,64-67,69
+  h_4b47e9e4a8b456 11,13,17,27-29,31-32,58,60,80,82-83,85-90,94-99,152,155,160-161,163,179,181,183-190,193
+webview/src/app/toolbar/runtime-notices-fixture.ts
+  h_4b47e9e4a8b456 6-7,12,19,23
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 351,1184-1187
+src/orchestration/modules/review/git/checkouts.ts
+  h_4b47e9e4a8b456 1-114
+  h_4b47e9e4a8b456 115-136
+webview/src/app/toolbar/runtime-notices.test.ts
+  h_4b47e9e4a8b456 9,23,54,56,59,62,68,73,82,85
+tests/integration/orchestration/modules/review/git-reads.test.ts
+  h_4b47e9e4a8b456 2,16,22
+  h_4b47e9e4a8b456 57,125,204,206,223,234,242,437-453
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 202
+src/orchestration/modules/review/state.ts
+  h_4b47e9e4a8b456 9
+  h_4b47e9e4a8b456 13,34-35,55,113-114
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 557
+src/tui/components/composer/frame/composer-border-layout.ts
+  h_4b47e9e4a8b456 91
+tests/unit/protocol/modules/remote-rows.test.ts
+  h_4b47e9e4a8b456 4,10,15,33
+webview/src/modules/bug-reports/surfaces-fixture.ts
+  h_4b47e9e4a8b456 7
+webview/src/modules/review/totals-row.css
+  h_4b47e9e4a8b456 1-24
+  h_4b47e9e4a8b456 25-29
+src/orchestration/modules/review/protocol.ts
+  h_4b47e9e4a8b456 2,14-15,21-23,33,35,38,40,67-72
+  h_4b47e9e4a8b456 8,25-31,75,77,92,107-109
+webview/src/app/screens/module-strips-fixture.tsx
+  h_4b47e9e4a8b456 19
+src/orchestration/modules/review/git/git-reads.ts
+  h_4b47e9e4a8b456 3,5,39-40,56,93-99
+webview/src/modules/review/review.test.ts
+  h_4b47e9e4a8b456 7,510-542
+webview/src/app/screens/module-strips.tsx
+  h_4b47e9e4a8b456 4,6,8-9,12,20,31-39
+src/orchestration/modules/review/git/totals.ts
+  h_4b47e9e4a8b456 1-47
+  h_4b47e9e4a8b456 48-54
+src/orchestration/modules/review/totals.ts
+  h_4b47e9e4a8b456 1-123
+  h_4b47e9e4a8b456 124-128
+tests/integration/orchestration/modules/review/_review-repository.ts
+  h_4b47e9e4a8b456 1-116
+  h_4b47e9e4a8b456 117-125
+src/orchestration/modules/review/git/replay.ts
+  h_4b47e9e4a8b456 1-167
+  h_4b47e9e4a8b456 168-259
+src/protocol/modules/review/index.ts
+  h_4b47e9e4a8b456 4,49-90,163-173
+tests/unit/orchestration/modules/review/protocol.test.ts
+  h_4b47e9e4a8b456 12,72-165
+  h_4b47e9e4a8b456 166-167
+src/orchestration/modules/review/git/comparisons.ts
+  h_4b47e9e4a8b456 1-84
+  h_4b47e9e4a8b456 85-96
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 591-592
+src/orchestration/app-service/module-protocol-host.ts
+  h_4b47e9e4a8b456 43-44
+src/orchestration/modules/review/facts.ts
+  h_4b47e9e4a8b456 16-19,25
+src/orchestration/modules/review/git/ancestry.ts
+  h_4b47e9e4a8b456 1-100
+src/orchestration/modules/review/git/checkpoint.ts
+  h_4b47e9e4a8b456 1-64
+src/orchestration/modules/review/git/git-parse.ts
+  h_4b47e9e4a8b456 2,51-52
+src/orchestration/modules/review/git/private-repository.ts
+  h_4b47e9e4a8b456 1-150
+tests/helpers/usage-app-service.ts
+  h_4b47e9e4a8b456 27
+tests/integration/orchestration/modules/review/ownership.test.ts
+  h_4b47e9e4a8b456 11,55
+tests/integration/orchestration/modules/review/review-point.test.ts
+  h_4b47e9e4a8b456 1-273
+tests/unit/orchestration/app-service/_session-recovery-fixture.ts
+  h_4b47e9e4a8b456 146
+tests/unit/orchestration/app-service/app-service-doubles.ts
+  h_4b47e9e4a8b456 204
+tests/unit/orchestration/app-service/app-service-experiment-view.test.ts
+  h_4b47e9e4a8b456 40
+tests/unit/orchestration/app-service/papercut-projection.test.ts
+  h_4b47e9e4a8b456 96,233
+tests/unit/orchestration/modules/bash/protocol.test.ts
+  h_4b47e9e4a8b456 73
+tests/unit/orchestration/modules/experiments/protocol-projection.test.ts
+  h_4b47e9e4a8b456 147
+tests/unit/orchestration/modules/mcp/protocol.test.ts
+  h_4b47e9e4a8b456 68
+tests/unit/orchestration/modules/project-notifications/protocol.test.ts
+  h_4b47e9e4a8b456 41
+tests/unit/orchestration/modules/review/frames.test.ts
+  h_4b47e9e4a8b456 4,9
+tests/unit/orchestration/modules/review/git/git-parse.test.ts
+  h_4b47e9e4a8b456 22-25,48
+tests/unit/orchestration/modules/review/send.test.ts
+  h_4b47e9e4a8b456 117,121,123,126,132
+tests/unit/orchestration/modules/subagents/subagent-session-send.test.ts
+  h_4b47e9e4a8b456 60,188,370
+tests/unit/protocol/module-protocol-registry.test.ts
+  h_4b47e9e4a8b456 232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ed029acb15a9587641a415b6584c55f758024569",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
