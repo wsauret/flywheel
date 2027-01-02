@@ -114,9 +114,15 @@ const POWERSHELL_DIRECTORIES = new Map([
   ...["pop-location", "popd"].map(name => [name, "popd"] as const),
 ]);
 
+/** One way that a command can run: where, and with which arguments. An argument that only the shell can know is null. */
+export interface CommandPlacement {
+  readonly cwd: string | null;
+  readonly args: readonly (string | null)[];
+}
+
 /** Analyze every statement before spawning. Analyzer failures, including its
  * work budget, propagate to the shared fail-open, coalesced warning boundary. */
-export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission, place?: (id: number, cwd: string | null) => void): Promise<WriteViolation | null> {
+export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission, place?: (id: number, placement: CommandPlacement) => void): Promise<WriteViolation | null> {
   const dialect = scope.dialect ?? "bash";
   let remainingNodes = 100_000;
   const unplaceable = (effect: string, raw: string): never => { throw new RefusedWrite({ kind: "unplaceable", effect, raw }); };
@@ -165,6 +171,14 @@ export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission
     if (refused !== undefined) return refuse(refused, effect.effect, raw, state.workingDirectories.length > 1);
     return paths;
   };
+  const placeCommand = (id: number, rawArgs: readonly string[], state: ShellState, effective: ShellState) => {
+    if (!place) return;
+    const args = rawArgs.flatMap(raw => {
+      const words = expandShellFields(raw, name => state.lookup(name), dialect, state.changedIFS);
+      return words?.every(word => word.wildcard === undefined) ? words.map(word => word.value) : [null];
+    });
+    for (const cwd of effective.workingDirectories) place(id, { cwd, args });
+  };
   const payload = async (text: string | null, raw: string, state: ShellState, depth: number, exit = true): Promise<ShellState> => {
     if (depth >= 8) throw new Error("shell payload depth budget exhausted");
     if (text === null) return unplaceable("shell-payload", raw);
@@ -197,7 +211,7 @@ export async function shellWriteViolation(root: Node, scope: ShellWriteAdmission
         : extractShellCommand(node);
       const unwrapped = unwrapShellCommand(extracted, commandState, dialect, state);
       const { command, state: effective } = unwrapped;
-      if (depth === 0 && command.name === "git") place?.(node.id, effective.cwd);
+      if (depth === 0 && command.name === "git") placeCommand(node.id, command.rawArgs, state, effective);
       if (unwrapped.exhausted) return unplaceable("wrapper", extracted.name);
       if ("payload" in unwrapped) { state.absorbFilesystem(await payload(unwrapped.payload ?? null, extracted.rawArgs.join(" "), effective, depth)); return shellFlow(state); }
       if (["bash", "sh", "zsh", "dash", "ksh", "eval", "trap"].includes(command.name)) {

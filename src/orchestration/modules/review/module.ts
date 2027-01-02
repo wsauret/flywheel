@@ -14,7 +14,8 @@ export const reviewModule = {
   facts: {
     prefixes: ["review."],
     sessionSchemas: () => ReviewFactSchemas,
-    folders: [{ type: "review.source.recorded", path: ["checkout"] }, { type: "review.source.recorded", path: ["commonDir"] }],
+    folders: ["review.source.recorded", "review.checkout.unclaimed", "review.commits.unclaimed"]
+      .flatMap(type => [{ type, path: ["checkout"] }, { type, path: ["commonDir"] }]),
   },
   contributions: [
     { domain: "commands", id: "review", value: {

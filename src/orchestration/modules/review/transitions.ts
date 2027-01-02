@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs"
+import { readdir, readFile, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
-import { realpath } from "node:fs/promises"
 import { resolveCanonicalPathWithMissingTail } from "../../../infra/platform/files/canonical-path.js"
 import { containingGitEntry, readGitMetadata } from "../../../infra/platform/git-metadata.js"
 import type { OwnedCommandRunner } from "../../../infra/owned-command.js"
@@ -7,6 +8,7 @@ import { COMMIT_ID, COMMITS_MAX } from "./git/git-reads.js"
 import { Git } from "./git/git-run.js"
 import { checkoutGeneration, sameGeneration } from "./generation.js"
 import type { ReviewSource } from "./ownership.js"
+import type { UnclaimedCheckout } from "./unclaimed.js"
 
 async function read(git: Git, ...args: string[]) {
   const { stdout, cut } = await git.run(["--no-replace-objects", ...args], 256 * 1024)
@@ -16,7 +18,8 @@ async function read(git: Git, ...args: string[]) {
 
 interface Registration {
   readonly checkout: string
-  readonly branch: string
+  /** Absent for a detached checkout. */
+  readonly branch?: string
   readonly head: string
 }
 
@@ -24,8 +27,8 @@ async function registrations(git: Git): Promise<Registration[]> {
   const records = await read(git, "worktree", "list", "--porcelain", "-z")
   return records.split("\0\0").flatMap(record => {
     const [root, revision, ref] = record.split("\0")
-    if (!root?.startsWith("worktree ") || !revision?.startsWith("HEAD ") || !ref?.startsWith("branch refs/heads/")) return []
-    return [{ checkout: resolve(root.slice(9)), head: revision.slice(5), branch: ref.slice(18) }]
+    if (!root?.startsWith("worktree ") || !revision?.startsWith("HEAD ")) return []
+    return [{ checkout: resolve(root.slice(9)), head: revision.slice(5), ...(ref?.startsWith("branch refs/heads/") ? { branch: ref.slice(18) } : {}) }]
   })
 }
 
@@ -44,24 +47,73 @@ async function projectRepository(access: RepositoryAccess, commonDir: string) {
 
 const fastForward = /^(merge|pull)(?: .*)?: Fast-forward$/
 
-/** In a shared checkout an existing tip is not a new contribution. Only a
- *  commit-producing reflog entry after this command needs an attribution warning. */
-export async function observeShared(access: RepositoryAccess, cwd: string) {
-  const entry = containingGitEntry(cwd)
-  const common = entry && readGitMetadata(entry)?.commonDir
-  if (!common) return
-  const commonDir = await realpath(common)
-  if (!await projectRepository(access, commonDir)) return
-  const git = new Git(cwd, access.run, access.signal)
-  const head = async () => (await git.run(["rev-parse", "--verify", "--quiet", "HEAD"], 1024, [0, 1])).stdout.trim()
-  const before = await head()
+/** The commits that the log of HEAD says were made after `before`, or since the checkout exists. A commit that only
+ *  arrived, by a fast-forward, a checkout, a reset or the start of a rebase, was made elsewhere. */
+async function commitsMade(git: Git, before: string | undefined): Promise<string[]> {
+  const log = await read(git, "reflog", "show", `-${COMMITS_MAX}`, "--format=%H %gs", "HEAD")
+  // A repository can keep no log.
+  if (!log) return before === undefined ? [] : [await read(git, "rev-parse", "--verify", "HEAD")]
+  const entries = log.split("\n").map(entry => [entry.slice(0, entry.indexOf(" ")), entry.slice(entry.indexOf(" ") + 1)] as const)
+  const known = entries.findIndex(([commit]) => commit === before)
+  return (known < 0 ? entries : entries.slice(0, known)).flatMap(([commit, message]) =>
+    /^(am|cherry-pick|commit|merge|pull|rebase|revert)\b/.test(message) && !fastForward.test(message) && !/\((start|finish|abort)\):/.test(message) ? [commit] : [])
+}
+
+export interface CommitsMade {
+  readonly commonDir: string
+  readonly checkout: string
+  readonly commits: readonly string[]
+}
+
+/** Follows the checkout that holds `cwd`, which the command can also create. Settles with the commits that the command
+ *  made there, or undefined when it made none or the repository is not one of the project. */
+export async function watchCommits(access: RepositoryAccess, cwd: string): Promise<() => Promise<CommitsMade | undefined>> {
+  const found = containingGitEntry(cwd)
+  const headOf = async (git: Git) => (await git.run(["rev-parse", "--verify", "--quiet", "HEAD"], 1024, [0, 1])).stdout.trim()
+  const before = found && await headOf(new Git(dirname(found), access.run, access.signal))
   return async () => {
-    const commit = await head()
-    if (!commit || commit === before) return
-    const message = await read(git, "reflog", "show", "-1", "--format=%gs", "HEAD")
-    if (fastForward.test(message) || /^(checkout|reset):/.test(message)) return
-    return { commonDir, commit }
+    const entry = containingGitEntry(cwd)
+    const common = entry && readGitMetadata(entry)?.commonDir
+    if (!common) return
+    const commonDir = await realpath(common)
+    if (!await projectRepository(access, commonDir)) return
+    const git = new Git(dirname(entry), access.run, access.signal)
+    const head = await headOf(git)
+    if (!head || (entry === found && head === before)) return
+    const commits = await commitsMade(git, entry === found ? before : undefined)
+    return commits.length ? { commonDir, checkout: await realpath(dirname(entry)), commits } : undefined
   }
+}
+
+/** Follows each checkout of the project for a command whose place only the shell knows. Settles with those that the
+ *  command could have added or moved. `repositories` names more repositories to follow than those in the project. */
+export async function watchProject(access: RepositoryAccess, repositories: readonly string[]) {
+  const inside = await readdir(access.projectRoot, { withFileTypes: true })
+  const entries = [containingGitEntry(access.projectRoot), ...inside.filter(entry => entry.isDirectory()).map(entry => join(access.projectRoot, entry.name, ".git"))]
+  const found = entries.flatMap(entry => (entry && existsSync(entry) && readGitMetadata(entry)?.commonDir) || [])
+  const commonDirs = new Set(repositories)
+  for (const path of found) {
+    const commonDir = await realpath(path)
+    if (await projectRepository(access, commonDir)) commonDirs.add(commonDir)
+  }
+  const list = async (commonDir: string) => registrations(new Git(commonDir, access.run, access.signal)).catch(() => undefined)
+  const before = await Promise.all([...commonDirs].map(async commonDir => ({ commonDir, listed: await list(commonDir) })))
+  return async () => (await Promise.all(before.map(async ({ commonDir, listed }) => {
+    const heads = new Map(listed?.map(({ checkout, head }) => [checkout, head]))
+    const changed = listed && (await list(commonDir))?.filter(({ checkout, head }) => heads.get(checkout) !== head)
+    return Promise.all((changed ?? []).map(async ({ checkout }) => {
+      const head = heads.get(checkout)
+      return { commonDir, checkout, before: head, commits: await commitsMade(new Git(checkout, access.run, access.signal), head) }
+    }))
+  }))).flat()
+}
+
+/** What identifies a linked checkout that no chat owns, and the commit that it started at. */
+export async function unclaimedCheckout(access: RepositoryAccess, checkout: string, commonDir: string): Promise<UnclaimedCheckout> {
+  const id = await checkoutGeneration(checkout, commonDir)
+  const git = new Git(checkout, access.run, access.signal)
+  const start = (await read(git, "reflog", "show", "--format=%H", "HEAD")).split("\n").at(-1) || await read(git, "rev-parse", "--verify", "HEAD")
+  return { id, commonDir, checkout, start }
 }
 
 /** Only a clean, current checkout that Git actually unregistered can stop
@@ -74,11 +126,13 @@ export async function prepareRemoval(access: RepositoryAccess, source: ReviewSou
   return async () => !(await registrations(common)).some(item => item.checkout === source.checkout)
 }
 
-/** Refuse an existing branch or registration, even if its checkout is clean. */
+/** Follows the checkout that `git worktree add` names. It can be claimed only when the command made both the checkout and
+ *  its branch: then nobody else can have worked there. Undefined when the command names no checkout of the project. */
 export async function prepareAdd(access: RepositoryAccess, cwd: string, args: readonly string[]) {
   let branch: string | undefined
   let path: string | undefined
   let options = true
+  let plain = true
   for (let i = 0; i < args.length; i++) {
     // SAFETY: the loop checks the argument index after each option consumes its values.
     const arg = args[i]!
@@ -87,32 +141,37 @@ export async function prepareAdd(access: RepositoryAccess, cwd: string, args: re
     else if (arg === "-b") branch = args[++i]
     else if (arg.startsWith("-b")) branch = arg.slice(2)
     else if (["--track", "--no-track", "--lock", "--quiet", "-q"].includes(arg)) continue
-    else if (arg.startsWith("-")) return
-    else path ??= arg
+    else if (arg.startsWith("-")) {
+      plain = false
+      if (arg === "-B" || arg === "--reason") i++
+    } else path ??= arg
   }
-  if (!path) return
-  const checkout = await resolveCanonicalPathWithMissingTail(resolve(cwd, path))
-  branch ??= basename(checkout)
-  const git = new Git(cwd, access.run, access.signal)
-  const commonDir = await realpath(await read(git, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+  const repository = containingGitEntry(cwd)
+  const common = repository && readGitMetadata(repository)?.commonDir
+  if (!path || !common) return
+  const commonDir = await realpath(common)
   if (!await projectRepository(access, commonDir)) return
-  const before = await registrations(git)
-  if (before.some(item => item.checkout === checkout || item.branch === branch)) return
-  const existing = await git.run(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], 1024, [0, 1])
-  if (existing.exitCode === 0) return
+  const checkout = await resolveCanonicalPathWithMissingTail(resolve(cwd, path))
+  const name = branch ?? basename(checkout)
+  const git = new Git(dirname(repository), access.run, access.signal)
+  if ((await registrations(git)).some(item => item.checkout === checkout)) return
+  const existing = await git.run(["show-ref", "--verify", "--quiet", `refs/heads/${name}`], 1024, [0, 1])
+  const claimable = plain && existing.exitCode !== 0
   return {
     checkout,
+    commonDir,
+    /** Whether the command registered the checkout. The shell status can belong to a later command. */
+    added: async () => (await registrations(git)).some(item => item.checkout === checkout),
     async created(ownerSessionId: string, actorSessionId: string): Promise<ReviewSource | undefined> {
       const after = await registrations(git)
-      const gained = after.find(item => item.checkout === checkout && item.branch === branch)
-      if (!gained || !COMMIT_ID.test(gained.head) || after.filter(item => item.branch === branch).length !== 1) return
+      if (!claimable || !after.some(item => item.checkout === checkout && item.branch === name) || after.filter(item => item.branch === name).length !== 1) return
       const id = await checkoutGeneration(checkout, commonDir)
-      const local = new Git(checkout, access.run, access.signal)
-      const first = await read(local, "reflog", "show", "-2", "--format=%H", `refs/heads/${gained.branch}`)
-      if (first !== gained.head || await read(local, "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=all")) return
+      // The same command can already have made commits, so the claim starts where the branch did.
+      const start = (await read(git, "reflog", "show", "--format=%H", `refs/heads/${name}`)).split("\n").at(-1)
+      if (!start || !COMMIT_ID.test(start)) return
       const repositoryId = new Bun.CryptoHasher("sha256").update(commonDir).digest("hex")
-      return { id, ownerSessionId, actorSessionId, repositoryId, commonDir, checkout, branch: gained.branch,
-        label: basename(dirname(commonDir)), start: first, upstream: first, head: first, commits: [], published: false }
+      return { id, ownerSessionId, actorSessionId, repositoryId, commonDir, checkout, branch: name,
+        label: basename(dirname(commonDir)), start, upstream: start, head: start, commits: [], published: false }
     },
   }
 }
@@ -120,10 +179,19 @@ export async function prepareAdd(access: RepositoryAccess, cwd: string, args: re
 /** Never absorb an intervening commit made outside an observed operation.
  *  During a rebase the checked-out HEAD is detached but the branch remains
  *  at the previous recorded tip until Git finishes. */
-export async function requireCurrent(access: RepositoryAccess, source: ReviewSource): Promise<void> {
-  if (!await sameGeneration(source)) throw new Error("Checkout unavailable")
+export async function isCurrent(access: RepositoryAccess, source: ReviewSource): Promise<boolean> {
+  if (!await sameGeneration(source)) return false
   const git = new Git(source.checkout, access.run, access.signal)
-  if (await read(git, "rev-parse", "--verify", `refs/heads/${source.branch}`) !== source.head) throw new Error("Unobserved branch change")
+  return (await git.run(["rev-parse", "--verify", "--quiet", `refs/heads/${source.branch}`], 1024, [0, 1])).stdout.trim() === source.head
+}
+
+/** Whether a rebase of the branch waits for its next step. Until it ends, HEAD names no branch, and the branch stays at
+ *  the last commit before the rebase. */
+async function isRebasing({ checkout }: ReviewSource, ref: string): Promise<boolean> {
+  const gitDir = readGitMetadata(join(checkout, ".git"))?.gitDir
+  if (!gitDir) return false
+  const names = await Promise.all(["rebase-merge", "rebase-apply"].map(state => readFile(join(gitDir, state, "head-name"), "utf8").catch(() => "")))
+  return names.some(name => name.trim() === ref)
 }
 
 /** Read the branch log, not a moving destination. A rebase names the new
@@ -132,8 +200,9 @@ export async function requireCurrent(access: RepositoryAccess, source: ReviewSou
 export async function advance(access: RepositoryAccess, source: ReviewSource, actorSessionId: string): Promise<ReviewSource> {
   const git = new Git(source.checkout, access.run, access.signal)
   const ref = `refs/heads/${source.branch}`
-  if (await read(git, "symbolic-ref", "HEAD") !== ref) throw new Error("Changed branch")
-  const head = await read(git, "rev-parse", "--verify", "HEAD")
+  const branch = (await git.run(["symbolic-ref", "--quiet", "HEAD"], 4096, [0, 1])).stdout.trim()
+  if (branch !== ref && !await isRebasing(source, ref)) throw new Error("Changed branch")
+  const head = await read(git, "rev-parse", "--verify", ref)
   if (head === source.head) return source
   const entries = (await read(git, "reflog", "show", `-${COMMITS_MAX + 1}`, "--format=%H %gs", ref)).split("\n")
   const anchor = entries.findIndex(entry => entry.startsWith(`${source.head} `))

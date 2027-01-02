@@ -2,7 +2,7 @@ import type { Node, Tree } from "web-tree-sitter";
 import { bashCommandNodes, loadBashParser } from "./bash-parser.js";
 import { extractShellCommand, gitSubcommand, gitSubcommandIndex, type ParsedCommand } from "./bash-command-parts.js";
 import { shellStatusSource, type ShellStatusSource } from "./bash-status-source.js";
-import { scopeAdmission, shellWriteViolation, type WriteRefusal, type WriteScope, type WriteViolation } from "./bash-write-targets.js";
+import { type CommandPlacement, scopeAdmission, shellWriteViolation, type WriteRefusal, type WriteScope, type WriteViolation } from "./bash-write-targets.js";
 import { resolveShellWrappers } from "./bash-write-wrappers.js";
 import type { CapabilityCheck } from "../../../../../infra/definitions/capability-text.js";
 import { DebugLog } from "../../../../../infra/diagnostics/debug-log.js";
@@ -216,8 +216,9 @@ const SLEEP_RULE: ForbiddenRule = {
 /** One simple command of a parsed shell command. */
 interface ResolvedShellCommand {
   readonly nodeId: number;
-  /** The write walk joins ambiguous working directories to null. */
-  cwd?: string | null;
+  /** Each way that the write walk found for a Git command to run, such as one for each turn of a loop. None when the
+   *  walk ended before the command. Absent when the walk did not run. */
+  placements?: readonly CommandPlacement[];
   /** The command as written. */
   readonly written: ParsedCommand;
   /** The program that runs and its arguments once every supported wrapper is removed, or undefined when a
@@ -356,15 +357,12 @@ async function outsideWriteBlock(inspection: BashCommandInspection, options: Bas
   if (!placement) return null;
   try {
     const admission = options?.scope ? scopeAdmission(options.scope) : { ...placement, refusal: () => undefined };
-    const directories = new Map<number, string | null>();
-    const violation = await shellWriteViolation(inspection.tree.rootNode, admission, (id, cwd) => {
-      const previous = directories.get(id);
-      directories.set(id, previous === undefined || previous === cwd ? cwd : null);
+    const placements = new Map<number, CommandPlacement[]>();
+    const violation = await shellWriteViolation(inspection.tree.rootNode, admission, (id, found) => {
+      placements.set(id, [...(placements.get(id) ?? []), found]);
     });
     for (const command of inspection.resolved.commands) {
-      if (command.effective?.name !== "git") continue;
-      const cwd = directories.get(command.nodeId);
-      if (cwd !== placement.cwd) command.cwd = cwd ?? null;
+      if (command.effective?.name === "git") command.placements = placements.get(command.nodeId) ?? [];
     }
     if (!options?.scope || !violation) return null;
     // A refused target that another working directory could also reach is as unknown as one that cannot be placed.

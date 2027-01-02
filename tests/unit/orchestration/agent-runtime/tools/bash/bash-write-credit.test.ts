@@ -2,6 +2,7 @@
 
 import { beforeAll, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import { createGitAiAttributionService } from "../../../../../../src/orchestration/agent-runtime/git-ai-attribution-service.js";
@@ -18,9 +19,9 @@ import { repositoryCommands } from "../../../../../../src/orchestration/agent-ru
 import { interceptBashCommand, type ResolvedShellCommands } from "../../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js";
 
 it("observes literal Git placement independently of the commit message and redirections", async () => {
-  async function commands(command: string) {
+  async function commands(command: string, cwd?: string) {
     let resolved: ResolvedShellCommands | undefined;
-    await interceptBashCommand(command, { onResolved: parsed => { resolved = parsed; } });
+    await interceptBashCommand(command, { ...(cwd === undefined ? {} : { placement: { cwd, env: {} } }), onResolved: parsed => { resolved = parsed; } });
     return repositoryCommands(command, resolved);
   }
   for (const message of ['-m "$msg"', '-m "$(cat <<EOF\nbody\nEOF\n)"', '-F - <<EOF\nbody\nEOF', '-m "title\nbody"']) {
@@ -28,6 +29,15 @@ it("observes literal Git placement independently of the commit message and redir
   }
   expect(await commands('git -C "$dir" commit -m change')).toEqual([undefined]);
   expect(await commands("git worktree add -b task ../wt 2>&1")).toEqual([["worktree", "add", "-b", "task", "../wt"]]);
+  // Only a command that can change a checkout is observed, wherever it runs.
+  expect(await commands('git -C "$dir" restore . && git -C "$dir" push')).toEqual([]);
+
+  const root = fs.realpathSync(os.tmpdir());
+  expect(await commands('W=wt; for n in a b; do git -C "$W" worktree add -b "task-$n" "../$n"; done', root)).toEqual(["a", "b"].map(name =>
+    ["-C", root, "-C", "wt", "worktree", "add", "-b", `task-${name}`, `../${name}`]));
+  // The directory may be missing when the command starts, so the commit can run in both places.
+  expect(await commands("cd not-there; git commit -m change", root)).toEqual([path.join(root, "not-there"), root].map(cwd => ["-C", cwd, "commit"]));
+  expect(await commands("cd $(mktemp -d); git commit -m change", root)).toEqual([undefined]);
 });
 beforeAll(async () => {
   await loadBashParser();

@@ -333,6 +333,8 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
   { owner: "review", families: {
     "review.source.recorded": HISTORY,
     "review.warning.recorded": HISTORY,
+    "review.checkout.unclaimed": HISTORY,
+    "review.commits.unclaimed": HISTORY,
     "review.finished": HISTORY,
     "review.comment.added": HISTORY,
     "review.comment.edited": HISTORY,

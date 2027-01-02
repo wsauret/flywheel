@@ -12,7 +12,7 @@ import { settleFileMutationArtifact } from "../edit/file-mutation-artifact.js";
 import type { ToolContext } from "../types.js";
 import { MAX_NAMED_FILES, namedPaths } from "./bash-file-reads.js";
 import { classifyGitArgv } from "./git/bash-git-policy.js";
-import { expandShellWord } from "./policy/bash-write-words.js";
+import { expandShellWord, type ShellDialect } from "./policy/bash-write-words.js";
 import { gitSubcommand, gitSubcommandIndex } from "./policy/bash-command-parts.js";
 import { placedShellWrites, type ResolvedShellCommands } from "./policy/bash-command-policy.js";
 import { shellExecutable } from "./policy/bash-write-effects.js";
@@ -31,23 +31,36 @@ export function gitChanges(resolved: ResolvedShellCommands | undefined): (string
   }) ?? [];
 }
 
-/** Observe only literal Git locations. Commit arguments after the subcommand
- *  do not determine the repository, but worktree arguments do. */
-export function repositoryCommands(command: string, resolved: ResolvedShellCommands | undefined) {
-  if (!resolved || resolved.hasError) return /\bworktree\s+add\b/.test(command) ? [undefined] : [];
-  return resolved.commands.flatMap<readonly string[] | undefined>(({ effective, cwd }) => {
+/** The Git commands that can move the HEAD of a checkout, or add or remove one. */
+const CHECKOUT_COMMANDS = ["am", "checkout", "cherry-pick", "commit", "merge", "pull", "rebase", "reset", "revert", "switch", "worktree"];
+const NAMES_CHECKOUT_COMMAND = new RegExp(`\\b(?:${CHECKOUT_COMMANDS.join("|")})\\b`);
+
+/** The arguments of each Git command of a call that can change a checkout, after a `-C` for its directory, once for each
+ *  way that it can run. Undefined stands for a command whose place only the shell knows. Words after the subcommand do
+ *  not determine the repository, but those of `worktree` do. */
+export function repositoryCommands(command: string, resolved: ResolvedShellCommands | undefined): (readonly string[] | undefined)[] {
+  if (!resolved || resolved.hasError) return NAMES_CHECKOUT_COMMAND.test(command) ? [undefined] : [];
+  const commands = resolved.commands.flatMap(({ effective, placements }) => {
     if (!effective || shellExecutable(effective.name) !== "git" || classifyGitArgv(effective.args).kind === "read") return [];
-    const index = gitSubcommandIndex(effective.args);
-    if (index < 0 || cwd === null) return [undefined];
-    const args = cwd ? ["-C", cwd] : [];
-    const count = effective.args[index] === "worktree" ? effective.rawArgs.length : index + 1;
-    for (const raw of effective.rawArgs.slice(0, count)) {
-      const word = expandShellWord(raw, () => null, resolved.dialect ?? "bash");
-      if (!word || word.wildcard !== undefined) return [undefined];
-      args.push(word.value);
-    }
-    return [args];
+    const name = gitSubcommand(effective.args);
+    if (name !== null && /^[\w-]+$/.test(name) && !CHECKOUT_COMMANDS.includes(name)) return [];
+    const ways = placements ?? [{ cwd: undefined, args: effective.rawArgs.map(raw => literalWord(raw, resolved.dialect ?? "bash")) }];
+    return ways.length ? ways.map(placedGitCommand) : [undefined];
   });
+  return [...new Map(commands.map(args => [JSON.stringify(args), args])).values()];
+}
+
+function literalWord(raw: string, dialect: ShellDialect): string | null {
+  const word = expandShellWord(raw, () => null, dialect);
+  return word && word.wildcard === undefined ? word.value : null;
+}
+
+function placedGitCommand({ cwd, args }: { readonly cwd: string | null | undefined; readonly args: readonly (string | null)[] }): readonly string[] | undefined {
+  if (cwd === null) return undefined;
+  const subcommand = gitSubcommandIndex(args.map(arg => arg ?? ""));
+  const read = args[subcommand] === "worktree" ? args : args.slice(0, subcommand + 1);
+  const known = read.filter(arg => arg !== null);
+  return subcommand < 0 || known.length < read.length ? undefined : [...(cwd === undefined ? [] : ["-C", cwd]), ...known];
 }
 
 /** Reads the files that `command` can write, and returns the settle that reads them again and passes each changed one

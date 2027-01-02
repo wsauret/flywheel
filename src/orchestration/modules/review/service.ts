@@ -12,6 +12,7 @@ import type { FrameOptions } from "./git/trees.js"
 import { createReviewOwnership } from "./ownership.js"
 import { heldReview } from "./state.js"
 import { createReviewTotals } from "./totals.js"
+import { unclaimedWork } from "./unclaimed.js"
 
 export const reviewService = moduleServiceHandle<ReturnType<typeof createReviewService>>("review")
 const log = Log.create({ service: "review" })
@@ -58,6 +59,8 @@ export function createReviewService(services: ModuleProcessServices) {
       frames ??= createReviewFrames(gitOptions(services.launcher))
       return frames
     },
+    unclaimed: (history: Parameters<typeof unclaimedWork>[2], signal: AbortSignal) =>
+      unclaimedWork(ownedCommandRunner(services.launcher), services.projectionReader, history, signal),
     async read<T>(sessionId: string, requestId: string, operation: string, run: (signal: AbortSignal) => Promise<ReviewResult<T>>): Promise<ReviewResult<T>> {
       const key = JSON.stringify([sessionId, requestId])
       jobs.get(key)?.abort()

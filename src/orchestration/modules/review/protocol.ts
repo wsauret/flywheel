@@ -72,11 +72,12 @@ export function createReviewProtocol(services: Services): ModuleProtocolRuntime<
       },
       reviewFiles: request => read(request, async (service, signal) => {
         const { sessionId, scope } = request
-        const { sources, warnings, reviewed, points, view } = await heldReview(services.projectionReader, sessionId).replay()
+        const history = await heldReview(services.projectionReader, sessionId).replay()
+        const { sources, warnings, reviewed, points, view } = history
         signal.throwIfAborted()
         const result = await service.frames.open(sessionId, sources, { reviewed, points, checkpoint: view.checkpoint, comments: view.comments }, scope, signal)
         if (!result.ok) return result
-        return { ok: true, value: { ...result.value, warnings: [...warnings, ...result.value.warnings] } }
+        return { ok: true, value: { ...result.value, warnings: [...warnings, ...await service.unclaimed(history, signal), ...result.value.warnings] } }
       }),
       reviewPatch: request => read(request, (service, signal) => service.frames.patch(request, signal)),
       reviewFolder: request => read(request, (service, signal) => service.frames.folder(request, signal)),

@@ -97,12 +97,17 @@ test("a child landing attaches only applied files to the original checkout gener
     const moved = createReviewOwnership({
       ...services, launcher: { spawnOwned: async args => makeMockOwnedProcess({ stdout: streamOf(args.includes("rev-parse") ? foreign : "") }) },
     })
-    expect(await moved.checkout({ sessionId: actor, cwd: checkout, commands: [["commit", "-m", "next"]] })).toBeUndefined()
+    await (await moved.checkout({ sessionId: actor, cwd: checkout, commands: [["commit", "-m", "next"]] }))?.(0)
     await moved.dispose()
-    expect((await history.replay()).warnings).toContain("Some Git changes could not be isolated to this session.")
+    // A branch that moved outside an observed command is not followed. Review compares it with the record itself.
+    expect((await history.replay()).sources[0]?.head).toBe("local")
+    // Earlier builds recorded this without what it was about, so no client shows it again.
+    const { warnings } = await history.replay()
+    await recordSource(eventWriter, owner, "Some Git changes could not be isolated to this session.")
+    expect((await history.replay()).warnings).toHaveLength(warnings.length)
     const selection = { sessionId: actor, files: ["a"], commonDir, checkout }
     await observer.publication({ ...selection, kind: "verified", commit: "external" })
-    expect((await history.replay()).sources[0]?.published).toBe(false)
+    expect(await history.replay()).toMatchObject({ sources: [{ published: false }], unclaimed: { commits: [{ commonDir, commits: ["external"] }] } })
     await observer.dispose()
     const resumed = createReviewOwnership({ ...services, projectionReader: asAsyncEventReadSurface(ctx.store) })
     await resumed.publication({ ...selection, kind: "verified", commit: "local" })
@@ -121,6 +126,7 @@ test("a child landing attaches only applied files to the original checkout gener
       { published: true, head: "local", commits: ["first", "local"] },
       { published: true, start: "local", commits: [] },
     ])
+    expect((await history.replay()).unclaimed.checkouts).toEqual([{ id, commonDir, checkout, start: "local" }])
     renameSync(link, join(checkout, "old"))
     writeFileSync(link, `gitdir: ${registration}\n`)
     expect(await sameGeneration(source)).toBe(false)

@@ -1,6 +1,7 @@
 import { lstat, readFile, realpath } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { decodeGitDirectory } from "../../../infra/platform/git-metadata.js"
+import { generationOf } from "./facts.js"
 import type { ReviewSource } from "./ownership.js"
 
 /** A branch and a path can both be reused. Bind the claim to the linked
@@ -23,6 +24,6 @@ export async function checkoutGeneration(checkout: string, commonDir: string): P
 
 /** Only a live registration can supply uncommitted work. A missing or
  *  replaced checkout does not invalidate the recorded commits. */
-export async function sameGeneration(source: ReviewSource): Promise<boolean> {
-  return checkoutGeneration(source.checkout, source.commonDir).then(id => source.id.split(":")[0] === id, () => false)
+export async function sameGeneration(source: Pick<ReviewSource, "id" | "checkout" | "commonDir">): Promise<boolean> {
+  return checkoutGeneration(source.checkout, source.commonDir).then(id => generationOf(source) === id, () => false)
 }
