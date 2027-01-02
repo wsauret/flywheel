@@ -1,0 +1,160 @@
+bench/chat-ab/block-judge.ts
+  h_4b47e9e4a8b456 328
+bench/chat-ab/challenge-reply.ts
+  h_4b47e9e4a8b456 41
+bench/chat-ab/coding-ab-judge.ts
+  h_4b47e9e4a8b456 117-118
+bench/chat-ab/guidance-auth.ts
+  h_4b47e9e4a8b456 21,97
+bench/chat-ab/workflow-audit-family.ts
+  h_4b47e9e4a8b456 13,75
+bench/chat-ab/workflow-audit-tests.ts
+  h_4b47e9e4a8b456 37,87
+bun.lock
+  h_4b47e9e4a8b456 36,42-43,46,277,279,591,593,595,597,599,601,603,605,607,609,611,613,615,617,619,621,623,625,627,629,963,977,1165,1187,1195,1325,1377,1497,1513,1621,1653,1661,1669,1723,1913,1915,1921-1922,1933-1934,1943-1944,1957-1958,1961,1963,1965,1995,2007-2008,2029-2030,2095,2097-2099,2109-2112,2123-2124,2129,2131,2183-2184,2193-2200,2203-2204,2245-2248
+crates/tokenizer/tokenizer-prebuilt.json
+  h_4b47e9e4a8b456 16
+package.json
+  h_4b47e9e4a8b456 172,178-179,182
+scripts/anti-slop-llm/diff-rules/backends.ts
+  h_4b47e9e4a8b456 111,114
+scripts/anti-slop-llm/diff-rules/config.ts
+  h_4b47e9e4a8b456 180-181,193
+scripts/build-release-manifest.ts
+  h_4b47e9e4a8b456 62
+scripts/build-tokenizer.ts
+  h_4b47e9e4a8b456 378-379
+scripts/oxlint-plugin-anti-slop/effect/rules/no-ordie-in-service-construction.ts
+  h_4b47e9e4a8b456 7,50,59
+scripts/oxlint-plugin-anti-slop/effect/rules/no-service-parameters.ts
+  h_4b47e9e4a8b456 7,62
+scripts/oxlint-plugin-anti-slop/effect/rules/prefer-yield-service.ts
+  h_4b47e9e4a8b456 7,26
+scripts/oxlint-plugin-anti-slop/effect/rules/require-cause-when-narrowing.ts
+  h_4b47e9e4a8b456 36
+scripts/oxlint-plugin-anti-slop/effect/shared/effect-modules.ts
+  h_4b47e9e4a8b456 116-121
+scripts/release-notes.ts
+  h_4b47e9e4a8b456 188-189
+src/cli/commands/kill.ts
+  h_4b47e9e4a8b456 20,130
+src/cli/headless-args.ts
+  h_4b47e9e4a8b456 4,69
+src/infra/definitions/capability-text.ts
+  h_4b47e9e4a8b456 110
+src/infra/guards/is-one-of.ts
+  h_4b47e9e4a8b456 1-6
+src/infra/providers/auth/web-providers.ts
+  h_4b47e9e4a8b456 11,28
+src/infra/providers/llm/errors/provider-error-copy.ts
+  h_4b47e9e4a8b456 29,156
+src/infra/providers/local-tokenizer.ts
+  h_4b47e9e4a8b456 113
+src/infra/supervision/guardian/process-guardian-protocol.ts
+  h_4b47e9e4a8b456 1,322-323
+src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions-messages.ts
+  h_4b47e9e4a8b456 16,41
+src/orchestration/agent-runtime/llm/adapters/openai/chatgpt-adapter/proxy.ts
+  h_4b47e9e4a8b456 52-53
+src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.ts
+  h_4b47e9e4a8b456 95,138
+src/orchestration/agent-runtime/request/prompt/instructions/project-instructions.ts
+  h_4b47e9e4a8b456 1,572-573
+src/orchestration/agent-runtime/tools/sessions/recall.ts
+  h_4b47e9e4a8b456 25,153
+src/orchestration/config/loader.ts
+  h_4b47e9e4a8b456 21,368
+src/orchestration/modules/bash/definitions/skills/agent-browser/scripts/side-by-side.ts
+  h_4b47e9e4a8b456 59-60
+src/orchestration/modules/development/benchmark/implement-task/check-grade.ts
+  h_4b47e9e4a8b456 13,18-20
+src/orchestration/modules/development/benchmark/implement-task/implement-task.ts
+  h_4b47e9e4a8b456 452,482-484
+src/orchestration/modules/development/benchmark/records/ranking.ts
+  h_4b47e9e4a8b456 138,232,236
+src/orchestration/modules/development/benchmark/scoring/implement-scoring.ts
+  h_4b47e9e4a8b456 82
+src/orchestration/modules/development/benchmark/scoring/quality-judge.ts
+  h_4b47e9e4a8b456 2
+src/orchestration/modules/development/benchmark/variant.ts
+  h_4b47e9e4a8b456 2,12
+src/orchestration/modules/development/cli/minimal-agent.ts
+  h_4b47e9e4a8b456 6,11
+src/orchestration/modules/experiments/git/git-worktree.ts
+  h_4b47e9e4a8b456 93
+src/orchestration/modules/learning/skills/skill-operation-manifest.ts
+  h_4b47e9e4a8b456 34,206
+src/orchestration/modules/mcp/cli/mcp.ts
+  h_4b47e9e4a8b456 376-378
+src/orchestration/modules/provider-github-copilot/oauth.ts
+  h_4b47e9e4a8b456 127-131,134,150,230,290
+src/orchestration/modules/provider-supergrok/oauth.ts
+  h_4b47e9e4a8b456 106-110,147,158
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 43,284
+src/orchestration/modules/subagents/history/subagent-run-projection.ts
+  h_4b47e9e4a8b456 11,17
+src/orchestration/modules/workflows/protocol/protocol.ts
+  h_4b47e9e4a8b456 24,157
+src/orchestration/session/control/background-work/background-work-processes.ts
+  h_4b47e9e4a8b456 15,26
+src/orchestration/session/control/children/child-session-deletion.ts
+  h_4b47e9e4a8b456 9,223
+src/orchestration/session/conversation-records/conversation-checkpoint.ts
+  h_4b47e9e4a8b456 11,215
+src/orchestration/session/diagnostics/execution-evidence.ts
+  h_4b47e9e4a8b456 64
+src/orchestration/session/metadata/catalog/summary-index/session-summary-index-sql.ts
+  h_4b47e9e4a8b456 9,398
+src/orchestration/workflow-host/execution/runner.ts
+  h_4b47e9e4a8b456 97
+src/protocol/client/host/host-contract.ts
+  h_4b47e9e4a8b456 7,119
+src/protocol/git/repository-reference.ts
+  h_4b47e9e4a8b456 39-40
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 2,89
+src/workflows/context-bundle/context-recovery.ts
+  h_4b47e9e4a8b456 6,41
+src/workflows/output-contract/envelope.ts
+  h_4b47e9e4a8b456 2,69
+src/workflows/output-contract/evidence.ts
+  h_4b47e9e4a8b456 6,135
+src/workflows/output-contract/instructions.ts
+  h_4b47e9e4a8b456 3,152
+src/workflows/reducers/latest.ts
+  h_4b47e9e4a8b456 7,75
+src/workflows/view/view-store.ts
+  h_4b47e9e4a8b456 12,124,126,129
+src/workflows/vm/recovery/bootstrap-validation.ts
+  h_4b47e9e4a8b456 10,25
+tests/unit/infra/update/distribution/source-snapshot.test.ts
+  h_4b47e9e4a8b456 647
+tests/unit/orchestration/agent-runtime/persona-tool-grants.test.ts
+  h_4b47e9e4a8b456 35,183
+tests/unit/orchestration/agent-runtime/prompt-sections.test.ts
+  h_4b47e9e4a8b456 26,192,195
+tests/unit/orchestration/app-service/papercut-drain-command.test.ts
+  h_4b47e9e4a8b456 11,110
+tests/unit/orchestration/headless-chat.test.ts
+  h_4b47e9e4a8b456 24,86
+tests/unit/orchestration/modules/image-generation/image-requests.test.ts
+  h_4b47e9e4a8b456 16,237
+tests/unit/protocol/protocol-closure-purity.test.ts
+  h_4b47e9e4a8b456 125
+tests/unit/tui/modals/model/model-modal-in-place.test.tsx
+  h_4b47e9e4a8b456 83
+webview/src/client/input/touch-activation.test.ts
+  h_4b47e9e4a8b456 149,163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "af3566d2a5ca3596eb1964169a391fc8ea8724b3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
