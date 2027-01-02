@@ -265,6 +265,8 @@ describe("session drawer layout and motion", () => {
     let now = 0
     const { createDrawerSlide } = drawer
     using _clock = spyOn(drawer, "createDrawerSlide").mockImplementation((renderer) => createDrawerSlide(renderer, () => now))
+    // The list draws the age of each chat again when the minute changes, so the minute stays the same here.
+    using _minute = spyOn(Date, "now").mockReturnValue(Date.now())
     // The clock of the terminal ticks every second. Each tick here is one that the test makes, so the rest holds one for certain.
     const seconds: (() => void)[] = []
     const { setInterval } = globalThis

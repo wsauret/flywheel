@@ -17,6 +17,7 @@ import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.
 import { join } from "node:path"
 import { Log } from "../../../../../src/infra/diagnostics/log.js"
 import type { DebugLogRecordInput } from "../../../../../src/infra/diagnostics/debug-log.js"
+import { isRecord } from "../../../../../src/infra/guards/record.js"
 import { projectStateDir } from "../../../../../src/infra/platform/files/project-state-directory.js"
 
 const temporary = temporaryDirectories()
@@ -144,7 +145,8 @@ describe("the storage module service", () => {
 
     expect(converted).toBe(true)
     expect(run.closes).toEqual(["/work/alpha"])
-    expect(records.filter((record) => record.type === "log.info").map((record) => record.payload)).toEqual([
+    // The log is the one of the whole process, so only the records of this service count.
+    expect(records.filter((record) => record.type === "log.info").map((record) => record.payload).filter((payload) => isRecord(payload) && payload.service === "storage-reclaim")).toEqual([
       expect.objectContaining({ message: "storage reclaim done", trigger: "automatic", beforeBytes: olderStore.storeBytes, afterBytes: 1024 ** 3, rebuiltBytes: 1024 ** 3, verifyMs: 7, durationMs: expect.any(Number) }),
     ])
     // The open the run's reopen made shows the run and announces nothing.
