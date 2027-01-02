@@ -1,0 +1,28 @@
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 59161-59162,86696-86731,89396-89397,90160-90161,90374-90375,90626-90627,91167-91168,92587-92588
+bun.lock
+  h_4b47e9e4a8b456 10,16,20,22-25,34-35,40,44,53,56,77,87,92,105,107,111,113,165,169,285,287,289,291,293,295,359,867,887,1041,1295,1379,1417,1433,1489,1559,1687,1793,1801,1855-1856,1881-1882,1917-1918,1963,2001
+package.json
+  h_4b47e9e4a8b456 146,152,156,158-161,170-171,176,180
+relay/package.json
+  h_4b47e9e4a8b456 21,24
+src/infra/substrate/file-mutations/mutation-diff.ts
+  h_4b47e9e4a8b456 26
+tests/unit/scripts/legal-payload.test.ts
+  h_4b47e9e4a8b456 79
+website/package.json
+  h_4b47e9e4a8b456 14
+webview/package.json
+  h_4b47e9e4a8b456 12,17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "276ae72c1da240ad1743a709f45d470ba7c4a272",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
