@@ -33,8 +33,11 @@ interface EnvScope {
 
 export type EnvCaptureResolver = (scope: EnvScope) => Promise<EnvSnapshot>;
 
+/** The shell that the environment facts name. A macOS or Linux host without `SHELL`, such as a container, is named by the
+ *  shell that Flywheel's commands run in, which the Claude engine names there too: two names would state the
+ *  environment again at a rotation and break the cached history. */
 export function detectShell(): string {
-  return process.env.SHELL ?? process.env.ComSpec ?? process.env.COMSPEC ?? "unknown";
+  return process.env.SHELL ?? process.env.ComSpec ?? process.env.COMSPEC ?? (process.platform === "win32" ? "unknown" : "bash");
 }
 
 /**
