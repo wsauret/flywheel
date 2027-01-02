@@ -134,6 +134,10 @@ A subagent in the parent transcript shows its type in bold accent color, its goa
 
 A narrow subagent row keeps its state mark and wraps its header and completion preview rather than hiding the model or cutting the result. The opened agent and the agents list also show its type, model and effort. Choosing the line opens the agent, also after it settled, and the line never expands or collapses. Interrupt, Resume and Cancel show as the agent's state admits. On a wide web pane and in the terminal, hover or focus shows them on the header line after the elapsed time. Elsewhere a menu ends the line.
 
+## PI-INTERACTION-337: A working subagent's second line keeps one row
+
+On the web client, the second line of a subagent stays on one row until the agent completes, and cuts what does not fit. A new call moves nothing below it. A completion preview wraps in full.
+
 ## PI-INTERACTION-152: A subagent row follows its start and each resume
 
 While a subagent initializes, its line shows its goal and Initializing.... An accepted resume of a subagent shows as a subagent line of its own. Only the latest accepted resume shows the subagent running and settling, and the dispatch and earlier resumes show it as interrupted. The line starts with the newest call of the child's earlier work and moves to each new call.

@@ -19,6 +19,8 @@
 .agent-line-status::before { content: ""; position: absolute; left: 0; top: 0; height: 0.5lh; width: var(--fw-s2); border: 0 solid var(--fw-hairline); border-width: 0 0 1px 1px; border-end-start-radius: var(--fw-radius); }
 .agent-line-fact[data-fact="reason"], .agent-line-part[data-failed], .nested-state[data-failed] { color: var(--fw-error); }
 .agent-line-fact[data-fact="tally"] .agent-line-part { white-space: nowrap; }
+/* Each call replaces this text, so it keeps one row and moves nothing below it. Only a completed result wraps (PI-INTERACTION-337). */
+.agent-line-status:not(:has(> .work-mark[data-mark="done"])) > .agent-line-fact { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A handoff wraps in full. A failure stays on one row, with or without provider detail. */
 .agent-line-quiet { position: relative; margin-top: calc(-1 * var(--fw-s1)); padding: 0 var(--fw-s2) var(--fw-s1) var(--fw-gutter); overflow-wrap: anywhere; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); }
