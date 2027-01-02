@@ -75,7 +75,7 @@ export interface SkillCorpusCleanupRequest {
   readonly candidates: readonly SkillCorpusCleanupRequestCandidate[];
 }
 
-export interface CoreSkillCleanupClassification {
+interface CoreSkillCleanupClassification {
   readonly candidateId: string;
   readonly candidateIdentity: SkillPackageIdentity;
   readonly outcome: "independent" | "specialization" | "conflict" | "uncertain";

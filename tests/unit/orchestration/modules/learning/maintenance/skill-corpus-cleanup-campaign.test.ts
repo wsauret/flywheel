@@ -122,12 +122,12 @@ describe("skill corpus cleanup campaign", () => {
     for (const id of ["specialized", "independent", "uncertain"]) expect(existsSync(join(PROJECT_SKILLS, id))).toBe(true);
   });
 
-  it("archives an invalid specialization when captured evidence stays live", async () => {
+  it("keeps a specialization that does not declare the core skill as a dependency", async () => {
     install(BUNDLED_SKILLS, "core");
-    install(PROJECT_SKILLS, "invalid", [], true);
+    install(PROJECT_SKILLS, "undeclared", [], true);
     const result = await campaign(() => "specialization");
-    expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 1, archived: ["invalid"] });
-    expect(existsSync(join(PROJECT_SKILLS, "invalid"))).toBe(false);
+    expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 1, archived: [] });
+    expect(existsSync(join(PROJECT_SKILLS, "undeclared"))).toBe(true);
   });
 
   it("archives a conflict whose name an older archived copy already holds, and keeps both copies", async () => {
@@ -146,15 +146,15 @@ describe("skill corpus cleanup campaign", () => {
     expect(older.map((name) => readFileSync(join(archive, name, SKILL_FILE), "utf8"))).toEqual([expect.stringContaining("Older procedure.")]);
   });
 
-  it("archives a specialization whose core id resolves to an external shadow", async () => {
+  it("keeps a specialization whose core id resolves to an external shadow", async () => {
     install(BUNDLED_SKILLS, "core");
     install(PROJECT_SKILLS, "core");
     install(PROJECT_SKILLS, "specialized", ["core"], true);
 
     const result = await campaign((id) => id === "specialized" ? "specialization" : "independent");
 
-    expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 1, archived: ["specialized"] });
-    expect(existsSync(join(PROJECT_SKILLS, "specialized"))).toBe(false);
+    expect(result).toEqual({ kind: "completed", corePackages: 1, candidates: 1, archived: [] });
+    expect(existsSync(join(PROJECT_SKILLS, "specialized"))).toBe(true);
     expect(existsSync(join(PROJECT_SKILLS, "core"))).toBe(true);
   });
 

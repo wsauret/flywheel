@@ -1,9 +1,8 @@
 import { projectSkillsDir } from "../../../../infra/platform/files/paths.js";
 import type { FactRecorder } from "../../../../infra/substrate/facts/fact-recorder.js";
-import { resolveSkillSpecializationCanonical } from "../skills/skill-semantic-audit.js";
 import type { SkillWrittenFact } from "../../../../workflows/skills/skill-facts.js";
 import type { BundledCorpusIdentity, SkillPackageIdentity, SkillRegistryRevision } from "../../../../workflows/skills/skill-schema.js";
-import { decodeSkillCorpusCleanupResponse, isSkillCorpusCleanupRequestFor, type CoreSkillCleanupClassification, type SkillCorpusCleanupCandidate, type SkillCorpusCleanupRequest } from "./skill-corpus-cleanup-classifier.js";
+import { decodeSkillCorpusCleanupResponse, isSkillCorpusCleanupRequestFor, type SkillCorpusCleanupCandidate, type SkillCorpusCleanupRequest } from "./skill-corpus-cleanup-classifier.js";
 import { SKILL_CORPUS_CLEANUP_LEASE_MS, type CoreManifest, type SkillCorpusCleanupState } from "./skill-corpus-cleanup-state.js";
 import { eligibleLearnedSkill, eligibleLearnedSkills } from "../skills/learned-skill-eligibility.js";
 import { planSkillMutation } from "../skills/skill-mutation-plan.js";
@@ -120,7 +119,7 @@ export async function runSkillCorpusCleanup(input: SkillCorpusCleanupInput): Pro
 
   const expectedCells = new Set<string>();
   for (const corePackageId of claim.changedPackageIds) for (const candidate of captured) expectedCells.add(`${corePackageId}\0${candidate.id}`);
-  const classifications: Array<CoreSkillCleanupClassification & { corePackageId: string }> = [];
+  const conflicts = new Set<string>();
   for (const item of work) {
     if (!isSkillCorpusCleanupRequestFor(capturedRevision, captured, item.request) || !claim.changedPackageIds.includes(item.request.corePackageId)) return defer("cleanup coordinator returned work for unexpected request evidence");
     const decoded = decodeSkillCorpusCleanupResponse(item.request, item.output);
@@ -128,24 +127,12 @@ export async function runSkillCorpusCleanup(input: SkillCorpusCleanupInput): Pro
     for (const classification of decoded) {
       const key = `${item.request.corePackageId}\0${classification.candidateId}`;
       if (!expectedCells.delete(key)) return defer("cleanup provider output contained duplicate or unexpected coverage");
-      classifications.push({ ...classification, corePackageId: item.request.corePackageId });
+      if (classification.outcome === "conflict") conflicts.add(classification.candidateId);
     }
   }
   if (expectedCells.size !== 0) return defer("cleanup provider output did not cover the complete core and candidate matrix");
 
-  const candidatesById = new Map(captured.map((candidate) => [candidate.id, candidate]));
-  const archiveById = new Map<string, SkillCorpusCleanupCandidate>();
-  for (const classification of classifications) {
-    const candidate = candidatesById.get(classification.candidateId);
-    if (!candidate) return defer("cleanup provider output referenced an unknown candidate");
-    const specializationCanonical = classification.outcome === "specialization" && classification.canonicalSkillId !== undefined
-      ? resolveSkillSpecializationCanonical(candidate.package, classification.canonicalSkillId, capturedRevision)
-      : undefined;
-    const archive = classification.outcome === "conflict"
-      || (classification.outcome === "specialization" && (classification.canonicalSkillId !== classification.corePackageId || specializationCanonical?.id !== classification.corePackageId));
-    if (archive) archiveById.set(`${candidate.id}\0${candidate.package.identity.sha256}\0${candidate.package.identity.bytes}`, candidate);
-  }
-  const archiveTargets = [...archiveById.values()].sort((left, right) => left.id.localeCompare(right.id));
+  const archiveTargets = captured.filter((candidate) => conflicts.has(candidate.id)).sort((left, right) => left.id.localeCompare(right.id));
 
   const beforeMutation = input.config.registry();
   let liveCandidates: readonly SkillCorpusCleanupCandidate[];

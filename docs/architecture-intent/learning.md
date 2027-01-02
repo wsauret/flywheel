@@ -111,7 +111,7 @@ Not: Making the learning system guard against deliberate user-authored conflict 
 
 ## ARCH-LEARNING-020: Historical cleanup classifies against the production core corpus
 
-Historical cleanup of project learned skills is a campaign separate from content admission, and it compares eligible project candidates only with the production core corpus, which excludes the skills of module bundles. Each fresh, tool-less, one-turn child owns one core package and classifies the complete candidate set, which is split into deterministic shards only when it does not fit. The full core-by-candidate matrix is required before any mutation: conflict or an invalid specialization archives a candidate, independent, valid specialization, and uncertain retain it, and an incomplete or malformed result aborts the campaign.
+Historical cleanup of project learned skills is a campaign separate from content admission, and it compares eligible project candidates only with the production core corpus, which excludes the skills of module bundles. Each fresh, tool-less, one-turn child owns one core package and classifies the complete candidate set, which is split into deterministic shards only when it does not fit. The full core-by-candidate matrix is required before any mutation: only conflict archives a candidate, independent, specialization, and uncertain retain it, and an incomplete or malformed result aborts the campaign.
 
 ## ARCH-LEARNING-021: Historical cleanup is fenced and revalidated before it archives
 

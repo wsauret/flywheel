@@ -64,12 +64,6 @@ function bindEvidence(candidateIdentity: SkillPackageIdentity, dependencies: rea
   return { kind: "verified", evidence: { candidateIdentity, registryRevision: revision.revision, outcome: decision, canonicalPackageIdentity: canonical.packageIdentity } };
 }
 
-export function resolveSkillSpecializationCanonical(candidate: PreparedPackage, canonicalSkillId: string, revision: SkillRegistryRevision) {
-  const dependencies = candidateDependencies(candidate);
-  if (!dependencies) return undefined;
-  return resolveSpecializationCanonical(dependencies, canonicalSkillId, revision);
-}
-
 function resolveSpecializationCanonical(dependencies: readonly string[], canonicalSkillId: string, revision: SkillRegistryRevision) {
   const firstDependency = dependencies[0];
   if (firstDependency !== canonicalSkillId) return undefined;
