@@ -1,0 +1,16 @@
+src/infra/environment/env-detection.ts
+  h_4b47e9e4a8b456 36-38,40
+tests/unit/infra/environment/env-detection.test.ts
+  h_4b47e9e4a8b456 45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7f4e5a6766d0511415cda3e442ce67b549b86787",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
