@@ -47,6 +47,12 @@ describe("scanForThreats", () => {
   it("flags hardcoded secrets in strict scope", () => {
     expect(scanForThreats('api_key = "sk1234567890abcdefghijklmn"', "strict")).toContain("hardcoded_secret");
   });
+
+  it("reads cat as a command, not as the end of another word", () => {
+    expect(scanForThreats("Run `cat ~/.aws/credentials`.", "all")).toContain("read_secrets");
+    expect(scanForThreats("sudo cat .env", "all")).toContain("read_secrets");
+    expect(scanForThreats("Read the topic with `kcat -b $BROKER`, signed in from secret kafka_dev_credentials.", "all")).toEqual([]);
+  });
 });
 
 describe("firstThreatMessage", () => {
