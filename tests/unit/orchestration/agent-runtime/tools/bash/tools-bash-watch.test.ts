@@ -434,7 +434,7 @@ describe("watch guidance", () => {
       // Match failure states and terminal states, not only success.
       /silence is not success/, /every terminal state/, /elapsed_steps=\|Traceback\|Error\|FAILED/,
       // Emit only new items in a poll loop, handle transient failures, and poll remote APIs slowly.
-      /emit one line per new comment/, /since=\$last/, /curl \.\.\. \|\| true/, /Poll intervals: 30s\+ for remote APIs/,
+      /emit one line per status change/, /"\$now" = "\$last"/, /curl \.\.\. \|\| true/, /Poll intervals: 30s\+ for remote APIs/,
       // The timeout field in seconds holds the deadline, and an unexpected empty expiry widens the filter.
       /`timeout` \(default 300 seconds, at most 3600 seconds\)/,
       /widen the filter if an expiry with no events was unexpected/,

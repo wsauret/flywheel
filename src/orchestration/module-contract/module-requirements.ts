@@ -32,6 +32,9 @@ export function moduleRequirementsForContribution(domain: string, id: string, mo
       for (const capability of registration.capabilities) include(installedModule(modules, capability))
     }
   }
+  if (contribution.domain === "definitions" && contribution.value.kind === "bundle") {
+    for (const moduleId of contribution.value.requires ?? []) include(installedModule(modules, moduleId))
+  }
 
   return canonicalModuleIds(required)
 }

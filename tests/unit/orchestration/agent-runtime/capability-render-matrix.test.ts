@@ -324,6 +324,7 @@ const NOT_A_NEED: readonly { readonly surface: string; readonly needs: readonly 
   { surface: "skill resource claude-artifact/references/claude-frame.md", needs: ["publishing"], reason: "an artifact's published changes on claude.ai" },
   { surface: "skill resource prompt-optimization/optimize.py", needs: ["starting agents"], reason: "program code, where a child is a candidate prompt" },
   { surface: "skill load agent-browser", needs: ["workflows"], reason: "the workflow content that the agent-browser CLI prints" },
+  ...["load pr-shepherd", "resource pr-shepherd/references/generated-files.md", "resource pr-shepherd/references/stacked-pull-requests.md"].map((surface) => ({ surface: `skill ${surface}`, needs: ["workflows"], reason: "the CI workflows of a repository" })),
 ];
 
 /** Each place where a rendered text states a need that no module left on can meet, as "<surface>: <need>: <sentence>". */

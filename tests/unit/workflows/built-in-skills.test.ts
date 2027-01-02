@@ -48,6 +48,7 @@ const EXPECTED_IDS = [
   "page-design",
   "performance-review-principles",
   "plan-review",
+  "pr-shepherd",
   "prompt-optimization",
   "research",
   "root-cause-analysis",
@@ -98,6 +99,13 @@ describe("bundled skill packages", () => {
     const browser = (modules: string[]) => fixedAvailability({ skills: revision }, modules).skills.get("agent-browser");
     expect(browser(["skills", "bash"])?.modelInvocable).toBe(true);
     expect(browser(["skills"])?.modelInvocable).toBe(false);
+  });
+
+  it("offers the pull request method only while Watches and Bash are both on", () => {
+    const shepherd = (modules: string[]) => fixedAvailability({ skills: revision }, modules).skills.get("pr-shepherd");
+    expect(shepherd(["skills", "triggers", "bash"])?.modelInvocable).toBe(true);
+    expect(shepherd(["skills", "bash"])?.modelInvocable).toBe(false);
+    expect(shepherd(["skills", "triggers"])?.modelInvocable).toBe(false);
   });
 
   // Replacement ledger for vercel-labs/agent-browser v0.45.0, skills/agent-browser/SKILL.md

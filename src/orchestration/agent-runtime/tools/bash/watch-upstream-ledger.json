@@ -238,7 +238,24 @@
           "reason": "Blank line between examples as in upstream Xbs()."
         },
         {
-          "slice": "examplePoll"
+          "slice": "examplePoll",
+          "edits": [
+            {
+              "from": "# Poll GitHub for new PR comments and emit one line per new comment",
+              "to": "# Poll a deployed service and emit one line per status change",
+              "reason": "Flywheel follows a pull request with a durable watch, not a shell watch (PI-AGENT-218), so the poll example follows a deployed service."
+            },
+            {
+              "from": "last=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n  while",
+              "to": "last=\"\"\n  while",
+              "reason": "The health poll remembers the last status, not the last time."
+            },
+            {
+              "from": "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n    gh api \"repos/owner/repo/issues/123/comments?since=$last\" --jq '.[] | \"\\(.user.login): \\(.body)\"'",
+              "to": "now=$(curl -s -o /dev/null -w '%{http_code}' https://example.com/health || true)\n    [ \"$now\" = \"$last\" ] || echo \"health: $now\"",
+              "reason": "The health poll prints a line only when the status changes, and a failed request prints status 000."
+            }
+          ]
         },
         {
           "literal": "\n\n",
@@ -360,6 +377,11 @@
               "reason": "Matches Flywheel's watch_ended handling text (formatWatchEnded)."
             },
             {
+              "from": "(PR monitoring, log tails)",
+              "to": "(log tails)",
+              "reason": "Flywheel follows a pull request with a durable watch, not a shell watch (PI-AGENT-218)."
+            },
+            {
               "from": "and re-arm on each expiry",
               "to": "and start it again on each expiry",
               "reason": "Uses Flywheel's start-again wording consistently."
@@ -422,7 +444,7 @@
     },
     {
       "part": "inotifywait example, node watch-for-events.js example, and CI gh pr checks example",
-      "reason": "Kept the tail/grep and GitHub poll examples; omitted the Linux-only inotifywait example and redundant extra examples to keep per-request field text compact."
+      "reason": "Kept the tail/grep and poll examples; omitted the Linux-only inotifywait example and redundant extra examples to keep per-request field text compact."
     },
     {
       "part": "line 136 poll-loop terminal-status paragraph",

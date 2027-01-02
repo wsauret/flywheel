@@ -10,7 +10,7 @@ import { watchProjection } from "../../../../../src/orchestration/modules/trigge
 import { triggersModule } from "../../../../../src/orchestration/modules/triggers/module.js"
 import { triggerService } from "../../../../../src/orchestration/modules/triggers/service.js"
 import { moduleRuntimeServices } from "../../../../helpers/module-runtime-services.js"
-import { triggerTool } from "../../../../../src/orchestration/modules/triggers/tool.js"
+import { createTriggerTool } from "../../../../../src/orchestration/modules/triggers/tool.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 import { createOrderedLane } from "../../../../../src/infra/async/ordered-lane.js"
 import { repoDefinitions } from "../../../../helpers/project-definitions.js"
@@ -65,7 +65,7 @@ test("an overdue timer travels from the tool through a reopened account and exec
     const service = triggersModule.runtime.create(moduleRuntimeServices({ modules: runtime.executor.services }))
     const moduleRuntimes = composeModuleRuntimes([["triggers", service]])
     const context = dispatchedToolContext({ ...host.services.directories, ...root, moduleRuntimes, retrievalSessionId: root.sessionId, artifactScopeId: root.sessionId })
-    const result = await triggerTool.execute({ action: "timer", at: "2025-01-01T00:00:00Z", instructions: "Report" }, context)
+    const result = await createTriggerTool(() => true).execute({ action: "timer", at: "2025-01-01T00:00:00Z", instructions: "Report" }, context)
     expect(result.outcome).toBe("ok")
     expect(runtime.store.moduleDeadlines("installed")).toHaveLength(1)
     expect(calls).toHaveLength(0)

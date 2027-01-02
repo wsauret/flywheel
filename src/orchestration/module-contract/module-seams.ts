@@ -879,5 +879,6 @@ export type DefinitionContribution =
   | { readonly kind: "agent"; readonly roles: true; readonly retainInstalled: true; readonly disabledTypes: (config: { readonly [section: string]: unknown }) => readonly string[] }
   | { readonly kind: "workflow" }
   /** A module-owned definition root. The registry loads its skills and retains
-   *  its workflow directory for file brief resolution (ARCH-STRUCTURE-031). */
-  | { readonly kind: "bundle"; readonly root: string }
+   *  its workflow directory for file brief resolution (ARCH-STRUCTURE-031). `requires` names the further modules that
+   *  every method of the bundle needs, so each is hidden while one of them is off. */
+  | { readonly kind: "bundle"; readonly root: string; readonly requires?: readonly ModuleId[] }

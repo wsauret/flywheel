@@ -38,11 +38,11 @@ const WATCH_GUIDANCE = [
   "  # Each matching log line is an event",
   "  tail -f /var/log/app.log | grep --line-buffered \"ERROR\"",
   "",
-  "  # Poll GitHub for new PR comments and emit one line per new comment",
-  "  last=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "  # Poll a deployed service and emit one line per status change",
+  "  last=\"\"",
   "  while true; do",
-  "    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-  "    gh api \"repos/owner/repo/issues/123/comments?since=$last\" --jq '.[] | \"\\(.user.login): \\(.body)\"'",
+  "    now=$(curl -s -o /dev/null -w '%{http_code}' https://example.com/health || true)",
+  "    [ \"$now\" = \"$last\" ] || echo \"health: $now\"",
   "    last=$now; sleep 30",
   "  done",
   "",
@@ -63,7 +63,7 @@ const WATCH_GUIDANCE = [
   "",
   "**Output volume**: Every output line is a conversation message, so the filter should be selective - but selective means \"the lines you'd act on,\" not \"only good news.\" Never pipe raw logs; filter to exactly the success and failure signals you care about. Watches that produce too many events are automatically stopped; restart with a tighter filter if this happens.",
   "",
-  "Every watch expires after `timeout` (default 300 seconds, at most 3600 seconds): it is stopped and you get one notice with the event count. Start it again if you still need the watch; for a long watch (PR monitoring, log tails) set `timeout` to the maximum and start it again on each expiry, and widen the filter if an expiry with no events was unexpected.",
+  "Every watch expires after `timeout` (default 300 seconds, at most 3600 seconds): it is stopped and you get one notice with the event count. Start it again if you still need the watch; for a long watch (log tails) set `timeout` to the maximum and start it again on each expiry, and widen the filter if an expiry with no events was unexpected.",
 ].join("\n");
 
 /** The fields of a bash schema after `mutates`, in order. Timeout and

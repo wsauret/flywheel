@@ -674,6 +674,10 @@ Every triggered handoff stays inspectable. Only readiness, decisions, failures, 
 
 Authorized watches survive handoff and restart. They combine related events, recheck current state and start separate assignments within the original permission. External content grants no authority. While Flywheel runs, an authorized watch can wake a sleeping project without an open client. After sleep or restart, Flywheel checks what is still due. A released project waits for a deliberate open. A watch never resumes a session the person interrupted.
 
+## PI-AGENT-218: Flywheel follows the pull requests it opens
+
+After an agent opens a pull request for the person, it watches that pull request until the project's stopping point without being asked. It fixes what checks and reviewers find, and answers review bots. It never merges, approves, or posts to a person, and drafts those replies for the person instead. It follows another pull request only when the person names it.
+
 ## PI-AGENT-034: Each model request is inspectable
 
 A person can inspect which context sources each model request used and what each one contributed. When a source's content was not kept, inspection shows its identity. Inspection also shows what was left out, cut short, summarized, compacted, or withheld, and why. It shows which request, agent, or subagent produced later work. It says which evidence is exact and names each part not kept, instead of presenting a guess as exact. Each retry and each fallback to another provider appears as its own request.
@@ -712,7 +716,7 @@ An agent's own code change of at most 1,500 changed lines gets no reviewer, also
 
 ## PI-AGENT-040: Learned skills never duplicate or change built-in skills
 
-Flywheel saves a skill it learns on its own only when an independent check approves it. The check approves a skill that neither duplicates nor contradicts a built-in skill, or that correctly narrows one. If the check fails or is unclear, nothing is saved. Flywheel recoverably archives learned project skills that conflict with built-in skills, and keeps unclear cases. Learning never changes or suggests changes to built-in skills. An installed skill that shares a built-in skill's name is used instead of it, and the built-in skill stays unchanged.
+Flywheel saves a skill it learns on its own only when an independent check approves it. The check approves a skill that neither duplicates nor contradicts a built-in skill, or that correctly narrows one. If the check fails or is unclear, nothing is saved. Flywheel recoverably archives learned project skills that conflict with built-in skills, and keeps unclear cases. A skill that narrows a built-in skill is never archived for that. Learning never changes or suggests changes to built-in skills. An installed skill that shares a built-in skill's name is used instead of it, and the built-in skill stays unchanged.
 
 ## PI-AGENT-041: A spent workflow budget pauses before the next attempt
 

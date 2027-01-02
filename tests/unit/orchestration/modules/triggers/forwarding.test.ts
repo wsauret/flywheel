@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js"
 import type { OwnedProcess, OwnedProcessExit } from "../../../../../src/infra/supervision/launch/owned-subprocess.js"
 import { createTriggerService } from "../../../../../src/orchestration/modules/triggers/service.js"
-import { createTriggerTool, triggerTool } from "../../../../../src/orchestration/modules/triggers/tool.js"
+import { createTriggerTool } from "../../../../../src/orchestration/modules/triggers/tool.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js"
 import { continuationService, createRoot, heldRunner, subagentChildHarnesses } from "../subagents/_subagent-child-fixtures.js"
@@ -62,10 +62,10 @@ test("forwarding requires a person's answer and uses only the official extension
   const request = { action: "pull", repo: "owner/project", number: 1, until: "green", instructions: "Inspect", forward: true }
   try {
     service.start()
-    expect((await triggerTool.execute(request, context)).outcome).toBe("error")
+    expect((await createTriggerTool(() => true).execute(request, context)).outcome).toBe("error")
     expect(await service.list()).toEqual([])
     let allow = false
-    const tool = createTriggerTool({
+    const tool = createTriggerTool(() => true, {
       ask: async (_, questions) => {
         const question = questions[0]!
         expect(question.question).toContain(allow ? "other/project" : "owner/project")

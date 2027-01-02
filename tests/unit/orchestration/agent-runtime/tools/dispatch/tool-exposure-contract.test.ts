@@ -27,7 +27,7 @@ import { createInitExperimentTool } from "../../../../../../src/orchestration/mo
 import { createLogExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/log-experiment.js";
 import { createRunExperimentTool } from "../../../../../../src/orchestration/modules/experiments/tools/run-experiment.js";
 import { createMemoryTool } from "../../../../../../src/orchestration/modules/learning/tools/memory.js";
-import { triggerTool } from "../../../../../../src/orchestration/modules/triggers/tool.js";
+import { createTriggerTool } from "../../../../../../src/orchestration/modules/triggers/tool.js";
 import { createSkillManageTool } from "../../../../../../src/orchestration/modules/learning/tools/skill-manage.js";
 import { createArtifactTool } from "../../../../../../src/orchestration/modules/provider-claude-agent-sdk/artifact/artifact-tool.js";
 import { isWaitCall } from "../../../../../../src/orchestration/session/conversation/turn-end-record.js";
@@ -297,7 +297,7 @@ describe("runtime tool exposure contract", () => {
       recall: createRecallTool(unused),
       run_experiment: createRunExperimentTool(unusedDeps()),
       skill_manage: createSkillManageTool(unusedDeps()),
-      trigger: triggerTool,
+      trigger: createTriggerTool(() => false),
       workflow: createWorkflowTool({ ...unusedDeps<Parameters<typeof createWorkflowTool>[0]>(), mode: "on", capabilities: () => false }),
     }));
     // A script-only function states its own rule for a script that ends first, and no direct call reaches it.

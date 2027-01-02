@@ -3,7 +3,7 @@ import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../../src/
 import { createSqliteEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
 import { createWatches, type Assignment } from "../../../../../src/orchestration/modules/triggers/lifecycle.js"
 import { triggerRetention } from "../../../../../src/orchestration/modules/triggers/facts.js"
-import { triggerTool } from "../../../../../src/orchestration/modules/triggers/tool.js"
+import { createTriggerTool } from "../../../../../src/orchestration/modules/triggers/tool.js"
 import { composeModuleRuntimes } from "../../../../../src/infra/definitions/modules/module-runtime.js"
 import { dispatchedToolContext } from "../../../../helpers/dispatched-tool-context.js"
 import { projectFolders } from "../../../../helpers/directories.js"
@@ -61,7 +61,8 @@ test("registration selects the current default once, honors explicit overrides a
   let until: "green" | "merged" = "green"
   const watches = createWatches(p.deps)
   const moduleRuntimes = composeModuleRuntimes([["triggers", { ...watches, defaultUntil: () => until }]])
-  const call = (input: Parameters<typeof triggerTool.execute>[0], sessionId = "root") => triggerTool.execute(input, dispatchedToolContext({
+  const tool = createTriggerTool(() => true)
+  const call = (input: Parameters<typeof tool.execute>[0], sessionId = "root") => tool.execute(input, dispatchedToolContext({
     sessionId, artifactScopeId: sessionId, retrievalSessionId: sessionId, moduleRuntimes, executionCwd: "/project", userDataRoot: "/scratch/account", ...projectFolders("/project"),
   }))
   const request = { action: "pull", repo: "owner/project", number: 1, instructions: "Inspect", required_checks: ["tests"] }
@@ -229,4 +230,11 @@ test("use-time refusals prevent reads and dispatch without losing a batch", asyn
   allowed = true
   await watches.wake()
   expect(p.assignments).toHaveLength(1)
+})
+
+test("the tool text names the pull request skill only where it is offered, and its own pull requests only with a shell", () => {
+  const text = (...held: string[]) => createTriggerTool((term) => held.includes(term)).description
+  expect(text("bash", "skill:pr-shepherd")).toContain("When you open a pull request, watch it with the `pr-shepherd` skill without being asked")
+  expect(text("bash")).toContain("When you open a pull request, watch it without being asked")
+  expect(text("skill:pr-shepherd")).toStartWith("Create or manage a durable watch only at the person's direction.")
 })

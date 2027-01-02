@@ -167,6 +167,7 @@ describe("the sections of the built-in instructions", () => {
     ["change_directory", /\ba worktree that you (?:created|work in)\b/],
     ["message_session", /^Peers are not your workers:/],
     ["subagent", /"publication"|\bdetached worktree\b|\band so is publication\b/],
+    ["trigger", /^When you open a pull request, watch it\b|\bto follow a pull request\.$/],
     ["workflow", /^When several units each need the same chain,/],
   ];
 
