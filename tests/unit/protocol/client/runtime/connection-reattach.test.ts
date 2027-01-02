@@ -144,6 +144,9 @@ describe("runtime connection health", () => {
   test("a lane down past the fault window faults without a cause, and the next attach clears it", async () => {
     const runtime = await heartbeatRuntime()
     const seen: string[] = []
+    // The silence deadline reads the time here, so a slow host cannot pass it before the lane hears its one heartbeat.
+    let clock = Date.now()
+    using _time = spyOn(Date, "now").mockImplementation(() => clock)
     const connection = createRuntimeConnection({
       socket: runtime.client,
       random: () => 0,
@@ -159,7 +162,10 @@ describe("runtime connection health", () => {
       assert.deepEqual(seen, [])
       // Silence past the deadline breaks the lane. The window's end sends an
       // attach that hears nothing, so the fault lands a heartbeat later.
-      await waitFor(() => connection.health.kind === "faulted", 2_000)
+      await waitFor(() => {
+        clock += 20
+        return connection.health.kind === "faulted"
+      }, 10_000)
       assert.deepEqual(seen, ["faulted:-"])
       await waitFor(() => runtime.connections() === 2, 2_000)
       // A live runtime heartbeats on every interval. One heartbeat alone can
@@ -250,7 +256,8 @@ describe("runtime connection health", () => {
       assert.equal(ended.length, 1)
       assert.deepEqual(seen, [])
       clock += 120
-      await waitFor(() => connection.health.kind === "faulted", 2_000)
+      // The end of the silent attempt takes a second by itself, so a limit of two would fail after a stall of less than one.
+      await waitFor(() => connection.health.kind === "faulted", 10_000)
       assert.deepEqual(ended.slice(1), [{ kind: "silent" }])
     } finally {
       await connection.close()

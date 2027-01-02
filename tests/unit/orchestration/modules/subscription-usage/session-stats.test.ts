@@ -445,6 +445,8 @@ describe("session statistics", () => {
     indexes.add(index)
     const read = createSessionStatsReader(() => index)
     await index.replay()
+    // The first replay also gives the turn back in its middle when the host is slow.
+    between.length = 0
     f.usage("root", 2)
     f.usage("root", 3)
     f.usage("other", 5)

@@ -339,6 +339,9 @@ describe("the shared agent host", () => {
   });
 
   test("a dispatcher turn that the engine ends with an error fails the frame's dispatch as transient, keeps the host, and leaves the gate no record of the frame", async () => {
+    // The watchdog's clock is faked, so a slow runner cannot pass the deadline before the engine's error arrives.
+    jest.useFakeTimers();
+    using _clock = { [Symbol.dispose]: () => { jest.useRealTimers(); } };
     const { host, emit, ask, openFrame, stderr } = fakeEngineHost({ dispatcherStepDeadlineMs: 25 });
     const first = host.dispatch("a0000000000000001", noListener, AGENT_MODEL).then(() => undefined, (error: unknown) => error);
     emit(cliInit({ session_id: host.sessionId, plugins: [{ name: AGENT_HOST_PLUGIN, path: "/plugins/agent-host" }] }));
@@ -352,7 +355,7 @@ describe("the shared agent host", () => {
     expect(classifyAnthropicError(await first)).toMatchObject({ kind: "transient", message: expect.stringContaining("Request timed out") });
     // The ended frame's turn admits no more steps, and its watchdog no longer runs.
     expect(await ask("/step", { turnId: "frame", index: 1, messageCount: 3, agentId: null })).toEqual({ admit: false });
-    await Bun.sleep(30);
+    jest.advanceTimersByTime(30);
     expect(payloads("provider.claude_sdk.host.dispatcher_stalled")).toEqual([]);
     // The host serves the next frame.
     const second = host.dispatch("a0000000000000002", noListener, AGENT_MODEL);

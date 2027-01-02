@@ -197,8 +197,10 @@ describe("wait activity", () => {
       ["a", subagentEntry()], ["b", subagentEntry()], ["c", subagentEntry()],
     ])
     const store = fakeSessionStore(entries)
-    const waits = createWaitActivity({ sessionStore: store, stepIntervalMs: 15 })
-    await Bun.sleep(16)
+    // The test moves the clock, so a slow host cannot pass the interval between two changes.
+    let now = 0
+    const waits = createWaitActivity({ sessionStore: store, stepIntervalMs: 15, now: () => now })
+    now += 15
     const told: string[] = []
     waits.subscribe((ids) => { told.push(...ids) })
     const act = (id: string, step: string) => { entries.get(id)!.step = step; store.emitChange(id) }

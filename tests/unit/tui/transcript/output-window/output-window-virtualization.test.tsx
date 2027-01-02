@@ -600,8 +600,9 @@ describe("OutputWindow virtualization", () => {
       const update = scrollFrameHook(scrollbox)
       update(16)
       await result.flush()
-      // Drag from column 2 (past the left gutter inset) across the mounted rows.
-      await result.mockMouse.drag(2, 0, 30, 5)
+      // Drag from column 2 (past the left gutter inset) across the mounted rows. The drag takes no time, because a
+      // pointer that stays near the edge scrolls the transcript, which would move the rows away from under it.
+      await result.mockMouse.drag(2, 0, 30, 5, undefined, { delayMs: 0 })
       const selected = result.renderer.getSelection()?.getSelectedText() ?? ""
       expect(new Set(selected.match(/selectable 14\d/g)).size).toBeGreaterThan(1)
     } finally {

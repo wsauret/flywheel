@@ -197,17 +197,37 @@ function parseCountOverride(raw: string | undefined, fallback: number, max: numb
   return count <= max ? count : null;
 }
 
-/** Balance sorted, unique paths across one process per worker. Small contiguous
- *  chunks retain module locality, while longest-first placement spreads a slow
- *  domain across every worker instead of leaving one process with the tail.
- *  One process per worker also avoids paying Bun startup and module loading in
- *  a second wave. A single worker retains original-order execution semantics.
+/** The memory that a worker needs for a process that runs its whole share of
+ *  the suite, about 650 files with four workers. */
+const fullShareBytes = 3 * 2 ** 30;
+
+/** The most test files that one process runs on a machine with less memory. */
+export const maxBandFilesWithoutMemory = 170;
+
+/** The most test files that one process runs. A process keeps the modules and
+ *  the garbage of every file that it ran, so its memory grows with its files,
+ *  up to 2.4 GB for 650. Four of them need more than a hosted macOS runner has
+ *  (7 GB for the system and the suite). It then swaps, and a case that takes
+ *  0.2 seconds can stand still past its deadline of 20. Measured on Linux with
+ *  3 cores and a limit of 3 GB: 650 files for each process swapped 3.7 GB and
+ *  took 328 seconds, 170 swapped at most 0.3 GB and took 206 to 217, and 85
+ *  took 250. With enough memory the extra processes only cost time, about a
+ *  sixth of the run, so there is no limit then. */
+export function bandFileLimit(workerCount: number, memoryBytes: number = process.constrainedMemory()): number {
+  return memoryBytes / workerCount < fullShareBytes ? maxBandFilesWithoutMemory : Number.POSITIVE_INFINITY;
+}
+
+/** Balance sorted, unique paths across the same number of processes for each
+ *  worker. Small contiguous chunks retain module locality, while longest-first
+ *  placement spreads a slow domain across every worker instead of leaving one
+ *  process with the tail. A single worker retains original-order execution semantics.
  *
- *  A band must also `fit`: Windows caps the length of a command line, and a
- *  band's files are its arguments. Until every band fits, the plan adds one
- *  band for each worker, so each worker still runs the same number of bands
- *  and the extra wave costs each worker one Bun startup, never a tail on one
- *  worker. A single worker's bands stay contiguous and in order. */
+ *  A band must also `fit`: `bandFileLimit` limits the memory of its process, and
+ *  Windows caps the length of a command line, whose arguments are the band's
+ *  files. Until every band fits, the plan adds one band for each worker, so
+ *  each worker still runs the same number of bands and the extra wave costs
+ *  each worker one Bun startup, never a tail on one worker. A single worker's
+ *  bands stay contiguous and in order. */
 export function planTestBands(files: readonly string[], workerCount: number, weight: (file: string) => number = () => 1, fits: (band: readonly string[]) => boolean = () => true): string[][] {
   if (files.length === 0) return [];
   for (let waves = 1; ; waves++) {
@@ -491,7 +511,9 @@ async function main(): Promise<void> {
   const bandCommand = (bandFiles: readonly string[], tempLabel: string): string[] => ["bun", "--conditions=browser", "test", ...(coverageDir ? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${join(coverageDir, tempLabel)}`] : []), ...(readsHeadings ? [] : ["--only-failures"]), ...defaultTimeout, ...plan.passThrough, ...bandFileArguments(bandFiles, repoRoot)];
   const durations = readDurationRecord();
   // A band's label never has more digits than the count of files.
-  const fits = process.platform === "win32" ? (band: readonly string[]) => fitsWindowsCommandLine(bandCommand(band, bandLabel(uniqueFiles.length))) : undefined;
+  const fileLimit = bandFileLimit(shardCount);
+  const fits = (band: readonly string[]): boolean => band.length <= fileLimit
+    && (process.platform !== "win32" || fitsWindowsCommandLine(bandCommand(band, bandLabel(uniqueFiles.length))));
   const bands = planTestBands(uniqueFiles, shardCount, bandWeight(uniqueFiles, durations, repoRoot, (file) => statSync(file).size), fits);
 
   const leaveLane = await enterValidationLane("test", { kind: shardCount === 1 ? "light" : "shared" });

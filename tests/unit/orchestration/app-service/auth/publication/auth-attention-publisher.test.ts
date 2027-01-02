@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { createAuthAttentionPublisher } from "../../../../../../src/orchestration/app-service/auth/publication/auth-attention-publisher.js"
 import type { NotificationEpisodeInput, NotificationOccurrence } from "../../../../../../src/infra/substrate/events/notification-episode.js"
 import type { AuthFileAttention, RuntimeAuthView } from "../../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -142,10 +142,13 @@ describe("auth attention publisher", () => {
 
   test("an offer of the same attention waits out the backoff, and shutdown cancels the retry", async () => {
     let attempts = 0
+    const backoffMs = 60_000
+    using timers = spyOn(globalThis, "setTimeout")
+    using cleared = spyOn(globalThis, "clearTimeout")
     const publisher = createAuthAttentionPublisher({
       eligibilityKnown: () => true,
       deliver: async () => { attempts += 1; throw new Error("Notification capacity exceeded") },
-      retryDelayMs: () => 10,
+      retryDelayMs: () => backoffMs,
     })
 
     publisher.state(malformed)
@@ -155,9 +158,10 @@ describe("auth attention publisher", () => {
     await flush()
     expect(attempts).toBe(1)
 
+    const retries = timers.mock.calls.flatMap(([, ms], call) => ms === backoffMs ? [timers.mock.results[call]?.value] : [])
+    expect(retries).toHaveLength(1)
     await publisher.dispose()
-    await wait(20)
-    expect(attempts).toBe(1)
+    expect(cleared).toHaveBeenCalledWith(retries[0])
 
     let heldAttempts = 0
     const held = Promise.withResolvers<void>()

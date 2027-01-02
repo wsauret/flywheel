@@ -78,15 +78,18 @@ describe("what the session's store refused", () => {
     { store: "works again", works: true, status: "completed" },
     { store: "still refuses", works: false, status: "failed" },
   ])("gives a command that ended before its machine one end when the store $store", async ({ works, status }) => {
-    const { home, exit } = setup()
+    const { home, exit, sockets } = setup()
     const { store, input } = failingStore("writes")
     store.down = false
-    const { bash, call, machine, registry, stored } = home({ ...input, machine: LATER })
+    let heard = ""
+    const openSocket: typeof sockets.openSocket = (address, events) => sockets.openSocket(address, { ...events, received: (data) => { events.received(data); heard += typeof data === "string" ? data : new TextDecoder().decode(data) } })
+    const { bash, call, machine, registry, stored } = home({ ...input, openSocket, machine: LATER })
     await bash({ command: "make", background: true })
     store.down = true
     await expect(call(writeDefinition, { path: "b.txt", content: "x\n" })).rejects.toThrow("the store is full")
     exit(0)
-    await new Promise((resolve) => { setTimeout(resolve, 20) })
+    await eventually("the end reaches the runtime", () => heard.includes('"settled"'))
+    await new Promise((resolve) => { setImmediate(resolve) })
     store.down = !works
     const told = spyOn(stored.notices, "set")
     machine.ended()

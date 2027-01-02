@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { tmpdir } from "node:os";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
-import { bandFileArguments, classifyBunTestArgs, createShardProgress, defaultHangGuardSeconds, defaultShardCount, failureOutput, fitsWindowsCommandLine, maxHangGuardSeconds, maxShardCount, parseHangGuardSeconds, parseShardCount, planRequestedTests, planTestBands, runTestBands, waitForShardExits } from "../../../scripts/test-parallel.js";
+import { bandFileArguments, bandFileLimit, classifyBunTestArgs, createShardProgress, defaultHangGuardSeconds, defaultShardCount, failureOutput, fitsWindowsCommandLine, maxBandFilesWithoutMemory, maxHangGuardSeconds, maxShardCount, parseHangGuardSeconds, parseShardCount, planRequestedTests, planTestBands, runTestBands, waitForShardExits } from "../../../scripts/test-parallel.js";
 import { sharedRunWorkers } from "../../../scripts/validation-lane.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 
@@ -165,6 +165,15 @@ describe("planTestBands", () => {
   it("splits a single worker's band into contiguous bands in their original order", () => {
     const files = directory("suite", 12);
     expect(planTestBands(files, 1, () => 1, (band) => band.length <= 5)).toEqual([files.slice(0, 4), files.slice(4, 8), files.slice(8)]);
+  });
+});
+
+describe("bandFileLimit", () => {
+  it("shortens the processes of a hosted macOS runner, and not those of a machine with memory for every worker", () => {
+    const gib = 2 ** 30;
+    expect(bandFileLimit(4, 7 * gib)).toBe(maxBandFilesWithoutMemory);
+    expect(bandFileLimit(4, 16 * gib)).toBe(Number.POSITIVE_INFINITY);
+    expect(bandFileLimit(1, 7 * gib)).toBe(Number.POSITIVE_INFINITY);
   });
 });
 

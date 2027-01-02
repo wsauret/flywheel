@@ -13,7 +13,7 @@ import { ensureRemoteIdentity } from "../../../../../src/orchestration/modules/r
 import { ProjectControlFailure, readProjectOffers, addOfferedProject, consumeProjectOffer, controlProject, discoverReleasedProjects, offerProject, decodeMachineRequest, requestProjectCreation, resolveLegacyPlacement, type CreatedProject, type ProjectOffer } from "../../../../../src/protocol/modules/remote/project-creation.js"
 import { attachDeviceChannel } from "../../../../../src/protocol/modules/remote/relay-channel.js"
 import { toBase64Url } from "../../../../../src/protocol/modules/remote/relay-protocol.js"
-import { accountAt, temporaryDirectories } from "../../../../helpers/directories.js"
+import { projectAt, accountAt, temporaryDirectories } from "../../../../helpers/directories.js"
 import { fakeOwnedCommandRunner, ownedCommandResult } from "../../../../helpers/owned-command-fake.js"
 import { startRelayStub } from "./relay-stub.js"
 import { machineName } from "../../../../../src/orchestration/modules/remote/pairing/remote-pairing-exchange.js"
@@ -353,7 +353,7 @@ test("a sealed offer opens exactly the released project once, only for the same 
       device: { ...key, deviceId: key.id }, relay: stub.url, runtimeId: identity.runtimeId, runtimePublicKey: toBase64Url(identity.publicKey),
     })
     await waitFor(() => stub.placements(identity.runtimeId).some(({ id }) => id === identity.runtimeId))
-    return { identity, address, projects }
+    return { identity, address, projects, service }
   }
   const from = await machine("installed")
   const source = from.address()
@@ -370,6 +370,8 @@ test("a sealed offer opens exactly the released project once, only for the same 
   const refuses = (request: Promise<unknown>) => expect(request).rejects.toBeInstanceOf(ProjectControlFailure)
   await refuses(controlProject(destination, target, "open"))
   const peer = { lane: "dev", runtimeId: destination.runtimeId } as const
+  // The service also reads the registry after each write of a pairing store. That work ends first, so only the discovery counts.
+  await from.service.prepareProject(projectAt("/scratch/no-such-project"))
   {
     using list = spyOn(registry, "list")
     using read = spyOn(registry, "read")

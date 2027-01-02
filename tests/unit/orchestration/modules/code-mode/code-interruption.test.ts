@@ -276,17 +276,15 @@ describe("code tool interruption", () => {
     { bash: true, advice: "Keep heavy computation in Bash scratch scripts." },
     { bash: false, advice: "Move heavy computation outside Code Mode." },
   ])("interrupts and settles nested work when heap growth exceeds the budget, and advises within the agent's tools (bash: $bash)", async ({ bash, advice }) => {
-    // A heap reading shows what the last collection found. The small heap of a
-    // real Worker collects while its script allocates. The in-process guest
-    // reads the heap of this whole test process, which holds the garbage of
-    // earlier tests and can go for many seconds without a collection, so each
-    // reading collects first.
+    // The in-process guest would read the heap of this whole test process, which
+    // shrinks by more than the script allocates whenever the garbage of earlier
+    // tests goes. The test scripts each reading instead. The Worker test in
+    // tests/integration/local/ allocates in a real heap.
+    const budget = 8 * 1024 * 1024;
+    let grown = 0;
     const { memoryUsage } = process;
     using _readings = spyOn(process, "memoryUsage").mockImplementation(new Proxy(memoryUsage, {
-      apply(read) {
-        Bun.gc(true);
-        return read();
-      },
+      apply: (read) => ({ ...read(), heapUsed: 100 * 1024 * 1024 + grown }),
     }));
     const started = Promise.withResolvers<void>();
     const observedAbort = Promise.withResolvers<void>();
@@ -295,15 +293,16 @@ describe("code tool interruption", () => {
       await untilAborted(context);
       observedAbort.resolve();
       return { content: "child finalizer", outcome: "interrupted" };
-    }, { bash, limits: { maxHeapDeltaBytes: 8 * 1024 * 1024, heapSampleMs: 5 } });
+    }, { bash, limits: { maxHeapDeltaBytes: budget, heapSampleMs: 5 } });
 
-    // The guest awaits the never-settling child after allocating past the
-    // budget, so the heap watchdog deterministically wins the race instead of
-    // depending on sample timing against a finishing program.
+    // The guest awaits the never-settling child, and the heap passes the budget
+    // only once that child runs, so the watchdog deterministically wins the
+    // race instead of depending on sample timing against a finishing program.
     const outer = run.tool.execute({
-      source: `text("kept item"); console.log("kept line"); const child = tools.slow({}); await Promise.resolve(); const held = []; for (let index = 0; index < 6; index++) { held.push(JSON.stringify("x".repeat(10 * 1024 * 1024))); await Promise.resolve(); } await child; return held.length`,
+      source: `text("kept item"); console.log("kept line"); await tools.slow({})`,
     }, run.context);
     await started.promise;
+    grown = budget + 1;
     const result = await outer;
     await observedAbort.promise;
     expect(result.outcome).toBe("error");

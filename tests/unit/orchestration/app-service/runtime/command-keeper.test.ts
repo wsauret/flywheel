@@ -37,9 +37,12 @@ afterAll(() => jobs.close())
 const STEP = { sessionId: "workflow-paused", conversationId: "agent-step-1" }
 
 /** Resolves once `check` holds: each step below settles through a few
- *  microtasks and one store write. */
+ *  microtasks, one store write, and for a private copy its landing on disk.
+ *  The limit only names a step that never comes, so it is far above the time
+ *  that a busy host needs. */
 async function until(check: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 500 && !check(); attempt++) await Bun.sleep(1)
+  const deadline = performance.now() + 10_000
+  while (!check() && performance.now() < deadline) await Bun.sleep(1)
   expect(check()).toBe(true)
 }
 

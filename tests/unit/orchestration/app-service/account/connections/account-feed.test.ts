@@ -43,7 +43,8 @@ function harness(...ids: string[]) {
   const now = (project: ProjectReading, holderOf?: (root: string) => ProjectHolder | undefined): ProjectReading => ({ ...project, state: stateOf(project.id, holderOf) })
   const changed = async (id: string): Promise<void> => {
     for (const watcher of watchers) watcher(projectAt(id))
-    await Bun.sleep(0)
+    // Not a timer: one takes at least 1.5 ms on Windows, and a memory test makes thousands of changes.
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
   }
   const registry = countStateRequests<Pick<ProjectStates, "list" | "read" | "watch">>({
     list: (holderOf) => known.map((project) => now(project, holderOf)),

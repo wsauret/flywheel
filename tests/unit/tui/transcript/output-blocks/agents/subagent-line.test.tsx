@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { afterEach, expect, it, jest } from "bun:test"
+import { afterEach, expect, it, jest, spyOn } from "bun:test"
 import { TextAttributes } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
@@ -229,6 +229,8 @@ it("keeps every row in place when the agents and then the subagent end, with the
 
 it("counts the time of a working agent and draws no other row again", async () => {
   jest.useFakeTimers({ now: 1_000_000 })
+  // The process-wide count of fake timers also holds what earlier tests left behind, so the test counts the clocks that start here.
+  using clocks = spyOn(globalThis, "setInterval")
   try {
     let reads = 0
     const settled = new Proxy(child("done", "completed", 2, { ...FLASH, durationMs: 9_000 }), { get: (target, key: keyof BackgroundWorkRow) => { if (key === "title") reads += 1; return target[key] } })
@@ -240,7 +242,7 @@ it("counts the time of a working agent and draws no other row again", async () =
     publish([settled, child("works", "completed", 3, { ...FLASH, durationMs: 130_000 })])
     await render.renderOnce()
     expect(rowsOf(render)[4]).toBe("      └ ✓ Goal of works                2m 10s")
-    expect(jest.getTimerCount()).toBeLessThanOrEqual(1)
+    expect(clocks.mock.calls.filter(([, ms]) => ms === 1_000)).toHaveLength(1)
     reads = 0
     jest.advanceTimersByTime(5_000)
     await render.renderOnce()

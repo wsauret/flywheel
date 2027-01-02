@@ -10,6 +10,7 @@ import type { SessionView } from "../session-state.js"
 import { fakeRuntimeConnection } from "../../../test-support/runtime-connection-fixture.js"
 import { detailView, tailWindow } from "../../../../../tests/helpers/runtime-views.js"
 import { recordedQuery, runtimeDispatch, runtimeQuery } from "../../../../../tests/helpers/runtime-dispatch.js"
+import { authView, CONNECTED_PROVIDER } from "../../../test-support/session-connection-fixture.js"
 
 type MutationEvidenceEntry = MutationFilesView["files"][number]
 type SessionContentManifestReference = Parameters<MutationEvidenceReader["open"]>[1]
@@ -95,8 +96,10 @@ export function residentConnection(count: number, bodyBytes = BODY_BYTES, histor
     effortOptions: async () => [],
     sessionBackgroundWork: async () => ({ snapshotPosition: 10, rows: [agentRow("working", "running"), agentRow("done", "completed")] }),
     commandCatalog: async () => ({ revision: 1, builtInCommands: [], offCommands: [], snapshotPosition: 0 }),
+    authStatusSnapshot: async () => ({ snapshotPosition: 0, auth: authView([CONNECTED_PROVIDER]) }),
     statusSnapshot: views, budgetSnapshot: views, questionSnapshot: views,
-  }, base.query)
+  // A refused read starts again after a fraction of a second and signals every view, so a read that no test scripts stays open.
+  }, () => new Promise<never>(() => {}))
   const query = recordedQuery(record, answer)
   /** Records each session activation and release it acknowledges. */
   const claim = async (command: { readonly type: string; readonly sessionId: string }) => {
