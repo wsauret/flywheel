@@ -30,7 +30,7 @@ function subagentInputSchema(has: CapabilityCheck) {
       },
       description: {
         type: "string",
-        description: "3 to 5 word task label, shown as the subagent's goal.",
+        description: "3 to 5 words that say what the subagent finds out or does, such as 'Judge compaction harm, part 2'. Never only IDs, file names or a number.",
       },
       rationale: {
         type: "string",
@@ -105,11 +105,11 @@ export function createSubagentTool(deps: SubagentDispatchDeps, has: CapabilityCh
 
 // The guide is adapted from the guide text of opencode `packages/core/src/codemode/agents.ts` at
 // 29036a10c1ef18dee729fa3b8f4ff54dedc5908e (MIT, THIRD-PARTY-NOTICES.md).
-const scriptAgentGuide = (has: CapabilityCheck): string => `\`await agent(prompt, { persona?, label?, schema?, user_messages?, cwd?, max_llm_calls? })\` in a script runs one subagent and waits for it. It has tools and its own session. It receives your approved Design intent. In \`user_messages\`, list the numbers from \`[user message N]\` for messages and answers relevant to this task. Include possible constraints, skip unrelated topics, and omit the list when none apply. Its prompt covers the five points and follows the evidence rule that the \`subagent\` tool states. It resolves to the subagent's handoff object, whose \`summary\` is its report, or with \`schema\` (a JSON Schema) to the checked value. \`persona\` ${has("type:general") ? "is an agent type, `general` by default" : "names an agent type and is required"}, and \`label\` names the subagent on its card. The call rejects when the subagent did not finish. The result of a subagent that completed reaches only the script, so return what you need. One that did not complete, or that still runs when the script ends, also reports to the conversation in a notice.
+const scriptAgentGuide = (has: CapabilityCheck): string => `\`await agent(prompt, { persona?, label?, schema?, user_messages?, cwd?, max_llm_calls? })\` in a script runs one subagent and waits for it. It has tools and its own session. It receives your approved Design intent. In \`user_messages\`, list the numbers from \`[user message N]\` for messages and answers relevant to this task. Include possible constraints, skip unrelated topics, and omit the list when none apply. Its prompt covers the five points and follows the evidence rule that the \`subagent\` tool states. It resolves to the subagent's handoff object, whose \`summary\` is its report, or with \`schema\` (a JSON Schema) to the checked value. \`persona\` ${has("type:general") ? "is an agent type, `general` by default" : "names an agent type and is required"}, and \`label\` says in 3 to 5 words what the subagent finds out or does, such as \`Judge compaction harm, part 2\`, never only IDs, file names or a number. The call rejects when the subagent did not finish. The result of a subagent that completed reaches only the script, so return what you need. One that did not complete, or that still runs when the script ends, also reports to the conversation in a notice.
 
 Calls that start before you await one run together, and the rest wait for a free slot. Use \`Promise.allSettled\`, so that one failure does not lose the other results:
 \`\`\`js
-const settled = await Promise.allSettled(items.map((item) => agent(\`Review \${item.id}\`, { ${has("type:general") ? "" : "persona, "}label: item.id })))
+const settled = await Promise.allSettled(items.map((item) => agent(\`Review \${item.topic}\`, { ${has("type:general") ? "" : "persona, "}label: \`Review \${item.topic}\` })))
 return settled.map((r, i) => r.status === "fulfilled" ? { item: items[i].id, report: r.value.summary } : { failed: items[i].id, reason: String(r.reason) })
 \`\`\`
 Subagents that edit the same files overwrite each other, so give each one its own files. Use agent() when code decides which subagents run and only the combined result matters. ${has("workflow") ? "Use a workflow when a later agent reads an earlier agent's output and the steps must be inspected, resumed or verified. " : ""}Use one direct subagent for one agent's work.`

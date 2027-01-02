@@ -71,6 +71,8 @@ type Change =
   | { readonly kind: "fact"; readonly event: StoredFact }
   /** The live commands of a session changed, those of `toolUseIds`. */
   | { readonly kind: "live"; readonly sessionId: string; readonly toolUseIds: ReadonlySet<string> }
+  /** The active clock of a session started, stopped or moved. */
+  | { readonly kind: "clock"; readonly sessionId: string }
   /** The commands the executor's keeper holds for a session changed. */
   | { readonly kind: "kept"; readonly sessionId: string }
   | { readonly kind: "waits"; readonly sessionId: string }
@@ -96,7 +98,7 @@ interface HeldIndex {
 
 /** Holds the background index of each session a client follows, built once,
  *  and advances it by each change: a stored fact, a change of a runner's live
- *  commands or of the keeper's, and a change of a reply wait. Each change
+ *  commands, of its active clock or of the keeper's commands, and a change of a reply wait. Each change
  *  reads again only the parts of the index it touches, and the owner
  *  publishes each row that changed, whole, or its removal. */
 function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundIndexOwner {
@@ -107,6 +109,9 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
   // Every session's commands are kept, held or not, because the end of a
   // command that started while no index was held routes against them.
   const liveCommands = new Map<string, { readonly source: readonly ActiveBackgroundCommandDescriptor[]; readonly byToolUseId: ReadonlyMap<string, string> }>()
+
+  // The active clock each session in the store showed last, kept for the same reason.
+  const clocks = new Map<string, string>()
 
   function current(index: HeldIndex): boolean {
     return held.get(index.rootId) === index
@@ -181,8 +186,9 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
         // whose command it took up or let go.
         if (tree.role(change.sessionId) !== undefined) mark(index, { kind: "commands", sessionId: change.sessionId, toolUseIds: new Set() })
         return
+      case "clock":
       case "waits":
-        // A root's own wait is no row of its index; only a subagent's wait is.
+        // A root's own clock and wait are no row of its index; only a subagent's are.
         if (tree.role(change.sessionId) === "child") mark(index, { kind: "child", sessionId: change.sessionId })
         return
       case "agents":
@@ -242,7 +248,14 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
   })
   const stopStore = deps.sessionStore.onChange((changed) => {
     for (const sessionId of changed ?? deps.sessionStore.allIds()) {
-      const source = deps.sessionStore.get(sessionId)?.activeBackgroundCommands ?? []
+      const entry = deps.sessionStore.get(sessionId)
+      const clock = entry && `${entry.streamingStartedAt}:${entry.accumulatedActiveMs}`
+      if (clock !== clocks.get(sessionId)) {
+        if (clock === undefined) clocks.delete(sessionId)
+        else clocks.set(sessionId, clock)
+        routeAll({ kind: "clock", sessionId })
+      }
+      const source = entry?.activeBackgroundCommands ?? []
       const previous = liveCommands.get(sessionId)
       // Most store changes, such as a streamed delta, leave the array alone.
       if (source === previous?.source || (source.length === 0 && previous === undefined)) continue
@@ -315,6 +328,7 @@ function createBackgroundIndexOwner(deps: BackgroundIndexOwnerDeps): BackgroundI
       stopWaits()
       for (const index of held.values()) drop(index)
       liveCommands.clear()
+      clocks.clear()
     },
   }
 }
@@ -350,6 +364,7 @@ export function composeBackgroundIndex(deps: {
       startedAgents: deps.startedAgents,
       readSession: deps.readSession,
       liveCommands: (sessionId) => deps.sessionStore.get(sessionId)?.activeBackgroundCommands ?? [],
+      activeClock: (sessionId) => deps.sessionStore.get(sessionId),
       replyWaits: (sessionId) => readReplyWaitViews(deps.reader, async (id) => await deps.readSession(id) ?? null, sessionId),
     }),
     workflowPlacements: workflowPlacements(deps.reader),

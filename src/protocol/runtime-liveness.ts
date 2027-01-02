@@ -489,8 +489,10 @@
  *  heading rank and search keywords. An older peer sends no heading.
  *  Version 146: `reviewTotalsSnapshot` and its session cursor carry the size of
  *  what Review shows. An older runtime rejects the query.
+ *  Version 147: the background row of a subagent that works carries `activeTime`, its active
+ *  time so far. An older runtime sends only its start, which counts waits too.
  */
-export const RUNTIME_PROTOCOL_VERSION = 146
+export const RUNTIME_PROTOCOL_VERSION = 147
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

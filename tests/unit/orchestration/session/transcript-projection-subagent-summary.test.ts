@@ -74,7 +74,7 @@ it.each([
       expect(block.summary).toBe(expected)
       const line = subagentLine(block, undefined)
       expect(subagentHeader(block, line.goal, 0)).toContainEqual({ kind: "model", text: "test high" })
-      if (laterStatus === "completed") expect(line.fact.text).toBe(expected ?? "Completed")
+      if (laterStatus === "completed") expect(line.fact).toEqual({ kind: "state", text: expected ?? "Completed" })
     }
   } finally { await cache.dispose() }
 })

@@ -128,7 +128,7 @@ On every client, a script's file read, file write, file search and web request e
 
 ## PI-INTERACTION-150: A subagent shows its identity and result
 
-A subagent in the parent transcript shows its type in bold accent color, its goal, model, effort and elapsed time. An indented second line shows its state mark and newest call while running or its completion message preview when done. Failed, partial and interrupted agents show the reason, handoff or who stopped them. Its own subagents show under it, joined to it by a line, each with its goal and state. The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
+A subagent in the parent transcript shows its type in bold accent color, its goal, model, effort and elapsed time. An indented second line shows its state mark and newest call while running or its completion message preview when done. Failed, partial and interrupted agents show the reason, handoff or who stopped them. Its own subagents show under it (PI-INTERACTION-330). The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
 
 ## PI-INTERACTION-151: A subagent line fits a narrow width
 
@@ -181,6 +181,10 @@ On every client, consecutive reads of the same kind share one line. Other calls 
 ## PI-INTERACTION-201: Tool rows stay compact
 
 In a terminal tool group, single-line rows sit directly under each other. Opening any row keeps its header in place and adds no space above it. Exactly one blank line separates a visible body from the next row. The last row has no trailing blank line. One equal gap separates top-level transcript entries, also subagents that follow each other. It is one blank line in the terminal, and smaller in a wide web window. Calls inside an open group stay close together. A subagent's quiet line and its own subagents sit directly below its line. Hidden times add no space.
+
+## PI-INTERACTION-330: A subagent's own agents show their type, model and time under it
+
+A line joins a subagent's own agents to the mark on its second line, and each deeper level to its parent's mark. While any of them works, the second line counts those that work, completed and failed. Agents of one parent that share type and model stand under one line that names both. Any other agent names its own. Each row shows its mark, name and working time, and a failed one says so. Times end at one edge. Only the name is cut in a narrow width. A change of state moves no row.
 
 ## PI-INTERACTION-328: One gutter column anchors every transcript entry
 

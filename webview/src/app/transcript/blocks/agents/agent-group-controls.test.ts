@@ -247,7 +247,7 @@ test("the line keeps its nodes while the agent runs, waits, settles, resumes and
     assert.equal(mark(), "waiting")
     same("a reply wait")
     mounted.setIndex([index("child", "running", 1), index("nested", "running", 2, "child"), index("deep", "waiting_on_parent", 3, "nested")])
-    assert.match(mounted.text(), /Goal of nestedRunning.*Goal of deepWaiting on parent/)
+    assert.match(mounted.text(), /2 agents working.*Goal of nestedRunning.*Goal of deepWaiting on parent/)
     same("nested agents arrived")
     mounted.setBlock({ ...group, status: "paused", pausedBy: "person" })
     await settle()
@@ -261,8 +261,11 @@ test("the line keeps its nodes while the agent runs, waits, settles, resumes and
     mounted.click("Actions")
     same("the menu opened")
     mounted.setBlock({ ...group, status: "partial", summary: "Two of three" })
-    assert.match(mounted.text(), /Partial.*Two of three/)
+    assert.match(mounted.text(), /2 agents working.*Two of three/)
     same("a partial end")
+    mounted.setIndex([index("child", "partial", 1), index("nested", "completed", 2, "child"), index("deep", "completed", 3, "nested")])
+    assert.match(mounted.text(), /Partial.*Two of three/)
+    same("the nested agents' end")
     const preview = "Inspected " + "path/".repeat(40) + "last.ts"
     mounted.setBlock({ ...group, status: "completed", duration: 61000, summary: preview })
     assert.ok(mounted.text().includes(preview))
@@ -274,8 +277,8 @@ test("the line keeps its nodes while the agent runs, waits, settles, resumes and
 
 test("nested agents hang under the line at every depth, keep their rows as they change, and open their own sessions", () => {
   const mounted = mountAgentGroup(group)
-  const lines = () => mounted.elements().filter(node => node.properties.class === "agent-line nested")
-  const rails = () => lines().map(line => mounted.elements().filter(node => node.parentNode === line && node.properties.class === "agent-rail").map(node => node.properties["data-rail"]))
+  const lines = () => mounted.elements().filter(node => node.properties.class === "nested-line nested-agent")
+  const rails = () => lines().map(line => mounted.elements().filter(node => node.parentNode?.parentNode === line && node.properties.class === "agent-rail").map(node => node.properties["data-rail"]))
   try {
     assert.equal(lines().length, 0, "the line stands without the index")
     const rows = [index("child", "running", 1), index("first", "running", 2, "child"), index("deep", "failed", 3, "first"), index("second", "completed", 4, "child")] as const
@@ -286,7 +289,7 @@ test("nested agents hang under the line at every depth, keep their rows as they 
     mounted.setIndex([rows[0], { ...rows[1], status: "completed", durationMs: 61_000 }, rows[2], rows[3]])
     assert.match(mounted.text(), /Goal of first1m 1s/)
     assert.deepEqual(lines(), kept)
-    const press = mounted.elements().find(node => node.parentNode === lines()[1] && node.properties.class === "agent-line-open")?.properties.onClick
+    const press = mounted.elements().find(node => node.parentNode?.parentNode === lines()[1] && node.properties.class === "agent-line-open")?.properties.onClick
     assert.ok(typeof press === "function")
     press({})
     assert.deepEqual(mounted.selectedSessions(), ["deep"])
@@ -301,6 +304,35 @@ test("nested agents hang under the line at every depth, keep their rows as they 
   } finally { mounted.dispose() }
 })
 
+test("an agent keeps its nodes when a second one of its type takes both under a group line, which opens nothing, and through every end", () => {
+  const mounted = mountAgentGroup(group)
+  const seat = { persona: "Explorer", model: "flash", effort: "low" }
+  const named = (name: string) => mounted.elements().filter(node => node.properties.class === name)
+  const cells = () => ["nested-line nested-agent", "agent-line-open", "work-mark", "agent-line-goal"].map(name => named(name).find(node => {
+    for (let at: typeof node | null | undefined = node; at; at = at.parentNode) if (at.properties.class === "nested-line nested-agent") return true
+    return false
+  }))
+  try {
+    const first = { ...index("first", "running", 2, "child"), ...seat, activeTime: { recordedMs: 61_000 } }
+    mounted.setIndex([index("child", "running", 1), first])
+    const kept = cells()
+    assert.ok(kept.every(node => node !== undefined))
+    assert.match(mounted.text(), /1 agent working.*Explorer\s·\sGoal of first\s·\sflash low1m 1s/)
+    const second = { ...index("second", "running", 3, "child"), ...seat }
+    mounted.setIndex([index("child", "running", 1), first, second])
+    assert.match(mounted.text(), /2 agents working.*2 Explorer agents ·\sflash lowGoal of first1m 1sGoal of secondRunning/)
+    assert.deepEqual(cells(), kept)
+    const line = named("nested-line nested-group")
+    assert.equal(line.length, 1)
+    assert.ok(mounted.elements().filter(node => node.tag === "button").every(button => button.parentNode?.parentNode !== line[0]))
+    mounted.setIndex([index("child", "running", 1), { ...first, status: "failed", activeTime: undefined, durationMs: 62_000 }, { ...second, status: "completed", durationMs: 5_000 }])
+    assert.match(mounted.text(), /2 Explorer agents ·\sflash lowGoal of firstFailed\s·\s1m 2sGoal of second5s/)
+    assert.doesNotMatch(mounted.text(), /working/)
+    assert.deepEqual(cells(), kept)
+    assert.deepEqual(named("nested-line nested-group"), line)
+  } finally { mounted.dispose() }
+})
+
 test("a change of one agent derives only its own line in a conversation with many subagents", () => {
   const LINES = 200
   let derived: string[] = []
@@ -312,13 +344,13 @@ test("a change of one agent derives only its own line in a conversation with man
   const blocks = Array.from({ length: LINES }, (_, at) => agent(at))
   const rows = blocks.flatMap((_, at) => [
     { ...index(`child-${at}`, "running", at * 2), cardToolUseId: `launch-${at}` },
-    { ...index(`nested-${at}`, "running", at * 2 + 1, `child-${at}`), cardToolUseId: `launch-${at}` },
+    { ...index(`nested-${at}`, "completed", at * 2 + 1, `child-${at}`), cardToolUseId: `launch-${at}` },
   ])
   const mounted = mountToolGroup(blocks)
   const lines = (name: string) => mounted.elements().filter(node => node.properties.class === name)
   try {
     mounted.publish({ backgroundIndex: { status: "ready", rows } })
-    const [held, nested] = [lines("block subagent-block"), lines("agent-line nested")]
+    const [held, nested] = [lines("block subagent-block"), lines("nested-line nested-agent")]
     assert.ok(held.length > 100 && nested.length === held.length, `${held.length} lines stand in the window`)
     derived = []
     mounted.publish({ blocks: blocks.with(LINES - 3, agent(LINES - 3, { activity: { name: "Tested", detail: "one change" } })) })
@@ -327,7 +359,7 @@ test("a change of one agent derives only its own line in a conversation with man
     derived = []
     mounted.publish({ backgroundIndex: { status: "ready", rows: rows.with(LINES * 2 - 1, { ...rows[LINES * 2 - 1]!, status: "failed" }) } })
     assert.match(mounted.text(), new RegExp(`Goal of nested-${LINES - 1}Failed`))
-    assert.deepEqual(derived, [], "the index derives no line of the conversation")
-    assert.deepEqual([lines("block subagent-block"), lines("agent-line nested")], [held, nested])
+    assert.deepEqual([...new Set(derived)], [`agent-${LINES - 1}`], "the index derives only the line whose agents changed")
+    assert.deepEqual([lines("block subagent-block"), lines("nested-line nested-agent")], [held, nested])
   } finally { mounted.dispose() }
 })

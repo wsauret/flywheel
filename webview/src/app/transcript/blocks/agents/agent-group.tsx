@@ -1,22 +1,23 @@
 import { createMemo, createSignal, createUniqueId, Index, Show, useContext } from "solid-js"
 import { Key } from "@solid-primitives/keyed"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../../../src/protocol/client/work/agent-group-summary.js"
-import { MARK_LABELS, nestedAgentWords, type AgentEntry } from "../../../../../../src/protocol/client/work/background-index.js"
+import { MARK_LABELS } from "../../../../../../src/protocol/client/work/background-index.js"
+import type { NestedAgents } from "../../../../../../src/protocol/client/work/nested-agents.js"
 import { childCardFinal, childCardStatus, subagentCardControls } from "../../../../../../src/protocol/client/work/session-controls.js"
-import { ownsSubagent, subagentHeader, subagentLine } from "../../../../../../src/protocol/client/work/subagent-line.js"
+import { ownsSubagent, subagentHeader, subagentLine, type SubagentLine } from "../../../../../../src/protocol/client/work/subagent-line.js"
 import { parseSessionLink } from "../../../../../../src/protocol/client/session/session-links.js"
 import type { FrontendOutputBlock } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import type { RoleAssignmentView } from "../../../../../../src/protocol/auth/role-protocol-types.js"
 import type { StatusView } from "../../../../../../src/protocol/session/status-protocol-types.js"
-import type { WorkflowAgentDetail } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { RowTime, TranscriptClock } from "../../reading/row-time.js"
 import { createSessionReading, type SessionReadingSource } from "../../../../client/reading/session-reading.js"
-import { ClientContext, useClientExtensions } from "../../../client-context.js"
+import { ClientContext } from "../../../client-context.js"
 import { childCancelRequest } from "../../../controls/child-cancel.js"
 import { subagentControl } from "../../../work/subagent-control.js"
 import { WorkMark } from "../../../work/work-mark.js"
 import { actionKey } from "../../../../client/action-key.js"
 import { CARD_ACTION_COPY, CardActionButton, createCardActionMenu, revealOnPress, type CardAction } from "../../../work/card-action-header.js"
+import { NestedLines } from "./nested-lines.js"
 import "../../../../styles/workflow-card.css"
 import "../../../../styles/agent-line.css"
 
@@ -32,7 +33,7 @@ export function AgentGroup(props: {
   roleAssignments: SessionReadingSource<RoleAssignmentView>
   statuses: SessionReadingSource<StatusView>
   /** The agents that hang under a subagent, by the call that launched it. */
-  nestedAgents: SessionReadingSource<readonly AgentEntry[]>
+  nestedAgents: SessionReadingSource<NestedAgents>
   sessionId: string
 }) {
   const client = useContext(ClientContext)
@@ -41,13 +42,13 @@ export function AgentGroup(props: {
   const linkedSession = createMemo(() => parseSessionLink(props.block.linkUri)?.sessionId)
   const status = createSessionReading(() => active() ? linkedSession() : undefined, props.statuses)
   const child = createMemo(() => childCardStatus(status(), props.sessionId))
-  const line = createMemo(() => subagentLine(props.block, child()))
+  const nested = createSessionReading(() => ownsSubagent(props.block) ? props.block.toolUseId : undefined, props.nestedAgents)
+  const line = createMemo(() => subagentLine(props.block, child(), nested()))
   const roles = createSessionReading(() => ownsSubagent(props.block) ? linkedSession() : undefined, props.roleAssignments)
   const header = createMemo(() => {
     const now = agentGroupClockRuns(props.block) ? clock?.now() ?? Date.now() : 0
     return subagentHeader(props.block, line().goal, now, roles())
   })
-  const nested = createSessionReading(() => ownsSubagent(props.block) ? props.block.toolUseId : undefined, props.nestedAgents)
   const initializing = createMemo(() => line().initializing === true)
   const heldSession = createMemo(() => !ownsSubagent(props.block) || childCardFinal(props.block.status) ? undefined : linkedSession())
   const row = createSessionReading(heldSession, {
@@ -81,7 +82,7 @@ export function AgentGroup(props: {
   const quietId = createUniqueId()
   const beside = () => { const id = linkedSession(); return id !== undefined && client?.openChild() === id }
 
-  return <div class="block subagent-block" data-opens={nested()?.length ? "" : undefined}>
+  return <div class="block subagent-block" data-opens={nested() === undefined ? undefined : ""}>
     <RowTime timestamp={props.block.timestamp} />
     <div class="agent-line-own" data-beside={beside() || undefined}>
       <div class="agent-line-root" ref={element => { root = element }}>
@@ -108,35 +109,16 @@ export function AgentGroup(props: {
         {quiet().text}<Show when={quiet().detail}>{detail => <span class="agent-line-provider">{` · ${detail()}`}</span>}</Show>
       </div>}</Show>
     </div>
-    <Key each={nested()} by={entry => entry.row.id}>{entry => <NestedAgent entry={entry()} onSelectSession={props.onSelectSession} />}</Key>
+    <NestedLines lines={nested()?.lines} onSelectSession={props.onSelectSession} />
   </div>
 }
 
-/** One node takes each step and each state in turn. */
-function AgentFact(props: { readonly fact: WorkflowAgentDetail }) {
+/** One node takes each step, each state and the tally of the agents under the line in turn. */
+function AgentFact(props: { readonly fact: SubagentLine["fact"] }) {
+  const tool = () => props.fact.kind === "activity" ? `${props.fact.tool} ` : ""
+  const parts = () => props.fact.kind === "tally" ? props.fact.parts : [{ text: props.fact.text, failed: false }]
   return <span class="agent-line-fact" data-fact={props.fact.kind}>
-    {props.fact.environment === undefined ? "" : `${props.fact.environment} · `}<span class="workflow-card-tool">{props.fact.kind === "activity" ? `${props.fact.tool} ` : ""}</span>{props.fact.text}
+    {props.fact.environment === undefined ? "" : `${props.fact.environment} · `}<span class="workflow-card-tool">{tool()}</span>
+    <Index each={parts()}>{(part, index) => <>{index === 0 ? "" : " ·\xa0"}<span class="agent-line-part" data-failed={part().failed || undefined}>{part().text}</span></>}</Index>
   </span>
-}
-
-/** An agent that the subagent above started, at any depth. */
-function NestedAgent(props: { readonly entry: AgentEntry; readonly onSelectSession: (sessionId: string, label: string) => void }) {
-  const client = useContext(ClientContext)
-  const extensions = useClientExtensions()
-  const row = () => props.entry.row
-  const words = createMemo(() => nestedAgentWords(row()))
-  const open = () => {
-    const { target } = row()
-    if (target?.kind === "session") props.onSelectSession(target.sessionId, words().goal)
-    else if (target !== undefined) extensions.some(extension => extension.openTarget?.(target))
-  }
-  const beside = () => { const { target } = row(); return target?.kind === "session" && client?.openChild() === target.sessionId }
-  return <div class="agent-line nested" data-beside={beside() || undefined} data-opens={props.entry.opens ? "" : undefined}>
-    <Index each={props.entry.rails}>{rail => <span class="agent-rail" data-rail={rail()} />}</Index>
-    <button type="button" class="agent-line-open" aria-current={beside() || undefined} aria-disabled={row().target === undefined || undefined} title={row().target === undefined ? undefined : "Open this agent"} onClick={open}>
-      <WorkMark mark={words().mark} label={MARK_LABELS[words().mark]} />
-      <span class="agent-line-goal">{words().goal}</span>
-      <AgentFact fact={{ kind: words().failed ? "reason" : "state", text: words().fact }} />
-    </button>
-  </div>
 }

@@ -52,7 +52,7 @@ it.each([{ place: "above the reader", scroll: 36 }, { place: "at the live end", 
     expect(shown()).toBe(before)
     for (let step = scroll; step < 48; step++) await result.mockMouse.scroll(5, 5, "up")
     await result.flush()
-    expect(result.captureCharFrame()).toMatch(/• Explorer · Goal of one.*\n │ └ ✓ Completed.*\n └─ ● first.*\n {4}└─ ● deep.*\n[ █▄▀]*\n • Explorer · Goal of two/)
+    expect(result.captureCharFrame()).toMatch(/• Explorer · Goal of one.*\n {3}└ ✓ 2 agents working.*\n {5}└ ● first.*\n {7}└ ● deep.*\n[ █▄▀]*\n • Explorer · Goal of two/)
   } finally {
     result.renderer.destroy()
   }

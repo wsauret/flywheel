@@ -68,7 +68,7 @@ function processStatus(options: RenderBlockOptions) {
 
 export function renderBlock(block: FrontendOutputBlock, options: RenderBlockOptions = {}): string {
   return renderToString(() => createComponent(TranscriptClock.Provider, {
-    value: { now: () => options.now ?? Date.now(), end: () => options.end },
+    value: { now: () => options.now ?? Date.now(), hold() {}, end: () => options.end },
     get children() { return createComponent(ClientContext.Provider, {
       value: fakeClient(),
       get children() { return createComponent(ClientExtensionsProvider, {
@@ -159,7 +159,7 @@ export function renderGroup(children: readonly FrontendOutputBlock[], options: R
     writeSyntaxTheme: "vesper",
   })
   return renderToString(() => createComponent(TranscriptClock.Provider, {
-    value: { now: () => options.now ?? Date.now(), end: id => ends.get(id) ?? options.end },
+    value: { now: () => options.now ?? Date.now(), hold() {}, end: id => ends.get(id) ?? options.end },
     get children() { return createComponent(ToolGroupBlock, { group: timedGroup, tailCanGrow: options.tailCanGrow ?? false, sessionId: "session-1", disclosure, processStatus: processStatus(options), presentation, row: (child, inlineTime) => blockComponent(child(), { ...options, inlineTime }) }) },
   }))
 }

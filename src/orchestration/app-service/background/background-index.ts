@@ -29,6 +29,7 @@ import { endWasSeen, type BackgroundCommandRecord } from "../../../infra/substra
 import type { BackgroundWorkProgress, BackgroundWorkRow, BackgroundWorkStatus } from "../../../protocol/session/background-index-protocol-types.js"
 import type { StoppedBy } from "../../../protocol/runtime/app-service-types.js"
 import type { ActiveBackgroundCommandView, ReplyWaitView } from "../../../protocol/session/status-protocol-types.js"
+import { activeTimeMs } from "../../../protocol/client/work/session-time.js"
 import { workflowProgress, workflowTreeUnits } from "../../../protocol/client/work/workflow/workflow-progress.js"
 import { interruptsRun } from "../../../workflows/run/run-facts.js"
 import type { WorkflowView } from "../../../workflows/view/types.js"
@@ -49,6 +50,7 @@ import { readToolExecutions } from "../../session/runtime-facts/tool-execution-p
 import type { SessionLifecycleState } from "../../session/metadata/types.js"
 import type { WorkflowRunRecord } from "../../session/metadata/workflow-run-record.js"
 import { workflowRunReader } from "../../module-contract/module-catalog.js"
+import type { SessionEntry } from "../../session-store/types.js"
 
 const log = Log.create({ service: "background-index" })
 
@@ -73,6 +75,8 @@ export interface BackgroundIndexDeps {
   readonly readSession: (sessionId: string) => Promise<Session | null | undefined>
   /** The running background work of a session that a runner here holds. */
   readonly liveCommands: (sessionId: string) => readonly ActiveBackgroundCommandView[]
+  /** The active clock of a session that a runner here holds. */
+  readonly activeClock: (sessionId: string) => Pick<SessionEntry, "accumulatedActiveMs" | "streamingStartedAt"> | undefined
   /** The sessions a session waits on for a reply now, from its stored waits. */
   readonly replyWaits: (sessionId: string) => Promise<readonly ReplyWaitView[]>
 }
@@ -178,12 +182,11 @@ type SubagentSession = Extract<Session, { kind: "subagent" }>
 /** The runs and the active time of one child, or why its history does not read. */
 type ChildWork = PromiseSettledResult<ChildSessionWork>
 
-/** The status of a child, and how long it ran once it finished. */
-interface ChildOutcome {
+/** The status of a child, and how long it ran once it finished or works so far. */
+interface ChildOutcome extends Pick<BackgroundWorkRow, "durationMs" | "activeTime"> {
   readonly status: BackgroundWorkStatus
   /** Whether the child admits Cancel, by the rule of its session's row (PI-INTERACTION-095). */
   readonly cancels: boolean
-  readonly durationMs?: number
 }
 
 export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundIndex {
@@ -199,7 +202,9 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
   /** A finished subagent also states how long it worked: the active time that
    *  its session recorded over all of its runs, which its card in the
    *  transcript states too (`settledCardDuration`). A child without a record
-   *  states the time that its runs recorded, as the card does. */
+   *  states the time that its runs recorded, as the card does. One that works
+   *  states the same active time so far. A runner's clock is ahead of the
+   *  record until the episode ends, which can be after the run's end. */
   async function subagentOutcome(childId: string, lifecycleState: SessionLifecycleState, work: ChildWork): Promise<ChildOutcome> {
     return await childReads.read(childId, async () => {
       if (work.status === "rejected") throw work.reason
@@ -209,8 +214,12 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       const continues = ended === undefined && await awaitsContinuation(deps.reader, childId)
       const status = ended ?? unfinishedStatus(lifecycleState, run?.status, continues)
       const cancels = ACTIVE.has(status) || subagentSessionActions(lifecycleState, run === undefined ? undefined : { run }, continues).includes("background.terminate")
+      const clock = deps.activeClock(childId)
+      const openedAt = clock?.streamingStartedAt ?? undefined
+      const recordedMs = Math.max(activeMs, Math.round(clock?.accumulatedActiveMs ?? 0))
+      if (ACTIVE.has(status)) return { status, cancels, activeTime: { recordedMs, ...(openedAt === undefined ? {} : { openedAtMs: Math.round(openedAt) }) } }
       if (!FINISHED.has(status)) return { status, cancels }
-      const durationMs = activeMs || Math.round(runs.reduce((total, each) => total + (each.durationMs ?? 0), 0))
+      const durationMs = Math.round(activeTimeMs(recordedMs, openedAt, Date.now())) || Math.round(runs.reduce((total, each) => total + (each.durationMs ?? 0), 0))
       return { status, cancels, ...(durationMs === 0 ? {} : { durationMs }) }
     }, unread(lifecycleState))
   }
@@ -363,7 +372,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
 
     async function childRow(childId: string, child: SubagentSession, place: ChildPlace, work: ChildWork): Promise<BackgroundWorkRow> {
       sink.links?.add(childId, child.conversationId, work.status === "fulfilled" ? work.value.publicationWindows : [])
-      const { status, cancels, durationMs } = await childOutcome(childId, child, place.parentId, work)
+      const { status, cancels, durationMs, activeTime } = await childOutcome(childId, child, place.parentId, work)
       const toolUseId = place.toolUseId
       const live = toolUseId === undefined ? undefined : deps.liveCommands(place.parentId).find((command) => command.toolUseId === toolUseId)
       // The newest run names its persona and the model it started with, so the row keeps both after the child ends and after a restart.
@@ -380,6 +389,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         target: { kind: "session", sessionId: childId },
         status,
         ...(durationMs === undefined ? {} : { durationMs }),
+        ...(activeTime === undefined ? {} : { activeTime }),
         ...(persona ? { persona } : {}),
         ...(served?.model === undefined ? {} : { model: served.model, ...(served.effort === undefined ? {} : { effort: served.effort }) }),
         ...(live?.roleSessionId === undefined ? {} : { roleSessionId: live.roleSessionId }),

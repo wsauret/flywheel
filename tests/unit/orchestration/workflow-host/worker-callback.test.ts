@@ -68,6 +68,7 @@ describe("a step's command handover", () => {
       startedAgents: readStartedAgentsLive(authority.projectionReader),
       readSession: async (id) => await manager.read(id) ?? undefined,
       liveCommands: () => live,
+      activeClock: () => undefined,
       replyWaits: async () => [],
     })
     const container = fakeContainer([])

@@ -1,32 +1,31 @@
 /** @jsxImportSource @opentui/solid */
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from "solid-js"
-import { Key } from "@solid-primitives/keyed"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, type ComponentProps } from "solid-js"
 import { StyledText, fg as stFg, bold as stBold, type MouseEvent, type TextChunk, type TextRenderable } from "@opentui/core"
 import type { AgentGroupBlock as AgentGroupBlockModel } from "../../../../infra/substrate/events/output-blocks.js"
-import { nestedAgentWords, type AgentEntry } from "../../../../protocol/client/work/background-index.js"
 import { childCardFinal, dispatchInterrupt, resumeMutation, resumeNotice, subagentCardControls, type ChildCardStatus } from "../../../../protocol/client/work/session-controls.js"
-import { ownsSubagent, subagentHeader, subagentLine } from "../../../../protocol/client/work/subagent-line.js"
+import { ownsSubagent, subagentHeader, subagentLine, type SubagentLine } from "../../../../protocol/client/work/subagent-line.js"
 import { agentGroupClockRuns, agentGroupInFlight } from "../../../../protocol/client/work/agent-group-summary.js"
 import { errorMessage } from "../../../../infra/diagnostics/error-message.js"
-import { parseSessionLink, targetLink } from "../../../../protocol/client/session/session-links.js"
-import { MARKS, markColor, RAILS } from "../../../components/activity/background-mark.js"
+import { parseSessionLink } from "../../../../protocol/client/session/session-links.js"
+import { MARKS, markColor, NESTED_RAILS } from "../../../components/activity/background-mark.js"
 import { useClientExtensions } from "../../../context/agent-cards/client-extensions.js"
 import { useNestedAgents } from "../../../context/agent-cards/nested-agents.js"
 import { useNavigateUri } from "../../../context/navigation.js"
 import { useLandingBackground } from "../../../context/transcript/landing-highlight.js"
 import { useSubagentControls } from "../../../context/agent-cards/subagent-controls.js"
 import { useTheme } from "../../../context/theme.js"
+import type { TuiTheme } from "../../../context/theme/tui-theme.js"
 import { useRowWidth } from "../../../context/transcript/row-width.js"
 import { createMeasuredWidth } from "../../../components/layout/create-measured-width.js"
 import { hitsLabel } from "../../../terminal/content-hit.js"
 import { bindStyledTextContent } from "../../../context/find/reactive-text.js"
 import { BlockFrame, BLOCK_GUTTER_WIDTH } from "../block-frame.js"
 import { childProcessControl, primaryProcessControl, processControlChunks, useProcessToggle, type RowProcessControl, rowProcessControl, type RowProcessControls } from "../stop-affordance.js"
-import { useHeaderToggle } from "../use-body-toggle.js"
-import { chunksWidth, fitChunks, textChunksEqual } from "../../../terminal/text.js"
+import { chunksWidth, fitChunks } from "../../../terminal/text.js"
 import { useTickPool } from "../../../context/tick-pool-context.js"
 import { wrapToolRowChunks } from "../tools/tool-row-wrap.js"
-import { agentLineChunks, detailChunks } from "./agent-line.js"
+import { detailChunks, environmentChunks } from "./agent-line.js"
+import { NESTED_INDENT, NestedLines } from "./nested-lines.js"
 
 export interface AgentGroupBlockProps {
   readonly block: AgentGroupBlockModel
@@ -41,7 +40,7 @@ export function AgentGroupBlock(props: AgentGroupBlockProps) {
   return <Show when={extension()} fallback={<SubagentBlock {...props} />}>{(renderer) => renderer().render(props)}</Show>
 }
 
-/** One subagent (PI-INTERACTION-150): its line, its quiet line, and its own agents on the line that leaves its mark. */
+/** One subagent (PI-INTERACTION-150): its line, its quiet line, and its own agents, which hang from the mark of its second line (PI-INTERACTION-330). */
 function SubagentBlock(props: AgentGroupBlockProps) {
   const { theme } = useTheme()
   const navigate = useNavigateUri()
@@ -50,10 +49,10 @@ function SubagentBlock(props: AgentGroupBlockProps) {
   const active = () => agentGroupInFlight(props.block)
   const sessionId = () => parseSessionLink(props.block.linkUri)?.sessionId
   const child = () => { const id = sessionId(); return id === undefined ? undefined : props.childStatus?.(id) }
-  const line = createMemo(() => subagentLine(props.block, child()))
-  const goal = createMemo(() => line().goal)
   const descendants = useNestedAgents(() => props.block.toolUseId)
-  const nested = createMemo(() => ownsSubagent(props.block) ? descendants() : [])
+  const nested = createMemo(() => ownsSubagent(props.block) ? descendants() : undefined)
+  const line = createMemo(() => subagentLine(props.block, child(), nested()))
+  const goal = createMemo(() => line().goal)
   const initializing = createMemo(() => line().initializing === true)
   const controls = useSubagentControls()
   const heldChild = createMemo(() => initializing() || !ownsSubagent(props.block) || childCardFinal(props.block.status) ? undefined : sessionId())
@@ -116,11 +115,13 @@ function SubagentBlock(props: AgentGroupBlockProps) {
     const last = chunks.findLastIndex(({ text }) => text === "\n") + 1
     return new StyledText([...chunks.slice(0, last), ...fitChunks(chunks.slice(last), Math.max(0, measured.width() - chunksWidth(end))), ...end])
   })
+  /** The line to the nested agents, on each row between the mark that it leaves and the first of them. */
+  const rail = createMemo(() => nested() === undefined ? [] : [stFg(theme.textMuted)(" ".repeat(NESTED_INDENT) + NESTED_RAILS.pass[0])])
   const content = createMemo(() => {
     const { mark, fact } = line()
     const prefix = [stFg(theme.borderSubtle)("└ "), stFg(markColor(mark, theme))(`${MARKS[mark]} `)]
-    const detail = detailChunks(fact, theme, theme.textSubtle)
-    if (mark === "done") return new StyledText(wrapToolRowChunks(prefix, detail, measured.width()))
+    const detail = factChunks(fact, theme)
+    if (mark === "done" || fact.kind === "tally") return new StyledText(wrapToolRowChunks(prefix, detail, measured.width(), rail()))
     return new StyledText(fitChunks([...prefix, ...detail], measured.width()))
   })
   const quiet = createMemo(() => {
@@ -129,24 +130,15 @@ function SubagentBlock(props: AgentGroupBlockProps) {
     const { text, detail } = said
     const chunks = [stFg(detail === undefined ? theme.textMuted : theme.textSubtle)(text)]
     if (detail !== undefined) chunks.push(stFg(theme.borderSubtle)(" · "), stFg(theme.textMuted)(detail))
-    return new StyledText(props.block.status === "partial" ? wrapToolRowChunks([], chunks, measured.width()) : fitChunks(chunks, measured.width()))
+    return new StyledText(props.block.status === "partial" ? wrapToolRowChunks(rail(), chunks, measured.width(), rail()) : fitChunks([...rail(), ...chunks], measured.width()))
   })
-  const parentRows = createMemo(() => nested().length ? lineCount(header()) + lineCount(content()) + lineCount(quiet()) : 0)
-  /** Continue the parent rail past every wrapped line before the first child. */
-  const gutter = createMemo(() => {
-    const below = nested()
-    const dot = stFg(theme.textSubtle)("•")
-    if (!below.length) return new StyledText([dot])
-    const rails = below.map((entry) => `\n${entryRails(entry).slice(0, BLOCK_GUTTER_WIDTH)}`).join("")
-    return new StyledText([dot, stFg(theme.textMuted)("\n│".repeat(parentRows() - 1) + rails)])
-  }, undefined, { equals: (a, b) => a !== undefined && b !== undefined && textChunksEqual(a.chunks, b.chunks) })
   const landingBackground = useLandingBackground(() => [props.block.id, props.block.toolUseId])
   function controlAt(event: MouseEvent): RowProcessControl | undefined {
     const text = header().chunks.map((chunk) => chunk.text).join("")
     return shownControls().find((control) => hitsLabel(event, headerText, text, control.label))
   }
   let headerText: TextRenderable | undefined
-  return <BlockFrame gutter={gutter}><box flexDirection="column">
+  return <BlockFrame><box flexDirection="column">
     <box flexDirection="column" backgroundColor={landingBackground() ?? action.background()} {...action.handlers}
       onMouseOver={(event) => { setPointed(true); action.handlers.onMouseOver(event) }}
       onMouseMove={(event) => { setPointed(true); action.handlers.onMouseMove(event) }}
@@ -157,30 +149,15 @@ function SubagentBlock(props: AgentGroupBlockProps) {
       </box>
       <Show when={quiet() !== undefined}><text ref={bindStyledTextContent(() => quiet() ?? new StyledText([]))} overflow="hidden" wrapMode="none" /></Show>
     </box>
-    <Key each={nested()} by={(entry) => entry.row.id}>{(entry) => <NestedAgent entry={entry()} width={measured.width()} />}</Key>
+    <NestedLines lines={nested()?.lines ?? NO_LINES} width={measured.width()} />
   </box></BlockFrame>
 }
 
-const lineCount = (text: StyledText | undefined) => text === undefined ? 0 : 1 + text.chunks.filter(chunk => chunk.text === "\n").length
-const entryRails = ({ rails }: AgentEntry): string => rails.map((rail) => RAILS[rail][0]).join("")
+const NO_LINES: ComponentProps<typeof NestedLines>["lines"] = []
 
-/** An agent that the subagent above started, at any depth. The gutter draws the first columns of its rails. */
-function NestedAgent(props: { readonly entry: AgentEntry; readonly width: number }) {
-  const { theme } = useTheme()
-  const navigate = useNavigateUri()
-  const uri = () => { const { target } = props.entry.row; return target === undefined ? undefined : targetLink(target) }
-  const action = useHeaderToggle(() => navigate !== undefined && uri() !== undefined, () => { const link = uri(); if (link !== undefined) navigate?.(link) })
-  const content = createMemo(() => {
-    const { row } = props.entry
-    const { mark, goal, fact, failed } = nestedAgentWords(row)
-    const name = stFg(action.hovered() ? theme.textBright : theme.text)(goal)
-    const left: TextChunk[] = [
-      stFg(theme.textMuted)(entryRails(props.entry).slice(BLOCK_GUTTER_WIDTH)), stFg(markColor(mark, theme))(MARKS[mark]), stFg(theme.text)(" "),
-      action.hovered() ? stBold(name) : name,
-    ]
-    return new StyledText(agentLineChunks(left, { kind: failed ? "reason" : "state", text: fact }, props.width, theme))
-  })
-  return <box selectable={false} width="100%" backgroundColor={action.background()} {...action.handlers}>
-    <text ref={bindStyledTextContent(content)} overflow="hidden" wrapMode="none" />
-  </box>
+function factChunks(fact: SubagentLine["fact"], theme: TuiTheme): TextChunk[] {
+  if (fact.kind !== "tally") return detailChunks(fact, theme, theme.textSubtle)
+  return [...environmentChunks(fact.environment, theme), ...fact.parts.flatMap(({ text, failed }, index) => [
+    ...(index === 0 ? [] : [stFg(theme.textMuted)(" · ")]), stFg(failed ? theme.error : theme.textMuted)(text),
+  ])]
 }

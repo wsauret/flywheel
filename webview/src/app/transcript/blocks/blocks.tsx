@@ -23,7 +23,8 @@ import { questionRecordRows } from "../../../client/questions/question-answer.js
 import { QuestionImage } from "./message/question-image.js"
 import { mergeableRead, readRowLabel, readRowPath, showsMadePicture, type CallLine } from "../../../../../src/protocol/client/chat/transcript/tool-run-category.js"
 import { ToolOutcome, toolRowDetail } from "./tool-outcome.js"
-import { COMMAND_END_LABELS, type AgentEntry } from "../../../../../src/protocol/client/work/background-index.js"
+import { COMMAND_END_LABELS } from "../../../../../src/protocol/client/work/background-index.js"
+import type { NestedAgents } from "../../../../../src/protocol/client/work/nested-agents.js"
 import type { PresentedWebBlock, TurnFold } from "../../../client/session/residents/tool-runs.js"
 import { turnFoldSummary } from "../../../client/session/residents/turn-folds.js"
 import type { SessionReadingSource } from "../../../client/reading/session-reading.js"
@@ -96,7 +97,7 @@ export interface BlockProps {
   /** The status of a child that an agent group card shows. */
   statuses: SessionReadingSource<StatusView>
   /** The agents that hang under a subagent's line, by the call that launched it. */
-  nestedAgents: SessionReadingSource<readonly AgentEntry[]>
+  nestedAgents: SessionReadingSource<NestedAgents>
   /** Live text for this block, when it is a tool that is still running. */
   streaming?: FrontendToolStreamingText | undefined
   processStatus?: ProcessStatus | undefined

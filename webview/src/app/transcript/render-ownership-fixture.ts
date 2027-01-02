@@ -31,7 +31,7 @@ import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeS
 import { createReadingPlaces, type ReadingPlaces } from "../../client/reading/reading-place.js"
 import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
-import { createNestedAgentsFeed } from "../../../../src/protocol/client/work/background-index.js"
+import { createNestedAgentsFeed } from "../../../../src/protocol/client/work/nested-agents.js"
 import { agentGroupClient } from "./blocks/agents/agent-group-fixture.js"
 
 type HostNode = ReturnType<typeof createElement>
@@ -310,7 +310,7 @@ export function mountTimedRows(initial: readonly FrontendOutputBlock[]) {
     publish(initial)
     const root = createElement("root")
     insert(root, createComponent(TranscriptClock.Provider, {
-      value: { now: () => 100000, running: timing.running, end: id => { endReads++; return timing.end(id) } },
+      value: { now: () => 100000, hold: timing.hold, running: timing.running, end: id => { endReads++; return timing.end(id) } },
       get children() { return For({
         each: initial,
         children: (block: FrontendOutputBlock) => createComponent(RowTime, { timestamp: block.timestamp, id: blockIdentity(block) }),
@@ -435,7 +435,7 @@ export function mountActivityStatus(initial: ActivityFrame = DEFAULT_ACTIVITY_FR
       get when(): string | undefined { return frame().sessionId },
       keyed: true as const,
       children: (_sessionId: string) => createComponent(TranscriptClock.Provider, {
-        value: { now: () => frame().now ?? Date.now(), end: () => undefined },
+        value: { now: () => frame().now ?? Date.now(), hold() {}, end: () => undefined },
         get children() { return createComponent(ActivityStatus, {
           get state() { return { streamingOutputChars: 0, ...frame() } },
         }) },

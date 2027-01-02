@@ -52,13 +52,25 @@ describe("subagent line", () => {
       .toEqual({ mark: "waiting", goal: "Trace the issue", fact: { kind: "state", text: "Waiting on parent" } })
   })
 
+  it("tallies its own agents in place of its step or result while one of them works, and keeps its mark", () => {
+    const nested = { lines: [], working: 2, done: 1, failed: 1 }
+    const child = { waitingOn: undefined, environmentLabel: "cloud" }
+    const active: AgentGroupBlock = { ...base, status: "active", activity: { name: "Read", detail: "a.ts" } }
+    const parts = [{ text: "2 agents working", failed: false }, { text: "1 done", failed: false }, { text: "1 failed", failed: true }]
+    expect(subagentLine(active, child, nested)).toEqual({ mark: "running", goal: "Trace the issue", fact: { kind: "tally", environment: "cloud", parts } })
+    expect(subagentLine(active, child, { ...nested, working: 0 })).toEqual(subagentLine(active, child))
+    const failed: AgentGroupBlock = { ...base, status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "" } }
+    expect(subagentLine(failed, undefined, nested)).toEqual({ mark: "failed", goal: "Trace the issue", fact: { kind: "tally", parts }, quiet: { text: "Rate limited" } })
+    expect(subagentLine({ ...base, status: "completed", summary: "Fixed" }, undefined, { ...nested, working: 0 }).fact).toEqual({ kind: "state", text: "Fixed" })
+  })
+
   it("names the persona until the launch states a goal, and live work before the first call", () => {
     const initializing: AgentGroupBlock = { ...base, status: "pending", duration: 0, model: "" }
     expect(subagentLine(initializing, undefined)).toEqual({ mark: "waiting", goal: "Trace the issue", fact: { kind: "state", text: "Initializing..." }, initializing: true })
     expect(subagentLine({ ...initializing, description: INITIALIZING_DESCRIPTION }, undefined).goal).toBe("Explorer")
     expect(subagentLine({ ...base, status: "active", linkUri: "flywheel://session/child", duration: 0, activity: { name: "Read", detail: "earlier.ts" } }, undefined).fact)
       .toEqual({ kind: "activity", tool: "Read", text: "earlier.ts" })
-    expect(subagentLine({ ...base, status: "completed", duration: 0 }, undefined).fact.text).toBe("Completed")
+    expect(subagentLine({ ...base, status: "completed", duration: 0 }, undefined).fact).toEqual({ kind: "state", text: "Completed" })
     expect(subagentLine({ ...base, status: "active" }, undefined).fact).toEqual({ kind: "state", text: "Working" })
   })
 

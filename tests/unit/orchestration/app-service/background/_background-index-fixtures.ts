@@ -60,6 +60,8 @@ function project(temporaryDirectory: (prefix: string) => string) {
   const manager = createSessionManager({ ...projectFolders(dir), executionCwd: dir, store })
   const sessions = new Map<string, SessionRecord>()
   const live = new Map<string, readonly ActiveBackgroundCommandView[]>()
+  // The active clock of each session that a runner here holds.
+  const clocks = new Map<string, { readonly accumulatedActiveMs: number; readonly streamingStartedAt: number | null }>()
   // Every session the index read in full, in order.
   const sessionReads: string[] = []
   // A read of a session named here answers what it read only once its gate opens.
@@ -96,13 +98,14 @@ function project(temporaryDirectory: (prefix: string) => string) {
     startedAgents: readStartedAgentsLive(reader),
     readSession,
     liveCommands: (sessionId) => live.get(sessionId) ?? [],
+    activeClock: (sessionId) => clocks.get(sessionId),
     // The waits the sessions store, read as the runtime's index reads them.
     replyWaits: (sessionId) => readReplyWaitViews(reader, async (id) => await readSession(id) ?? null, sessionId),
   })
   const indexOver = (reader: LocalSqliteEventStore) => indexOn(asAsyncEventReadSurface(reader))
   const facts = (sessionId: string) => createSessionFactWriter({ sessionId, writer: asAsyncEventWriter(store) })
   return {
-    dir, store, manager, sessions, live, sessionReads, gates, refusals, readSession, indexOn,
+    dir, store, manager, sessions, live, clocks, sessionReads, gates, refusals, readSession, indexOn,
     async workflow(startMember = false) {
       await manager.createChat({ id: "chat", conversationId: "conversation", name: "Chat" })
       await publishTestWorkflow(manager, { id: "workflow", description: "Implement", launchedFrom: { parentSessionId: "chat", conversationId: "conversation", toolUseId: "toolu_workflow" } })
@@ -138,6 +141,7 @@ function project(temporaryDirectory: (prefix: string) => string) {
     /** The index a runtime that started again builds: a new store handle and nothing live. */
     restarted: () => {
       live.clear()
+      clocks.clear()
       return indexOver(open())
     },
     /** Opens a wait of `waiterSessionId` on `addressee`, which the sessions
@@ -255,7 +259,7 @@ export function backgroundIndexFixtures() {
       snapshotPosition: () => patches.length,
       sessionStore: options.sessionStore ?? {
         onChange: (listener) => { liveChanged = listener; return () => {} },
-        get: (sessionId) => chatEntry({ activeBackgroundCommands: fixture.live.get(sessionId) ?? [] }),
+        get: (sessionId) => chatEntry({ activeBackgroundCommands: fixture.live.get(sessionId) ?? [], ...fixture.clocks.get(sessionId) ?? { accumulatedActiveMs: 0, streamingStartedAt: null } }),
         allIds: () => [...fixture.live.keys()],
       },
       onKeptChange: (listener) => { keptChanged = listener; return () => {} },

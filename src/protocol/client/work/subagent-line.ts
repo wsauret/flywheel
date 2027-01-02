@@ -5,16 +5,24 @@ import { formatElapsed } from "../format.js"
 import { agentGroupInitializing } from "./agent-group-summary.js"
 import type { BackgroundMark } from "./background-index.js"
 import { markdownPreview } from "./markdown-preview.js"
+import { nestedTally, type NestedAgents } from "./nested-agents.js"
 import { runStatusLabel, type ChildCardStatus } from "./session-controls.js"
 import { activeTimeMs } from "./session-time.js"
 import { environmentMark, workflowAgentDetail, type WorkflowAgentDetail } from "./workflow/workflow-card.js"
+
+/** How many of a subagent's own agents work and ended, in place of its step, state or result (PI-INTERACTION-330). */
+interface NestedTallyFact {
+  readonly kind: "tally"
+  readonly environment?: string
+  readonly parts: ReturnType<typeof nestedTally>
+}
 
 /** One subagent in the transcript of the session that started it (PI-INTERACTION-150). */
 export interface SubagentLine {
   readonly mark: BackgroundMark
   readonly goal: string
-  /** The latest activity, state or recorded completion preview under the header. */
-  readonly fact: WorkflowAgentDetail
+  /** The latest activity, state or recorded completion preview under the header, or the tally of its own agents. */
+  readonly fact: WorkflowAgentDetail | NestedTallyFact
   /** Why the subagent failed with what the provider said, what a partial one handed over, or who or what interrupted it. */
   readonly quiet?: { readonly text: string; readonly detail?: string }
   /** Whether the subagent has not started its first turn, so nothing opens and nothing controls it yet. */
@@ -40,7 +48,7 @@ function workingFact(block: AgentGroupBlock, child: ChildCardStatus | undefined)
 const INTERRUPTION_LABELS = { unexpected_exit: UNEXPECTED_EXIT_LABEL, resumed: RESUMED_LABEL } as const satisfies { readonly [I in Interruption]: string }
 
 /** The mark, the fact and the quiet line of the state that the runtime settled. */
-function lineState(block: AgentGroupBlock, child: ChildCardStatus | undefined): Omit<SubagentLine, "goal"> {
+function lineState(block: AgentGroupBlock, child: ChildCardStatus | undefined): Omit<SubagentLine, "goal" | "fact"> & { readonly fact: WorkflowAgentDetail } {
   switch (block.status) {
     case "pending":
     case "active":
@@ -74,9 +82,12 @@ export function ownsSubagent(block: AgentGroupBlock): boolean {
   return !block.copied && !(block.status === "interrupted" && block.interruption === "resumed")
 }
 
-/** The line of one subagent run, from its card and what its child reports now. */
-export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | undefined): SubagentLine {
-  return { goal: subagentGoal(block), ...lineState(block, child) }
+/** The line of one subagent run, from its card, what its child reports now, and the agents under it. */
+export function subagentLine(block: AgentGroupBlock, child: ChildCardStatus | undefined, nested?: NestedAgents): SubagentLine {
+  return {
+    goal: subagentGoal(block), ...lineState(block, child),
+    ...(nested === undefined || nested.working === 0 ? {} : { fact: { kind: "tally", ...environmentMark(child ?? {}), parts: nestedTally(nested) } }),
+  }
 }
 
 interface HeaderPart {

@@ -1,6 +1,5 @@
-/* The owning run wraps. Its nested rows keep their compact goal and state. */
-.subagent-block, .agent-line { --agent-step: var(--fw-gutter); --agent-rail-x: var(--fw-marker-x); --agent-turn: 50%; }
-.subagent-block { --agent-text: var(--fw-text); --agent-line-height: calc(var(--fw-s6) + 2px); --card-action-size: var(--fw-s6); margin-block: calc(var(--entry-reach) - var(--fw-s1) - var(--agent-text) * (var(--fw-leading-tight) - var(--fw-letters)) / 2); }
+/* The owning run wraps. The agents under it keep one compact line each. */
+.subagent-block { --nested-x: calc(var(--fw-gutter) + var(--fw-marker-x) + var(--fw-s2)); --nested-group-height: 30px; --agent-text: var(--fw-text); --agent-line-height: calc(var(--fw-s6) + 2px); --card-action-size: var(--fw-s6); margin-block: calc(var(--entry-reach) - var(--fw-s1) - var(--agent-text) * (var(--fw-leading-tight) - var(--fw-letters)) / 2); }
 /* The last nested line stands in the middle of its height, which is more than its words need. */
 .subagent-block[data-opens] { margin-bottom: calc(var(--entry-reach) - (var(--agent-line-height) - var(--agent-text) * var(--fw-letters)) / 2); }
 .agent-line-root { position: relative; min-width: 0; }
@@ -9,7 +8,6 @@
 .agent-line-open[aria-disabled="true"] { cursor: default; }
 /* The ring stays inside the line, clear of the quiet line under it. */
 .agent-line-open:focus-visible { outline-offset: -2px; }
-.agent-line-open > .work-mark { align-self: stretch; display: grid; place-items: center; }
 .agent-line-own .agent-line-open { flex-direction: column; align-items: stretch; gap: 0; padding: var(--fw-s1) var(--fw-s2) var(--fw-s1) var(--fw-gutter); overflow-wrap: anywhere; }
 .agent-line-header, .agent-line-fact { color: var(--fw-fg-muted); font-variant-numeric: tabular-nums; }
 .agent-line-persona { color: var(--fw-link); font-weight: bold; }
@@ -19,9 +17,8 @@
 /* A mark on a text baseline would hang below the line and make it taller. */
 .agent-line-status > .work-mark > .icon { display: block; }
 .agent-line-status::before { content: ""; position: absolute; left: 0; top: 0; height: 0.5lh; width: var(--fw-s2); border: 0 solid var(--fw-hairline); border-width: 0 0 1px 1px; border-end-start-radius: var(--fw-radius); }
-.nested .agent-line-goal { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nested .agent-line-fact { flex: none; margin-inline-start: auto; padding-inline-start: var(--fw-s3); white-space: nowrap; }
-.agent-line-fact[data-fact="reason"] { color: var(--fw-error); }
+.agent-line-fact[data-fact="reason"], .agent-line-part[data-failed], .nested-state[data-failed] { color: var(--fw-error); }
+.agent-line-fact[data-fact="tally"] .agent-line-part { white-space: nowrap; }
 
 /* A handoff wraps in full. A failure stays on one row, with or without provider detail. */
 .agent-line-quiet { position: relative; margin-top: calc(-1 * var(--fw-s1)); padding: 0 var(--fw-s2) var(--fw-s1) var(--fw-gutter); overflow-wrap: anywhere; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); }
@@ -30,24 +27,63 @@
 .agent-line-provider { color: var(--fw-fg-muted); }
 
 /* The subagent that stands in the panel: one band behind its line and its quiet line. */
-.agent-line-own[data-beside], .agent-line.nested[data-beside] { border-radius: var(--fw-radius); background: var(--fw-list-active-bg); }
+.agent-line-own[data-beside], .nested-agent[data-beside] { border-radius: var(--fw-radius); background: var(--fw-list-active-bg); }
 
-/* The outer rail passes the whole run, including a wrapped result and any failure detail. */
 .agent-line-own { position: relative; }
 .agent-line-own::after {
   content: ""; position: absolute; left: var(--fw-marker-x); top: var(--fw-s3); transform: translate(-50%, -50%); width: 6px; height: 6px; border-radius: var(--fw-radius-pill); background: var(--fw-fg-muted); pointer-events: none;
 }
-.subagent-block[data-opens] > .agent-line-own::before, .agent-line[data-opens] .work-mark::after {
-  content: ""; position: absolute; left: calc(var(--fw-marker-x) - 0.5px); top: var(--fw-s4); bottom: 0; border-inline-start: 1px solid var(--fw-hairline); pointer-events: none;
+
+/* The agents under the line (PI-INTERACTION-330). A rail runs from the centre of the mark that it leaves, so a level is
+   the turn and half a mark. The first digit of a group stands where the centre of a mark would. */
+/* The first column is as wide as the longest line, so the times end at one edge. Each line still takes a press across the row. */
+.nested-lines { display: grid; grid-template-columns: fit-content(100%) 1fr; --agent-step: var(--fw-s4); --agent-rail-x: 0px; --agent-turn: 50%; font-size: var(--agent-text); line-height: var(--fw-leading-tight); color: var(--fw-fg-muted); font-variant-numeric: tabular-nums; -webkit-touch-callout: none; user-select: none; }
+.nested-item { display: contents; }
+.nested-line { position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.nested-line-main { display: flex; min-width: 0; min-height: var(--agent-line-height); padding-inline-start: var(--nested-x); }
+.nested-line-main > .agent-rail:last-of-type { width: var(--fw-s2); }
+.nested-line-main > .agent-rail:last-of-type::before { right: 0; }
+/* The press area reaches the whole row. The tooltip of a titled button takes its ::after and its position. */
+.nested-agent .agent-line-open { position: static; gap: calc(var(--fw-gutter) - var(--fw-marker-x) - var(--fw-s2)); padding-inline-start: 0; }
+.nested-agent .agent-line-open::before { content: ""; position: absolute; inset: 0; border-radius: var(--fw-radius); }
+.nested-agent .agent-line-open:focus-visible { outline: none; }
+.nested-agent .agent-line-open:focus-visible::before { outline: 1px solid var(--fw-focus); outline-offset: -2px; }
+.nested-agent .work-mark { align-self: stretch; display: grid; place-items: center; }
+/* Only the name gives up width. */
+.nested-words { flex: 1 1 auto; min-width: 0; color: var(--fw-fg-muted); display: grid; grid-template-columns: auto minmax(0, auto) auto 1fr; white-space: nowrap; }
+.nested-persona { grid-area: 1 / 1; }
+.nested-words > .agent-line-goal { grid-area: 1 / 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nested-words > .nested-model { grid-area: 1 / 3; }
+.nested-end { grid-area: 1 / 4; display: flex; justify-content: flex-end; padding-inline-start: var(--fw-s3); }
+.nested-time { text-align: end; }
+.nested-time::after { content: attr(data-room); display: block; height: 0; overflow: hidden; visibility: hidden; }
+.nested-group { --agent-turn: calc(var(--nested-group-height) / 2); }
+.nested-group > .nested-line-main { min-height: var(--nested-group-height); }
+/* A wrapped line stands clear of the rail that leaves the first digit. */
+.nested-group-words { position: relative; flex: 1 1 auto; min-width: 0; padding: calc((var(--nested-group-height) - 1lh) / 2) var(--fw-s2) calc((var(--nested-group-height) - 1lh) / 2) calc(var(--fw-s1) + var(--fw-s3)); text-indent: calc(-1 * var(--fw-s3)); }
+.nested-group-words > .nested-model { display: inline-block; max-width: 100%; text-indent: 0; overflow-wrap: anywhere; }
+.subagent-block[data-opens] .agent-line-status > .work-mark::after, .nested-agent[data-opens] .work-mark::after, .nested-group-words::after, .subagent-block[data-opens] .agent-line-quiet::before {
+  content: ""; position: absolute; left: calc(var(--fw-s2) - 0.5px); bottom: 0; border-inline-start: 1px solid var(--fw-hairline); pointer-events: none;
 }
-.agent-line[data-opens] .work-mark::after { left: calc(var(--fw-s2) - 0.5px); top: calc(50% + var(--fw-s3) - 2px); }
+.subagent-block[data-opens] .agent-line-status > .work-mark::after { top: calc(var(--fw-s4) + 2px); bottom: calc(-1 * var(--fw-s1)); }
+.nested-agent[data-opens] .work-mark::after { top: calc(50% + var(--fw-s3) - 2px); }
+.nested-group-words::after { top: calc((var(--nested-group-height) + 1lh) / 2); }
+/* The rail passes the quiet line, whose words then start with the words above them. */
+.subagent-block[data-opens] .agent-line-quiet { padding-inline-start: calc(var(--nested-x) + var(--fw-s4)); }
+.subagent-block[data-opens] .agent-line-quiet::before { left: calc(var(--nested-x) - 0.5px); top: 0; }
+@container pane (width < 40rem) {
+  .nested-words { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .nested-words > .nested-model { grid-area: 2 / 1 / auto / -1; white-space: normal; overflow-wrap: anywhere; }
+  .nested-separator { display: none; }
+  .nested-end { grid-column: 3; }
+}
 
 /* Reserve the controls' width so hover and keyboard focus never rewrap the header. */
 .agent-line-controls, .agent-line-menu { display: none; flex: none; align-items: center; gap: var(--fw-s2); }
 .agent-line-controls { padding-inline: var(--fw-s1) var(--fw-s2); }
 .agent-line-controls > .workflow-action { min-height: 24px; }
 @media (hover: hover) {
-  :is(.agent-line-own, .agent-line.nested):hover:has(.agent-line-open:not([aria-disabled="true"], [aria-current])) { background: var(--fw-list-hover); border-radius: var(--fw-radius); }
+  :is(.agent-line-own, .nested-agent):hover:has(.agent-line-open:not([aria-disabled="true"], [aria-current])) { background: var(--fw-list-hover); border-radius: var(--fw-radius); }
   @container pane (min-width: 40rem) {
     /* The controls follow the header (PI-INTERACTION-151). Each call changes the line below, so that line lends the
        button no width and cannot move them. It still paints across the row, and a press anywhere in the row opens the agent. */

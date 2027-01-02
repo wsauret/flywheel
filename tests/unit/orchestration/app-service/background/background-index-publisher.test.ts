@@ -388,6 +388,27 @@ describe("the background index owner", () => {
     expect(rows).toEqual(byId(await fixture.index.rows("chat")))
   })
 
+  test("a subagent's clock publishes its own row when it starts or stops, and other changes of its session read nothing", async () => {
+    const fixture = await chatWithWork()
+    const counter = countStateRequests(asAsyncEventReadSurface(fixture.store))
+    const owned = ownedIndex(fixture, { reader: counter.reader })
+    await owned.owner.snapshot("chat")
+    const change = async (sessionId: string, clock?: { readonly accumulatedActiveMs: number; readonly streamingStartedAt: number | null }) => {
+      if (clock !== undefined) fixture.clocks.set(sessionId, clock)
+      owned.patches.length = 0
+      counter.take()
+      owned.liveChanged(sessionId)
+      await owned.settled()
+      return owned.patches.flatMap(({ payload }) => payload.kind === "background.row.updated" ? [[payload.row.id, payload.row.activeTime]] : [])
+    }
+    expect(await change("explorer", { accumulatedActiveMs: 2_000, streamingStartedAt: 9_000 })).toEqual([["explorer", { recordedMs: 2_000, openedAtMs: 9_000 }]])
+    expect(await change("explorer")).toEqual([])
+    expect(counter.take()).toEqual([])
+    expect(await change("explorer", { accumulatedActiveMs: 3_000, streamingStartedAt: null })).toEqual([["explorer", { recordedMs: 3_000 }]])
+    // The chat's own clock is no row of its index.
+    expect(await change("chat", { accumulatedActiveMs: 1, streamingStartedAt: 1 })).toEqual([])
+  })
+
   test("a command that starts while no index is held and ends after a hold is reported as ended", async () => {
     const fixture = await chatWithWork()
     const owned = ownedIndex(fixture)

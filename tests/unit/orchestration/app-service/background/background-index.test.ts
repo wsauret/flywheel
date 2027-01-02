@@ -143,6 +143,27 @@ describe("the background index of a chat", () => {
     expect(byId(await fixture.restarted().rows("chat")).find((row) => row.id === "reviewer")).toMatchObject({ status: "failed", durationMs: 505_000 })
   })
 
+  test("the time of a resumed subagent leaves out the wait before the resume, and its end continues that time in either order of the two records", async () => {
+    const fixture = await chatWithWork()
+    const reviewer = async () => byId(await fixture.index.rows("chat")).find((row) => row.id === "reviewer")!
+    // It started long ago, worked for 127 seconds, waited, and works again since five seconds.
+    fixture.worked("reviewer", 127_000)
+    expect(await reviewer()).toMatchObject({ status: "running", startedAtMs: 250, activeTime: { recordedMs: 127_000 } })
+    const openedAt = Date.now() - 5_000
+    fixture.clocks.set("reviewer", { accumulatedActiveMs: 127_000, streamingStartedAt: openedAt })
+    expect((await reviewer()).activeTime).toEqual({ recordedMs: 127_000, openedAtMs: openedAt })
+
+    await fixture.endRun("reviewer", "completed")
+    const ended = await reviewer()
+    expect(ended).not.toHaveProperty("activeTime")
+    // The session records its time only after the run's end.
+    expect(ended.durationMs).toBeGreaterThanOrEqual(132_000)
+    expect(ended.durationMs).toBeLessThan(142_000)
+    fixture.clocks.delete("reviewer")
+    fixture.worked("reviewer", 132_400)
+    expect(await reviewer()).toMatchObject({ status: "completed", durationMs: 132_400 })
+  })
+
   test("reads a child that waits on its parent as waiting on the parent, an interrupted child with a wait as interrupted, and a partial run as partial", async () => {
     const fixture = await chatWithWork()
     fixture.sessions.set("chat", { ...fixture.sessions.get("chat")!, children: ["reviewer", "finished", "paused", "budget"] })

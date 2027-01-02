@@ -53,12 +53,3 @@ export function head(state: WorkflowAgentState, role: "phaseName" | "agentName",
     stFg(theme.text)(" ".repeat(Math.max(0, width - displayWidth(name)))),
   ]
 }
-
-/** Nested entries share their compact goal and state layout at every depth. */
-export function agentLineChunks(goal: readonly TextChunk[], fact: WorkflowAgentDetail, width: number, theme: AgentLineTheme): TextChunk[] {
-  const right = detailChunks(fact, theme)
-  const gap = 2
-  const start = Math.max(0, Math.min(Math.max(Math.floor(width * 0.4), chunksWidth(goal) + gap), width - chunksWidth(right)))
-  const shown = fitChunks(goal, Math.max(0, start - gap))
-  return [...shown, stFg(theme.text)(" ".repeat(start - chunksWidth(shown))), ...fitChunks(right, width - start)]
-}

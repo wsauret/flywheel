@@ -12,7 +12,8 @@ import type { ClientViewState } from "../../client/session/view-state.js"
 import { Block, type BlockProps, createToolPresentation, TurnFoldBlock } from "./blocks/blocks.js"
 import { localMessage, type LocalMessage } from "./blocks/message/local-message.js"
 import { actionKey } from "../../client/action-key.js"
-import { backgroundRows, createNestedAgentsFeed } from "../../../../src/protocol/client/work/background-index.js"
+import { backgroundRows } from "../../../../src/protocol/client/work/background-index.js"
+import { createNestedAgentsFeed } from "../../../../src/protocol/client/work/nested-agents.js"
 import { useClient, useClientExtensions } from "../client-context.js"
 import { ToolGroupBlock } from "./blocks/tools/tool-group.js"
 import { IntroCard } from "./intro-card.js"
@@ -642,7 +643,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const question = createQuestionLanding(() => props.hidden || paging() === "paused" ? undefined : sessionId(), () => { void fontsReady.then(attemptRestore) })
 
   return (
-    <TranscriptClock.Provider value={{ now: timing.now, end: timing.end, running: timing.running }}>
+    <TranscriptClock.Provider value={{ now: timing.now, hold: timing.hold, end: timing.end, running: timing.running }}>
     <div class="transcript-shell">
       <div class="transcript" ref={(el) => (scroller = el)} onScroll={onScroll} inert={state().opening !== undefined}>
         <div class="transcript-content" ref={(el) => (content = el)}>

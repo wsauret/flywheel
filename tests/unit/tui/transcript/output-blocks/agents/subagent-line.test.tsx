@@ -1,5 +1,5 @@
 /** @jsxImportSource @opentui/solid */
-import { afterEach, expect, it } from "bun:test"
+import { afterEach, expect, it, jest } from "bun:test"
 import { TextAttributes } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
@@ -8,7 +8,7 @@ import type { RuntimeSessionDetailView } from "../../../../../../src/protocol/se
 import type { SubagentControls } from "../../../../../../src/tui/context/agent-cards/subagent-controls.js"
 import { SubagentControlsProvider } from "../../../../../../src/tui/context/agent-cards/subagent-controls.js"
 import { AgentGroupBlock as AgentBlock } from "../../../../../../src/tui/transcript/output-blocks/agents/agent-group-block.js"
-import type { BackgroundIndexState, NestedAgentsFeed } from "../../../../../../src/protocol/client/work/background-index.js"
+import type { BackgroundIndexState } from "../../../../../../src/protocol/client/work/background-index.js"
 import type { BackgroundWorkRow } from "../../../../../../src/protocol/session/background-index-protocol-types.js"
 import { createNestedAgents, NestedAgentsProvider } from "../../../../../../src/tui/context/agent-cards/nested-agents.js"
 import type { ChildCardStatus } from "../../../../../../src/protocol/client/work/session-controls.js"
@@ -132,56 +132,132 @@ it("puts the controls on the identity line also where it is full, without moving
   expect(opened).toEqual([])
 })
 
-it("hangs the agents of a subagent under it at every depth, also when they arrive late, and opens them", async () => {
-  const child = (id: string, status: BackgroundWorkRow["status"], startedAtMs: number, parentRowId?: string): BackgroundWorkRow => ({
-    id, kind: "subagent", status, startedAtMs, title: `Goal of ${id}`, cardToolUseId: "dispatch", target: { kind: "session", sessionId: id }, ...(parentRowId === undefined ? {} : { parentRowId }),
-  })
-  const [index, setIndex] = createSignal<BackgroundIndexState>({ status: "loading" })
-  const [block, setBlock] = createSignal<AgentGroupBlock>({ ...base, status: "partial" })
-  let railReads = 0
-  function countedFeed(): NestedAgentsFeed {
-    const feed = createNestedAgents(index)
-    return {
-      get: feed.get,
-      subscribe: (id, notify) => feed.subscribe(id, entries => notify(entries?.map(entry => ({
-        ...entry, get rails() { railReads++; return entry.rails },
-      })))),
-    }
-  }
+const child = (id: string, status: BackgroundWorkRow["status"], startedAtMs: number, fields: Partial<BackgroundWorkRow> = {}): BackgroundWorkRow => ({
+  id, kind: "subagent", status, startedAtMs, title: `Goal of ${id}`, cardToolUseId: "dispatch", parentRowId: "root", target: { kind: "session", sessionId: id }, ...fields,
+})
+const ROOT: BackgroundWorkRow = { id: "root", kind: "subagent", title: "Root", status: "running", startedAtMs: 1, cardToolUseId: "dispatch" }
+const FLASH = { persona: "Explorer", model: "kimi-k3.2-flash", effort: "low" }
+const ASTRA = { model: "gpt-6.3-astra", effort: "medium" }
+
+/** A subagent's block with the background index of its chat. */
+async function renderFamily(initial: AgentGroupBlock, rows: readonly BackgroundWorkRow[], width: number) {
+  const [index, setIndex] = createSignal<BackgroundIndexState>({ status: "ready", rows: [ROOT, ...rows] })
+  const [block, setBlock] = createSignal(initial)
   const opened: string[] = []
-  const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => 70, report() {} }}>
-    <NestedAgentsProvider value={countedFeed()}><NavigationProvider value={(uri) => { opened.push(uri) }}>
-      <AgentBlock block={block()} />
+  const render = await testRender(() => <TickPoolProvider><ThemeProvider mode="dark"><RowWidthProvider value={{ width: () => width, report() {} }}>
+    <NestedAgentsProvider value={createNestedAgents(index)}><NavigationProvider value={(uri) => { opened.push(uri) }}>
+      <AgentBlock block={block()} childStatus={() => ({ waitingOn: undefined, environmentLabel: "cloud" })} />
     </NavigationProvider></NestedAgentsProvider>
-  </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width: 70, height: 10 })
+  </RowWidthProvider></ThemeProvider></TickPoolProvider>, { width, height: 32 })
   renders.push(render)
   await render.renderOnce()
-  const alone = rowsOf(render)
-  expect(alone).toHaveLength(3)
-  setIndex({ status: "ready", rows: [child("root", "partial", 1), { ...child("first", "running", 2, "root"), title: "Goal of **first**\nin two lines" }, child("deep", "waiting_on_parent", 3, "first"), { ...child("second", "completed", 4, "root"), durationMs: 65_000 }] })
-  await render.renderOnce()
-  const rows = rowsOf(render)
-  expect(rows[0]).toBe(alone[0])
-  expect(rows.slice(1)).toEqual([
-    "│ └ ‖ Partial",
-    "│ Fixed the issue",
-    expect.stringMatching(/^├─ ● Goal of first +Running$/),
-    expect.stringMatching(/^│ {2}└─ ○ Goal of deep +Waiting on parent$/),
-    expect.stringMatching(/^└─ ✓ Goal of second +1m 5s$/),
+  return { render, opened, setBlock, block, publish: (next: readonly BackgroundWorkRow[]) => setIndex({ status: "ready", rows: [ROOT, ...next] }) }
+}
+
+const MIXED = [
+  child("callers", "completed", 2, { ...FLASH, title: "Find every caller of the reconnect timer in the relay and the phone host", durationMs: 260_000 }),
+  child("retry", "completed", 3, { persona: "Advisor", model: "claude-opus-5.6", effort: "low", title: "Compare three retry schedules", durationMs: 187_000 }),
+  child("limit", "waiting_on_parent", 4, { ...ASTRA, persona: "Implementer", title: "Limit the retry delay and retry at once after a wake" }),
+  child("tests", "completed", 5, { ...FLASH, parentRowId: "limit", title: "List the tests that wait on the old delay", durationMs: 72_000 }),
+  child("windows", "failed", 6, { ...ASTRA, persona: "General", title: "Reproduce the sleep bug on Windows", durationMs: 41_000 }),
+  child("draft", "completed", 7, { ...FLASH, title: "Check how the phone keeps its draft", durationMs: 36_000 }),
+]
+
+it("groups the agents under a subagent by type and model, hangs each level from its parent's mark, and ends the times at one edge", async () => {
+  const { render, opened } = await renderFamily(base, MIXED, 100)
+  expect(rowsOf(render)).toEqual([
+    "• Explorer · Trace rendering · model high · 7s",
+    "  └ ● cloud · 1 agent working · 4 done · 1 failed",
+    "    ├ 2 Explorer agents · kimi-k3.2-flash low",
+    "    │ ├ ✓ Find every caller of the reconnect timer in the relay and the phone host            4m 20s",
+    "    │ └ ✓ Check how the phone keeps its draft                                                    36s",
+    "    ├ ✓ Advisor · Compare three retry schedules · claude-opus-5.6 low                          3m 7s",
+    "    ├ ○ Implementer · Limit the retry delay and retry at … · gpt-6.3-astra medium  Waiting on parent",
+    "    │ └ ✓ Explorer · List the tests that wait on the old delay · kimi-k3.2-flash low          1m 12s",
+    "    └ ✗ General · Reproduce the sleep bug on Windows · gpt-6.3-astra medium             Failed · 41s",
   ])
-  await render.mockMouse.click(rows[4]!.indexOf("deep"), 4)
-  expect(opened).toEqual(["flywheel://session/deep"])
-  expect(railReads).toBeGreaterThan(0)
-  railReads = 0
-  setBlock({ ...block(), duration: 8000 })
+  expect(spanWith(render, "1 failed")?.fg.equals(resolvedTheme.error)).toBe(true)
+  expect(spanWith(render, "Failed")?.fg.equals(resolvedTheme.error)).toBe(true)
+  const persona = spanWith(render, "Advisor")
+  expect(persona?.fg.equals(resolvedTheme.accent)).toBe(true)
+  expect((persona?.attributes ?? 0) & TextAttributes.BOLD).toBe(TextAttributes.BOLD)
+  // A group has no session, and a row opens its own.
+  await render.mockMouse.click(10, 2)
+  expect(opened).toEqual([])
+  await render.mockMouse.click(10, 7)
+  expect(opened).toEqual(["flywheel://session/tests"])
+})
+
+it("gives the model its own line in a narrow terminal, and cuts only the name", async () => {
+  const { render } = await renderFamily(base, MIXED, 60)
+  expect(rowsOf(render).slice(1)).toEqual([
+    "  └ ● cloud · 1 agent working · 4 done · 1 failed",
+    "    ├ 2 Explorer agents · kimi-k3.2-flash low",
+    "    │ ├ ✓ Find every caller of the reconnect timer …  4m 20s",
+    "    │ └ ✓ Check how the phone keeps its draft            36s",
+    "    ├ ✓ Advisor · Compare three retry schedules        3m 7s",
+    "    │   claude-opus-5.6 low",
+    "    ├ ○ Implementer · Limit the retry de…  Waiting on parent",
+    "    │ │ gpt-6.3-astra medium",
+    "    │ └ ✓ Explorer · List the tests that wait on th…  1m 12s",
+    "    │     kimi-k3.2-flash low",
+    "    └ ✗ General · Reproduce the sleep bug on …  Failed · 41s",
+    "        gpt-6.3-astra medium",
+  ])
+})
+
+it("keeps every row in place when the agents and then the subagent end, with the rail unbroken past wrapped and quiet lines", async () => {
+  const twenty = (status: BackgroundWorkRow["status"]) => Array.from({ length: 20 }, (_, at) => child(`read-${at}`, status, at + 2, { ...FLASH, ...(status === "completed" ? { durationMs: 60_000 + at * 1000 } : { activeTime: { recordedMs: 60_000 + at * 1000 } }) }))
+  const { render, setBlock, publish } = await renderFamily(base, twenty("running"), 60)
+  const running = rowsOf(render)
+  expect(running).toHaveLength(23)
+  expect(running[1]).toBe("  └ ● cloud · 20 agents working")
+  expect(running[2]).toBe("    └ 20 Explorer agents · kimi-k3.2-flash low")
+  publish(twenty("completed"))
   await render.renderOnce()
-  expect(rowsOf(render)[0]).toEndWith("8s")
-  expect(railReads).toBe(0)
-  setBlock({ ...block(), description: "Trace how a transcript row keeps its height across a reconnect", summary: "Fixed the height of the transcript and verified that the scroll position stays where the reader left it." })
+  expect(rowsOf(render)[1]).toBe("  └ ● cloud · Read src/file.ts")
+  expect(rowsOf(render).slice(2)).toEqual(running.slice(2).map((row) => row.replace("●", "✓")))
+  setBlock({ ...base, status: "completed", summary: "Fixed the height of the transcript and verified that the scroll position stays." })
   await render.renderOnce()
-  const wrapped = rowsOf(render)
-  expect(wrapped.slice(1, 5).map(row => row[0])).toEqual(["│", "│", "│", "│"])
-  expect(wrapped.slice(5)).toEqual(rows.slice(3))
+  const ended = rowsOf(render)
+  expect(ended.slice(1, 4)).toEqual(["  └ ✓ Fixed the height of the transcript and verified that", "    │ the scroll position stays.", running[2]!])
+  expect(ended.slice(3)).toEqual(running.slice(2).map((row) => row.replace("●", "✓")))
+  setBlock({ ...base, status: "error", failure: { title: "Failed", message: "Rate limited", guidance: "" } })
+  await render.renderOnce()
+  expect(rowsOf(render).slice(1, 4)).toEqual(["  └ ✗ Failed", "    │ Rate limited", running[2]!])
+})
+
+it("counts the time of a working agent and draws no other row again", async () => {
+  jest.useFakeTimers({ now: 1_000_000 })
+  try {
+    let reads = 0
+    const settled = new Proxy(child("done", "completed", 2, { ...FLASH, durationMs: 9_000 }), { get: (target, key: keyof BackgroundWorkRow) => { if (key === "title") reads += 1; return target[key] } })
+    const { render, publish } = await renderFamily(base, [settled, child("works", "running", 3, { ...FLASH, activeTime: { recordedMs: 127_000, openedAtMs: 999_000 } })], 60)
+    expect(rowsOf(render).slice(3)).toEqual(["      ├ ✓ Goal of done                     9s", "      └ ● Goal of works                 2m 8s"])
+    jest.advanceTimersByTime(2_000)
+    await render.renderOnce()
+    expect(rowsOf(render)[4]).toBe("      └ ● Goal of works                2m 10s")
+    publish([settled, child("works", "completed", 3, { ...FLASH, durationMs: 130_000 })])
+    await render.renderOnce()
+    expect(rowsOf(render)[4]).toBe("      └ ✓ Goal of works                2m 10s")
+    expect(jest.getTimerCount()).toBeLessThanOrEqual(1)
+    reads = 0
+    jest.advanceTimersByTime(5_000)
+    await render.renderOnce()
+    expect(reads).toBe(0)
+  } finally { jest.useRealTimers() }
+})
+
+it("shows the agents that arrive late under a subagent, and a workflow in its own words", async () => {
+  const { render, publish } = await renderFamily({ ...base, status: "partial" }, [], 70)
+  const alone = rowsOf(render)
+  expect(alone).toEqual(["• Explorer · Trace rendering · model high · 7s", "  └ ‖ Partial", "  Fixed the issue"])
+  publish([child("old", "completed", 2, { title: "Goal of **old**\nin two lines" }), child("flow", "running", 3, { kind: "workflow", title: "Review the change" })])
+  await render.renderOnce()
+  expect(rowsOf(render)).toEqual([
+    alone[0]!, "  └ ‖ cloud · 1 agent working · 1 done", "    │ Fixed the issue",
+    "    ├ ✓ Goal of old      Completed", "    └ ● Review the change  Running",
+  ])
 })
 
 it("dispatches admitted Interrupt and person Resume, preserving the held detail across line updates", async () => {

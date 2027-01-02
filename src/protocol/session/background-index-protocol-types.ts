@@ -42,6 +42,10 @@ export const BackgroundWorkRowSchema = Schema.Struct({
   /** How long a finished command or subagent ran. A subagent counts the
    *  time of its runs only, not a wait between a run and its resume. */
   durationMs: Schema.optionalKey(Milliseconds),
+  /** The time that a subagent which works now has worked, so a client can count it on (`activeTimeMs`): what its ended
+   *  episodes took, and when the open one began. No `openedAtMs` while its clock rests. Its `durationMs` later
+   *  continues this time. Absent when its history does not read. */
+  activeTime: Schema.optionalKey(Schema.Struct({ recordedMs: Milliseconds, openedAtMs: Schema.optionalKey(Milliseconds) })),
   /** The exit code of a finished command that reported one. */
   exitCode: Schema.optionalKey(Schema.Int),
   /** The row of the child that started this row. Absent on a top-level row. */

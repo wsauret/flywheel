@@ -15,7 +15,6 @@ import { lostWithLane } from "../runtime/connection-failures.js"
 import { releaseAfterLastRead } from "../session/held-read-release.js"
 import { formatDuration, formatElapsed } from "../format.js"
 import { createSessionReadingFamily, type SessionReadingFamily, type SessionViewStore } from "../session/session-reading-family.js"
-import { markdownPreview } from "./markdown-preview.js"
 import { WAITING_ON_PARENT } from "./session-controls.js"
 
 /** The background index of one followed session. Loading lasts only until
@@ -47,6 +46,9 @@ const GROUP_OF = {
   running: "working", waiting_on_parent: "working", failed: "failed", interrupted: "unfinished", partial: "unfinished",
   completed: "finished", stopped: "finished", cancelled: "finished", ended: "finished",
 } as const satisfies { readonly [S in BackgroundWorkStatus]: WorkGroupKind }
+
+/** Whether an agent works: it runs or waits on its parent. */
+export const agentWorks = (row: BackgroundWorkRow): boolean => GROUP_OF[row.status] === "working"
 
 /** How many families of a long Finished group show before the person asks for the rest. */
 const FINISHED_PREVIEW = 5
@@ -93,93 +95,35 @@ function workGroups<Item>(items: readonly Item[], groupOf: (item: Item) => WorkG
   })
 }
 
-const isAgent = (row: BackgroundWorkRow): boolean => row.kind !== "command"
+export const isAgent = (row: BackgroundWorkRow): boolean => row.kind !== "command"
 
 const byStart = (a: BackgroundWorkRow, b: BackgroundWorkRow): number => a.startedAtMs - b.startedAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-/** The runtime leaves the order to its clients. A row whose parent is not in
- *  `rows` is a root. */
-function agentFamilies(rows: readonly BackgroundWorkRow[]): readonly (readonly AgentEntry[])[] {
+/** The agents of `rows` in start order, by the agent that started them. The runtime leaves the order to its clients. A
+ *  row whose parent is not in `rows` is a root, under `undefined`. */
+export function agentChildren(rows: readonly BackgroundWorkRow[]): ReadonlyMap<string | undefined, readonly BackgroundWorkRow[]> {
   const agents = rows.filter(isAgent).toSorted(byStart)
   const ids = new Set(agents.map((row) => row.id))
-  const children = Map.groupBy(agents, (row) => row.parentRowId !== undefined && ids.has(row.parentRowId) ? row.parentRowId : undefined)
-  const family = (row: BackgroundWorkRow, above: readonly AgentRail[], own: readonly AgentRail[]): readonly AgentEntry[] => {
-    const nested = children.get(row.id) ?? []
-    const below = [...above, ...own.map((rail): AgentRail => rail === "tee" ? "pass" : "none")]
-    return [
-      { row, rails: [...above, ...own], opens: nested.length > 0 },
-      ...nested.flatMap((child, index) => family(child, below, [index === nested.length - 1 ? "elbow" : "tee"])),
-    ]
-  }
-  return (children.get(undefined) ?? []).map((root) => family(root, [], []))
+  return Map.groupBy(agents, (row) => row.parentRowId !== undefined && ids.has(row.parentRowId) ? row.parentRowId : undefined)
 }
 
-/** The agents under the subagent of a session's own whose family `rows` holds. An entry that did not change keeps the
- *  object of `shown`, and a list that did not change is `shown`, so a client redraws only what changed. */
-function nestedAgents(rows: readonly BackgroundWorkRow[], shown: readonly AgentEntry[] | undefined): readonly AgentEntry[] | undefined {
-  const family = agentFamilies(rows).findLast((entries) => entries.length > 1)
-  if (family === undefined) return undefined
-  const held = new Map(shown?.map((entry) => [entry.row, entry]))
-  const nested = family.slice(1).map((entry) => {
-    const before = held.get(entry.row)
-    return before !== undefined && before.opens === entry.opens && before.rails.join(" ") === entry.rails.join(" ") ? before : entry
+/** The items that hang from one line, each followed by what hangs from it, with the cells that join it to that line. */
+export function hangingRows<Item>(items: readonly Item[], below: (item: Item) => readonly Item[], above: readonly AgentRail[] = []): readonly { readonly item: Item; readonly rails: readonly AgentRail[]; readonly opens: boolean }[] {
+  return items.flatMap((item, index) => {
+    const last = index === items.length - 1
+    const nested = below(item)
+    return [{ item, rails: [...above, last ? "elbow" : "tee"], opens: nested.length > 0 }, ...hangingRows(nested, below, [...above, last ? "none" : "pass"])]
   })
-  return nested.length === shown?.length && nested.every((entry, index) => entry === shown[index]) ? shown : nested
 }
 
-/** The nested agents of one transcript, read by the launching call of a line. A subagent that started none has no
- *  entry. A publication reaches only the lines whose family changed (ARCH-SUBSTRATE-017). */
-export interface NestedAgentsFeed {
-  get(toolUseId: string): readonly AgentEntry[] | undefined
-  subscribe(toolUseId: string, listener: (nested: readonly AgentEntry[] | undefined) => void): () => void
-}
-
-export function createNestedAgentsFeed(): NestedAgentsFeed & { publish(rows: readonly BackgroundWorkRow[]): void } {
-  let held: ReadonlySet<BackgroundWorkRow> = new Set()
-  // Every row of a family names the card of its root, so one call groups a subagent with all that hangs under it.
-  const families = new Map<string, Set<BackgroundWorkRow>>()
-  const lines = new Map<string, readonly AgentEntry[]>()
-  const listeners = new Map<string, Set<(nested: readonly AgentEntry[] | undefined) => void>>()
-  return {
-    get: (toolUseId) => lines.get(toolUseId),
-    subscribe(toolUseId, listener) {
-      const line = listeners.get(toolUseId) ?? new Set()
-      listeners.set(toolUseId, line.add(listener))
-      return () => {
-        line.delete(listener)
-        if (line.size === 0 && listeners.get(toolUseId) === line) listeners.delete(toolUseId)
-      }
-    },
-    // A changed row is a new object, so the rows that kept their identity are not read.
-    publish(rows) {
-      const next = new Set(rows)
-      const changed = new Set<string>()
-      for (const row of held) {
-        if (next.has(row) || !isAgent(row)) continue
-        families.get(row.cardToolUseId)?.delete(row)
-        changed.add(row.cardToolUseId)
-      }
-      for (const row of rows) {
-        if (held.has(row) || !isAgent(row)) continue
-        const family = families.get(row.cardToolUseId) ?? new Set()
-        families.set(row.cardToolUseId, family.add(row))
-        changed.add(row.cardToolUseId)
-      }
-      held = next
-      const told: string[] = []
-      for (const toolUseId of changed) {
-        const family = families.get(toolUseId)
-        if (family?.size === 0) families.delete(toolUseId)
-        const shown = lines.get(toolUseId)
-        const nested = nestedAgents([...family ?? []], shown)
-        if (nested === shown) continue
-        if (nested === undefined) lines.delete(toolUseId)
-        else lines.set(toolUseId, nested)
-        told.push(toolUseId)
-      }
-      for (const toolUseId of told) for (const listener of listeners.get(toolUseId) ?? []) listener(lines.get(toolUseId))
-    },
-  }
+/** Each root with every agent under it. */
+function agentFamilies(rows: readonly BackgroundWorkRow[]): readonly (readonly AgentEntry[])[] {
+  const children = agentChildren(rows)
+  const below = (row: BackgroundWorkRow) => children.get(row.id) ?? []
+  return (children.get(undefined) ?? []).map((row) => [
+    { row, rails: [], opens: children.has(row.id) },
+    ...hangingRows(below(row), below).map(({ item, rails, opens }) => ({ row: item, rails, opens })),
+  ])
 }
 
 /** The Agents tab from the rows of an index in any order. A family, which is
@@ -252,7 +196,7 @@ export function agentsHeader(state: BackgroundIndexState | undefined, shown?: Ag
   if (state?.status === "loading" && !hasQuestion) return shown && { ...shown, updating: true }
   const rows = backgroundRows(state)
   if (!hasQuestion && !state?.pullRequests?.length && !state?.pullRequestsFailed && !rows.some(isAgent)) return undefined
-  const working = rows.filter((row) => isAgent(row) && GROUP_OF[row.status] === "working").length
+  const working = rows.filter((row) => isAgent(row) && agentWorks(row)).length
   return { working, label: working === 0 ? "Agents" : `${working} working` }
 }
 
@@ -313,20 +257,6 @@ export interface AgentRowWords {
 /** What stands on the row of either kind of agent and over an opened one, and its state in words. */
 export function agentState(row: Pick<BackgroundWorkRow, "status" | "progress">) {
   return { mark: MARK_OF[row.status], word: STATUS_LABELS[row.status], plain: row.status === "running" && row.progress === undefined }
-}
-
-interface NestedAgentWords {
-  readonly mark: BackgroundMark
-  readonly goal: string
-  readonly fact: string
-  readonly failed: boolean
-}
-
-/** The mark, the goal and the one fact of an agent under a subagent's line: how long it ran, or its state in words.
- *  The index holds no current step (ARCH-PROTOCOL-069). */
-export function nestedAgentWords(row: BackgroundWorkRow): NestedAgentWords {
-  const { mark, word } = agentState(row)
-  return { mark, goal: markdownPreview(row.title) || row.title, fact: row.status === "completed" && row.durationMs !== undefined ? formatElapsed(row.durationMs) : word, failed: row.status === "failed" }
 }
 
 function workflowRowWords(row: BackgroundWorkRow): AgentRowWords {

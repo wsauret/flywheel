@@ -2,8 +2,8 @@
 
 import { Spinner } from "@tui/components/activity/spinner.js"
 import { useTheme } from "@tui/context/theme"
-import { createRenderEffect, type Accessor, type JSX } from "solid-js"
-import type { RGBA, StyledText, TextRenderable } from "@opentui/core"
+import type { Accessor, JSX } from "solid-js"
+import type { RGBA, TextRenderable } from "@opentui/core"
 import { allowSelectionStartWithoutContent } from "@tui/terminal/selection.js"
 
 /** The dot every rendering block is prefaced with - the same glyph tool calls use. */
@@ -21,8 +21,6 @@ interface BlockFrameProps {
    * an animated spinner, resolving back to the static dot when it flips false.
    * Undefined keeps the gutter static - the default for every non-agent block. */
   active?: Accessor<boolean>
-  /** What the gutter draws in place of the dot, one line for each row of the content. */
-  gutter?: Accessor<StyledText>
   /** The content's background, such as a landing mark; undefined paints none. */
   background?: RGBA
 }
@@ -30,7 +28,7 @@ interface BlockFrameProps {
 /**
  * Prefaces a rendering block with a static dot and indents its content to a
  * single shared gutter. This is the one mechanism for the dot and the indent --
- * the dot is never reactive and varies only where a block draws a `gutter`. The gutter is one text
+ * the dot is never reactive and never varies by block. The gutter is one text
  * that spans the block's full height, so every gutter cell is a selection START
  * zone but never selection CONTENT (allowSelectionStartWithoutContent): a drag
  * that begins there can highlight into the adjacent block (including
@@ -59,12 +57,8 @@ export function BlockFrame(props: BlockFrameProps) {
       {props.active?.() ? (
         <Spinner color={theme.success} isActive={props.active} width={BLOCK_GUTTER_WIDTH} />
       ) : (
-        // A row mounted during a jump paints before OpenTUI composes text children. A `content` prop would turn a
-        // StyledText into a string, so the element takes it here.
-        <text width={BLOCK_GUTTER_WIDTH} flexShrink={0} fg={theme.textSubtle} overflow="hidden" wrapMode="none" ref={(el: TextRenderable) => {
-          allowSelectionStartWithoutContent(el)
-          createRenderEffect(() => { el.content = props.gutter?.() ?? BLOCK_DOT })
-        }} />
+        // A row mounted during a jump paints before OpenTUI composes text children.
+        <text content={BLOCK_DOT} width={BLOCK_GUTTER_WIDTH} flexShrink={0} fg={theme.textSubtle} overflow="hidden" wrapMode="none" ref={(el: TextRenderable) => { allowSelectionStartWithoutContent(el) }} />
       )}
     </box>
   )

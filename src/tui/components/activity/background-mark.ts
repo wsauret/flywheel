@@ -9,7 +9,12 @@ export function markColor(mark: BackgroundMark, theme: Pick<TuiTheme, "primary" 
   return mark === "running" ? theme.primary : mark === "done" ? theme.success : mark === "failed" ? theme.error : theme.textMuted
 }
 
-/** The line to a nested row, on the first line of the row and on each line after it. */
+/** The line to a row of the agents list, on the first line of the row and on each line after it. */
 export const RAILS = {
   pass: ["│  ", "│  "], tee: ["├─ ", "│  "], elbow: ["└─ ", "   "], none: ["   ", "   "],
+} as const satisfies { readonly [R in AgentRail]: readonly [string, string] }
+
+/** The same for an agent under a subagent in the transcript, where a level is as wide as a mark and its space. */
+export const NESTED_RAILS = {
+  pass: ["│ ", "│ "], tee: ["├ ", "│ "], elbow: ["└ ", "  "], none: ["  ", "  "],
 } as const satisfies { readonly [R in AgentRail]: readonly [string, string] }

@@ -29,7 +29,8 @@ export function BlockTime(props: {
 /** Publishes only changed temporal meanings, not fresh transcript objects. */
 export function createTranscriptTiming(clockRunning: Accessor<boolean>) {
   const [now, setNow] = createSignal(Date.now())
-  createEffect(on(clockRunning, running => {
+  const [holds, setHolds] = createSignal(0)
+  createEffect(on(createMemo(() => clockRunning() || holds() > 0), running => {
     if (!running) return
     setNow(Date.now())
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -42,6 +43,10 @@ export function createTranscriptTiming(clockRunning: Accessor<boolean>) {
   const running = createSelector(runningIds, (id: string, ids) => ids.has(id))
   return {
     now,
+    hold() {
+      setHolds(count => count + 1)
+      onCleanup(() => setHolds(count => count - 1))
+    },
     end: (id: string) => ends[id],
     running,
     publish(endTimes: ReadonlyMap<string, number | undefined>, ids: ReadonlySet<string>) {
@@ -54,6 +59,8 @@ export function createTranscriptTiming(clockRunning: Accessor<boolean>) {
 /** The transcript owns one clock. Only running time labels subscribe to it. */
 export const TranscriptClock = createContext<{
   now: Accessor<number>
+  /** Keeps the clock running until the reactive owner of the call ends, also while the session of the transcript rests. */
+  hold: () => void
   end: (id: string) => number | undefined
   running?: (id: string) => boolean
 }>()
