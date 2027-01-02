@@ -1,0 +1,38 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 1228,1230
+src/protocol/modules/review/index.ts
+  h_4b47e9e4a8b456 89-90
+webview/src/app/screens/module-strips.tsx
+  h_4b47e9e4a8b456 12,32-33,36-37
+webview/src/app/toolbar/readings/header-readings.tsx
+  h_4b47e9e4a8b456 12,27-28,64,80,92,205-206
+webview/src/app/toolbar/toolbar-budget.test.tsx
+  h_4b47e9e4a8b456 305-326
+webview/src/app/toolbar/toolbar.tsx
+  h_4b47e9e4a8b456 182-183
+webview/src/modules/review/header-totals.css
+  h_4b47e9e4a8b456 1,3-4,6-8,10,12,16-17,20-22
+webview/src/modules/review/header-totals.tsx
+  h_4b47e9e4a8b456 2,5,7,18,22-24
+webview/src/modules/review/index.ts
+  h_4b47e9e4a8b456 4,8
+webview/src/modules/review/review-fixture.tsx
+  h_4b47e9e4a8b456 12,166-167,173,178-179
+webview/src/modules/review/review.test.ts
+  h_4b47e9e4a8b456 7,504-505,507,509-511,513,515-518,523-524,527,529,531,533
+webview/src/styles/app.css
+  h_4b47e9e4a8b456 191-192,194,197-203,413-414,417,429,443-445,447,458-459
+webview/src/web-module.ts
+  h_4b47e9e4a8b456 97-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "835ff937bb2651d1c14c973dd318b693569e7a95",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
