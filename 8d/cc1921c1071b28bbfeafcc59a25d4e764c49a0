@@ -1,0 +1,64 @@
+README.md
+  h_4b47e9e4a8b456 41
+docs/architecture.md
+  h_4b47e9e4a8b456 450
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 1198
+docs/terminology.md
+  h_4b47e9e4a8b456 189
+src/orchestration/modules/review/facts.ts
+  h_4b47e9e4a8b456 16
+src/orchestration/modules/review/git/checkpoint.ts
+  h_4b47e9e4a8b456 23,44
+src/orchestration/modules/review/git/frames.ts
+  h_4b47e9e4a8b456 152,155,157-160
+src/orchestration/modules/review/git/private-repository.ts
+  h_4b47e9e4a8b456 149-150
+src/orchestration/modules/review/git/trees.ts
+  h_4b47e9e4a8b456 1-2,18,158-160,162-166,189,216-220,230-237,239,241-243,247,249-250,256-278,283,369,374,376,378-395
+src/protocol/modules/review/client.ts
+  h_4b47e9e4a8b456 201-202,205
+src/protocol/modules/review/index.ts
+  h_4b47e9e4a8b456 114-115,136,159
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 494-495,497
+src/tui/modules/review/keys.ts
+  h_4b47e9e4a8b456 26
+src/tui/modules/review/model.ts
+  h_4b47e9e4a8b456 167
+src/tui/modules/review/state.ts
+  h_4b47e9e4a8b456 5,85,194,197-198,452
+src/tui/modules/review/view/index.tsx
+  h_4b47e9e4a8b456 64
+tests/integration/orchestration/modules/review/_review-repository.ts
+  h_4b47e9e4a8b456 12,94,96,113
+tests/integration/orchestration/modules/review/git-reads.test.ts
+  h_4b47e9e4a8b456 86,91,97-99,178,215-217,243
+tests/integration/orchestration/modules/review/review-point.test.ts
+  h_4b47e9e4a8b456 2,6,8,29-30,167-246
+tests/unit/orchestration/modules/review/send.test.ts
+  h_4b47e9e4a8b456 117,122,126
+tests/unit/protocol/modules/review/client.test.ts
+  h_4b47e9e4a8b456 141,151,153,158
+tests/unit/protocol/modules/review/protocol.test.ts
+  h_4b47e9e4a8b456 37,45
+tests/unit/tui/modules/review/view.test.tsx
+  h_4b47e9e4a8b456 420,432,436-438
+vscode/README.md
+  h_4b47e9e4a8b456 32
+webview/src/modules/review/review.test.ts
+  h_4b47e9e4a8b456 312-313,315,319-324,326,332,338-341,344,417
+webview/src/modules/review/workspace.tsx
+  h_4b47e9e4a8b456 6,80,84,95-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8dcc1921c1071b28bbfeafcc59a25d4e764c49a0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
