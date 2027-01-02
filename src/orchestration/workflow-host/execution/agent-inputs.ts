@@ -4,6 +4,7 @@ import type { AsyncEventStateReadSurface } from "../../../infra/substrate/store/
 import type { ConversationTreeWriterController } from "../../chat/tree-writer.js"
 import type { HeldBackgroundNotification } from "../../session/conversation/queued-background-notifications.js"
 import { heldAtWakeLimit, type DeliveryOutcome } from "../../session/message-disposition.js"
+import type { TurnCut } from "../../session/control/messaging/turn-cut.js"
 import { WorkflowInjectionQueue } from "./injection-queue.js"
 import type { WorkflowRunCutOwner } from "./run-cut.js"
 import { Log } from "../../../infra/diagnostics/log.js"
@@ -11,7 +12,8 @@ import { interruptsRun } from "../../../workflows/run/run-facts.js"
 import { createHeldCellClaims, type HeldCellClaims } from "../../session/conversation/queued-user-inputs.js"
 import { consumeWorkflowRecoveryInputs } from "./recovery-input.js"
 import { addressesWholeWorkflow, readHeldAddressedMessages, WHOLE_WORKFLOW, type HeldAddressedMessage, type WorkflowDeliveryAddress } from "../../session/conversation/addressed-workflow-messages.js"
-import { interruptedTurnEnd, isAutomaticCut, isRuntimeInterruption, isVisibleTurnEnd, type ChatTurnEnd, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import { interruptedTurnEnd, isAutomaticCut, isRuntimeInterruption, isSkippedByWalk, isVisibleTurnEnd, turnEndOfEntry, type ChatTurnEnd, type TurnEndEntry, type TurnInterruption } from "../../session/conversation/turn-end-record.js"
+import { readConversationTail } from "../../session/control/chat-session-run-evidence.js"
 import type { WorkflowWake } from "../runner-types.js"
 import { conversationHoldsEntries } from "../../session/conversation/session-message-entries.js"
 import { addressReachesAgent } from "../../../workflows/context-bundle/context-facts.js"
@@ -30,20 +32,25 @@ interface AgentAttempt {
   readonly conversationId: string
 }
 
+type SlotTurnCut = Pick<TurnCut, "applies" | "interrupt" | "end">
+
 /** The input of one agent that runs: its own queue, which its loop drains,
  *  and how its loop parked. */
 export interface WorkflowAgentInput {
   /** Initializes once, before context mutation; undefined evidence is explicitly uncut. */
   initialize(agent: StartedAgent["agent"] | undefined, end: ChatTurnEnd | undefined, timestamp?: number, capacity?: boolean): void
   readonly cut: AttemptInterrupt | undefined
-  /** Cuts this agent alone, and stops its worker in the same call. */
+  /** Cuts this agent alone, and stops its worker in the same call. A person's interrupt cuts only the turn while the
+   *  agent has their unread message, and then sets no `cut` (ARCH-SESSIONS-060). */
   interrupt(by: TurnInterruption, timestamp?: number): boolean
-  /** Sets what stops the agent's worker at each new cut, until the returned
-   *  function removes it. */
-  onInterrupt(stop: (by: TurnInterruption) => void): () => void
-  /** The save of the agent's cut that the store does not hold yet. It
-   *  settles once the loop parked on the cut, which saves it first, once no
-   *  loop will park on it after a hand-back, or once the agent ended. Absent
+  /** Interrupts the agent for the person, whose message did not come (`TurnCut.continues`). */
+  interruptWithoutMessage(): boolean
+  /** Sets what stops the agent's worker at each new cut, and what cuts only
+   *  its turn for a person's message, until the returned function removes both. */
+  onInterrupt(stop: (by: TurnInterruption) => void, turnCut?: SlotTurnCut): () => void
+  /** The save of the agent's cut, or of its cut turn, that the store does not
+   *  hold yet. It settles once the loop parked on the cut, which saves it
+   *  first, once no loop will park on it after a hand-back, or once the agent ended. Absent
    *  for a cut that no surface shows, such as an exit's (PI-INTERACTION-102). */
   readonly saving: Promise<void> | undefined
   /** Authorizes only this member after an agent/runtime cut. Person and replacement cuts keep their owner. */
@@ -58,6 +65,11 @@ export interface WorkflowAgentInput {
   interruptionToRecord(): TurnInterruption
   /** The agent's own input queue. No other agent reads it. */
   readonly queue: WorkflowInjectionQueue
+  /** Finds the person's messages that the agent has not read, before its environment opens, so an interrupt during the
+   *  open counts them (ARCH-SESSIONS-060): it takes the held addressed ones, and notes one that an exit committed to
+   *  the conversation before a request carried it. An interrupt that lands during these reads waits for them. An agent
+   *  that holds a cut takes no held message, because its hand-back hands them over (`handOver`). */
+  takeHeld(): Promise<void>
   /** Called once by the agent at its start: commits the held cells into its
    *  conversation, and from then on the agent takes live messages. The agent
    *  also takes each held message whose address reaches it and that its
@@ -95,11 +107,12 @@ export interface WorkflowAgentInputs {
   /** The park state of one admitted attempt, including its effective interrupt. */
   stateOf(attemptId: string): WorkflowAgentInputs["state"] | "handing_off"
   /** Cuts each running agent that `address` reaches, by one decision for
-   *  each: an agent whose slot is initialized takes the cut there, and for
+   *  each: a person's interrupt that names an agent with their unread message
+   *  cuts only its turn (ARCH-SESSIONS-060), an agent whose slot is initialized takes the cut there, and for
    *  every other one the cut waits until its slot opens. It stops every
    *  reached worker before it publishes the change once. Runtime cuts never
    *  wait for a slot, because the stop that follows ends the run. Whether an
-   *  agent holds a new cut now. */
+   *  agent holds a new cut now, or its turn is cut. */
   interrupt(address: WorkflowDeliveryAddress, by: TurnInterruption): boolean
   /** Whether an agent that `reached` admits holds a cut that its own turn
    *  end does not record yet, also while its worker still opens or after its
@@ -125,6 +138,10 @@ export interface WorkflowAgentInputs {
    *  message whose address reaches it and that its conversation does not
    *  hold, in the order they were held. The count of messages handed. */
   handOver(retained: readonly ChatInput[], include: (message: ChatInput) => boolean, outcome: DeliveryOutcome, address?: WorkflowDeliveryAddress): Promise<number>
+  /** Runs `admit`, which saves a message to `address` and then delivers or
+   *  drops it, as an admission of each running agent that the address
+   *  reaches now. */
+  withInputAdmission<T>(address: WorkflowDeliveryAddress, admit: () => Promise<T>): Promise<T>
   /** Hands one held message, with the outcome its delivery decided, to each
    *  agent that runs and that `address` reaches, or to one agent that runs
    *  when the message has no address. Its cell key rides in `dispatchIds`.
@@ -176,6 +193,7 @@ interface Slot {
   saving?: PromiseWithResolvers<void> | undefined
   /** Stops the agent's worker, while it has one. */
   stop?: ((by: TurnInterruption) => void) | undefined
+  turnCut?: SlotTurnCut | undefined
   announcement: AttemptInterrupt | undefined
   wakeHandBack?: () => void
   budgetOverride?: TurnBudgetOverride
@@ -232,6 +250,17 @@ const reaches = (address: WorkflowDeliveryAddress, agent: StartedAgent["agent"] 
 
 const onlyAgent = ({ id }: StartedAgent["agent"]): WorkflowDeliveryAddress => ({ addressedTo: [{ _tag: "agent", nodeId: id, definitionId: id }], label: "one agent" })
 
+/** Whether the conversation ends on a person's message. Notices and messages of other sessions can follow it. A cut of
+ *  a turn that had the message records its turn end after it, so the agent has read that message. */
+async function endsOnPersonMessage(reader: AsyncEventStateReadSurface, conversationId: string): Promise<boolean> {
+  const decides = (entry: TurnEndEntry) => !isSkippedByWalk(entry) && (entry.message?.kind !== "user" || isPersonMessage(entry) || turnEndOfEntry(entry) !== undefined)
+  const tail = await readConversationTail(reader, conversationId, (chunk) => chunk.some(decides))
+  const last = tail?.entries.findLast(decides)
+  return last !== undefined && isPersonMessage(last)
+}
+
+const isPersonMessage = ({ message }: TurnEndEntry): boolean => message?.kind === "user" && message.origin === "human" && message.producer?.kind !== "session"
+
 /** The order in which a parked state wins the state of the whole workflow. */
 const STATE_RANK = { running: 0, waiting_on_work: 1, interrupted: 2, idle: 3 } as const
 
@@ -281,6 +310,22 @@ export function createWorkflowAgentInputs(input: {
     })
     for (const slot of taken) slot.stop?.(cut.by)
     return taken.length > 0
+  }
+  /** Cuts only the turn of `slot` while the person's message waits there. The slot holds no cut, so the agent stays
+   *  running for every reader. The caller publishes the change. */
+  function cutTurn(slot: Slot): boolean {
+    if (slot.queue.isHandingOff || slot.cut.kind === "unread" || effective(slot) !== undefined) return false
+    if (!slot.turnCut?.applies) return false
+    const continued = slot.turnCut.interrupt()
+    slot.saving ??= Promise.withResolvers()
+    const { saving } = slot
+    void continued.then(() => {
+      // An interrupt of the run that came meanwhile owns the save now.
+      if (slot.saving !== saving || effective(slot) !== undefined) return
+      saved(slot)
+      input.onChange?.()
+    })
+    return true
   }
   const selected = (address: WorkflowDeliveryAddress) => [...slots.values()].filter(({ agent, queue }) => !queue.isHandingOff && reaches(address, agent))
   function pendingFor(address: WorkflowDeliveryAddress): AttemptInterrupt | undefined {
@@ -352,6 +397,10 @@ export function createWorkflowAgentInputs(input: {
     return reaching.flatMap(({ input: { key, origin: _origin, ...message }, addressedTo }) => read.has(key) ? [] : [{ message: { ...message, dispatchIds: [key] }, addressedTo }])
   }
 
+  function takeUnread(slot: Slot, unread: Awaited<ReturnType<typeof unreadAddressed>>): void {
+    for (const { message } of unread) if (slot.addressed.claimMessage(message)) slot.queue.enqueueMessage(message)
+  }
+
   function enqueue(slot: Slot, message: ChatInput, outcome: DeliveryOutcome): void {
     slot.queue.enqueueMessage(message, { held: heldAtWakeLimit(outcome) })
   }
@@ -394,7 +443,8 @@ export function createWorkflowAgentInputs(input: {
         return prior === undefined || interruptRank(prior.by) > interruptRank(by)
       })
       pending.push(...opening.map((agent) => ({ agent, cut })))
-      const stopped = cutSlots(selected(address), cut)
+      const turns = by === "person" && !addressesWholeWorkflow(address) ? selected(address).filter(cutTurn) : []
+      const stopped = cutSlots(selected(address).filter((slot) => !turns.includes(slot)), cut) || turns.length > 0
       if (opening.length > 0) log.info("an interrupt waits for the reached agents to open", { sessionId: input.sessionId, by, agents: opening.length })
       if (!stopped && opening.length === 0) return false
       input.onChange?.()
@@ -478,45 +528,62 @@ export function createWorkflowAgentInputs(input: {
         },
         interruptionToRecord: () => effective(slot)?.by ?? slot.announcement?.by ?? "person",
         interrupt(by, timestamp = Date.now()) {
-          if (!cutSlots([slot], { by, timestamp })) return false
+          if (!(by === "person" && cutTurn(slot)) && !cutSlots([slot], { by, timestamp })) return false
           input.onChange?.()
           return true
         },
-        onInterrupt(stop) {
+        interruptWithoutMessage() {
+          if (!cutSlots([slot], { by: "person", timestamp: Date.now() })) return false
+          input.onChange?.()
+          return true
+        },
+        onInterrupt(stop, turnCut) {
           slot.stop = stop
-          return () => { slot.stop = undefined }
+          slot.turnCut = turnCut
+          return () => {
+            slot.stop = undefined
+            slot.turnCut = undefined
+          }
         },
         get saving() { return slot.saving?.promise },
         takeOpeningInterrupt() {
           // A cut that an ended generation took leads to no park in this one.
           slot.queue.releaseHold()
+          slot.turnCut?.end()
           if (slot.cut.kind !== "read" || !slot.cut.opening) return undefined
           const cut = effective(slot)
           if (cut) slot.cut = advanceCut(slot.cut, { kind: "opened" })
           return cut
         },
         queue: slot.queue,
+        takeHeld: () => slot.queue.admission(async () => {
+          const [unread, committed] = await Promise.all([unreadAddressed(slot), endsOnPersonMessage(input.store, attempt.conversationId)])
+          if (committed) slot.queue.humanCommitted()
+          if (effective(slot) === undefined) takeUnread(slot, unread)
+        }),
         async adopt(treeWriter) {
           const refresh = await consumeWorkflowRecoveryInputs(input.store, input.sessionId, treeWriter, (key) => claimSole(slot, key))
           // The node is known before the held cells are read, so a message
           // held after this read reaches the agent live.
           const queue = await loadQueueSnapshotFromReader(input.store, input.sessionId)
           slot.agent = startedAgents(queue).find(({ attemptId }) => attemptId === attempt.attemptId)?.agent
-          for (const { message } of await unreadAddressed(slot)) {
-            if (slot.addressed.claimMessage(message)) slot.queue.enqueueMessage(message)
-          }
+          takeUnread(slot, await unreadAddressed(slot))
           return refresh
         },
         parked(state) {
           slot.park = state
           slot.queue.releaseHold()
-          if (state === "interrupted") saved(slot)
+          if (state === "interrupted") {
+            slot.turnCut?.end()
+            saved(slot)
+          }
           input.onChange?.()
         },
         resumed() {
           slot.park = undefined
           slot.announcement = undefined
           slot.queue.releaseHold()
+          slot.turnCut?.end()
           if (effective(slot) === undefined) saved(slot)
           input.onChange?.()
         },
@@ -557,6 +624,7 @@ export function createWorkflowAgentInputs(input: {
       }
       return handed
     },
+    withInputAdmission: (address, admit) => selected(address).reduce((inner, { queue }) => () => queue.admission(inner), admit)(),
     deliver(message, outcome, address) {
       return rememberPersonMessage(message, address === undefined ? deliverSole(message, outcome) : deliverAddressed(message, outcome, address))
     },

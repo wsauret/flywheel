@@ -475,6 +475,27 @@ describe("unattended recovery", () => {
     expect(recoveryRecords().at(-1)).toEqual({ ...record({ decision: "interrupted", failure: "transient_disconnect", streak: 1, served: 0 }), caller: "workflow-agent" })
   })
 
+  it("ends a pause for a message that the next run reads, and lets an access wait go on", async () => {
+    const clock = fakeClock()
+    const recovery = policy(clock, { caller: "subagent" })
+    recovery.endPause()
+    clock.holdNextSleep()
+    const pausing = recovery.recover(disconnect, 0, signal)
+    recovery.endPause()
+    expect(await pausing).toEqual({})
+    expect(recovery.takeCutInterrupt()).toBeUndefined()
+
+    const audit = Promise.withResolvers<void>()
+    clock.holdNextSleep()
+    const access = policy(clock, { caller: "subagent", awaitAccessSettled: () => audit.promise })
+    const waiting = access.recover({ kind: "model_unavailable", message: "access pending", missing: "access" }, 0, signal)
+    access.endPause()
+    await Promise.resolve()
+    expect(access.waiting()).toBe(true)
+    audit.resolve()
+    expect(await waiting).toEqual({})
+  })
+
   it("returns a cut access wait to the turn owner without retrying the failed run", async () => {
     const audit = Promise.withResolvers<void>()
     const clock = fakeClock()

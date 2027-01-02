@@ -301,9 +301,7 @@ export function createWorkerCallback(opts: WorkerCallbackDeps): WorkerCallbackCo
       kind: "workflow",
       enqueueNotification: notifications.enqueue,
       onChange: (commands) => { resources.projection?.updateBackgroundCommands(commands) },
-      onExecutionOutput: (toolUseId, output, identity) => {
-        emitToolExecutionOutput(forward, toolUseId, output, identity)
-      },
+      onExecutionOutput: (toolUseId, output, identity) => { emitToolExecutionOutput(forward, toolUseId, output, identity) },
       onExecutionOutputRecorded: (toolUseId, output, identity, edits) => {
         emitToolExecutionOutputRecorded(forward, toolUseId, output, identity, edits)
         return resources.awaitDurableFacts()
@@ -401,11 +399,12 @@ export function createWorkerCallback(opts: WorkerCallbackDeps): WorkerCallbackCo
     // every wake of a park.
     let parkedByInterrupt = false
     const onTurnParked = async (ctx: TurnParkedContext): Promise<void> => {
-      parkedByInterrupt = ctx.userResumeRequired
       if (ctx.userResumeRequired) {
         await treeWriter.flushSavePoint()
         await resources.awaitDurableFacts()
       }
+      if (await slot.interruptions.continuesWithMessage(ctx.park)) return
+      parkedByInterrupt = ctx.userResumeRequired
       agentInput.parked(ctx.park)
       busBridge.lifecycle.onTurnParked(ctx)
       if (ctx.userResumeRequired && agentInput.cut?.by !== "exit") await environment.pause()
@@ -554,7 +553,7 @@ export function createWorkerCallback(opts: WorkerCallbackDeps): WorkerCallbackCo
       if (failures.length > 1) throw new AggregateError(failures, "worker tree finalization failed")
     }
 
-    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions(agentInput, () => { emitAgent("agent.turn.interrupted", { sessionId, data: {}, timestamp: agentInput.cut?.timestamp }) }, (saved) => { resources.eventWriter.openInterruptWindow(saved) }), background, recovery, environment, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
+    const slot: WorkerSlot = { resources, foreground: foregroundBashHold, input: agentInput, conversationId, interruptions: createWorkflowTurnInterruptions({ agentInput, session: resources, attemptId: attempt.id, endPause: recovery.endPause, runner: () => slot.runner }), background, recovery, environment, runner: null, modules: undefined, continueHeldInput: privateInputs.continueHeld }
     try {
     // The brief renders for the check of the agent's first request, which its
     // run's own tool plan answers. A fresh brief commits before the live view
@@ -582,7 +581,7 @@ export function createWorkerCallback(opts: WorkerCallbackDeps): WorkerCallbackCo
     const capacity = !fresh && await readCapacityWait(opts.projectionReader, sessionId) !== undefined
     agentInput.initialize(startedAgents(initialQueue).find(({ attemptId }) => attemptId === attempt.id)?.agent, initialEnd?.turnEnd, initialEnd?.timestamp, capacity)
     slots.set(attempt.id, slot)
-    const endStop = agentInput.onInterrupt((by) => { stopTurn(slot, by) })
+    const endStop = agentInput.onInterrupt((by) => { stopTurn(slot, by) }, slot.interruptions.turnCut)
     const unregister = registerLiveSessionControl(eventStore, {
       sessionId,
       member: {
@@ -619,6 +618,8 @@ export function createWorkerCallback(opts: WorkerCallbackDeps): WorkerCallbackCo
     // From here until it ends, the worker holds the agent's conversation.
     const releaseConversation = slot.interruptions.hold((by) => treeWriter.commitTurnEnd(by))
     try {
+      // No await comes between the slot's first interruptible moment and this read, so no interrupt misses a held message.
+      await agentInput.takeHeld()
       // A held message may authorize this member. A sibling's wake cannot open its environment.
       if (agentInput.cut !== undefined) await privateInputs.continueHeld()
       if (!fresh && agentInput.cut !== undefined) {
@@ -655,7 +656,7 @@ export function createWorkerCallback(opts: WorkerCallbackDeps): WorkerCallbackCo
           treeWriter.beginTurn()
           return runOptions({ selectedModel, ...(providerSessionKey === undefined ? {} : { providerSessionKey }), priorMessages: messages, waits })
         },
-        onContextCreated: (context) => { slot.runner = context },
+        onContextCreated: (context) => { slot.runner = context; injectionQueue.runOpened() },
         onContextStarted: () => {
           if (agentInput.takeOpeningInterrupt()) slot.runner?.interruptGeneration?.()
         },

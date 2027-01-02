@@ -33,8 +33,10 @@ interface LiveChildRun {
    *  delete, which returns the unread messages of every sender but the
    *  parent with its tombstone. */
   stop(by: "person" | "agent" | "deletion"): void
-  /** Cuts the run and settles it as interrupted by `by` (saved as
-   *  `paused`), keeping its binding for resume. Resolves with true once the
+  /** A person's interrupt of a run that has their unread message cuts only
+   *  its turn, and resolves with true once the run goes on with the message
+   *  (ARCH-SESSIONS-060). Every other one cuts the run and settles it as
+   *  interrupted by `by` (saved as `paused`), keeping its binding for resume. Resolves with true once the
    *  run is settled and its session inactive. Resolves with false when the
    *  run's end was already decided, such as by its handoff, the return of
    *  its loop, or a failure: at once for a person or an agent, and after
@@ -67,8 +69,8 @@ export interface LiveSessionControl {
     readonly backgroundTasks: BackgroundWorkTracking
     compact(): Promise<boolean>
     /** Cuts the agent, and shows the cut, before it returns. Resolves with
-     *  true once the store holds the agent's interrupted turn end or the
-     *  agent ended, and with false when the agent takes no new cut. */
+     *  true once the store holds the agent's interrupted turn end, the agent
+     *  goes on with the person's message (ARCH-SESSIONS-060), or the agent ended, and with false when the agent takes no new cut. */
     interrupt(by: TurnInterruption): Promise<boolean>
     /** The save of an interrupt that surfaces show already and the store does not hold yet. */
     readonly savingInterrupt?: Promise<void> | undefined
@@ -112,7 +114,7 @@ export interface LiveSessionControl {
    *  next run of its conversation. */
   notify(notification: HeldBackgroundNotification): Promise<boolean>
 }
-export interface LiveWorkflowControl extends Omit<LiveSessionControl, "sessionId" | "child" | "member"> {
+export interface LiveWorkflowControl extends Omit<LiveSessionControl, "sessionId" | "child" | "member" | "withInputAdmission"> {
   readonly kind: "workflow"
   readonly workflowId: string
   /** The session that launched the run, which can control it. */
@@ -123,6 +125,11 @@ export interface LiveWorkflowControl extends Omit<LiveSessionControl, "sessionId
   /** Who interrupted the whole run and when its last agent was cut, until
    *  the store holds every record of it. */
   readonly unsavedInterrupt?: { readonly by: PausedBy; readonly timestamp: number } | undefined
+  /** Owns admission of a message to `address` from the durable hold through
+   *  delivery or refusal cleanup, at each running agent that the address
+   *  reaches, so an interrupt of that agent counts the message while it is
+   *  being saved (ARCH-SESSIONS-060). It refuses nothing itself. */
+  withInputAdmission?(address: WorkflowDeliveryAddress, admit: () => Promise<DeliveryOutcome>): Promise<DeliveryOutcome>
   /** Hands one parked member back for a message that reached it: rechecks
    *  the run's capability admission, then runs `continueMember`. A member
    *  that continues continues the run, so the run's interrupt cut clears.

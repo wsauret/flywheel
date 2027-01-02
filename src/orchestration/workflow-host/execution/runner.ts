@@ -333,6 +333,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
           }),
         }
       },
+      withInputAdmission: agentInputs.withInputAdmission,
       deliver: (input, decide, address) => deliverHeldMessage(input, decide, address),
       // A notice reaches the agent that runs now; with no agent running it
       // stays held, and the next agent adopts it.

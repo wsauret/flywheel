@@ -52,6 +52,7 @@ import { recallQueuedInput } from "../../../session/control/messaging/queued-inp
 import { createUnattendedRecovery, endingCapacityWaitOnPersonMessage } from "../../../agent-runtime/runner/unattended-recovery.js";
 import { capacityWaitAuthority, settleFailedCapacityContinuation } from "../../../session/control/capacity-wait.js";
 import { createRunEnd } from "./result/run-end.js";
+import { createRunInterrupts } from "./control/run-interrupts.js";
 
 const log = Log.create({ service: "subagent-tool" });
 
@@ -222,8 +223,12 @@ export function createChildExecution(options: {
   // nudges on every text-only turn until the handoff lands; once written,
   // the loop exits through its completion path (canComplete).
   const runInputs = createSubagentRunInputs((message, state) => published.projection?.queueUserMessage(message, state),
-    () => recallQueuedInput({ queue: runInputs.queue, retire: (keys) => published.conversation.dropQueuedUserInputs(keys), projection: published.projection }));
+    () => recallQueuedInput({ queue: runInputs.queue, retire: (keys) => published.conversation.dropQueuedUserInputs(keys), projection: published.projection }), () => isPaused());
   const injectionQueue = runInputs.queue;
+  const interrupts = createRunInterrupts({
+    session: published, runId: childRunId, queue: injectionQueue, runEnd, conversation: childConversation,
+    runner: () => runner, endPause: recovery.endPause, runSettled: settled.promise,
+  });
   const { commandHandover } = deps.inheritableRuntimeSurfaces;
   const isPaused = (): boolean => runEnd.current.kind === "paused" && !isRuntimeInterruption(runEnd.current.by);
   const childBackground = createChildBackgroundExecution({
@@ -251,13 +256,7 @@ export function createChildExecution(options: {
         if (by === "deletion") deleting = true;
         runEnd.stop(by === "agent" ? "agent" : "user");
       },
-      // The runtime's stop goes on after its answer, so a refusal waits for
-      // the settlement too and the stop never outruns the completion.
-      async interrupt(by) {
-        const interrupted = runEnd.interrupt(by);
-        if (interrupted || isRuntimeInterruption(by)) await settled.promise.catch(() => {});
-        return interrupted;
-      },
+      interrupt: interrupts.interrupt,
       get interruptedBy() { return runEnd.interruptedBy; },
       progress: () => ({ toolUses: stats.toolUseCount, totalTokens: stats.totalInputTokens + stats.totalOutputTokens, startedAtMs: runStartedAtMs }),
     },
@@ -312,13 +311,16 @@ export function createChildExecution(options: {
       // A wait for a slot is idle by design, as a queued dispatch is.
       requestGate: () => slot.lent ? activity.during(() => slot.reclaim(dispatchSignal)) : undefined,
       onTurnParked: async (ctx) => {
-        runInputs.parked(ctx.park);
-        slot.park(true);
+        // Only a cut turn parks as interrupted. Its run goes on or ends now, so it keeps its slot and meets a message as running.
+        const cut = ctx.park === "interrupted";
+        if (!cut) { runInputs.parked(ctx.park); slot.park(true); }
         await published.projection?.lifecycle.onTurnParked?.(ctx);
+        if (cut) await interrupts.parked();
       },
       onHandoffStarted: () => { if (runInputs.handoffStarted()) log.info("subagent handoff admission closed", { childSessionId, childRunId }); },
       onHandoffReopened: runInputs.handoffReopened,
       onTurnResumed: () => {
+        interrupts.continued();
         runInputs.resumed();
         slot.park(false);
         published.projection?.lifecycle.onTurnResumed?.();
@@ -457,6 +459,7 @@ export function createChildExecution(options: {
             priorMessages,
             providerSessionKey: childConversationId,
             append: childConversation.recordCanonicalMessage,
+            recordInterruption: interrupts.recordTurnEnd,
             reserveMessageId: childConversation.reserveMessageId,
             releaseMessageId: childConversation.releaseMessageId,
             captureCommittedForkMessages: childConversation.captureCommittedForkMessages,
@@ -474,6 +477,7 @@ export function createChildExecution(options: {
       acknowledge();
     },
     onContextStarted: (_context, attempt) => {
+      interrupts.continued();
       rearmStall();
       const isRetry = attempt.isRetry;
       // The one record of a dispatch. The model-written description and the
@@ -664,7 +668,7 @@ export function createChildExecution(options: {
       // the cut, before any held message: it states whether a running tool
       // call was cut, which it reads from the tail of the branch. The
       // resumed run then reads every held message after the record.
-      await childConversation.commitTurnEnd(end.by);
+      await interrupts.commitRunEnd(end.by);
       await commitHeldInput(childConversation, childConversationId, await readUnreadMessages(published.projectionReader, childSessionId));
       const { pausedBy } = interruptedTurnEnd(end.by);
       // `subagent.paused` stays version 1, which an older build reads: the

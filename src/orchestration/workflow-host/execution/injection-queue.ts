@@ -62,6 +62,11 @@ export class WorkflowInjectionQueue implements InputSource {
   private observeDrain: ((result: DrainResult) => void) | null = null;
   private handingOff = false;
   private readsAtPark = false;
+  // The saves of messages that can still arrive here, and the person's messages that arrived.
+  private admitting = 0;
+  private admissions: Promise<void> = Promise.resolve();
+  private humanMessages = 0;
+  private committedHuman = false;
 
   /** The admitted stream-start boundary closes every input channel for this agent. */
   handoffStarted(): boolean {
@@ -109,6 +114,7 @@ export class WorkflowInjectionQueue implements InputSource {
    *  holds (`heldAtWakeLimit`). */
   enqueueMessage(input: ChatInputLike, options: { readonly held?: boolean } = {}): void {
     const normalized = normalizeChatInput(input);
+    if (normalized.producer?.kind !== "session") this.humanMessages += 1;
     this.enqueueItem({ kind: "message", input: normalized, origin: producerOrigin(normalized.producer), accepted: true, ...(options.held ? { held: true as const } : {}) });
   }
 
@@ -151,6 +157,39 @@ export class WorkflowInjectionQueue implements InputSource {
    *  here, which means the agent has not read it. */
   holdsMessage(key: string): boolean {
     return this.queue.some((item) => item.kind === "message" && item.accepted === true && item.input.dispatchIds?.includes(key) === true);
+  }
+
+  /** Runs `admit`, which saves a message and then enqueues it here or drops it. */
+  admission<T>(admit: () => Promise<T>): Promise<T> {
+    this.admitting += 1;
+    const result = admit().finally(() => { this.admitting -= 1; });
+    this.admissions = Promise.all([this.admissions, result.then(() => {}, () => {})]).then(() => {});
+    return result;
+  }
+
+  /** Resolves once every admission that runs now ended. */
+  async admissionsSettled(): Promise<void> { await this.admissions; }
+
+  /** The agent's conversation ends on a person's message that no request carried, as an exit leaves one. It counts as
+   *  waiting here until the agent's first run opens with it. */
+  humanCommitted(): void { this.committedHuman = true; }
+
+  /** A run opened with the whole conversation, so only input that is queued here waits. */
+  runOpened(): void { this.committedHuman = false; }
+
+  private get holdsHuman(): boolean { return this.committedHuman || this.queue.some(isAcceptedHumanMessage); }
+
+  /** Whether a person's message waits here unread, or a message of a sender
+   *  not known yet is being saved. */
+  get expectsHuman(): boolean { return !this.handingOff && (this.holdsHuman || this.admitting > 0); }
+
+  /** Whether a person's message waits here unread, or arrived from the
+   *  admissions that run at the call. */
+  async receivesHuman(): Promise<boolean> {
+    if (this.holdsHuman) return true;
+    const before = this.humanMessages;
+    await this.admissions;
+    return this.holdsHuman || this.humanMessages > before;
   }
 
   /** Takes back the accepted message held under the cell `key`, before the

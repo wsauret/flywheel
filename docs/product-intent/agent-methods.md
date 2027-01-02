@@ -388,11 +388,15 @@ A Resume of a run that is already running continues only the agents that are int
 
 ## PI-AGENT-020: A child can be interrupted and resumed
 
-A person, the parent agent, or the runtime can interrupt a running subagent from any surface. Interrupting stops it at once, keeps every result it already committed, and shows on its card who interrupted it, never as failed. Resume continues the child's saved conversation without a new assignment and without running recorded tool calls again. A resumed workflow or subagent counts as its parent's running background work, the same as a newly launched one.
+A person, the parent agent, or the runtime can interrupt a running subagent from any surface. Interrupting stops what it does at once and keeps every result it already committed. While it waits for a Resume, its card shows who interrupted it, never as failed. Resume continues the child's saved conversation without a new assignment and without running recorded tool calls again. A resumed workflow or subagent counts as its parent's running background work, the same as a newly launched one.
 
 ## PI-AGENT-177: Interrupting a child pauses its work, and Resume continues it
 
-Interrupting a subagent or a workflow agent also ends its background commands and scripts and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands and scripts were stopped. The agent decides whether to run stopped work again. A subagent that a person interrupted on its own stays interrupted. An interrupted session pauses none of its work (PI-INTERACTION-043).
+An interrupt that leaves a subagent or a workflow agent waiting for a Resume also ends its background commands and scripts and pauses its subagents, at every depth. Resume also continues the subagents that the interrupt paused, and tells the agent which of its commands and scripts were stopped. The agent decides whether to run stopped work again. A subagent that a person interrupted on its own stays interrupted. An interrupted session pauses none of its work (PI-INTERACTION-043).
+
+## PI-AGENT-219: An interrupt with a waiting message makes the agent read it at once
+
+When the person's message waits unread in a running subagent or workflow agent, their interrupt of that agent cuts only what it does now, such as thinking or a tool call. The agent then reads the message at once, without a Resume, and its commands, scripts, subagents and cloud machine stay as they are. Its parent still counts it as working. A message from another agent alone does not have this effect.
 
 ## PI-AGENT-072: Any non-final subagent can resume under its running parent
 

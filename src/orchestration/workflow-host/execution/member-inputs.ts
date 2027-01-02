@@ -24,7 +24,7 @@ export function createWorkflowMemberInputs(input: {
   let deactivation: Promise<void> | undefined
   const deactivate = (): Promise<void> => { deactivation ??= input.deactivate(); return deactivation }
   const withInputAdmission: NonNullable<LiveSessionControl["withInputAdmission"]> = async (admit) =>
-    input.queue.isHandingOff ? { status: "refused", reason: "handing_off" } : admit()
+    input.queue.isHandingOff ? { status: "refused", reason: "handing_off" } : input.queue.admission(admit)
   const notify: LiveSessionControl["notify"] = async (notification) => {
     if (input.queue.isHandingOff) return false
     void input.notifications.enqueue(notification.text, notification.key).catch(() => {})

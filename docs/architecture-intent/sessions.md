@@ -84,8 +84,13 @@ Interrupt, resume, and stop of a child are not concurrency-safe. They run only a
 
 ## ARCH-SESSIONS-018: Interrupt is the one cut inside a session, and its actor is a parameter
 
-Interrupt is the one cut inside every agent-shaped session: a chat turn, a subagent run, and a workflow agent. It is the ordinary per-session interrupt with its actor, the person, a parent agent, or the runtime, as a parameter that its turn-end record keeps (ARCH-SESSIONS-035). A chat's Interrupt never ends background work, which keeps its own Stop or Cancel through the parent's call. A child's Interrupt by a person or its parent agent ends its commands and pauses its subagents, which Resume continues. Interrupt and continuation of one session take turns in one lane where the person's latest decision wins.
+Interrupt is the one cut inside every agent-shaped session: a chat turn, a subagent run, and a workflow agent. It is the ordinary per-session interrupt with its actor, the person, a parent agent, or the runtime, as a parameter that its turn-end record keeps (ARCH-SESSIONS-035). A chat's Interrupt never ends background work, which keeps its own Stop or Cancel through the parent's call. A child's Interrupt that leaves it waiting for a Resume ends its commands and pauses its subagents, which Resume continues. Interrupt and continuation of one session take turns in one lane where the person's latest decision wins.
 Not: A person-facing pause beside Interrupt, or a separate interrupt-actor field beside the turn-end record.
+
+## ARCH-SESSIONS-060: A person's interrupt of a child with their unread message cuts the turn, not the run
+
+A person's interrupt of a subagent or of one workflow agent that holds their unread message cuts only the turn. The same run records the turn end and continues with the message in its live loop, and keeps its slot, environment, background work and children. An interrupt of a whole workflow holds the run.
+Not: Ending the run and resuming it at once, which releases and reopens its environment.
 
 ## ARCH-SESSIONS-055: An interrupt waits for no store read and no other session's save
 

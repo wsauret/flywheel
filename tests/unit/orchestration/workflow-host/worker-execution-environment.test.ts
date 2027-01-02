@@ -294,6 +294,34 @@ describe("the landing of a step's work", () => {
     expect(step.unlanded).toEqual([])
   })
 
+  it("keeps its copy open with nothing landed when a person's interrupt cuts the turn for their queued message", async () => {
+    const copy = workCopyEnvironment()
+    using step = await openedStep(async () => copy.environment, [streamsUntilCut, () => { copy.log.push("request"); return handoffCall()() }])
+    const run = step.run()
+    await step.requested
+    step.queue().enqueueMessage({ text: "Use the blue palette." })
+    expect(await step.member().interrupt("person")).toBe(true)
+    expect(await run).toMatchObject({ output: "completed" })
+    expect(copy.log).toEqual(["request", "land handoff", "release settled"])
+    expect(step.requests[1]).toContain("Use the blue palette.")
+  })
+
+  it("keeps the wait for its environment when a person interrupts it with their message queued, and its first request reads the message", async () => {
+    const opening = Promise.withResolvers<void>()
+    const gate = Promise.withResolvers<void>()
+    const copy = workCopyEnvironment()
+    using step = await openedStep(async () => { opening.resolve(); await gate.promise; return copy.environment }, [handoffCall()])
+    const run = step.run()
+    await opening.promise
+    step.queue().enqueueMessage({ text: "Use the blue palette." })
+    expect(await step.member().interrupt("person")).toBe(true)
+    gate.resolve()
+    expect(await run).toMatchObject({ output: "completed" })
+    expect(step.requests).toHaveLength(1)
+    expect(step.requests[0]).toContain("Use the blue palette.")
+    expect(copy.log).toEqual(["land handoff", "release settled"])
+  })
+
   it("tells its copy of the Resume in the same runtime, before the agent's next request", async () => {
     const copy = workCopyEnvironment()
     using step = await openedStep(async () => copy.environment, [streamsUntilCut, () => { copy.log.push("request"); return handoffCall()() }])

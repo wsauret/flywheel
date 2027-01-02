@@ -72,12 +72,13 @@ export async function commitHeldInput(conversation: Pick<ConversationTreeWriterC
   for (const notice of notices) await conversation.commitBackgroundNotification(notice);
 }
 
-export function createSubagentRunInputs(onDelivered: (message: ChatInput, state: "queued" | "committed") => void, recall?: () => Promise<ChatInput | null>): SubagentRunInputs {
+export function createSubagentRunInputs(onDelivered: (message: ChatInput, state: "queued" | "committed") => void, recall?: () => Promise<ChatInput | null>,
+  /** Whether an interrupt ended the run, which then reads no message before its Resume. */
+  interrupted: () => boolean = () => false): SubagentRunInputs {
   const queue = new WorkflowInjectionQueue();
   const claims = createHeldCellClaims();
   let reading = true;
   let recallSettlement: Promise<void> = Promise.resolve();
-  let admissionSettlement: Promise<void> = Promise.resolve();
   // How the loop parked, undefined while its turn runs.
   let park: TurnParkState | undefined;
   return {
@@ -105,7 +106,7 @@ export function createSubagentRunInputs(onDelivered: (message: ChatInput, state:
     resumed() { park = undefined; },
     handoffStarted: () => queue.handoffStarted(),
     handoffReopened: () => { queue.handoffReopened(); },
-    state: async () => queue.isHandingOff ? "handing_off" : park ?? "running",
+    state: async () => queue.isHandingOff ? "handing_off" : interrupted() ? "interrupted" : park ?? "running",
     recallQueuedMessage() {
       if (!reading || queue.isHandingOff || !recall) return Promise.resolve(null);
       const result = recall();
@@ -114,14 +115,12 @@ export function createSubagentRunInputs(onDelivered: (message: ChatInput, state:
     },
     withInputAdmission(admit) {
       if (!reading || queue.isHandingOff) return Promise.resolve({ status: "refused", reason: "handing_off" });
-      const result = admit();
-      admissionSettlement = Promise.all([admissionSettlement, result.then(() => {}, () => {})]).then(() => {});
-      return result;
+      return queue.admission(admit);
     },
     async deliver(message, decide): Promise<DeliveryOutcome> {
       if (queue.isHandingOff) return { status: "refused", reason: "handing_off" };
       if (!reading) return { status: "refused", reason: "settled" };
-      const outcome = decide(park ?? "running");
+      const outcome = decide(interrupted() ? "interrupted" : park ?? "running");
       if (outcome.status === "refused") return outcome;
       if (!claims.claimMessage(message)) return outcome;
       queue.enqueueMessage(message, { held: heldAtWakeLimit(outcome) });
@@ -136,7 +135,7 @@ export function createSubagentRunInputs(onDelivered: (message: ChatInput, state:
     },
     async close() {
       reading = false;
-      await Promise.all([recallSettlement, admissionSettlement]);
+      await Promise.all([recallSettlement, queue.admissionsSettled()]);
     },
   };
 }

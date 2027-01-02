@@ -1,8 +1,11 @@
 import { expect, spyOn, test } from "bun:test"
-import { liveSessionControl } from "../../../../src/orchestration/session/control/live-session-control"
+import { deliverSessionInput, deliverWorkflowInput } from "../../../../src/orchestration/session/control/messaging/session-input-delivery"
+import { QUEUED_USER_INPUT_IN_FLIGHT_KIND } from "../../../../src/orchestration/session/conversation/queued-user-inputs"
+import type { ChatInputLike } from "../../../../src/infra/substrate/events/chat-input"
+import { liveSessionControl, onLiveWorkChanged } from "../../../../src/orchestration/session/control/live-session-control"
 import { messageDisposition } from "../../../../src/orchestration/session/message-disposition"
 import { EARLIER_AGENT_SESSION_REFUSAL, resolveWorkflowDeliveryAddress } from "../../../../src/orchestration/session/control/messaging/workflow-addressing"
-import { holdAddressedWorkflowMessage, WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages"
+import { ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND, holdAddressedWorkflowMessage, WHOLE_WORKFLOW } from "../../../../src/orchestration/session/conversation/addressed-workflow-messages"
 import { cleanupProjectRoots, createDeps } from "./_workflow-controller-fixtures"
 import { createMockWorkflowHosts } from "./_workflow-host-fixtures"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller"
@@ -444,6 +447,128 @@ test("an Interrupt of one agent pauses its background work and leaves its siblin
     await f.restart("exit", [second])
     expect(sibling).toEqual(["background_command runtime", "subagent runtime"])
   } finally { await f.dispose() }
+})
+
+const TEXT = "Use the blue palette."
+
+test.each(["agent's own view", "workflow"] as const)("a person's interrupt of one agent with their message queued, from the %s, cuts only its turn, and its next request reads the message", async (from) => {
+  const f = await fixture()
+  try {
+    const { first, second } = await f.pair()
+    const member = await f.member(first)
+    const control = liveSessionControl(f.store, member.sessionId)!
+    const kills = backgroundWork(f, first)
+    expect(await f.message(member.sessionId, { text: TEXT })).toEqual({ status: "delivered", startsTurn: false })
+    // The agent was admitted and works on, so the cut asks for no new grant.
+    f.setHandBackEnabled(false)
+    const a = await f.address("a")
+    const interrupt = () => from === "workflow" ? f.runner.interrupt("person", a) : control.member!.interrupt("person")
+    // A double press before the message is read is one cut.
+    const pressed = Promise.all([interrupt(), interrupt()])
+    expect([await control.state(), control.member!.interruptedAt, await f.runner.cut(a)]).toEqual(["running", undefined, undefined])
+    expect(await pressed).toEqual([true, true])
+    expect((await f.resumed.get(first)!.promise).split(TEXT)).toHaveLength(2)
+    expect(await f.saved(member)).toEqual(["interrupted by person", JSON.stringify(TEXT)])
+    expect({ parked: f.interrupted, rows: f.shownRows, kills, requests: [f.counts.get(first), f.counts.get(second)], state: await control.state(), aggregate: f.aggregate })
+      .toEqual({ parked: [], rows: [`${member.sessionId} Interrupted`], kills: [], requests: [2, 1], state: "running", aggregate: [] })
+    // The message is read, so the next interrupt holds the agent.
+    expect(await interrupt()).toBe(true)
+    await f.parks.get(first)!.promise
+    expect([await control.state(), kills, f.counts.get(first)]).toEqual(["interrupted", ["background_command pause", "subagent pause"], 2])
+    expect(await f.saved(member)).toEqual(["interrupted by person", JSON.stringify(TEXT), "interrupted by person"])
+  } finally { await f.dispose() }
+})
+
+test.each(["whole workflow", "parent agent"] as const)("an interrupt by or of the %s still holds the agent that has the person's unread message", async (kind) => {
+  const f = await fixture()
+  try {
+    const { first, second } = await f.pair()
+    const member = await f.member(first)
+    await f.message(member.sessionId, { text: TEXT })
+    expect(await (kind === "whole workflow" ? f.runner.interrupt("person") : f.runner.interrupt("agent", await f.address("a")))).toBe(true)
+    await f.parks.get(first)!.promise
+    if (kind === "whole workflow") await f.parks.get(second)!.promise
+    await new Promise<void>((resolve) => { setTimeout(resolve, 20) })
+    expect([f.counts.get(first), f.counts.get(second), await liveSessionControl(f.store, member.sessionId)!.state()]).toEqual([1, 1, "interrupted"])
+    expect(await f.runner.handBack()).toEqual({ kind: "continued" })
+    expect(await f.resumed.get(first)!.promise).toContain(TEXT)
+  } finally { await f.dispose() }
+})
+
+test.each((["agent", "workflow"] as const).flatMap((to) => (["person", "parent"] as const).flatMap((from) => (["turn", "work"] as const).map((cuts) => [from, to, cuts] as const))))("an interrupt of one agent that overtakes the save of a message from the %s through the %s cuts its %s at once and then follows who sent it", async (from, to, cuts) => {
+  const f = await fixture()
+  const holding = Promise.withResolvers<void>()
+  const save = Promise.withResolvers<void>()
+  try {
+    const { first } = await f.pair()
+    const member = await f.member(first)
+    const control = liveSessionControl(f.store, member.sessionId)!
+    const kills = backgroundWork(f, first)
+    if (cuts === "work") {
+      f.waitOnWork(first)
+      while (await control.state() !== "waiting_on_work") await Bun.sleep(1)
+    }
+    const gated = async (kind: string) => { if (kind === (to === "agent" ? QUEUED_USER_INPUT_IN_FLIGHT_KIND : ADDRESSED_WORKFLOW_MESSAGE_IN_FLIGHT_KIND)) { holding.resolve(); await save.promise } }
+    const writer = { ...f.store, swapInFlight: async (...args: Parameters<typeof f.store.swapInFlight>) => { if (args[4] !== null) await gated(args[1]); return f.store.swapInFlight(...args) }, putInFlight: async (...args: Parameters<typeof f.store.putInFlight>) => { await gated(args[1]); return f.store.putInFlight(...args) } }
+    const deps = { manager: f.manager, projectionReader: f.store, eventWriter: writer }
+    const message: ChatInputLike = { text: TEXT, producer: from === "person" ? { kind: "human" } : { kind: "session", sessionId: "parent", conversationId: "parent-conversation", toolUseId: "message", hop: 0, envelope: { name: "Parent", relation: "parent", waits: false } } }
+    const sending = to === "agent" ? deliverSessionInput(deps, member.sessionId, message) : deliverWorkflowInput(deps, "session", message, await f.address("a"))
+    await holding.promise
+    const interrupting = control.member!.interrupt("person")
+    expect(kills).toEqual([])
+    save.resolve()
+    expect(await sending).toMatchObject({ status: "delivered" })
+    expect(await interrupting).toBe(true)
+    if (from === "person") {
+      expect(await f.resumed.get(first)!.promise).toContain(TEXT)
+      expect([await control.state(), kills, await f.saved(member)]).toEqual(["running", [], ["interrupted by person", JSON.stringify(TEXT)]])
+    } else {
+      await f.parks.get(first)!.promise
+      expect([await control.state(), kills, f.counts.get(first), (await f.saved(member)).filter((entry) => entry === "interrupted by person")]).toEqual(["interrupted", ["background_command pause", "subagent pause"], 1, ["interrupted by person"]])
+    }
+  } finally { save.resolve(); await f.dispose() }
+})
+
+test.each((["an exit left unread", "was sent while the run was down", "it read before the exit"] as const).flatMap((message) => (["before its environment opens", "while it opens its environment"] as const).map((when) => [message, when] as const)))("a person's interrupt of one re-entered agent with a message that %s, %s, keeps the wait only for an unread message", async (message, when) => {
+  const f = await fixture()
+  const gate = Promise.withResolvers<void>()
+  try {
+    const { first } = await f.pair()
+    const member = await f.member(first)
+    const a = await f.address("a")
+    const send = async () => { expect((await deliverWorkflowInput({ manager: f.manager, projectionReader: f.store, eventWriter: f.store }, "session", { text: TEXT }, a)).status).not.toBe("refused") }
+    const down = message === "was sent while the run was down"
+    if (down) { await f.runner.interrupt("person", a); await f.parks.get(first)!.promise } else await send()
+    if (message === "it read before the exit") { await f.runner.interrupt("person", a); await f.resumed.get(first)!.promise }
+    await f.stop()
+    if (down) await send()
+    const before = { requests: f.counts.get(first)!, cuts: (await f.saved(member)).filter((entry) => entry === "interrupted by person").length }
+    const opening = Promise.withResolvers<void>()
+    f.onOpen(async ({ sessionId }) => {
+      if (sessionId === member.sessionId) { opening.resolve(); await gate.promise }
+      return undefined
+    })
+    let pressed: Promise<boolean> | undefined
+    // The registration of the agent's control is the first moment a surface can interrupt it.
+    const unsubscribe = onLiveWorkChanged(f.store, (key) => {
+      if (when === "before its environment opens" && key === `session:${member.sessionId}`) queueMicrotask(() => { pressed ??= f.runner.interrupt("person", a) })
+    })
+    await f.start(down ? a : "exit")
+    await opening.promise
+    unsubscribe()
+    pressed ??= f.runner.interrupt("person", a)
+    const unread = message !== "it read before the exit"
+    if (unread) expect([await f.runner.cut(a), await liveSessionControl(f.store, member.sessionId)!.state()]).toEqual([undefined, "running"])
+    gate.resolve()
+    expect(await pressed).toBe(true)
+    if (unread) expect((await f.resumed.get(first)!.promise).split(TEXT)).toHaveLength(2)
+    else await f.parks.get(first)!.promise
+    const saved = await f.saved(member)
+    expect({
+      state: await liveSessionControl(f.store, member.sessionId)!.state(), requests: f.counts.get(first)! - before.requests, parks: f.interrupted.filter((id) => id === first).length,
+      messages: saved.filter((entry) => entry === JSON.stringify(TEXT)).length, cuts: saved.filter((entry) => entry === "interrupted by person").length - before.cuts,
+    }).toEqual(unread ? { state: "running", requests: 1, parks: 1, messages: 1, cuts: 0 } : { state: "interrupted", requests: 0, parks: 2, messages: 1, cuts: 1 })
+  } finally { gate.resolve(); await f.dispose() }
 })
 
 test.each(["Resume", "message", "Resume after a restart"] as const)("a %s of an interrupted agent continues the subagent that the interrupt paused before the agent's next request, and no other", async (handBack) => {

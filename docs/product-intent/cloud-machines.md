@@ -40,7 +40,7 @@ An agent's commands on a cloud machine find the programs that the project's setu
 
 ## PI-CLOUD-010: File changes land before the handoff is accepted
 
-The file changes of an agent on a cloud machine land in its directory on the project's computer as uncommitted changes before its handoff is accepted. The parent, later workflow agents, and Ship then see them as a local agent's changes. Changes also land when the agent is interrupted, is canceled, fails, or ends without a handoff. Until then they are only on its machine. A landing never changes the person's staged files, branches, or commits.
+The file changes of an agent on a cloud machine land in its directory on the project's computer as uncommitted changes before its handoff is accepted. The parent, later workflow agents, and Ship then see them as a local agent's changes. Changes also land when the agent is interrupted and waits for a Resume, is canceled, fails, or ends without a handoff. Until then they are only on its machine. A landing never changes the person's staged files, branches, or commits.
 
 ## PI-CLOUD-011: Only file changes come back from a cloud machine
 

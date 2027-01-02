@@ -128,6 +128,10 @@ interface UnattendedRecovery {
   /** Ends the capacity wait that runs now for a person's message, and the
    *  run continues at once with it. False when no capacity wait runs. */
   continueNow(): boolean
+  /** Ends the pause or the capacity wait that runs now, for a person's
+   *  interrupt whose message the next run reads. A wait for the model's
+   *  access goes on, because no run can start before it ends. */
+  endPause(): void
   /** Whether a wait for model capacity or a recheck runs now. */
   waiting(): boolean
   /** The interrupt that ended the last wait, once, for its turn owner to record. */
@@ -201,7 +205,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
   const scope = `unattended:wait:${deps.runId}`
   let streak = 0
   let served = 0
-  interface Wait { readonly controller: AbortController; cutBy: TurnInterruption | undefined; message: boolean; recheck: boolean }
+  interface Wait { readonly controller: AbortController; cutBy: TurnInterruption | undefined; message: boolean; recheck: boolean; readonly needsAccess: boolean }
   let waiting: Wait | null = null
   let capacityWaiting = false
   let cutInterrupt: TurnInterruption | undefined
@@ -238,7 +242,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
     const { notice, until, wallClock = false, reset } = plan
     const nextAttemptAt = Math.max(startedAt, atMs)
     const delayMs = nextAttemptAt - startedAt
-    const current: Wait = { controller: new AbortController(), cutBy: undefined, message: false, recheck: false }
+    const current: Wait = { controller: new AbortController(), cutBy: undefined, message: false, recheck: false, needsAccess: until !== undefined }
     const waitSignal = mergeAbortSignals(current.controller.signal, signal)
     waiting = current
     const release = deps.holdAlive?.()
@@ -276,7 +280,11 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
 
   /** Ends the capacity wait that runs now for `cause`. False when none runs. */
   function endCapacityWait(cause: "message" | "recheck"): boolean {
-    if (waiting === null || !capacityWaiting || waiting.controller.signal.aborted) return false
+    return capacityWaiting && endWait(cause)
+  }
+
+  function endWait(cause: "message" | "recheck"): boolean {
+    if (waiting === null || waiting.controller.signal.aborted) return false
     waiting[cause] = true
     waiting.controller.abort()
     return true
@@ -401,6 +409,7 @@ export function createUnattendedRecovery(deps: UnattendedRecoveryDeps): Unattend
       return true
     },
     continueNow: () => endCapacityWait("message"),
+    endPause() { if (waiting?.needsAccess === false) endWait("message") },
     waiting: () => waiting !== null,
     takeCutInterrupt() {
       const by = cutInterrupt

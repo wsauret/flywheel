@@ -203,19 +203,25 @@ export async function deliverWorkflowInput(deps: SessionInputDeliveryDeps, workf
   })
   const before = decide(await readWorkflowRecipientState(deps, workflowId))
   if (before.status === "refused") return before
-  const held = direction
-    ? await holdAddressed(deps, workflowId, input, targets ?? WHOLE_WORKFLOW)
-    : { key: await holdQueuedUserInput(deps.eventWriter, workflowId, { target: "workflow" }, input), address: undefined }
-  if ("recorded" in held) return receipt(workflowId, input, held.recorded)
-  const { key, address } = held
-  const drop = () => address ? retireAddressedWorkflowMessages(deps.eventWriter, workflowId, [key]) : dropQueuedUserInput(deps.eventWriter, workflowId, key)
-  const state = await readWorkflowRecipientState(deps, workflowId)
-  const admitted = decide(state)
-  if (admitted.status === "refused") { await drop(); return admitted }
-  const outcome = await liveWorkflowControl(deps.projectionReader, workflowId)?.deliver({ ...input, dispatchIds: [...(input.dispatchIds ?? []), key] }, decide, address) ?? admitted
-  if (outcome.status === "refused") await drop()
-  log.debug("workflow input delivery decided", { workflowId, senderSessionId: producer?.sessionId ?? "person", status: outcome.status, direction, bytes: Buffer.byteLength(input.text) })
-  return outcome
+  const destination = targets ?? WHOLE_WORKFLOW
+  const holdAndDeliver = async (): Promise<DeliveryOutcome> => {
+    const held = direction
+      ? await holdAddressed(deps, workflowId, input, destination)
+      : { key: await holdQueuedUserInput(deps.eventWriter, workflowId, { target: "workflow" }, input), address: undefined }
+    if ("recorded" in held) return receipt(workflowId, input, held.recorded)
+    const { key, address } = held
+    const drop = () => address ? retireAddressedWorkflowMessages(deps.eventWriter, workflowId, [key]) : dropQueuedUserInput(deps.eventWriter, workflowId, key)
+    const state = await readWorkflowRecipientState(deps, workflowId)
+    const admitted = decide(state)
+    if (admitted.status === "refused") { await drop(); return admitted }
+    const outcome = await liveWorkflowControl(deps.projectionReader, workflowId)?.deliver({ ...input, dispatchIds: [...(input.dispatchIds ?? []), key] }, decide, address) ?? admitted
+    if (outcome.status === "refused") await drop()
+    log.debug("workflow input delivery decided", { workflowId, senderSessionId: producer?.sessionId ?? "person", status: outcome.status, direction, bytes: Buffer.byteLength(input.text) })
+    return outcome
+  }
+  // A peer's message waits for one reader that is not known yet, and no interrupt waits for it.
+  const control = direction ? liveWorkflowControl(deps.projectionReader, workflowId) : undefined
+  return await (control?.withInputAdmission ? control.withInputAdmission(destination, holdAndDeliver) : holdAndDeliver())
 }
 
 /** Holds a message to a workflow under the key that a queued input of the

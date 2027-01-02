@@ -25,7 +25,7 @@ import { createSessionManager } from "../../../../src/orchestration/session/mana
 import { prepareWorkflowLaunch } from "../../../../src/orchestration/workflow-host/lifecycle/publish"
 import { workflowMembershipReader } from "../../../../src/orchestration/session/metadata/workflow-membership"
 import { loadedWorkflow } from "../../../helpers/workflow-files.js"
-import type { TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record"
+import { turnEndOfEntry, type TurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle"
 import { appendTurnEnd } from "../chat/_chat-session-agent-runtime-fixtures"
 import type { ChildSessionControl } from "../../../../src/orchestration/session/control/messaging/child-session-control"
@@ -59,6 +59,8 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   const finishes = new Map<string, PromiseWithResolvers<void>>()
   // What an agent's cut stream waits for before it ends, as a slow provider or tool does.
   const unwinds = new Map<string, Promise<void>>()
+  // The agents whose next finish waits on their background work, so the loop parks.
+  const waits = new Set<string>()
   const completed = new Map<string, PromiseWithResolvers<void>>()
   const unsubscribe = runtime.runSync(LocalEventStoreService).onStored((facts) => {
     for (const fact of facts) if (fact.type === "attempt.succeeded") completed.get(String(fact.payload.attemptId))?.resolve()
@@ -66,6 +68,8 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   const interrupted: string[] = []
   // The agent sessions whose view showed an interrupt, in order.
   const shownInterrupts: string[] = []
+  // The system rows of each agent session's live transcript, in order.
+  const shownRows: string[] = []
   const aggregate: (string | undefined)[] = []
   const allInterrupted = Promise.withResolvers<void>()
   let failNext = firstFailure === "no handoff"
@@ -118,6 +122,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
       const id = (await workflowMembershipReader(store).conversation("session", conversationId))!.membership.attemptId
       return { onEvent(event) {
         if (event.type === "agent.turn.interrupted") shownInterrupts.push(sessionId)
+        if (event.type === "agent.system_message.recorded") shownRows.push(`${sessionId} ${event.data.message}`)
         if (event.type !== "agent.turn.parked" || event.data.park !== "interrupted") return
         interrupted.push(id)
         if (!parks.has(id)) parks.set(id, Promise.withResolvers<void>())
@@ -182,7 +187,11 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
               else request.signal?.addEventListener("abort", () => resolve(), { once: true })
             })])
             if (request.signal?.aborted) await unwinds.get(id)
-            if (!request.signal?.aborted) {
+            if (!request.signal?.aborted && waits.delete(id)) {
+              finishes.set(id, Promise.withResolvers<void>())
+              yield { kind: "tool_use", toolCall: { id: `wait-${id}`, name: "process", input: { action: "wait", soft_timeout: 60 } } }
+              yield { kind: "done", stopReason: "tool_use" }
+            } else if (!request.signal?.aborted) {
               yield { kind: "tool_use", toolCall: { id: `handoff-${id}`, name: "handoff", input: { summary: "done", files_modified: [] } } }
               yield { kind: "done", stopReason: "tool_use" }
             }
@@ -239,7 +248,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
   }
   return {
     endRun, stop, start, reopen, unwinds,
-    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, shownInterrupts, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
+    failed, opened, backgrounds, manager, localStore: runtime.runSync(LocalEventStoreService), get runner() { return runner }, get running() { return running }, store, root, counts, interrupted, shownInterrupts, shownRows, aggregate, address, attempts, parks, resumed, finishes, completed, allInterrupted: allInterrupted.promise,
     capacityAttempt,
     control: liveWorkflowControl(runtime.runSync(EventReaderService), "session")!,
     async pair() {
@@ -251,6 +260,17 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     async message(sessionId: string, input: ChatInputLike = { text: "Continue this agent only." }) {
       return deliverSessionInput({ manager, projectionReader: store, eventWriter: store }, sessionId, input)
     },
+    /** The turn ends and the person's messages of an agent's saved conversation, in order. */
+    async saved(member: { sessionId: string; conversationId: string }): Promise<string[]> {
+      const tree = (await tryOpenConversationTree({ store, writer: store, ...member }))!
+      try {
+        return (await tree.getBranch()).flatMap((entry) => {
+          const end = turnEndOfEntry(entry)
+          if (end) return [end.reason === "paused" ? `interrupted by ${end.pausedBy}` : end.reason]
+          return entry.kind === "message" && entry.message.kind === "user" && entry.message.origin === "human" ? [JSON.stringify(entry.message.content)] : []
+        })
+      } finally { tree.dispose() }
+    },
     async recordEnd(member: { sessionId: string; conversationId: string }, end: TurnEnd) {
       const tree = (await tryOpenConversationTree({ store, writer: store, ...member }))!
       try { await appendTurnEnd(tree, end) } finally { tree.dispose() }
@@ -258,6 +278,7 @@ export async function fixture(queuedSuccessor = false, opening?: "before" | "ass
     deactivateMember: (sessionId: string) => manager.updateLifecycleState(sessionId, "inactive"),
     setHandBackEnabled(enabled: boolean) { handBackEnabled = enabled },
     onOpen(hook: ModuleExecutionEnvironments["open"]) { open = hook },
+    waitOnWork(attemptId: string) { waits.add(attemptId); finishes.get(attemptId)!.resolve() },
     onRequest(hook: (attemptId: string) => void) { onRequest = hook },
     onAttach(hook: (memberSessionId: string) => Promise<void>) { onAttach = hook },
     async restart(wake: WorkflowWake, runtimeAttempts: readonly string[] = [], beforeRestart?: () => Promise<void>) {

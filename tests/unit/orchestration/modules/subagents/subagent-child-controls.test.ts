@@ -502,7 +502,7 @@ describe("live child messages", () => {
     }
   });
 
-  test("pausing a running tool removes active work and records the cut before the person's unread message", async () => {
+  test("the parent agent's interrupt of a running tool removes active work and records the cut before the person's unread message", async () => {
     const { harness, runs } = heldRuns();
     try {
       const { child } = await dispatchChild(harness);
@@ -514,7 +514,7 @@ describe("live child messages", () => {
       expect(await deliverSessionInput(delivery, child, { text: "the person's note", producer: { kind: "human" } })).toEqual({ status: "delivered", startsTurn: false });
 
       expect(harness.backgroundTasks.activeBackgroundCommands()).toHaveLength(1);
-      await liveChildRun(harness.reader, child)?.child.interrupt("person");
+      await liveChildRun(harness.reader, child)?.child.interrupt("agent");
       expect(harness.backgroundTasks.processRecords()).toEqual([expect.objectContaining({ kind: "subagent", status: "interrupted" })]);
       expect(harness.backgroundTasks.activeBackgroundCommands()).toEqual([]);
 
