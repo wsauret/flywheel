@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, jest, test } from "bun:test"
 import { PassThrough, Writable } from "node:stream"
 
 import { chooseStartupDirectory, PromptCancelled, promptCancelledExitCode, promptFromReadline } from "../../../src/cli/readline-prompt.js"
@@ -203,13 +203,18 @@ describe("promptFromReadline where the answer can be a login token", () => {
     ["a terminal that sends the paste in two parts", [`${FIRST_ROW}${ENTER}`, `${LAST_ROW}${ENTER}`]],
   ])("takes the whole token and shows only its count: %s", async (_name, parts) => {
     const terminal = fakeTerminal()
-    const answer = promptFromReadline(CODE_QUESTION, { tokenPrefix: PREFIX }, terminal)
-    for (const part of parts) {
-      terminal.input.write(part)
-      await settle()
-    }
+    // A short silence ends a paste, so a stall of the machine between two parts must not count as one.
+    jest.useFakeTimers()
+    try {
+      const answer = promptFromReadline(CODE_QUESTION, { tokenPrefix: PREFIX }, terminal)
+      for (const part of parts) {
+        terminal.input.write(part)
+        await new Promise<void>((resolve) => { setImmediate(resolve) })
+      }
+      jest.advanceTimersByTime(1_000)
 
-    expect(await answer).toBe(TOKEN)
+      expect(await answer).toBe(TOKEN)
+    } finally { jest.useRealTimers() }
     expect(terminal.counter()).toBe(`${TOKEN.length} characters`)
     expect(readable(terminal.written())).toStartWith(CODE_QUESTION)
     expect(keyCharacters(readable(terminal.written()))).toBe("")

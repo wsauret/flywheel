@@ -47,9 +47,12 @@ export function toolSurface(sessionId: string, requestId: string, tools: ReturnT
 /** Rewrites each stored row that names shared text as a build without the shared store wrote it, and empties that
  *  store. `inline` answers the facts as a reader receives them. */
 export function storeInline(db: Database, inline: readonly { readonly position: number; readonly version: number; readonly payload: unknown }[]): void {
-  const update = db.query("update event set version = ?2, payload = ?3 where position = ?1")
-  for (const { position, version, payload } of inline) update.run(position, version, JSON.stringify(payload))
-  db.exec("delete from shared_content_use; delete from shared_content")
+  // One commit for all rows. A commit for each row waits for the disk hundreds of times, which takes a minute on a slow one.
+  db.transaction(() => {
+    const update = db.query("update event set version = ?2, payload = ?3 where position = ?1")
+    for (const { position, version, payload } of inline) update.run(position, version, JSON.stringify(payload))
+    db.exec("delete from shared_content_use; delete from shared_content")
+  })()
 }
 
 /** The stored texts and names, which every test of their lifetime compares. */
