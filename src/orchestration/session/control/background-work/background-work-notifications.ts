@@ -107,6 +107,12 @@ interface ChildSessionCompletionResult {
  *  had, not a completion. */
 const PARTIAL_STATUS_HANDLING = "A status of partial means the subagent stopped at its turn budget before finishing: treat its result as unfinished work and decide whether to retask it with a narrower scope, continue the work yourself, or accept it."
 
+/** When a completed result earns words to the person (PI-AGENT-217). */
+const REPORT_HANDLING = "When a result changes what the person should know or decide, say it in the same message as your next call. Otherwise, if only waiting is left, wait again with no text."
+
+/** A failure is news to the person unless the agent repairs it, so its notice does not leave that to judgment. */
+const FAILED_STATUS_HANDLING = "A status of failed is news to the person: unless you repair it with your next call, state what failed in the same message as that call, also when that call only waits."
+
 function notificationEntryLines(entry: BackgroundNotificationEntry): string[] {
   const lines = [`<description>${escapeXml(entry.meta.description)}</description>`]
   if (entry.meta.sessionId) lines.push(`<session_id>${escapeXml(entry.meta.sessionId)}</session_id>`)
@@ -128,11 +134,11 @@ function formatNotificationEntry(entry: BackgroundNotificationEntry): string {
  *  "ask the person" and names no module tool. The identity section tells a
  *  child to message its parent wherever an instruction says to ask the person.
  *
- *  The guidance a batch needs: the partial sentence only when a partial
- *  result is present, so every other notification stays as short as before. */
+ *  The guidance a batch needs: the partial and the failed sentence only when
+ *  such a result is present, so every other notification stays short. */
 function handlingFor(entries: readonly BackgroundNotificationEntry[], before: string, after: string): string {
-  const partial = entries.some((entry) => entry.result.status === "partial") ? ` ${PARTIAL_STATUS_HANDLING}` : ""
-  return `${before}${partial} ${after}`
+  const has = (status: BackgroundWorkResult["status"]) => entries.some((entry) => entry.result.status === status)
+  return [before, ...(has("partial") ? [PARTIAL_STATUS_HANDLING] : []), REPORT_HANDLING, ...(has("failed") ? [FAILED_STATUS_HANDLING] : []), after].join(" ")
 }
 
 export function formatStandaloneNotification(entry: BackgroundNotificationEntry): string {

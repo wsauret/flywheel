@@ -6,6 +6,7 @@ import { trailingAlternatingMessage, type ContentBlock } from "../../../infra/pr
 import type { LoopUserMetadata } from "./turn/agent-loop-history.js";
 import { CONTINUATION_MESSAGES } from "../../session/conversation/turn-end-record.js";
 import { completionWorkIds } from "../../session/control/background-work/background-work-notifications.js";
+import type { ReplyOwed } from "./reply-nudge.js";
 import { textChars } from "../tools/results/truncation.js";
 
 type MessageInput = Extract<AgentLoopInput, { kind: "message" }>;
@@ -16,7 +17,7 @@ interface MessageInputEffects {
   pushUser(content: string | ContentBlock[], humanTyped: boolean, metadata?: LoopUserMetadata): void | Promise<void>;
   /** Charges the loop's context admission budget (ContextAdmission.admit). */
   admit(chars: number, delivered?: readonly string[]): void;
-  visibleReplyRequired(): void;
+  visibleReplyRequired(owed: ReplyOwed): void;
 }
 
 /** Applies one message input's provenance and logical-turn side effects. */
@@ -53,7 +54,8 @@ export async function consumeAgentLoopMessageInput(
   // alike, so here it draws from the admission budget and releases the holds
   // of the results that it delivers.
   effects.admit(typeof content === "string" ? content.length : textChars(content), input.backgroundNotificationIds?.flatMap(completionWorkIds));
-  if (personTurn || (input.backgroundNotificationIds?.length ?? 0) > 0) effects.visibleReplyRequired();
+  if (personTurn) effects.visibleReplyRequired("person");
+  else if ((input.backgroundNotificationIds?.length ?? 0) > 0) effects.visibleReplyRequired("result");
   return "continue";
 }
 
@@ -66,7 +68,7 @@ export function resumeMessage(recovery = false): string {
 export async function consumeAgentLoopResumeInput(startLogicalTurn: boolean, effects: MessageInputEffects, recovery = false): Promise<"continue"> {
   if (startLogicalTurn) effects.logicalTurnStarted("user");
   await effects.pushUser(resumeMessage(recovery), false);
-  effects.visibleReplyRequired();
+  effects.visibleReplyRequired("person");
   return "continue";
 }
 

@@ -10,7 +10,9 @@ import type { ChatInput, UserInputProducer } from "../../../../infra/substrate/e
 import type { AssistantProvenance } from "./assistant-message-settlement.js";
 import { executionEnvironmentOf } from "../../tools/environment/local-environment.js";
 import { toolResultMessages, type ToolResultEntry } from "./agent-state.js";
-import { isAnthropicNarration } from "../../../../infra/providers/llm/anthropic-narration.js";
+import { hasVisibleReply } from "./assistant-output.js";
+import { SILENT_REPLY_NUDGE, SILENT_RESULT_NUDGE, type ReplyOwed } from "../reply-nudge.js";
+import { toolOutcomeFromProvider } from "../../../../infra/substrate/runtime-facts/tool-outcome.js";
 
 type ToolResultMessage = Extract<ConversationMessage, { kind: "toolResult" }>;
 
@@ -41,8 +43,7 @@ export function createLoopMessageWriters(input: {
      *  append starts in this call's tick, before any of them yields, so the save point that owns the message owns
      *  its closing results too, and the message never lands without them (ARCH-SESSIONS-053). */
     async pushAssistant(content: ContentBlock[], provenance?: AssistantProvenance, incomplete?: true, entryId?: string, closingResults: readonly ToolResultMessage[] = []): Promise<void> {
-      input.assistantContentCommitted(content.some((block) =>
-        block.type === "text" ? block.text.trim().length > 0 : block.type === "thinking" && isAnthropicNarration(block)));
+      input.assistantContentCommitted(hasVisibleReply(content));
       await Promise.all([
         pushMessage({ kind: "assistant", content, ...(incomplete ? { incomplete } : {}), ...provenance }, false, entryId),
         ...closingResults.map((result) => pushMessage(result)),
@@ -170,15 +171,14 @@ function seedResumedTurn(messages: readonly ConversationMessage[], onUserMessage
 }
 
 /** Seeds the first turn of a loop life from `seed`: a fresh or continue seed appends `instruction` as the next user
- *  message, and a resume seed echoes the committed tail. Returns true when the seeded turn owes the person a visible
- *  reply. Throws when a fresh or continue seed has no instruction. */
+ *  message, and a resume seed echoes the committed tail. Returns who the seeded turn owes a visible reply. Throws when a fresh or continue seed has no instruction. */
 export async function seedAgentLoopTurn(input: {
   seed: AgentLoopSeed;
   messages: readonly ConversationMessage[];
   instruction: string | null;
   onUserMessage?: AgentLoopOptions["onUserMessage"];
   pushUser: (content: string) => void | Promise<void>;
-}): Promise<boolean> {
+}): Promise<ReplyOwed | undefined> {
   const { messages, instruction, onUserMessage } = input;
   if (input.seed.kind !== "resume") {
     if (instruction === null) {
@@ -188,7 +188,7 @@ export async function seedAgentLoopTurn(input: {
       throw new Error("runAgentLoop: wake input (instruction null) requires a resume seed");
     }
     await input.pushUser(instruction);
-    return true;
+    return "person";
   }
   seedResumedTurn(messages, onUserMessage);
   // Production chat seeds each life with the user's message already
@@ -196,7 +196,29 @@ export async function seedAgentLoopTurn(input: {
   // A message from another session owes no visible reply here either, as
   // in `consumeAgentLoopMessageInput`.
   const tail = trailingTurnInput(messages);
-  return tail?.kind === "user" && tail.producer?.kind !== "session" && (tail.origin !== "system" || tail.replyRequired === true);
+  return tail && isPersonInput(tail) ? "person" : heldResultDebt(messages);
+}
+
+function isPersonInput(message: ConversationMessage): boolean {
+  return message.kind === "user" && message.producer?.kind !== "session" && message.origin !== "system";
+}
+
+/** The debt of a background result that an earlier life held while other work ran. The history is its one record: a
+ *  result owes a reply until a visible reply, an answered question, a reply notice, or the person's next input. */
+function heldResultDebt(messages: readonly ConversationMessage[]): "result" | undefined {
+  const succeeded = new Set<string>();
+  for (const message of messages.toReversed()) {
+    if (message.kind === "toolResult" && toolOutcomeFromProvider(message.isError, message.interrupted) === "ok") succeeded.add(message.toolUseId);
+    if (message.kind === "assistant") {
+      const { content } = message;
+      if (hasVisibleReply(content)) return undefined;
+      if (typeof content !== "string" && content.some((block) => block.type === "tool_use" && block.name === "ask_user" && succeeded.has(block.id))) return undefined;
+    }
+    if (message.kind !== "user") continue;
+    if (isPersonInput(message) || message.content === SILENT_REPLY_NUDGE || message.content === SILENT_RESULT_NUDGE) return undefined;
+    if (message.replyRequired === true) return "result";
+  }
+  return undefined;
 }
 
 /** Records that a person interrupted the running turn and holds the durable

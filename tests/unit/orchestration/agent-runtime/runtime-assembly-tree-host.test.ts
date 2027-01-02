@@ -144,9 +144,9 @@ describe("tree-hosted tool notice", () => {
     // The life's echo and reply debt read the task, never the notice that follows it.
     const echoed: unknown[] = []
     const seed = { seed: first.seed, instruction: null, pushUser: () => undefined, onUserMessage: (content: string | ContentBlock[]) => { echoed.push(content) } }
-    expect(await seedAgentLoopTurn({ ...seed, messages: seeded(first) })).toBe(false)
+    expect(await seedAgentLoopTurn({ ...seed, messages: seeded(first) })).toBeUndefined()
     expect(echoed).toEqual(["task"])
-    expect(await seedAgentLoopTurn({ ...seed, messages: [{ kind: "user", content: "hello", origin: "human" }, notice.message] })).toBe(true)
+    expect(await seedAgentLoopTurn({ ...seed, messages: [{ kind: "user", content: "hello", origin: "human" }, notice.message] })).toBe("person")
     expect(echoed).toEqual(["task", "hello"])
 
     const resumed = await assembledRuntime("chat", { purpose: subagent, conversation: tree.conversation(seeded(first)), toolGrant: ["read", "handoff"] })

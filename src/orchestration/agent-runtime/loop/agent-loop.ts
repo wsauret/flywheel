@@ -30,7 +30,7 @@ import { createAgentLoopCompactionState } from "./agent-loop-compaction-state.js
 import { consumeAgentLoopMessageInput, consumeAgentLoopResumeInput, waitsOnEmptyStart } from "./agent-loop-input.js";
 import { consumeAgentLoopInput, createAgentLoopInputWaiter } from "./agent-loop-input-consumer.js";
 import type { AgentLoopOptions, AgentLoopTerminal } from "../agent-loop-types.js";
-import { createReplyNudge, SILENT_REPLY_NUDGE } from "./reply-nudge.js";
+import { createReplyNudge } from "./reply-nudge.js";
 import { createTurnContext } from "../request/prompt/agent-loop-turn-context.js";
 import { createCleanupReminders } from "./nudges/cleanup-reminders.js";
 import { createContextAdmission } from "../compaction/compaction-policy.js";
@@ -141,7 +141,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       state = loopTransition.logicalTurnStarted(state, origin);
     },
     pushUser, admit: contextAdmission.admit,
-    visibleReplyRequired: () => replyNudge.visibleReplyRequired(),
+    visibleReplyRequired: replyNudge.visibleReplyRequired,
   };
 
   const consumeLoopInput = (input: AgentLoopInput | null | undefined, inputOptions?: Parameters<typeof consumeAgentLoopInput>[2]): Promise<"empty" | "continue"> =>
@@ -203,7 +203,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   const replyOwed = await seedAgentLoopTurn({
     seed: options.seed, messages: preparation.messages, instruction, onUserMessage: options.onUserMessage, pushUser,
   });
-  if (replyOwed) replyNudge.visibleReplyRequired();
+  if (replyOwed) replyNudge.visibleReplyRequired(replyOwed);
   const closureMode = resolveAgentLoopClosureMode(handoffRequired, options.completeOnIdle !== undefined, options.inputSource?.prepareWaitForInput !== undefined);
 
   const park = async (work: boolean, waitSignal: AbortSignal | undefined, recordInterrupt = false): Promise<"continue" | AgentLoopTerminal> =>
@@ -284,15 +284,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
   // A model turn finished with nothing left to run. Every human message gets
   // visible reply text before the loop goes quiet: a silent park would leave
   // the user staring at nothing while the model's answer sits in a thinking
-  // block. The nudged request settles the same user input, so it runs inside
+  // block. A background result gets its reply at the latest when no awaited
+  // work is left. The nudged request settles the same user input, so it runs inside
   // the logical turn, before its end, and its writes stay in that turn. Any
   // other finish ends the turn, and resolveTurnEnd drains what the end's
   // observers enqueued.
   const finishTurn = async (turnSignal: AbortSignal): Promise<"continue" | AgentLoopTerminal> => {
-    if (closureMode === "park" && !turnSignal.aborted && replyNudge.consumeNudge()) {
+    const replyNotice = closureMode === "park" && !turnSignal.aborted ? replyNudge.consumeNudge(hasLiveBackgroundWork(options.background?.tasks)) : undefined;
+    if (replyNotice) {
       log.info("silent reply while user awaits; injecting reply nudge instead of ending the turn", { turnCount: state.turn, providerSessionKey: options.providerSessionKey });
-      await pushUser(SILENT_REPLY_NUDGE);
-      return "continue";
+      await pushUser(replyNotice); return "continue";
     }
     closeSpentWait();
     // Like the reply nudge, the reminded request settles the same input, so it runs inside the logical turn.
