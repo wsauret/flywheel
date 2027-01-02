@@ -1,0 +1,166 @@
+docs/architecture-intent/runtime.md
+  h_4b47e9e4a8b456 179
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 607-610,1138
+src/orchestration/app-service/account/projects/project-control-client.ts
+  h_4b47e9e4a8b456 217
+src/orchestration/app-service/projections/catalog/listed-chats.ts
+  h_4b47e9e4a8b456 7,76
+src/orchestration/app-service/projections/catalog/project-chat-rows.ts
+  h_4b47e9e4a8b456 1,24-28,56-58,63-64,66-74,82,107-109,114,116,122-124,128,133,150-161,163,168
+src/orchestration/app-service/projections/catalog/status-projection.ts
+  h_4b47e9e4a8b456 7,290,313-315,326-330,333,359
+src/orchestration/app-service/projections/catalog/wait-activity.ts
+  h_4b47e9e4a8b456 3-4,16-18,34-37,116-117,121-122,124-126,129,143
+src/orchestration/app-service/projections/session-detail-projection.ts
+  h_4b47e9e4a8b456 260,361
+src/orchestration/app-service/supervisor/actor/session-runtime-actor.ts
+  h_4b47e9e4a8b456 21,260-264,271
+src/orchestration/app-service/supervisor/runtime-work-settlement.ts
+  h_4b47e9e4a8b456 241
+src/orchestration/session-store/types.ts
+  h_4b47e9e4a8b456 137-138
+src/orchestration/session/control/background-work/background-work-progress.ts
+  h_4b47e9e4a8b456 16-18,20-21,25-37,41-42,46-48
+src/orchestration/session/control/background-work/background-work.ts
+  h_4b47e9e4a8b456 432-433
+src/orchestration/session/persistence/tool-execution-store.ts
+  h_4b47e9e4a8b456 40,80
+src/orchestration/session/runtime-facts/tool-execution-projection.ts
+  h_4b47e9e4a8b456 42-43,55
+src/protocol/rpc/account-feed.ts
+  h_4b47e9e4a8b456 75-78
+src/protocol/rpc/runtime-protocol-schemas.ts
+  h_4b47e9e4a8b456 170
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 494-497,499
+src/protocol/session/status-protocol-types.ts
+  h_4b47e9e4a8b456 49-52,74-77,79,82
+src/tui/hooks/overlays/modals/session/use-session-modal.ts
+  h_4b47e9e4a8b456 429,431
+tests/helpers/runtime-views.ts
+  h_4b47e9e4a8b456 13
+tests/unit/orchestration/app-service/account/projects/project-control-client.test.ts
+  h_4b47e9e4a8b456 21
+tests/unit/orchestration/app-service/account/projects/session-detail-publisher.test.ts
+  h_4b47e9e4a8b456 39
+tests/unit/orchestration/app-service/app-service-replacement-admission.test.ts
+  h_4b47e9e4a8b456 102
+tests/unit/orchestration/app-service/app-service.test.ts
+  h_4b47e9e4a8b456 91,131
+tests/unit/orchestration/app-service/executor/replacement-blockers.test.ts
+  h_4b47e9e4a8b456 42
+tests/unit/orchestration/app-service/project-control-client-history-routing.test.ts
+  h_4b47e9e4a8b456 32
+tests/unit/orchestration/app-service/project-control-client-totals.test.ts
+  h_4b47e9e4a8b456 17
+tests/unit/orchestration/app-service/project-control-listed-chats.test.ts
+  h_4b47e9e4a8b456 83-84,86-91,93-95,97
+tests/unit/orchestration/app-service/project-control-session-holds.test.ts
+  h_4b47e9e4a8b456 15,17,139,564,590-620,630
+tests/unit/orchestration/app-service/project-control-settlement.test.ts
+  h_4b47e9e4a8b456 21
+tests/unit/orchestration/app-service/projections/catalog/status-projection-interrupt.test.ts
+  h_4b47e9e4a8b456 2-5,87-144
+tests/unit/orchestration/app-service/projections/catalog/status-projection.test.ts
+  h_4b47e9e4a8b456 315,322
+tests/unit/orchestration/app-service/projections/catalog/wait-activity.test.ts
+  h_4b47e9e4a8b456 103-128
+tests/unit/orchestration/app-service/runtime-session-contract.test.ts
+  h_4b47e9e4a8b456 139,220
+tests/unit/orchestration/app-service/runtime-supervisor-mailbox.test.ts
+  h_4b47e9e4a8b456 203-216
+tests/unit/orchestration/headless-chat.test.ts
+  h_4b47e9e4a8b456 132,457,464,476-494,502
+tests/unit/orchestration/modules/development/claude-sdk/scenarios.test.ts
+  h_4b47e9e4a8b456 25
+tests/unit/orchestration/modules/github-status/service.test.ts
+  h_4b47e9e4a8b456 25
+tests/unit/orchestration/modules/remote/remote-notifier.test.ts
+  h_4b47e9e4a8b456 22
+tests/unit/orchestration/modules/review/totals.test.ts
+  h_4b47e9e4a8b456 11
+tests/unit/orchestration/session/control/background-work/background-awaited-work.test.ts
+  h_4b47e9e4a8b456 57,61-71
+tests/unit/orchestration/session/control/children/restored-child-work.test.ts
+  h_4b47e9e4a8b456 69
+tests/unit/orchestration/session/persistence/tool-execution-store.test.ts
+  h_4b47e9e4a8b456 186,226
+tests/unit/protocol/client/chat/desktop-pages.test.ts
+  h_4b47e9e4a8b456 18
+tests/unit/protocol/client/session/held-session-details.test.ts
+  h_4b47e9e4a8b456 29
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 11
+tests/unit/tui/adapters/session-detail-cache.test.ts
+  h_4b47e9e4a8b456 16
+tests/unit/tui/child-viewer/_child-session-viewer-fixtures.ts
+  h_4b47e9e4a8b456 37
+tests/unit/tui/child-viewer/child-session-viewer-background.test.tsx
+  h_4b47e9e4a8b456 20
+tests/unit/tui/child-viewer/child-session-viewer.test.tsx
+  h_4b47e9e4a8b456 44,235,458,550,615
+tests/unit/tui/components/workflow-agent-viewer.test.tsx
+  h_4b47e9e4a8b456 225
+tests/unit/tui/hooks/create-output-transcript-cache-streamed-count.test.ts
+  h_4b47e9e4a8b456 48
+tests/unit/tui/hooks/create-tabs.test.ts
+  h_4b47e9e4a8b456 17,81-82,97-99
+tests/unit/tui/hooks/foreground/session-activation.test.ts
+  h_4b47e9e4a8b456 158
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-catalog.test.ts
+  h_4b47e9e4a8b456 7-8,49-57
+tests/unit/tui/hooks/overlays/modals/session/use-session-modal-projects.test.ts
+  h_4b47e9e4a8b456 308
+tests/unit/tui/hooks/spinner-status.test.ts
+  h_4b47e9e4a8b456 15,227
+tests/unit/tui/hooks/state/sessions/create-session-surface.test.ts
+  h_4b47e9e4a8b456 77,133,178,217,281,390,429,454
+tests/unit/tui/hooks/state/sessions/create-status-cache.test.ts
+  h_4b47e9e4a8b456 16
+tests/unit/tui/hooks/state/shell-state-load-failure-toast.test.ts
+  h_4b47e9e4a8b456 256
+tests/unit/tui/hooks/state/shell-state-migrated-signals.test.ts
+  h_4b47e9e4a8b456 84
+tests/unit/tui/hooks/state/shell-state-reactivation-display.test.ts
+  h_4b47e9e4a8b456 345
+tests/unit/tui/modules/workflows.test.tsx
+  h_4b47e9e4a8b456 65
+tests/unit/tui/shell/terminal/_terminal-shell-fixtures.tsx
+  h_4b47e9e4a8b456 189
+tests/unit/tui/shell/terminal/terminal-agents.test.tsx
+  h_4b47e9e4a8b456 73
+tests/unit/tui/terminal/terminal-reports.test.ts
+  h_4b47e9e4a8b456 27
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 281
+webview/src/app/sessions/preview/session-preview.test.ts
+  h_4b47e9e4a8b456 326,344,346-348
+webview/src/app/sessions/preview/session-preview.tsx
+  h_4b47e9e4a8b456 69-70,78,241
+webview/src/app/sessions/rows/account-items.ts
+  h_4b47e9e4a8b456 13,15,24,138,169
+webview/src/app/sessions/session-list.tsx
+  h_4b47e9e4a8b456 20,287,363,441
+webview/src/app/transcript/blocks/blocks-render.test.ts
+  h_4b47e9e4a8b456 294
+webview/src/client/notifications/desktop-pager.test.ts
+  h_4b47e9e4a8b456 49
+webview/src/client/session/session-readings.test.ts
+  h_4b47e9e4a8b456 23
+webview/src/client/session/session.test.ts
+  h_4b47e9e4a8b456 180,253
+webview/src/client/session/view-state.test.ts
+  h_4b47e9e4a8b456 154-155
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "2330a5c723aceb2c76f7e02bd0ef3cf93fd66afb",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
