@@ -144,6 +144,9 @@ export interface TranscriptLayoutSlot {
    *  spacer); seeds the spacer on remount so the restored scroll extent is
    *  right at first paint. */
   pendingRows?: number
+  /** The block that an inset stood below last. Its group stays split there after the inset goes, so that a dismissal
+   *  takes away the inset's rows and nothing else. */
+  breakAfter?: string
   /** Measured full-width row columns; seeds block wrap widths on remount so
    *  first layouts wrap the final shape (see context/transcript/row-width.ts). */
   rowWidth?: number
@@ -153,13 +156,12 @@ export interface TranscriptLayoutSlot {
    *  drops it at the person's first scroll. */
   restoreAnchor?: { readonly blockIndex: number; readonly rowOffsetWithinBlock: number }
 }
-type NumericSlot<K extends string> = { [P in K]?: number }
 
 /** Signal backed by a cross-mount slot field: the setter writes the reactive
  *  signal and the slot in one step, so the in-mount view and the remount seed
  *  can never diverge. Seeds from the slot's persisted value. */
 export function createSlotSignal<K extends string>(
-  slot: NumericSlot<K>,
+  slot: { [P in K]?: number },
   key: K,
 ): [Accessor<number>, (value: number) => void] {
   const [rows, setRows] = createSignal(slot[key] ?? 0)

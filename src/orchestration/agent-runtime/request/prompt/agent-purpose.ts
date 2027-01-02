@@ -18,6 +18,7 @@ export function promptKindForPurpose(purpose: AgentPurpose): PromptKind {
     case "unattended-chat":
     case "learning-review-audit":
     case "session-title":
+    case "catch-up-summary":
     case "script-model-call":
       return "headless";
     case "persona-benchmark":
@@ -35,6 +36,8 @@ export function requestPurposeOf(purpose: AgentPurpose): RequestPurpose | undefi
   switch (purpose.kind) {
     case "session-title":
       return "session-title";
+    case "catch-up-summary":
+      return "catch-up-summary";
     case "chat-learning-review":
     case "learning-review-audit":
       return "learning-review";
@@ -72,6 +75,7 @@ export function checkpointRoleForPurpose(purpose: AgentPurpose): CheckpointRole 
     case "headless-task":
     case "learning-review-audit":
     case "session-title":
+    case "catch-up-summary":
     case "script-model-call":
     case "persona-benchmark":
       return "root";

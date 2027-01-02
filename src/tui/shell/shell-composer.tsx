@@ -81,6 +81,7 @@ export function createShellCommands(deps: ShellCommandsDeps) {
     messageBoxEmpty: () => composer.handle().isEmpty(),
     findBar: deps.findBar,
     dispatchOutputCommand: deps.dispatchOutputCommand,
+    dismissInset: overlays.slots.transcriptInset.dismiss,
   }
   return { dispatch, handleComposerSubmit: commands.handleComposerSubmit, keys }
 }

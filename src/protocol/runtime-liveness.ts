@@ -501,8 +501,10 @@
  *  what it handed over. An older runtime never sends it.
  *  Version 151: the background index lists only the pull requests that the chat or its delegated
  *  work opened, so a pull request carries no `source`. An older client requires the field.
+ *  Version 152: `catchUpSnapshot` and its session cursor carry a session's catch-up, and
+ *  `catch-up.dismiss` ends it. An older runtime rejects both.
  */
-export const RUNTIME_PROTOCOL_VERSION = 151
+export const RUNTIME_PROTOCOL_VERSION = 152
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

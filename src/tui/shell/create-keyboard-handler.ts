@@ -40,6 +40,7 @@ interface BindingActions {
   "output.half-page-down": (evt: KeyboardEventLike) => void
   "output.top": (evt: KeyboardEventLike) => void
   "output.bottom": (evt: KeyboardEventLike) => void
+  "output.dismiss": (evt: KeyboardEventLike) => void
 }
 
 /** What the keys do in the project in front. */
@@ -56,6 +57,8 @@ export interface ProjectKeys {
   readonly messageBoxEmpty: Accessor<boolean>
   readonly findBar: Pick<FindBar, "open" | "input">
   readonly dispatchOutputCommand: (command: OutputWindowCommandType) => void
+  /** Removes the temporary box in the transcript. False when none shows. */
+  readonly dismissInset: () => boolean
 }
 
 interface KeyboardHandlerDeps {
@@ -195,6 +198,7 @@ export function createKeyboardHandler(deps: KeyboardHandlerDeps) {
     "output.half-page-down": outputCommand("half-page-down"),
     "output.top": outputCommand("top"),
     "output.bottom": outputCommand("bottom"),
+    "output.dismiss": (evt) => { if (deps.front()?.dismissInset()) evt.preventDefault?.() },
   }
 
   const handleKey = function handleKey(evt: KeyboardEventLike): void {

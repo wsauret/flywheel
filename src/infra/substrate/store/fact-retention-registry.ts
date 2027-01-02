@@ -330,6 +330,13 @@ const FACT_FAMILY_GROUPS: readonly FactFamilyGroup[] = [
     "experiment.worktree.created": HISTORY,
   } },
 
+  { owner: "catch-up", families: {
+    // Only the newest of each per session applies: when the person left, and what stands for their absence since.
+    "catch_up.left": REPLACE_LATEST,
+    "catch_up.written": REPLACE_LATEST,
+    "catch_up.declined": REPLACE_LATEST,
+    "catch_up.dismissed": REPLACE_LATEST,
+  } },
   { owner: "review", families: {
     "review.source.recorded": HISTORY,
     "review.warning.recorded": HISTORY,

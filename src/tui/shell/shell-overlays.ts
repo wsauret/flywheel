@@ -92,6 +92,7 @@ export function createShellOverlays(deps: ShellOverlaysDeps) {
     },
     contextTokens: deps.header.contextTokens,
     projectRoot: signals.projectRoot,
+    transcript: { openEntry: deps.navigateToProcess, openTarget: deps.openTarget },
     clipboard: deps.clipboard,
     runtimeOpensBrowser: signInPage(deps.attach).request.openBrowser === true,
     appVersion: deps.appVersion,

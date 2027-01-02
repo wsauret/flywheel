@@ -126,13 +126,20 @@ export function rowIndex(rows: readonly TranscriptViewRow[], blocks: readonly Fr
  *  while the index lies before the resident window. */
 export function rowAtIndex(rows: readonly TranscriptViewRow[], blocks: readonly FrontendOutputBlock[], startIndex: number | null, index: number): string | undefined {
   if (startIndex === null || index < startIndex) return undefined
-  const rowOf = new Map(rows.flatMap((row) => rowBlockIdentities(row).map((identity) => [identity, rowIdentity(row)] as const)))
-  for (let position = Math.min(index - startIndex, blocks.length - 1); position >= 0; position -= 1) {
-    const block = blocks[position]
-    const row = block === undefined ? undefined : rowOf.get(blockIdentity(block))
-    if (row !== undefined) return row
+  const row = rows[rowsThrough(rows, blocks, index - startIndex) - 1] ?? rows.find((candidate) => rowBlockIdentities(candidate).length > 0)
+  return row && rowIdentity(row)
+}
+
+/** How many of `rows` reach through the one that holds the block at `position` of `blocks`, or through the nearest one
+ *  before it. Zero when no row holds that block or an earlier one. */
+export function rowsThrough(rows: readonly TranscriptViewRow[], blocks: readonly FrontendOutputBlock[], position: number): number {
+  const through = new Map(rows.flatMap((row, index) => rowBlockIdentities(row).map((identity) => [identity, index + 1] as const)))
+  for (let at = Math.min(position, blocks.length - 1); at >= 0; at -= 1) {
+    const block = blocks[at]
+    const count = block && through.get(blockIdentity(block))
+    if (count !== undefined) return count
   }
-  return rowOf.values().next().value
+  return 0
 }
 
 /** Every key a group answers to: the key it renders under, then each key its
@@ -185,11 +192,12 @@ export function presentWebTranscript(model: TranscriptModel, keptKeys: ReadonlyS
  *  names. Calls join a stretch at its end as they run and at its start as an
  *  older page lands, and neither may remount the row the reader sees. The
  *  memory holds only the keys of the last frame. Its owner is the resident
- *  session, not the coordinates of a window read. */
+ *  session, not the coordinates of a window read. A group that holds the block
+ *  `breakAfter` ends there, because something stands below that block. */
 export function createWebTranscript() {
   let keys: ReadonlySet<string> = new Set()
-  return (blocks: readonly FrontendOutputBlock[], showThinking: boolean | undefined, recalled?: ReadonlySet<string>): TranscriptView<PresentedWebBlock | ToolGroup> => {
-    const view = presentWebTranscript(foldTranscript(blocks, showThinking), keys, recalled)
+  return (blocks: readonly FrontendOutputBlock[], showThinking: boolean | undefined, recalled?: ReadonlySet<string>, breakAfter?: string): TranscriptView<PresentedWebBlock | ToolGroup> => {
+    const view = presentWebTranscript(foldTranscript(blocks, showThinking, { startBlockIndex: 0, breakAfter }), keys, recalled)
     const shownKeys = new Set<string>()
     for (const row of view.rows) if (row.kind === "toolGroup") shownKeys.add(row.id)
     keys = shownKeys

@@ -42,6 +42,7 @@ describe("ModalHelp shortcuts", () => {
         "pageup / pagedown - Scroll output",
         "ctrl+pageup / ctrl+pagedown - Scroll half page",
         "home / end - Jump to top / bottom",
+        "ctrl+x - Dismiss the catch-up",
       ]],
       ["Sessions", [
         "ctrl+d - Delete or remove project from the list",

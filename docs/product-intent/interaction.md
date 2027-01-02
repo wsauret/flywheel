@@ -893,6 +893,18 @@ A session's messages are read when the session is in front of a client and the p
 
 A session with agent messages that the person has not read shows an unread mark on its row and its tab while its agent still works. The row keeps its place, and nothing notifies the person. Messages from before read tracking existed count as read.
 
+## PI-INTERACTION-333: A catch-up says what happened while the person was away
+
+A person who returns to a session after at least an hour finds a short catch-up of everything since their last message, or since they dismissed the previous one. It appears only when the agent's last message does not already cover the absence. A session that stopped once, with that stop as its newest message, shows none. The catch-up is written while the person is away, and opening the session never waits for it. When it cannot be written, the session shows nothing about it.
+
+## PI-INTERACTION-334: A catch-up states the current state and leads to its sources
+
+A catch-up starts with one sentence that says where the work stands. Below it stand the things that need the person, what is done and what is still open, and an empty group does not show. It leaves out what later work replaced. Each line opens the message or the agent that it came from. The agent never sees a catch-up.
+
+## PI-INTERACTION-335: A catch-up is a temporary box in the conversation
+
+On every client, the catch-up is a small box that the person can dismiss, below the newest message of the moment when it was written. It scrolls with the conversation, and new messages appear below it. It goes away on every client when the person dismisses it or sends a message. A catch-up that is still being written holds its place, then shows its first sentence and a control for the rest, and no row moves.
+
 ## PI-INTERACTION-282: The terminal session list stands beside the session that it shows
 
 The full-height terminal list opens on the right unless the person chose the left. Titles take one line. The highlight covers the whole row, with > in the first column. The session in front has a bold title and a quieter background when another row has the highlight. For a session without a tab, a read-only preview beside the list shows its project, title, statistics and changed line counts without opening tabs, marking sessions read or starting projects. The list omits line counts. Enter opens the session. Escape closes the list. Narrow terminals show the list above the preview.

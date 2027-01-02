@@ -585,7 +585,7 @@ describe("a recovery under a reader in the middle of several pages", () => {
 
 test("a module's words follow the last row, keep their node as rows arrive, and leave while a later window is not loaded", () => {
   const rows = [textBlock("a", "first"), textBlock("b", "second"), textBlock("c", "third")]
-  const mounted = mountToolGroup(rows.slice(0, 2), undefined, false, false, undefined, undefined, "It failed.")
+  const mounted = mountToolGroup(rows.slice(0, 2), undefined, false, false, undefined, undefined, { create: () => [{ transcriptEnd: () => "It failed." }] })
   const end = () => mounted.elements().find(node => node.text === "It failed.")
   try {
     assert.match(mounted.text(), /second.*It failed\./s)

@@ -33,7 +33,7 @@ const FRAME = {
   definitionStaleness: { overrides: [], diagnostics: [], reviewCount: 2 },
   experiment_view: null, mcp: { servers: [failedServer], claudeAiConnectors: false },
   "persistent-mode": null, project_notifications: null, remote: null, "side-question": null, "side-question-request": null, reclaim_storage: null, cloud_agents: null,
-  workflow_detail: null, workflow_live: null, workflow_view: null,
+  workflow_detail: null, workflow_live: null, workflow_view: null, "catch-up": null,
 }
 const ROWS = [
   { label: "papercuts", value: "10 logged" },

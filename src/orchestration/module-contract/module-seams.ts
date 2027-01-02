@@ -99,6 +99,8 @@ export interface ModuleWorkflowRuns {
   cut(workflowId: string, cut: WorkflowRunCut | null): EventStoreAppend
   deleted(reader: AsyncEventStateReadSurface, workflowId: string): Promise<boolean>
   settles(facts: readonly WorkflowSessionFact[]): boolean
+  /** The fact types that end a run. */
+  readonly endFactTypes: readonly string[]
   readonly work: ModuleWorkControl<WorkflowWorkTarget>
   state(input: WorkflowWorkTarget): Promise<SessionListState>
   /** Where the workflows of `reader` sit in the session tree. */
@@ -692,6 +694,8 @@ export interface ModuleChildSessionHistory {
   /** Pull request URLs claimed in a publication handoff, before checking its result. */
   reportedPullRequests(input: { readonly [key: string]: unknown }): readonly string[]
   readonly factTypes: readonly string[]
+  /** The types among them that end a run with a result. */
+  readonly endFactTypes: readonly string[]
   /** Finds conservative candidate sessions whose latest execution marker is open. */
   openRunCandidates(dbFile: string): readonly string[]
   /** The retained child's persona identity, read once by the serving projection. */

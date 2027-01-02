@@ -197,6 +197,7 @@ const OWN_REQUEST_LABELS = {
   "learning-review": "Learning reviews",
   "side-call": "Side questions",
   "script-call": "Script model calls",
+  "catch-up-summary": "Catch-ups",
 } satisfies { readonly [purpose in RequestPurpose]: string }
 
 /** The heading and rows that every client shows for the requests that Flywheel sent by itself, or undefined

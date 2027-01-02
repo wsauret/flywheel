@@ -129,9 +129,9 @@ export interface AuthRuntime {
   readonly sessionAuthAdmission: SessionAuthAdmission<WorkflowDeps>
   readonly workflowAuth: WorkflowAuthOwner
   prepareWorkflowDeps(profileId: string, signal?: AbortSignal): Promise<WorkflowDeps>
-  /** The model access of the default profile, as it is now, for work that no person watches. A refused login fails its
+  /** The model access of the profile of `sessionId`, or else of the default one, as it is now, for work that no person watches. A refused login fails its
    *  request and asks nobody, also while clients are attached. Rejects with the reason of `signal` when it aborts. */
-  prepareUnattendedDeps(signal: AbortSignal): Promise<WorkflowDeps>
+  prepareUnattendedDeps(signal: AbortSignal, sessionId?: string): Promise<WorkflowDeps>
   readonly settle: (profileId: string, operationId: string) => Promise<void>
   mutateSubscriptionSpendConsent(mutation: SubscriptionSpendConsentMutation): Promise<SubscriptionSpendConsentMutationResult>
   refreshSubscriptionSpendConsent(scope: RuntimeAuthStatusScope, expectedService?: SubscriptionUsageServiceLease["service"]): Promise<void>
@@ -631,7 +631,7 @@ export async function createAuthRuntime(options: AuthRuntimeOptions): Promise<Au
     modelAssignments: admittedModelAssignments,
     chatDefault, authProfileSelection, sessionAuthAdmission, workflowAuth,
     prepareWorkflowDeps: profileRequests.prepare,
-    prepareUnattendedDeps: async (signal) => await unattendedRequests.prepare(resolveSessionAuthProfile({}, profileManager.inspect()).effectiveId, signal),
+    prepareUnattendedDeps: async (signal, sessionId) => await unattendedRequests.prepare(resolveSessionAuthProfile(sessionId === undefined ? {} : await options.manager.read(sessionId) ?? {}, profileManager.inspect()).effectiveId, signal),
     mutateSubscriptionSpendConsent, refreshSubscriptionSpendConsent,
     publishProfileNotice: settlementCoordinator.publish,
     settleCatalog,

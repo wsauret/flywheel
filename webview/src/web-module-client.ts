@@ -51,6 +51,18 @@ export interface ConversationInput {
   readonly continues?: (left: string, next: string) => boolean
 }
 
+/** A row that a module stands between the transcript's own rows, where it scrolls with them. */
+export interface TranscriptInsert {
+  /** Names what the row shows. The row keeps its nodes while this stays. */
+  readonly id: string
+  /** The session whose transcript shows it. */
+  readonly sessionId: string
+  /** The index in `blocks`, the transcript's window, of the block that the row stands below, -1 for above the first
+   *  one, or undefined while the window has no place for it. `atTail` says that the window holds the newest block. */
+  readonly place: (blocks: readonly FrontendOutputBlock[], atTail: boolean) => number | undefined
+  readonly render: Component
+}
+
 export interface WebModuleClient {
   readonly provide: (children: () => JSX.Element) => JSX.Element
   readonly header: () => JSX.Element
@@ -77,6 +89,10 @@ export interface WebModuleClient {
   /** Draws what follows the transcript's last row and scrolls with it, such as
    *  why a workflow agent failed. */
   readonly transcriptEnd?: () => JSX.Element
+  /** The row that the module stands in the open session's transcript, or undefined for none. A tool group ends at the
+   *  block that the row stands below. An element inside the row with `data-grows-row` makes the row taller when
+   *  pressed: a reader away from the newest output keeps the row's top in place, and any other stays at the end. */
+  readonly transcriptInsert?: Accessor<TranscriptInsert | undefined>
   readonly block?: {
     readonly matches: (block: FrontendOutputBlock) => boolean
     readonly render: (props: BlockProps) => JSX.Element

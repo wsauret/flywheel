@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { TranscriptSnapshot } from "../../../../../src/tui/transcript/transcript-store/output-transcript-cache-types.js"
-import { createTranscriptWindowProjector, targetTimelineRow } from "../../../../../src/tui/transcript/output-window/output-window-projection.js"
+import { createTranscriptWindowProjector, insetRow, targetTimelineRow } from "../../../../../src/tui/transcript/output-window/output-window-projection.js"
 import { toolRunDisclosureKey, visibleBlockIdentity } from "../../../../../src/tui/transcript/output-blocks/visible-output-blocks.js"
 
 function text(id: string, content: string, timestamp = 1): FrontendOutputBlock {
@@ -66,6 +66,26 @@ describe("createTranscriptWindowProjector (transcript prefix cache)", () => {
     expect(targetTimelineRow(projection, "user-entry")?.blockIndex).toBe(10)
     expect(targetTimelineRow(projection, "command-b")?.blockIndex).toBe(11)
     expect(targetTimelineRow(projection, "reply-entry")?.blockIndex).toBe(13)
+  })
+  it("splits the group below an inset in the settled prefix and in the live tail, and keeps the key of the first part", () => {
+    const project = createTranscriptWindowProjector()
+    const blocks = [tool("a", 1), tool("b", 2), text("t1", "one", 3), text("t2", "two", 4), text("t3", "three", 5), tool("c", 6), tool("d", 7)]
+    const members = (breakAfter?: string) => project(snapshotOf(blocks), false, breakAfter).timelineBlocks.map((row) => row.kind === "toolRun" ? row.children.map(({ id }) => id).join("+") : visibleBlockIdentity(row))
+    const [whole] = project(snapshotOf(blocks), false).timelineBlocks
+
+    expect(members("tool:a")).toEqual(["a", "b", "text:t1", "text:t2", "text:t3", "c+d"])
+    expect(project(snapshotOf(blocks), false, "tool:a").timelineBlocks[0]).toMatchObject({ id: whole?.kind === "toolRun" ? whole.id : "" })
+    expect(members("tool:c")).toEqual(["a+b", "text:t1", "text:t2", "text:t3", "c", "d"])
+    expect(members()).toEqual(["a+b", "text:t1", "text:t2", "text:t3", "c+d"])
+  })
+  it("places an inset below the row that holds or precedes its block, and above the first row without one", () => {
+    const project = createTranscriptWindowProjector()
+    const thought: FrontendOutputBlock = { kind: "thinking", id: "h", content: "hm", status: "completed", timestamp: 1 }
+    const projection = project(snapshotOf([thought, text("t1", "one"), thought, tool("a", 2), tool("b", 3)], 1, 10), false)
+    expect([9, 10, 11, 12, 14].map((index) => insetRow(projection, index))).toEqual([
+      { blockIndex: 11, side: "above" }, { blockIndex: 11, side: "above" }, { blockIndex: 11, side: "below" }, { blockIndex: 11, side: "below" }, { blockIndex: 13, side: "below" },
+    ])
+    expect(insetRow(project(snapshotOf([thought]), false), 0)).toBeUndefined()
   })
   it("reuses settled rows as a growing tool run closes and enters the prefix", () => {
     const project = createTranscriptWindowProjector()

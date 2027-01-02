@@ -109,6 +109,7 @@ export type AgentPurpose =
   | { readonly kind: "headless-task"; readonly prompt: HeadlessPrompt }
   | { readonly kind: "learning-review-audit"; readonly prompt: HeadlessPrompt }
   | { readonly kind: "session-title"; readonly prompt: HeadlessPrompt }
+  | { readonly kind: "catch-up-summary"; readonly prompt: HeadlessPrompt }
   /** One attempt of an `llm()` call of a script. Its messages hold only what the script passed. */
   | { readonly kind: "script-model-call"; readonly prompt: HeadlessPrompt }
   /** A one-shot call that replays a chat's conversation and answers beside it with the chat's prompting. */

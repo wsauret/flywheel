@@ -199,7 +199,7 @@ Not: Constructing protocol runtimes only for enabled modules.
 
 ## ARCH-PROTOCOL-034: Modules reach a client only through its slot map
 
-A module reaches clients only through the slot map. Pure protocol selectors declare intro rows, status rows and header readings. Slots include a composer strip, a terminal prompt-frame label, a row above the web message box, Agents overview sections, surfaces opened by id and a terminal presence hook. Web also offers a count beside session search and rows in the header’s More menu. Each client’s registry lists one module object from its terminal or web home. The slot host names no module, renders every registered contribution through one reader over its intake, and contains a render failure to its slot.
+A module reaches clients only through the slot map. Pure protocol selectors declare intro rows, status rows and header readings. Slots include a composer strip, a transcript row, a terminal prompt-frame label, a row above the web message box, Agents overview sections, surfaces opened by id and a terminal presence hook. Web also offers a count beside session search and rows in the header’s More menu. Each client’s registry lists one module object from its home. The slot host names no module, renders every registered contribution through one reader over its intake, and contains a render failure to its slot.
 Not: A client host that branches on a module id.
 
 ## ARCH-PROTOCOL-035: An unknown module selection admits module contributions

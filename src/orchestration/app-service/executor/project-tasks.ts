@@ -15,7 +15,7 @@ const TASK_LIMIT_MINUTES = 30
 interface ProjectTaskHost extends Omit<ProjectTaskServices, "models" | "guidance"> {
   readonly reload: DefinitionRootWatch["reloadNow"]
   readonly context: () => ProjectGuidanceSources
-  readonly models: (signal: AbortSignal) => ReturnType<ProjectTaskServices["models"]>
+  readonly models: (signal: AbortSignal, sessionId?: string) => ReturnType<ProjectTaskServices["models"]>
 }
 
 /** The tasks that account services of modules run in this executor (ARCH-RUNTIME-106). */
@@ -46,7 +46,7 @@ export function createProjectTasks(moduleSelection: FirstPartyModuleSnapshot, ho
       }, TASK_LIMIT_MINUTES * 60_000)
       const ends = AbortSignal.any([stop.signal, signal, limit.signal])
       const run = found.value.run(input, {
-        directories: host.directories, launcher: host.launcher, models: () => host.models(ends),
+        directories: host.directories, launcher: host.launcher, accounting: host.accounting, models: (sessionId) => host.models(ends, sessionId),
         async guidance(withhold, mode = "refresh") {
           const { projectGuidance } = await import("../../agent-runtime/request/prompt/project-guidance.js")
           // An explicit build can beat the file watcher after a skill installation.

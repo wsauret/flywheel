@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import type { StartupDirectories } from "../../infra/platform/files/directory-authorities.js"
 import type { LauncherScope } from "../../infra/process-supervisor.js"
 import type { CodeNamespace } from "./module-seams.js"
+import type { AsyncEventStateReadSurface, AsyncEventWriter } from "../../infra/substrate/store/event-store-types.js"
 import type { WorkflowDeps } from "../agent-runtime/runner/workflow-deps.js"
 
 /** Work that an account service of a module needs done where a project's models are, which is its executor
@@ -26,9 +27,12 @@ export interface ProjectTaskServices {
   readonly launcher: Pick<LauncherScope, "spawnOwned">
   /** Refresh definitions before a decision. A background comparison can use the last published revision. */
   readonly guidance: (withhold: (path: string) => boolean, mode?: "refresh" | "published") => Promise<ProjectGuidance>
-  /** The model access of the project's default auth profile, as it is at the call. No person watches a task, so a
-   *  refused login fails the request and asks nobody. Rejects when the task's signal aborts. */
-  readonly models: () => Promise<Pick<WorkflowDeps, "createAgent" | "captureProviderConnection" | "moduleSelection">>
+  /** The model access of the auth profile of `sessionId`, or of the project's default one without it, as it is at the
+   *  call. No person watches a task, so a refused login fails the request and asks nobody. Rejects when the task's
+   *  signal aborts. */
+  readonly models: (sessionId?: string) => Promise<Pick<WorkflowDeps, "createAgent" | "captureProviderConnection" | "moduleSelection">>
+  /** The project's store, which records and charges the model requests that a task makes for a session. */
+  readonly accounting: { readonly reader: AsyncEventStateReadSurface; readonly writer: AsyncEventWriter }
 }
 
 /** One task that a module offers its own account service. A task can run again after its executor ended during a run, so

@@ -20,6 +20,9 @@ import { temporaryDirectories, testDirectories } from "../../../../helpers/direc
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { asModelClient } from "../../agent-runtime/_model-client.js"
 import { makeMockOwnedProcess, ownedSpawnProbe, streamOf } from "../../agent-runtime/tools/bash/_bash-fixtures.js"
+import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { refusingEventWriter } from "../../../../helpers/event-writer-doubles.js"
+import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 
 const temporary = temporaryDirectories()
 const MODEL = "gpt-6-luna"
@@ -130,6 +133,7 @@ function project({ files = {}, calls = [], gitIgnoresScript = false, bashRefuses
         return await ownedSpawnProbe(() => { throw new Error(`Unexpected command: ${command.join(" ")}`) }).spawnOwned(command)
       },
     },
+    accounting: { reader: asAsyncEventReadSurface(inMemoryEventReader([])), writer: refusingEventWriter() },
     models: async () => ({ createAgent: (options) => { runs.push(options); return newTestRunner(options, client, undefined, capture) }, captureProviderConnection: capture, moduleSelection: composeFirstPartyModules }),
   })
   const path = join(projectRoot, ".agents/setup")

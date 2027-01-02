@@ -692,7 +692,7 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     capacityTime: capacityWaits.wakeAt, wakeModules: moduleServices.wake,
   })
   const tasks = createProjectTasks(moduleSelection, {
-    directories: { ...directories, executionCwd }, launcher: options.launcher, models: authRuntime.prepareUnattendedDeps,
+    directories: { ...directories, executionCwd }, launcher: options.launcher, models: authRuntime.prepareUnattendedDeps, accounting: { reader: projectionReader, writer: eventWriter },
     reload: definitionWatch.reloadNow, context: () => ({ availability: availability.snapshot(), services: moduleServices.services, disabledPromptSections: runtimeConfig.snapshot().config.disabled_prompt_sections }),
   })
   const replacement = createReplacementReport({

@@ -308,6 +308,7 @@ export const subagentsModule = {
     openRunCandidates: openChildRunCandidates,
     readAgentType: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).at(-1)?.agentType,
     factTypes: SUBAGENT_RUN_FACT_TYPES,
+    endFactTypes: ["subagent.completed"],
     loadRuns: (events) => loadSubagentRunsFromEvents(events).map(childSessionRun),
     readRuns: async (reader, sessionId) => (await readSubagentRuns(reader, sessionId)).map(childSessionRun),
     readWorkOfEach: async (reader, sessionIds) => new Map([...await readSubagentWorkOfEach(reader, sessionIds)].map(([sessionId, outcome]) =>

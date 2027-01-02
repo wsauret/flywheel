@@ -144,6 +144,7 @@ function toolGrantOf(options: AgentOptions): ToolGrant | undefined {
     case "chat-learning-review":
       return LEARNING_REVIEW_GRANT;
     case "session-title":
+    case "catch-up-summary":
     case "learning-review-audit":
     case "chat-side-call":
     case "script-model-call":
@@ -759,8 +760,8 @@ export async function openRequestInputs(input: RequestInputsSource, use: Request
             ...narrowingStatements(narrowingOf(messages)),
             ...promptBaseline.updates(messages),
           ],
-          // The model of a script's call sees only what the script passed (PI-AGENT-184).
-          ...(options.purpose.kind === "script-model-call" ? { hostMessages: false as const } : {}),
+          // The model of a script's call sees only what the script passed (PI-AGENT-184), and that of a catch-up only its evidence.
+          ...(options.purpose.kind === "script-model-call" || options.purpose.kind === "catch-up-summary" ? { hostMessages: false as const } : {}),
           onContextReset: () => {
             promptBaseline.reset();
             envSnapshot = undefined;

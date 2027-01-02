@@ -13,6 +13,7 @@ import { projectNotificationsTui } from "./modules/project-notifications/index.j
 import type { TuiErrorReportProps, TuiFaultNotice, TuiFaultNoticeHost, TuiModule } from "./tui-module.js"
 import { workflowsTui } from "./modules/workflows/index.js"
 import type { TuiModuleClient, TuiModuleClientHost } from "./tui-module-client.js"
+import { catchUpTui } from "./modules/catch-up/index.js"
 import { bugReportsTui } from "./modules/bug-reports/index.js"
 import { reclaimStorageTui } from "./modules/reclaim-storage/index.js"
 import type { RuntimeFaultCopy } from "../protocol/client/runtime/copy/runtime-fault-copy.js"
@@ -24,7 +25,7 @@ import type { JSX } from "solid-js"
 /** The terminal client's module registry. The slot host renders strips,
  *  surfaces, and rows from this list alone, so a module's terminal presence is
  *  its home under `modules/<id>/` plus this one line. */
-export const TUI_MODULES = [remoteTui, experimentsTui, mcpTui, bashTui, contextViewTui, definitionOverridesTui, sideQuestionTui, reviewTui, projectNotificationsTui, subscriptionUsageTui, triggersTui, workflowsTui, bugReportsTui, reclaimStorageTui, cloudAgentsTui] as const satisfies readonly TuiModule[]
+export const TUI_MODULES = [remoteTui, experimentsTui, mcpTui, bashTui, contextViewTui, definitionOverridesTui, sideQuestionTui, reviewTui, projectNotificationsTui, subscriptionUsageTui, triggersTui, workflowsTui, bugReportsTui, catchUpTui, reclaimStorageTui, cloudAgentsTui] as const satisfies readonly TuiModule[]
 
 /** Module surfaces that read the foreground chat rather than the open agent. */
 export const foregroundModuleSurfaces: ReadonlySet<string> = new Set(

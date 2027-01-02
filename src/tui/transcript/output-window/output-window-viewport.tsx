@@ -5,7 +5,7 @@ import type { ToolStreamingText } from "@infra/substrate/events/output-blocks"
 import type { BoxRenderable } from "@opentui/core"
 import { useRenderer } from "@opentui/solid"
 import { Key } from "@solid-primitives/keyed"
-import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, untrack } from "solid-js"
+import { type Accessor, createEffect, createMemo, createSignal, type JSX, on, onCleanup, Show, untrack } from "solid-js"
 import type { DiffColorMode } from "../../../orchestration/config/schema/schema.js"
 import type { HeightIndex } from "./create-height-index.js"
 import type { OutputScrollController } from "./create-output-scroll-controller.js"
@@ -13,7 +13,7 @@ import { OVERSCAN_ROWS, type PresentedTerminalRow, visibleBlockIdentity } from "
 import type { OutputTranscriptView, TranscriptSnapshot } from "../transcript-store/output-transcript-cache-types.js"
 import { BlockRenderer } from "../output-blocks/block-renderer.js"
 import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
-import type { TranscriptWindowProjection } from "./output-window-projection.js"
+import type { InsetRow, TranscriptWindowProjection } from "./output-window-projection.js"
 import type { MountedRowRegistry, TranscriptHeightIndexRecord } from "./output-window-scroll.js"
 import { RESIDENT_BLOCK_BUDGET } from "../transcript-store/output-transcript-cache-types.js"
 import { Log } from "@infra/diagnostics/log"
@@ -41,6 +41,9 @@ interface TranscriptViewportProps {
    *  controller can hold its reading anchor and re-measure after a width
    *  change. */
   registerRow: MountedRowRegistry["register"]
+  /** The row that carries the inset. Its height counts as that row's, so the height index needs no entry for it. */
+  insetAt: Accessor<InsetRow | undefined>
+  Inset: (() => JSX.Element) | undefined
   /** Scroll-content rows outside the height index: the intro above the
    *  transcript rows and the pending spacer below them. */
   unindexedRows: Accessor<number>
@@ -346,6 +349,8 @@ export function TranscriptViewport(props: TranscriptViewportProps) {
             streamingToolText={props.streamingToolText}
             diffColors={props.diffColors}
             registerRow={props.registerRow}
+            insetSide={() => { const at = props.insetAt(); return at?.blockIndex === row().absoluteIndex ? at.side : undefined }}
+            Inset={props.Inset}
             reportAfterLayout={reportAfterLayout}
             trackChurn={trackChurn}
             processControls={props.processControls}
@@ -431,6 +436,8 @@ interface RowMountProps {
   streamingToolText?: StreamingToolTextById
   diffColors?: Accessor<DiffColorMode>
   registerRow: MountedRowRegistry["register"]
+  insetSide: Accessor<InsetRow["side"] | undefined>
+  Inset: (() => JSX.Element) | undefined
   /** Runs the report after the next laid-out frame; cancelled with the caller's owner. */
   reportAfterLayout: (report: () => void) => void
   /** Starts watching this mount for unmounting without a height report. */
@@ -455,6 +462,7 @@ interface RowMountProps {
 function RowMount(props: RowMountProps) {
   const heightIndex = createMemo(() => props.heightIndex())
   const absoluteIndex = createMemo(() => props.absoluteIndex())
+  const insetSide = createMemo(() => props.insetSide())
   const [holds, setHolds] = createSignal<readonly Accessor<boolean>[]>([])
   const geometrySettled = createMemo(() => holds().every(settled => settled()))
   // The mount, not the row's later index, is what the churn record counts.
@@ -521,6 +529,7 @@ function RowMount(props: RowMountProps) {
         this.requestRender()
       }}
     >
+      <Show when={insetSide() === "above" && props.Inset} keyed>{(Inset) => <Inset />}</Show>
       <RowGeometryProvider value={geometry}>
         <BlockRenderer
           block={props.block()}
@@ -535,6 +544,7 @@ function RowMount(props: RowMountProps) {
           sessionId={props.sessionId}
         />
       </RowGeometryProvider>
+      <Show when={insetSide() === "below" && props.Inset} keyed>{(Inset) => <Inset />}</Show>
     </box>
   )
 }

@@ -33,13 +33,14 @@ import type { RowProcessControls } from "../output-blocks/stop-affordance.js"
 import { toolRunDisclosureKey } from "../output-blocks/visible-output-blocks.js"
 import { callLineKey, toolRowBody } from "../output-blocks/tools/tool-row-body.js"
 import { createOutputWindowRenderDiagnostics } from "./output-window-diagnostics.js"
-import { createTranscriptWindowProjector, targetTimelineRow, type TranscriptWindowProjection } from "./output-window-projection.js"
+import { createTranscriptWindowProjector, insetRow, targetTimelineRow, type InsetRow, type TranscriptWindowProjection } from "./output-window-projection.js"
 import { TranscriptViewport } from "./output-window-viewport.js"
 import { createMountedRowRegistry, createSlotSignal, type TranscriptLayoutSlot } from "./output-window-scroll.js"
 import { SessionIntroBlock, type SessionIntroProps } from "../welcome-notice.js"
 import { shownQueuedRows, undeliveredNotice, type LocalChatSubmission } from "../../../protocol/client/chat/chat-submissions.js"
 import { UserMessageBlock } from "../output-blocks/messages/user-message-block.js"
 import { Button } from "../../components/controls/button.js"
+import type { TuiTranscriptInset } from "../../tui-module.js"
 import { returnToLatestLabel, unseenMessageCount } from "../../../protocol/client/chat/transcript/return-to-latest.js"
 import { blockIdentity } from "../../../protocol/transcript/block-identity.js"
 
@@ -85,6 +86,8 @@ interface OutputWindowProps {
   find?: { readonly matcher: Accessor<FindMatcher | undefined>; readonly landing: Accessor<FindLanding | undefined> }
   /** The find bar floats over the top right of the transcript. */
   findBar?: JSX.Element
+  /** Stands between two rows, such as a summary of what the person missed. */
+  inset?: TuiTranscriptInset
   /** Draws what follows the transcript's last row and scrolls with it, such as
    *  why a workflow agent failed. It never shows before the last row does. */
   end?: () => JSX.Element
@@ -120,14 +123,32 @@ export function OutputWindow(props: OutputWindowProps) {
   // Cache the settled prefix's rows; each streaming flush
   // re-projects only the volatile suffix.
   const projectWindow = createTranscriptWindowProjector()
+  // The blocks change with every streaming flush, and the place only with their number, their origin, or the inset.
+  const loaded = createMemo(() => {
+    const snap = snapshot()
+    return snap && `${snap.generation} ${snap.seedEpoch} ${snap.window.startBlockIndex} ${snap.blocks.length} ${snap.window.hasAfter}`
+  })
+  const insetIndex = createMemo(() => {
+    const place = props.inset?.place()
+    if (place === undefined || loaded() === undefined) return undefined
+    return untrack(() => { const snap = snapshot(); return snap && place(snap.blocks, !snap.window.hasAfter) })
+  })
   const projection = createMemo<TranscriptWindowProjection>(() => {
     probe("ow.timeline")
     try {
-      return projectWindow(snapshot(), props.showThinking)
+      const snap = snapshot()
+      const index = insetIndex()
+      const anchor = index === undefined ? undefined : snap?.blocks[index]
+      if (anchor) layoutSlot.breakAfter = blockIdentity(anchor)
+      return projectWindow(snap, props.showThinking, layoutSlot.breakAfter)
     } catch (error) {
       return untrack(() => transcript.reportProjectionFailure(error))
     }
   })
+  const insetAt = createMemo<InsetRow | undefined>(() => {
+    const index = insetIndex()
+    return index === undefined ? undefined : insetRow(projection(), (untrack(snapshot)?.window.startBlockIndex ?? 0) + index)
+  }, undefined, { equals: (a, b) => a?.blockIndex === b?.blockIndex && a?.side === b?.side })
   createEffect(() => {
     const sessionIds = projection().timelineBlocks.flatMap((block) => {
       if (block.kind !== "agentGroup") return []
@@ -453,6 +474,8 @@ export function OutputWindow(props: OutputWindowProps) {
               showThinking={props.showThinking}
               diffColors={props.diffColors}
               registerRow={mountedRows.register}
+              insetAt={insetAt}
+              Inset={props.inset?.View}
               unindexedRows={unindexedRows}
               sessionId={layoutSlot.sessionId}
               processControls={props.processControls}

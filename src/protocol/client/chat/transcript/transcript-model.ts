@@ -167,6 +167,9 @@ export function stretchKey(stretch: ToolStretch, prefix: string, kept: ReadonlyS
 /** A prefix and suffix fold as the whole when cut after a closing block. */
 export interface TranscriptWindow {
   readonly startBlockIndex: number
+  /** The identity of a block that something stands below, such as a catch-up. A group that holds it ends there, and the
+   *  work after it opens a group of its own. */
+  readonly breakAfter?: string | undefined
 }
 
 const WHOLE_TRANSCRIPT: TranscriptWindow = { startBlockIndex: 0 }
@@ -247,7 +250,10 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     open ??= { id: blockIdentity(anchor), members: [], scriptIds: [], indices: [] }
     return open
   }
+  let broken = false
+  const continueAfterBreak = (next: FrontendOutputBlock): void => { if (broken) closeStretch(next) }
   const addMember = (member: StretchMember, index: number): void => {
+    continueAfterBreak(member)
     const stretch = openStretch(member)
     if (stretch.members.length > 0) zeroHeightBlockIndices.push(index)
     stretch.members.push(member)
@@ -259,6 +265,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
   // call. Any other closing block stands after the rows of the script.
   let scriptRuns = false
   const closeStretch = (closing: FrontendOutputBlock | undefined): void => {
+    broken = false
     const scriptRow = closing?.kind === "agentGroup" || (closing?.kind === "tool" && closing.runCategoryOverride === "execute")
     const works = scriptRuns && !scriptRow
     if (!scriptRow) scriptRuns = false
@@ -285,6 +292,8 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
 
   for (const [i, block] of blocks.entries()) {
     const index = window.startBlockIndex + i
+    const previous = blocks[i - 1]
+    if (window.breakAfter !== undefined && previous !== undefined && blockIdentity(previous) === window.breakAfter) broken = true
     if (block.kind === "thinking" && !showThinking) { zeroHeightBlockIndices.push(index); continue }
     if (isStretchNotice(block)) {
       // A linked delivery updates the original command, even across pages.
@@ -310,6 +319,7 @@ export function foldTranscript(blocks: readonly FrontendOutputBlock[], showThink
     }
     if (block.kind === "tool" && !closesToolStretch(block)) {
       if (isScriptCarrier(block)) {
+        continueAfterBreak(block)
         const stretch = openStretch(block)
         stretch.scriptIds.push(blockIdentity(block))
         scriptRuns = !block.background && (block.status === "pending" || block.status === "streaming")

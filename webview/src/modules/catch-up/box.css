@@ -1,0 +1,40 @@
+/* A box that holds the host's hairline, raised surface and radius. Its left edge stands where a message's bar does, so
+   its words keep the conversation's text edge. */
+.catch-up {
+  margin: var(--entry-reach) 0 var(--entry-reach) 11px;
+  padding: var(--fw-s2) 10px var(--fw-s2) 14px;
+  border: 1px solid var(--fw-hairline);
+  border-radius: var(--fw-radius-lg);
+  background: var(--fw-bg-raised);
+  color: var(--fw-fg-prose);
+  overflow-wrap: anywhere;
+  --catch-up-control: calc(var(--fw-text-sm) * var(--fw-leading) + var(--fw-s1));
+}
+.catch-up-top { display: flex; align-items: center; gap: var(--fw-s1); min-height: 1lh; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-variant-numeric: tabular-nums; }
+/* One line in every stage, so the words that leave with the writing take no line with them. */
+.catch-up-since { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catch-up-close { flex: none; display: grid; place-items: center; width: var(--fw-s5); height: var(--fw-s5); margin: calc(-1 * var(--fw-s1)) calc(-1 * var(--fw-s1)) calc(-1 * var(--fw-s1)) auto; padding: 0; background: transparent; color: var(--fw-fg-muted); }
+.catch-up-body { box-sizing: content-box; padding-top: 2px; }
+.catch-up-headline { margin: 0; color: var(--fw-fg-strong); font-weight: 600; line-height: var(--fw-leading-tight); text-wrap: pretty; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+/* While it is written, the box holds the room of two headline lines and the control. Late text fills that room, and a
+   headline that needs more ends in an ellipsis, and on a computer it shows whole with the details. */
+.catch-up:not([data-stage="whole"]) > .catch-up-body { min-height: calc(2 * var(--fw-text) * var(--fw-leading-tight) + var(--catch-up-control)); }
+.catch-up[data-stage="headline"] .catch-up-headline { -webkit-line-clamp: 2; }
+.catch-up-more { position: relative; display: block; min-height: var(--catch-up-control); padding: 2px 0; border: 0; background: transparent; color: var(--fw-link); font-size: var(--fw-text-sm); }
+.catch-up-group { margin-top: 6px; }
+.catch-up-group > h3 { margin: 0; color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-weight: 400; line-height: var(--fw-leading-tight); }
+.catch-up-line { display: block; width: 100%; padding: 2px 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: var(--fw-leading-tight); text-align: start; }
+/* The arrow never stands on a line alone. */
+.catch-up-end { white-space: nowrap; }
+.catch-up-end > .icon { display: inline-block; vertical-align: -2px; margin-inline-start: 2px; color: var(--fw-fg-muted); }
+@media (hover: hover) { .catch-up-line:hover { color: var(--fw-fg-strong); text-decoration: underline; text-underline-offset: 2px; } }
+/* The lines take the size of tool text, as everything on the phone that is no message. */
+@media (pointer: coarse) {
+  .catch-up { --catch-up-control: 36px; }
+  /* Wide letters can take a headline within the limit to a third line, and a phone shows at most two. */
+  .catch-up-headline { -webkit-line-clamp: 2; }
+  .catch-up-close { width: 44px; height: 44px; margin: -14px -14px -14px auto; }
+  .catch-up-line { padding-block: 5px; font-size: var(--fw-text-sm); }
+  /* The target reaches past the drawn control, whose room the box holds. */
+  .catch-up-more::after { content: ""; position: absolute; inset: -4px 0; }
+}

@@ -41,6 +41,17 @@ function listing(model: TranscriptModel): string[] {
   return model.rows.map((row) => row.kind === "toolStretch" ? `stretch[${row.members.map((member) => member.kind === "tool" ? member.id : `~${member.id}`).join(",")}]` : `${row.kind}:${"id" in row ? row.id : ""}`)
 }
 
+describe("a break after a block", () => {
+  it("ends the group that holds the block, so later work stands below what the block anchors", () => {
+    const blocks = [read("r1", 1), bash("b1", 2), bash("b2", 3), text("t", 4), read("r2", 5)]
+    const fold = (breakAfter?: string, count = blocks.length) => foldTranscript(blocks.slice(0, count), false, { startBlockIndex: 0, breakAfter })
+    expect(listing(fold("tool:b1"))).toEqual(["stretch[r1,b1]", "stretch[b2]", "text:t", "stretch[r2]"])
+    // Nothing came after the block yet, so its group still grows.
+    expect(fold("tool:b1", 2)).toEqual(fold(undefined, 2))
+    expect(fold("text:t")).toEqual(fold())
+  })
+})
+
 describe("toolActivity", () => {
   it("keeps a completed launch live only while its managed process is active, even after narration resumes", () => {
     const entry = { ...bash("background", 1), background: true }

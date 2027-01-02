@@ -7,6 +7,7 @@ import { askUserModule } from "./modules/ask-user.js"
 import { backgroundCommandsModule } from "./modules/background-commands.js"
 import { bashModule } from "./modules/bash/module.js"
 import { bugReportsModule } from "./modules/bug-reports/module.js"
+import { catchUpModule } from "./modules/catch-up/module.js"
 import { cloudAgentsModule } from "./modules/cloud-agents/module.js"
 import { codeModeModule } from "./modules/code-mode/module.js"
 import { computerUseModule } from "./modules/computer-use/module.js"
@@ -41,5 +42,5 @@ import { workflowsModule } from "./modules/workflows.js"
  *  these. A source run adds the development catalog to this half through
  *  `installModuleCatalog`; nothing here names that catalog by value, so a
  *  release bundle never contains it. */
-export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, cloudAgentsModule, codeModeModule, computerUseModule, contextViewModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, githubStatusModule, imageGenerationModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, reviewModule, sideQuestionModule, skillsModule, spotlightModule, subagentsModule, subscriptionUsageModule, triggersModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
+export const SHIPPED_OTHER_MODULES = [askUserModule, backgroundCommandsModule, bashModule, bugReportsModule, catchUpModule, cloudAgentsModule, codeModeModule, computerUseModule, contextViewModule, definitionOverridesModule, discoveryModule, experimentsModule, fileToolsModule, githubStatusModule, imageGenerationModule, learningModule, mcpModule, papercutsModule, persistentModule, projectNotificationsModule, recallModule, reclaimStorageModule, remoteModule, reviewModule, sideQuestionModule, skillsModule, spotlightModule, subagentsModule, subscriptionUsageModule, triggersModule, webModule, webChatgptModule, workflowsModule] as const satisfies readonly FirstPartyModule[]
 publishShippedOtherModules(SHIPPED_OTHER_MODULES)

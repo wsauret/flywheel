@@ -15,7 +15,7 @@ import { createModalScrollController } from "../../components/modal/scroll/modal
 import type { ModalContext, ModalHandle } from "../../components/modal-stack.js"
 import type { ToastInput } from "../../context/toast.js"
 import type { StatusRow } from "../../modals/status-modal-types.js"
-import type { TuiComponentSurface, TuiControllerHost, TuiModule, TuiNavigation, TuiPresenceProps, TuiSurface, TuiSurfaceHost } from "../../tui-module.js"
+import type { TuiComponentSurface, TuiControllerHost, TuiModule, TuiNavigation, TuiPresenceProps, TuiSurface, TuiSurfaceHost, TuiTranscriptInset, TuiTranscriptInsetHost } from "../../tui-module.js"
 import { createDomainReader, type ModuleDomainIntakes } from "../state/domains/create-module-domain-intakes.js"
 import { createReading } from "../state/domains/create-reading.js"
 import { createLazyController } from "./lazy-controller.js"
@@ -41,6 +41,8 @@ interface ModuleSlotDeps {
   readonly contextTokens: TuiControllerHost["contextTokens"]
   readonly projectRoot: Accessor<string>
   readonly navigate: TuiNavigation
+  /** Where an inset of the transcript leads. */
+  readonly transcript: Pick<TuiTranscriptInsetHost, "openEntry" | "openTarget">
   readonly clipboard: TuiControllerHost["clipboard"]
   readonly runtimeOpensBrowser: boolean
   readonly appVersion: string
@@ -70,6 +72,8 @@ export interface ModuleSlots {
   readonly followStatus: (open: Accessor<boolean>) => ModuleStatus
   /** The strip of every module that is on, for one session, in registry order. */
   readonly Strips: (props: { readonly sessionId: string; readonly width: Accessor<number> }) => JSX.Element
+  /** What stands in the transcript of the session in front: the first module's inset that shows, in registry order. */
+  readonly transcriptInset: TuiTranscriptInset
   /** One opener per surface id. Controllers recheck optional presentation
    *  intent after loading and receive the opening command's argument. Each
    *  opener answers whether the surface accepted the opening. */
@@ -89,6 +93,19 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
   const settingsRows = createMemo(() => moduleRows("settings", foreground, deps.enabled()))
   // Until the runtime publishes a selection, every module counts as enabled.
   const enabled = (module: TuiModule): boolean => deps.enabled()?.includes(module.id) ?? true
+
+  const insets = deps.modules.flatMap((module) => module.transcriptInset
+    ? [{ module, inset: module.transcriptInset({ ...deps.transcript, sessionId: deps.foregroundId, read: foreground, client: deps.client, showToast: deps.showToast }) }] : [])
+  const shownInset = createMemo(() => insets.find(({ module, inset }) => enabled(module) && inset.place() !== undefined))
+  const transcriptInset: TuiTranscriptInset = {
+    place: () => shownInset()?.inset.place(),
+    dismiss: () => shownInset()?.inset.dismiss() ?? false,
+    View: () => (
+      <Show when={shownInset()} keyed>
+        {({ module, inset }) => <ErrorBoundary fallback={(error: unknown) => { contain(module, "transcript inset", error); return null }}>{createComponent(inset.View, {})}</ErrorBoundary>}
+      </Show>
+    ),
+  }
 
   function agentRows(sessionId: string) {
     const read = createDomainReader(deps.intakes, () => sessionId, deps.answering)
@@ -253,7 +270,7 @@ export function createModuleSlots(deps: ModuleSlotDeps): ModuleSlots {
     })
   }
 
-  return { composerStatus, runShell, introRows, settingsRows, agentRows, followStatus, Strips, surfaces }
+  return { composerStatus, runShell, introRows, settingsRows, agentRows, followStatus, Strips, transcriptInset, surfaces }
 }
 
 function settled(held: Held<unknown>): boolean {

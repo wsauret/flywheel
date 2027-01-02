@@ -24,6 +24,7 @@ export function sharesTreeHost(purpose: AgentOptions["purpose"]): boolean {
     case "workflow-agent":
     case "subagent":
     case "session-title":
+    case "catch-up-summary":
     case "chat-learning-review":
     case "learning-review-audit":
     case "chat-side-call":
@@ -56,6 +57,7 @@ export function defaultCacheRetention(purpose: AgentOptions["purpose"]): "5m" | 
     case "workflow-follow-up":
     case "subagent":
     case "session-title":
+    case "catch-up-summary":
     case "chat-learning-review":
     case "learning-review-audit":
     case "chat-side-call":

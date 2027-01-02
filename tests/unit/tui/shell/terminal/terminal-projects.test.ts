@@ -70,7 +70,7 @@ function mountView(project: TerminalProject, titles: { readonly [id: string]: st
       return target.kind === "session" && title !== undefined ? [{ kind: "session", id: target.sessionId, title, isForeground: false, isBusy: false }] : []
     }) : []),
     unsettled, tabsColumns: () => 80, Readings: () => null, Overlays: () => null,
-    keys: { signals: { interruptible: () => false, pendingQuestion: () => undefined }, chat: { interruptChat: refuse }, openSessionsModal: refuse, openCommandPalette: refuse, sessionControls: { offered: refuse, resume: refuse }, faultAction: refuse, promptPopup: { input: refuse }, messageBoxEmpty: refuse, findBar: { open: refuse, input: refuse }, dispatchOutputCommand: refuse },
+    keys: { signals: { interruptible: () => false, pendingQuestion: () => undefined }, chat: { interruptChat: refuse }, openSessionsModal: refuse, openCommandPalette: refuse, sessionControls: { offered: refuse, resume: refuse }, faultAction: refuse, promptPopup: { input: refuse }, messageBoxEmpty: refuse, findBar: { open: refuse, input: refuse }, dispatchOutputCommand: refuse, dismissInset: refuse },
     pasteIntoFind: refuse, blurFind: refuse, startChat: refuse, openNew: refuse, startNewChat: refuse, openChat: refuse, openById: refuse, followLink: refuse, drawable: refuse, transcriptExtent: refuse, landOnEntry: refuse, isTransient: () => false, retire: refuse, clearDraft: refuse, seedSessionCatalogRow: refuse,
     capture: () => ({ ...placeOf(project.id), foreground: "captured live" }),
   }

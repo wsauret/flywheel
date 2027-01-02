@@ -29,6 +29,7 @@ function projectKeys(overrides: KeyboardDepsOverrides = {}): ProjectKeys {
     messageBoxEmpty: overrides.messageBoxEmpty ?? (() => false),
     findBar: overrides.findBar ?? { open: mock(() => {}), input: () => false },
     dispatchOutputCommand: overrides.dispatchOutputCommand ?? mock(() => {}),
+    dismissInset: overrides.dismissInset ?? (() => false),
   }
 }
 
@@ -91,6 +92,14 @@ describe("createKeyboardHandler", () => {
     const deps = createDeps({ messageBoxEmpty: () => true, ...overrides })
     createKeyboardHandler(deps).handleKey({ name: "right" })
     expect(deps.project.openSessionsModal).toHaveBeenCalledTimes(opens ? 1 : 0)
+  })
+
+  it.each([true, false])("dismisses the box in the transcript with Ctrl+X, and takes the key only when one shows: %p", (shows) => {
+    const dismissInset = mock(() => shows)
+    const preventDefault = mock(() => {})
+    createKeyboardHandler(createDeps({ dismissInset })).handleKey({ name: "x", ctrl: true, preventDefault })
+    expect(dismissInset).toHaveBeenCalledTimes(1)
+    expect(preventDefault).toHaveBeenCalledTimes(shows ? 1 : 0)
   })
 
   it("gives a key to the project in front only, and follows the front", () => {

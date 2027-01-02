@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
+import type { Schema } from "effect"
 import type { ProjectId } from "../../../../infra/projects/project-records.js"
 import type { StartupDirectories } from "../../../../infra/platform/files/directory-authorities.js"
 import type { LauncherContext } from "../../../../infra/process-supervisor.js"
@@ -474,6 +475,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       // loop inside a call, so it counts as an admitted call.
       return (await generations.current.owner.blockers()) ?? [projectBlocker("call")]
     }
+    const personMessageListeners = new Set<(sessionId: string) => void>()
     // The project's profile when a request names none, as its executor resolves it.
     const authProfiles = new AuthProfileManager({ ...directories, config: () => config.snapshot().config })
     const services = scope.own("modules", composeAccountProjectModuleServices(installedModules(), enabled, {
@@ -489,6 +491,12 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
       // Module services start with the project's deferred work, after the client exists.
       readUnreadChats: (): Promise<RuntimeUnreadChatsSnapshotResult> => client.query({ type: "unreadChatsSnapshot" }),
       clientPlaces: (): ClientPlaces => client.places,
+      runTask: (task, signal) => runTask(task, signal),
+      onPersonMessage(listener) {
+        personMessageListeners.add(listener)
+        return () => { personMessageListeners.delete(listener) }
+      },
+      reportDeadline: async (source, at) => { await options.wakes?.report(at, source) },
       onSelectionChanged: (listener) => config.subscribe("moduleSelection", listener),
     }), async (owner) => {
       await Promise.all(writes)
@@ -521,6 +529,36 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         return undefined
       }
     }
+    /** Runs a task of a module's account service in the project's executor. The channel keeps
+     *  its one run through a lost transport. A generation that ends during the task leaves it to the next one, because a
+     *  task can be repeated (ARCH-RUNTIME-106). A close of the project rejects it with `ProjectExecutionStopping`. */
+    const runTask = async (task: ProjectTaskRequest, signal: AbortSignal): Promise<Schema.Json> => {
+      using _work = admission.enter()
+      const runOnce = async () => {
+        const record = await awaitWithAbortSignal(generations.serving("runtime"), signal)
+        signal.throwIfAborted()
+        try {
+          return await onGeneration(record, (runtime) => {
+            if (runtime.runTask === undefined) throw new Error("This project's executor runs no module task")
+            return runtime.runTask(task, signal)
+          })
+        } catch (error) {
+          // The end of a generation marks it before it closes the channel, which fails the task.
+          if (record.recovery) return undefined
+          throw error
+        }
+      }
+      for (;;) {
+        signal.throwIfAborted()
+        try {
+          const taken = await runOnce()
+          if (taken) return taken.answer
+        } catch (error) {
+          if (!stopping) throw error
+        }
+        if (stopping) throw new ProjectExecutionStopping()
+      }
+    }
     const dispatch = async <C extends FrontendMutation>(command: C): Promise<MutationResult<C>> => {
       for (;;) {
         const record = stopping ? generations.current : await generations.serving(executionAskerOf(command))
@@ -531,7 +569,12 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
         }
         using _attach = command.type === "session.activate" ? admission.enter() : undefined
         const taken = await onGeneration(record, (runtime) => runtime.dispatch(command))
-        if (taken) return taken.answer
+        if (!taken) continue
+        const { answer } = taken
+        if (command.type === "session.send" && answer && "ok" in answer && answer.ok && !("confirmedSubmissionIds" in answer)) {
+          for (const listener of personMessageListeners) listener(command.sessionId)
+        }
+        return answer
       }
     }
     function query<Q extends RuntimeQuery>(request: Q, queryOptions?: RuntimeQueryOptions): Promise<RuntimeQueryResult<Q>>
@@ -673,36 +716,7 @@ export async function createProjectControlRuntime(options: ProjectControlRuntime
           return { owed: pending > 0, at, next }
         } finally { release() }
       },
-      /** Runs a task of a module's account service in the project's executor. The channel keeps
-       *  its one run through a lost transport. A generation that ends during the task leaves it to the next one, because a
-       *  task can be repeated (ARCH-RUNTIME-106). A close of the project rejects it with `ProjectExecutionStopping`. */
-      async runTask(task: ProjectTaskRequest, signal: AbortSignal) {
-        using _work = admission.enter()
-        const runOnce = async () => {
-          const record = await awaitWithAbortSignal(generations.serving("runtime"), signal)
-          signal.throwIfAborted()
-          try {
-            return await onGeneration(record, (runtime) => {
-              if (runtime.runTask === undefined) throw new Error("This project's executor runs no module task")
-              return runtime.runTask(task, signal)
-            })
-          } catch (error) {
-            // The end of a generation marks it before it closes the channel, which fails the task.
-            if (record.recovery) return undefined
-            throw error
-          }
-        }
-        for (;;) {
-          signal.throwIfAborted()
-          try {
-            const taken = await runOnce()
-            if (taken) return taken.answer
-          } catch (error) {
-            if (!stopping) throw error
-          }
-          if (stopping) throw new ProjectExecutionStopping()
-        }
-      },
+      runTask,
       dispose: () => {
         timeline.finish("incomplete")
         return runRuntimeShutdownBarrier(shutdown)

@@ -132,6 +132,7 @@ export const CONTEXT_OWN_REQUEST_NAMES = {
   "learning-review": "Learning review",
   "side-call": "Side question",
   "script-call": "Script model call",
+  "catch-up-summary": "Catch-up",
 } as const satisfies { readonly [purpose in RequestPurpose]: string }
 
 export const CONTEXT_ACTIONS = {

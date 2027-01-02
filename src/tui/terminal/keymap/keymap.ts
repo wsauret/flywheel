@@ -39,6 +39,7 @@ export const DEFAULT_BINDINGS = [
   { commandId: "output.half-page-down", chord: "ctrl+pagedown", label: "Scroll half page" },
   { commandId: "output.top", chord: "home", label: "Jump to top / bottom" },
   { commandId: "output.bottom", chord: "end", label: "Jump to top / bottom" },
+  { commandId: "output.dismiss", chord: "ctrl+x", label: "Dismiss the catch-up" },
   { commandId: "help", chord: "", label: KERNEL_COMMAND_NAMES.help },
 ] as const
 

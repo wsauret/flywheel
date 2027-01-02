@@ -1,5 +1,5 @@
 import type { Accessor, JSX } from "solid-js"
-import type { AttachedRuntimeClient, RuntimeClient, RuntimeHealth } from "../protocol/runtime/app-service-types.js"
+import type { AttachedRuntimeClient, FrontendOutputBlock, RuntimeClient, RuntimeHealth } from "../protocol/runtime/app-service-types.js"
 import type { RuntimeFaultCopy } from "../protocol/client/runtime/copy/runtime-fault-copy.js"
 import type { ModuleConfigSectionBooleanControl } from "../protocol/runtime/module-protocol-types.js"
 import type { ModuleId } from "../protocol/runtime/module-ids.js"
@@ -14,6 +14,7 @@ import type { Clipboard } from "./terminal/clipboard.js"
 import type { Held } from "../protocol/runtime/reading.js"
 import type { SettingsStore } from "./hooks/state/create-settings-store.js"
 import type { BackgroundListRow } from "./modals/background-list.js"
+import type { BackgroundWorkTarget } from "../protocol/session/background-index-protocol-types.js"
 
 /** The terminal client's module contract. A module contributes its presence
  *  through the slot map (ARCH-PROTOCOL-034): declarative rows come from its protocol
@@ -42,6 +43,30 @@ export interface TuiStripProps extends TuiSlotProps {
   readonly width: Accessor<number>
   /** Opens a registered surface by id. */
   readonly openSurface: (id: string) => void
+}
+
+/** What an inset of the root chat's transcript reads and reaches. It serves the session in front for the shell's lifetime. */
+export interface TuiTranscriptInsetHost {
+  readonly sessionId: Accessor<string | undefined>
+  readonly read: DomainReader
+  readonly client: Pick<RuntimeClient, "dispatch">
+  readonly showToast: (toast: ToastInput) => void
+  /** Lands the transcript on the row of a chat entry. */
+  readonly openEntry: (entryId: string) => void
+  readonly openTarget: (target: BackgroundWorkTarget) => Promise<void>
+}
+
+/** Something temporary that stands between two rows of the transcript and scrolls with them. It is no part of the
+ *  conversation: a find, a copy of an answer, and the unread count pass over it. */
+export interface TuiTranscriptInset {
+  /** Undefined while nothing shows. Else the rule that gives the index, in the loaded blocks, of the block that the
+   *  inset stands below: -1 for above the first one, undefined when its place is not loaded. `atTail` says that the
+   *  blocks reach the live end. */
+  readonly place: Accessor<((blocks: readonly FrontendOutputBlock[], atTail: boolean) => number | undefined) | undefined>
+  /** Unmounts while its row is far from the view, so its state lives outside it. */
+  readonly View: () => JSX.Element
+  /** Removes what shows. False when nothing does. */
+  readonly dismiss: () => boolean
 }
 
 /** The kernel destinations a surface may send the person to. */
@@ -187,6 +212,8 @@ export interface TuiModule {
   readonly runShell?: (client: Pick<RuntimeClient, "dispatch">, sessionId: string, command: string) => Promise<{ ok: true } | { ok: false; error: string }>
   /** Rendered above the composer for the foreground session, in registry order. */
   readonly strip?: (props: TuiStripProps) => JSX.Element
+  /** Runs once under the shell's owner. */
+  readonly transcriptInset?: (host: TuiTranscriptInsetHost) => TuiTranscriptInset
   /** Read only when the person opens Status. */
   readonly status?: (host: Pick<TuiControllerHost, "client" | "foregroundId">) => Promise<readonly ModuleRow[]>
   readonly surfaces?: readonly TuiSurface[]

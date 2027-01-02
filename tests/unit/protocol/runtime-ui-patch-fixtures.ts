@@ -106,6 +106,13 @@ export const RUNTIME_UI_PATCH_FIXTURES = {
   "remote.changed": workspacePatch({ kind: "remote.changed", remote }, "remote"),
   "review.totals.changed": sessionPatch({ kind: "review.totals.changed", totals: { files: 3, additions: 42, deletions: 7 } }, "review_totals"),
   "review.changed": sessionPatch({ kind: "review.changed", view: { revision: 1, checkpoint: 1, comments: [] } }, "review_view"),
+  "catch-up.changed": {
+    cursor: { scope: "session", domain: "catch-up", sessionId: "s1" }, position: 2, prevPosition: 1,
+    payload: { kind: "catch-up.changed", view: {
+      id: "catch-up-1", since: 1, anchor: { entryId: "entry-9", at: 2 },
+      content: { headline: "The list is live.", needsYou: [], done: [{ text: "It is published.", source: { kind: "message", entryId: "entry-8" } }], open: [] },
+    } },
+  },
   "side-question.changed": {
     cursor: sideQuestionCursor("session-1"), position: 17, prevPosition: 11,
     payload: { kind: "side-question.changed", view: {

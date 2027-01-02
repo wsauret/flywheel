@@ -215,7 +215,7 @@ export const workflowsModule = {
   conversationDeletionFacts: ["workflow.run.deleted"] satisfies readonly WorkflowRunFact["type"][],
   contributions: [
     { domain: "workflowRuns", id: "runs", value: {
-      protocolServices: workflowProtocolServices, cut: workflowCutAppend, deleted: workflowIsDeleted, settles: workflowSettlement,
+      protocolServices: workflowProtocolServices, cut: workflowCutAppend, deleted: workflowIsDeleted, settles: workflowSettlement, endFactTypes: ["workflow.completed", "workflow.failed", "workflow.aborted"],
       state: workflowWorkState, work: workflowWorkControl, deletion: workflowDeletion, settleDeletion: settleWorkflowDeletion, accounting: workflowAccounting, placements: createWorkflowPlacements, index: heldRunIndex, hosts: createWorkflowHosts, settings: createWorkflowSettingsReader, create: createWorkflowRunReader, writer: createWorkflowRunWriter, registration: workflowRegistration, startedAttempt: startedWorkflowAttempt, agentTitle: readWorkflowAgentSessionTitle,
       roleChanges: (facts) => [...new Set(facts.filter((fact) => fact.type === "workflow.run.settings.updated").map((fact) => fact.aggregateId.slice("workflow:".length)))],
     } },

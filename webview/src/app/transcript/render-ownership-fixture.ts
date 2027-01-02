@@ -4,7 +4,7 @@ import type { FrontendOutputBlock, FrontendToolEntry } from "../../../../src/pro
 import type { HydratedOutputBlockBody } from "../../../../src/protocol/transcript/transcript-protocol-types.js"
 import { createBlockDisclosure, type BlockDisclosure } from "./blocks/block-disclosure.js"
 import { Block } from "./blocks/blocks.js"
-import type { WebModuleClient } from "../../web-module-client.js"
+import type { WebModuleClient, WebModuleClientHost } from "../../web-module-client.js"
 import type { FileLink } from "../files/linked-file.js"
 import { Markdown } from "./blocks/text/markdown-view.js"
 import type { FileChangeBody } from "../../../../src/protocol/client/chat/transcript/file-change-body.js"
@@ -22,12 +22,12 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import { createUnreadWatches, type UnreadWatch } from "../../../../src/protocol/client/chat/transcript/transcript-store-paging.js"
 import type { MutationEvidenceReader } from "../../../../src/protocol/client/chat/transcript/mutation-evidence.js"
 import { actionKey } from "../../client/action-key.js"
-import { ClientContext, ClientExtensionsProvider } from "../client-context.js"
+import { ClientContext, ClientExtensionsProvider, type ClientContextValue } from "../client-context.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import type { TranscriptChange, TranscriptStore } from "../../../../src/protocol/client/chat/transcript/transcript-store.js"
 import { useSessionActions } from "../sessions/session-actions.js"
 import { statusView } from "../../../../tests/helpers/runtime-views.js"
-import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeSessionView, fakeViewState } from "../client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakeClientHost, fakePanelSettings, fakeSessionView, fakeViewState, fakeWebModuleHost } from "../client-context-fixture.js"
 import { createReadingPlaces, type ReadingPlaces } from "../../client/reading/reading-place.js"
 import type { ReadingState } from "../../client/reading/reading-state.js"
 import type { SessionMemory } from "../../client/session/residents/session-residents.js"
@@ -36,10 +36,17 @@ import { agentGroupClient } from "./blocks/agents/agent-group-fixture.js"
 
 type HostNode = ReturnType<typeof createElement>
 
+/** What modules add to the transcript of a mount. `create` makes their clients, which outlive each transcript, and
+ *  `client` replaces members of the page's client. */
+interface TranscriptExtension {
+  readonly create: (host: WebModuleClientHost) => readonly Partial<WebModuleClient>[]
+  readonly client?: Partial<ClientContextValue>
+}
+
 /** Publishes resident frames through the production transcript and its row
  *  ownership. `restored` is the place a reload handed this mount, or the
  *  places of the page, which two mounts share as pages of one browser do. */
-export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessionId: string; store: TranscriptStore }, restored?: ReadingState | ReadingPlaces, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript, end?: string) {
+export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessionId: string; store: TranscriptStore }, restored?: ReadingState | ReadingPlaces, showThinking = false, canOpenFiles = false, evidenceReader?: MutationEvidenceReader, find?: FakeConnectionScript, extension?: TranscriptExtension) {
   const arrival = "store" in initial ? initial : undefined
   const noop = () => {}
   const frames = new Map<number, FrameRequestCallback>()
@@ -147,7 +154,9 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
     }, session)
     const readingPlaces = restored && "keep" in restored ? restored : createReadingPlaces({ tab: undefined, shared: undefined, adopted: restored })
     const host = fakeClientHost(arrival && { initialAccountTarget: { kind: "session", sessionId: arrival.sessionId } })
-    const client = fakeClient({ state, actions, session, readingPlaces, attention, markedBlock, markBlock, connection, host })
+    const client = fakeClient({ state, actions, session, readingPlaces, attention, markedBlock, markBlock, connection, host, ...extension?.client })
+    const moduleClients = extension?.create(fakeWebModuleHost({ state, connection: client.connection, session, actions: client.actions }))
+    const [mount, setMount] = createSignal(1)
     const root = createElement("root")
     root.properties.class = "pane-resident"
     let change: ((id: string, value: TranscriptChange) => void) | undefined
@@ -159,10 +168,10 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
         const transcript = () => createComponent(Transcript, {
           get paging() { return readAhead() === undefined ? "manual" : readAhead() ? "ahead" : "paused" },
         })
-        if (end !== undefined) return createComponent(ClientExtensionsProvider, { value: [{
+        if (moduleClients) return createComponent(ClientExtensionsProvider, { value: moduleClients.map((members): WebModuleClient => ({
           provide: render => render(), header: () => undefined, surface: () => undefined, input: () => undefined, coversConversation: () => false, openUri: () => false, move: () => false, back: () => false,
-          transcriptEnd: () => end,
-        }], get children() { return transcript() } })
+          ...members,
+        })), get children() { return createComponent(Show, { get when() { return mount() }, keyed: true, children: () => transcript() }) } })
         if (!find) return transcript()
         return createComponent(FindProvider, {
           get children() { return [createComponent(FindBar, {
@@ -184,6 +193,8 @@ export function mountToolGroup(initial: readonly FrontendOutputBlock[] | { sessi
           else Reflect.deleteProperty(globalThis, name)
         }
       },
+      /** Mounts the transcript again under the same module clients. */
+      remount() { setMount(current => current + 1) },
       publish: (changes: Partial<ClientViewState>) => setState({ ...state(), ...changes }),
       openWaiting(sessionId: string, since: number, transcript: TranscriptStore) {
         store = transcript

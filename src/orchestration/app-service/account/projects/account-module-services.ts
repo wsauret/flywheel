@@ -54,6 +54,15 @@ export type AccountProjectModuleServices = Pick<ModuleProcessServices,
     /** The account's module services, and why some could not start.
      *  Absent in a composition no account serves. */
     readonly accountModules?: AccountModules
+    /** Runs one `projectTasks` contribution in this project's executor (ARCH-RUNTIME-106). Rejects with what the task
+     *  threw, with the signal's reason when the caller withdraws it, and with `ProjectExecutionStopping` when the project closes. */
+    readonly runTask: (task: ProjectTaskRequest, signal: AbortSignal) => Promise<Schema.Json>
+    /** Hears the session of each new message of the person as the runtime accepts it, also one that is held until the agent
+     *  takes it up, until the returned function runs. A refused message and a copy of a recorded one are not heard. */
+    readonly onPersonMessage: (listener: (sessionId: string) => void) => () => void
+    /** Persists when `source` has work next, in epoch milliseconds, or that it has none, so the account opens a closed
+     *  project for it (ARCH-RUNTIME-112). Rejects when the account cannot record it. */
+    readonly reportDeadline: (source: string, at: number | null) => Promise<void>
     /** Reads the current episode's failed report without broadcasting its content. */
     readonly readFaultReport?: (source: "executor" | "service") => string | undefined
   }

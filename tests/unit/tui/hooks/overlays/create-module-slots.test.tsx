@@ -57,7 +57,7 @@ function fakeAppService() {
 const NAVIGATE: TuiNavigation = { openSettings: async () => {}, openSurface: () => {}, navigateSession: () => {} }
 const CLIPBOARD = { copy: async (_text: string) => "clipboard" as const }
 /** The controller host values no surface under test reads. */
-const HOST = { sessionTitle: (id: string) => id, auth: () => arriving<never>(undefined), contextTokens: () => 0, projectRoot: () => "/scratch/project", runtimeOpensBrowser: true, appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
+const HOST = { transcript: { openEntry: () => {}, openTarget: async () => {} }, sessionTitle: (id: string) => id, auth: () => arriving<never>(undefined), contextTokens: () => 0, projectRoot: () => "/scratch/project", runtimeOpensBrowser: true, appVersion: "0.0.0-test", settings: { configBoolean: () => undefined, updateConfigBoolean: async () => ({ ok: true } as const) } }
 const CLIENT: Pick<AttachedRuntimeClient, "dispatch" | "query" | "onLane"> = { onLane: fakeLanes().onLane, query: async () => { throw new Error("no query in this test") }, dispatch: async () => { throw new Error("no mutation is dispatched in this test") } }
 
 const SURFACE: TuiComponentSurface = {
@@ -92,6 +92,25 @@ function harness(modules: readonly TuiModule[], enabled: () => readonly TuiModul
 }
 
 describe("createModuleSlots", () => {
+  it("shows the first inset that has a place, only while its module is on", () => {
+    const [enabled, setEnabled] = createSignal<readonly TuiModule["id"][]>(["development", "mcp"])
+    const [shows, setShows] = createSignal(false)
+    const dismissed: string[] = []
+    const inset = (name: string, shown: () => boolean) => ({
+      place: () => shown() ? () => 3 : undefined, View: () => <text>{name}</text>, dismiss: () => { dismissed.push(name); return true },
+    })
+    const h = harness([{ id: "development", transcriptInset: () => inset("first", shows) }, { id: "mcp", transcriptInset: () => inset("second", () => true) }], enabled)
+    try {
+      const { transcriptInset } = h.slots
+      expect(transcriptInset.dismiss()).toBe(true)
+      setShows(true)
+      expect(transcriptInset.dismiss()).toBe(true)
+      expect(dismissed).toEqual(["second", "first"])
+      setEnabled([])
+      expect([transcriptInset.place(), transcriptInset.dismiss()]).toEqual([undefined, false])
+    } finally { h.dispose() }
+  })
+
   it("keeps Persistent mode out of the prompt bar across chat switches", async () => {
     const [foregroundId, switchChat] = createSignal("first")
     const built = createRoot((dispose) => {

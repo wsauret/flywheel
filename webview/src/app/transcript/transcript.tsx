@@ -6,15 +6,16 @@ import { blockIdentity } from "../../../../src/protocol/transcript/block-identit
 import { DEFAULT_WRITE_SYNTAX_THEME_ID } from "../../../../src/protocol/settings/write-syntax-theme.js"
 import { unseenMessageCount } from "../../../../src/protocol/client/chat/transcript/return-to-latest.js"
 import { restoredScrollTop, type ReadingState } from "../../client/reading/reading-state.js"
-import { blockEndTimes, createWebTranscript, rowAtIndex, rowIdentity, runningTimeIds, type PresentedWebBlock, type TranscriptViewRow } from "../../client/session/residents/tool-runs.js"
+import { blockEndTimes, createWebTranscript, rowAtIndex, rowIdentity, runningTimeIds, type PresentedWebBlock } from "../../client/session/residents/tool-runs.js"
 import { createTurnFolds } from "../../client/session/residents/turn-folds.js"
 import type { ClientViewState } from "../../client/session/view-state.js"
 import { Block, type BlockProps, createToolPresentation, TurnFoldBlock } from "./blocks/blocks.js"
-import { localMessage, type LocalMessage } from "./blocks/message/local-message.js"
+import { localMessage } from "./blocks/message/local-message.js"
 import { actionKey } from "../../client/action-key.js"
 import { backgroundRows } from "../../../../src/protocol/client/work/background-index.js"
 import { createNestedAgentsFeed } from "../../../../src/protocol/client/work/nested-agents.js"
 import { useClient, useClientExtensions } from "../client-context.js"
+import { createTranscriptInsert, drawnKey } from "./transcript-insert.js"
 import { ToolGroupBlock } from "./blocks/tools/tool-group.js"
 import { IntroCard } from "./intro-card.js"
 import { OpeningStage } from "../screens/stages.js"
@@ -35,14 +36,6 @@ import { ActivityStatus } from "./activity/activity-status.js"
 /** How many older pages a restore reads back to find the row the reader was
  *  on before it reads around that row, which leaves the live end. */
 const RESTORE_PAGE_LIMIT = 10
-
-/** The key a row renders under. A message that this client sent keeps the row
- *  of its own copy when the runtime shows it, and when its agent takes it up. */
-function drawnKey(row: TranscriptViewRow | LocalMessage): string {
-  if (row.kind === "local") return `submission:${row.id}`
-  const sent = row.kind === "userMessage" ? row.submissionIds?.[0] : undefined
-  return sent === undefined ? rowIdentity(row) : `submission:${sent}`
-}
 
 /** The id a body query takes, which is the block id rather than its identity. */
 const blockBodyId = (block: FrontendOutputBlock): string => block.kind === "question" ? block.toolUseId : block.id
@@ -96,6 +89,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   const [sessionId, setSessionId] = createSignal("")
   const [atRest, setAtRest] = createSignal(false)
   const [tailCanGrow, setTailCanGrow] = createSignal(false)
+  const [atTail, setAtTail] = createSignal(false)
   const [clockRunning, setClockRunning] = createSignal(false)
   const [processStatus, setProcessStatus] = createSignal<ClientViewState["processStatus"]>()
   const timing = createTranscriptTiming(clockRunning)
@@ -108,7 +102,8 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     memory.presentation ??= { transcript: createWebTranscript(), turnFolds: createTurnFolds() }
     return memory.presentation
   })
-  const unfoldedView = createMemo(() => presentation()?.transcript(blocks(), showThinking(), recalledSubmissions()) ?? { rows: [], pendingQuestion: false })
+  const inserts = createTranscriptInsert(extensions, sessionId, blocks, atTail)
+  const unfoldedView = createMemo(() => presentation()?.transcript(blocks(), showThinking(), recalledSubmissions(), inserts.breakAfter()) ?? { rows: [], pendingQuestion: false })
   const view = createMemo(() => {
     const session = sessionId()
     return presentation()?.turnFolds(unfoldedView(), atRest(), (id) => {
@@ -121,7 +116,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
   // the end. The runtime's own message then takes over the row.
   const [localSubmissions, setLocalSubmissions] = createSignal<ClientViewState["localSubmissions"]>([])
   const localMessages = mapArray(localSubmissions, localMessage)
-  const drawnRows = createMemo(() => [...rows(), ...localMessages()])
+  const drawnRows = createMemo(() => [...inserts.into(rows()), ...localMessages()])
   // The rows read their inputs from these signals, not from the frame. The
   // frame is one signal rebuilt on every publish, and a turn publishes many
   // times a second, so every row that read it re-ran on every token of a block
@@ -154,6 +149,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
       && (typeof settled === "object" || frame.appliedOutputPosition === null || frame.appliedOutputPosition < settled)
     const rest = frame.activity !== undefined && !isActiveActivity(frame.activity) && !frame.interruptible && !settlementPending
     setAtRest(rest)
+    setAtTail(frame.atTail)
     setTailCanGrow(frame.atTail && !rest)
     const runningIds = runningTimeIds(frame.blocks, frame.processStatus, frame.atTail && isActiveActivity(frame.activity))
     timing.publish(blockEndTimes(frame.blocks), runningIds)
@@ -479,6 +475,8 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
     onCleanup(followTranscriptLayout(target, content, () => !expansionPending && untrack(following), followTail, () => { holdReader() }, () => { afterLayout(); readWatches() }))
     const noteDisclosure = (event: Event) => {
       if (!(event.target instanceof Element) || untrack(mode).kind === "restoring") return
+      const growing = event.target.closest<HTMLElement>("[data-grows-row]")?.closest<HTMLElement>(".row")
+      if (growing && untrack(mode).kind === "reading" && !readerAnchor?.clamped) readerAnchor = captureReaderAnchor(viewport, growing)
       const control = event.target.closest<HTMLElement>("[aria-expanded]")
       if (control === null) return
       const pending = Object.hasOwn(control.dataset, "expansionPending")
@@ -673,6 +671,10 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
                 const current = row()
                 return current.kind === "local" ? current : undefined
               }
+              const inserted = () => {
+                const current = row()
+                return current.kind === "inserted" ? current.insert : undefined
+              }
               const run = () => {
                 const current = row()
                 return current.kind === "toolGroup" ? current : undefined
@@ -680,7 +682,7 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
               const block = () => {
                 const current = row()
                 if (current.kind === "local") return current.block
-                return current.kind === "toolGroup" || current.kind === "turnFold" ? undefined : current
+                return current.kind === "toolGroup" || current.kind === "turnFold" || current.kind === "inserted" ? undefined : current
               }
               const turn = () => {
                 const current = row()
@@ -688,11 +690,12 @@ export function Transcript(props: { readonly phoneSelection?: boolean; readonly 
               }
               const identity = () => {
                 const current = row()
-                return rowIdentity(current.kind === "local" ? current.block : current)
+                return current.kind === "inserted" ? drawnKey(current) : rowIdentity(current.kind === "local" ? current.block : current)
               }
               return (
-                <div class="row" data-block={local() ? undefined : identity()} classList={{ found: landing.markedRow() === identity() }}>
+                <div class="row" data-block={local() || inserted() ? undefined : identity()} classList={{ found: landing.markedRow() === identity() }}>
                   {landing.excerpt(identity)}
+                  <Show when={inserted()}>{shownInsert => createComponent(shownInsert().render, {})}</Show>
                   <Show when={turn()}>{(fold) => (
                     <TurnFoldBlock fold={fold()} onToggle={() => disclosure.setOpen(sessionId(), fold().id, !fold().open)} />
                   )}</Show>

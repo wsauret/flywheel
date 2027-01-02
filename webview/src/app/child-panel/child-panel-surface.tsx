@@ -72,7 +72,7 @@ export function ChildPanelSurface(props: {
   const { state } = client
   onCleanup(() => props.onEnd(client))
   // What a module says of its own open place describes the center.
-  const extensions = useClientExtensions().map((extension) => ({ ...extension, transcriptEnd: undefined, initialMessageLabel: undefined }))
+  const extensions = useClientExtensions().map((extension) => ({ ...extension, transcriptEnd: undefined, transcriptInsert: undefined, initialMessageLabel: undefined }))
   let back: HTMLButtonElement | undefined
   let facts: HTMLElement | undefined
   let focusPrompt = (): void => {}

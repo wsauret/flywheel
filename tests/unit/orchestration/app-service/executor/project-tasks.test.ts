@@ -18,6 +18,9 @@ import { observedLogins } from "../../../../helpers/login-observations.js"
 import { testProviderSessionLifetime } from "../../../../helpers/provider-authority.js"
 import { preparedRequest } from "../../agent-runtime/llm/_provider-chain-harness.js"
 import { servedProjectState } from "../_served-project-state-fixture.js"
+import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
+import { refusingEventWriter } from "../../../../helpers/event-writer-doubles.js"
+import { inMemoryEventReader } from "../../../../helpers/in-memory-event-reader.js"
 
 const temporaryDirectory = temporaryDirectories()
 const TASK = { module: "cloud-agents", task: WRITE_SCRIPT_TASK, input: {} }
@@ -107,6 +110,7 @@ function waitingForModels() {
     reload: async () => { throw new Error("Waiting for model access needs no reload") },
     context: () => { throw new Error("Waiting for model access needs no guidance") },
     launcher: { spawnOwned: async () => { throw new Error("No process may start during this test") } },
+    accounting: { reader: asAsyncEventReadSurface(inMemoryEventReader([])), writer: refusingEventWriter() },
     models: (signal) => new Promise((_resolve, reject) => {
       waits.push(signal)
       signal.addEventListener("abort", () => { reject(signal.reason) }, { once: true })

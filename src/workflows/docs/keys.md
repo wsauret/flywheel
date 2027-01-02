@@ -36,6 +36,7 @@ These are the default keys of the terminal interface. The `/shortcuts` command s
 | `pageup / pagedown` | Scroll output |
 | `ctrl+pageup / ctrl+pagedown` | Scroll half page |
 | `home / end` | Jump to top / bottom |
+| `ctrl+x` | Dismiss the catch-up |
 
 ## Sessions
 
@@ -143,4 +144,5 @@ Set a new chord for an app navigation key in the `[keybindings]` table of `~/.fl
 | `output.half-page-down` | `ctrl+pagedown` | Scroll half page |
 | `output.top` | `home` | Jump to top / bottom |
 | `output.bottom` | `end` | Jump to top / bottom |
+| `output.dismiss` | `ctrl+x` | Dismiss the catch-up |
 | `help` |  | Commands |

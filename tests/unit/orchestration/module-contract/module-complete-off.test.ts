@@ -78,6 +78,7 @@ const COMPLETE_OFF_ROWS: CompleteOffTable = {
   bash: { contributions: { tools: ["bash"] } },
   "bug-reports": { contributions: { settings: ["bug-reports"] } },
   development: { contributions: { tools: ["benchmark", "ios_simulator"], definitions: ["development"], settings: ["development"], cli: ["claude-sdk"] } },
+  "catch-up": { contributions: { settings: ["catch-up"] } },
   "cloud-agents": { contributions: { promptFragments: ["cloud-agents"], config: ["cloud_agents"], settings: ["cloud-agents"] } },
   "code-mode": { contributions: { tools: ["code"] } },
   "computer-use": { contributions: { tools: ["computer"], settings: ["computer-use"] }, settlesAfterAdmission: ["computer-use"] },
@@ -362,7 +363,7 @@ describe("catalog-exhaustive complete-off behavior", () => {
         ["Terminal only", "Compatible rendering", "Font", "Reduce motion", "Session list side"],
       ]);
       expect(page(host, "Sessions & storage")).toEqual([
-        ["Work in a session", "Sessions", "Context view", "Review", "Side questions"],
+        ["Work in a session", "Sessions", "Catch-up", "Context view", "Review", "Side questions"],
         ["Long sessions", "Auto compact at", "Idle compaction"],
         ["Storage and cleanup", ...(terminal ? ["Projects"] : []), "Auto-delete unused sessions", "Project data", "Storage"],
       ]);

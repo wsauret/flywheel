@@ -388,6 +388,7 @@ function ProjectLayout(props: ProjectShellProps) {
               captureScrollbox={(element) => { scrollbox = element }}
               transcript={signals.outputTranscript()} running={signals.agentState() === "active"}
               covered={overlay.isOpen()}
+              inset={overlays.slots.transcriptInset}
               showThinking={signals.display.showThinking}
               streamingToolText={signals.streamingToolText()}
               diffColors={() => signals.display.diffColors} command={outputCommand()}
