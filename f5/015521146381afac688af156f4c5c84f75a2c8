@@ -1,0 +1,20 @@
+tests/helpers/held-directory-values.ts
+  h_4b47e9e4a8b456 31-34,37
+tests/unit/infra/platform/files/watched-directory-values.test.ts
+  h_4b47e9e4a8b456 52
+tests/unit/infra/providers/auth/store/auth-profile-store.test.ts
+  h_4b47e9e4a8b456 484
+tests/unit/orchestration/config/config-ownership.test.ts
+  h_4b47e9e4a8b456 6,182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "f5015521146381afac688af156f4c5c84f75a2c8",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
