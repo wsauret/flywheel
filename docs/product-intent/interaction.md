@@ -638,7 +638,7 @@ Cancel ends a workflow for good and resolves the parent's call as stopped. A can
 
 ## PI-INTERACTION-116: Escape and Back in a workflow's views
 
-In the terminal, Escape in a workflow's views goes back one level and never interrupts: from an agent view to where it opened, and from the full-size card to the session. Close returns to the session. On the web client, Escape in an agent view's composer interrupts only that agent and does nothing while the agent is parked or finished. On the web client, the full-size card has no Escape action, and the Back control and the browser back gesture go back one level.
+In the terminal, Escape in a workflow's views goes back one level and never interrupts: from an agent view to where it opened, and from the full-size card to the session. Close returns to the session. On the web client, Escape in an agent view's composer interrupts only that agent and does nothing while the agent is parked or finished. On the web client, the full-size card has no Escape action, and the Back control and the browser back gesture go back one level. Opening a message under the card leaves it, and Back returns to it.
 
 ## PI-INTERACTION-051: A workflow shows its whole plan on its card
 

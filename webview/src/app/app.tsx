@@ -1,5 +1,5 @@
 import { currentOf } from "../../../src/protocol/runtime/reading.js"
-import { batch, createEffect, createMemo, createSignal, ErrorBoundary, For, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
+import { batch, createEffect, createMemo, createSignal, ErrorBoundary, For, mergeProps, on, onCleanup, onMount, Show, type Component, type JSX } from "solid-js"
 
 import { Dynamic } from "solid-js/web"
 import { webModuleEnabled, type WebModule } from "../web-module.js"
@@ -357,6 +357,9 @@ export function App(props: AppProps) {
     else props.actions.selectSession(sessionId, link)
   }
 
+  /** Shows the conversation of `sessionId` where a module place covers it. */
+  const revealConversation = (sessionId: string): void => { for (const client of clients) client.reveal?.(sessionId) }
+
   const context: ClientContextValue = {
     signal: lifetime.signal,
     exit: props.exit,
@@ -365,7 +368,14 @@ export function App(props: AppProps) {
     account,
     connection: props.connection,
     connectPreview: props.connectPreview,
-    actions: props.actions,
+    // Not a spread, which would freeze the getters of the actions.
+    actions: mergeProps(props.actions, {
+      openAround: (...[sessionId, target, mode]: Parameters<ClientActions["openAround"]>) => {
+        // A hidden transcript has no layout to land in, so what covers it leaves before the landing.
+        revealConversation(sessionId)
+        return props.actions.openAround(sessionId, target, mode)
+      },
+    }),
     state,
     // Once the project is loaded, its outbox accepts messages even when
     // the relay stops listing the machine (PI-INTERACTION-024).
@@ -439,7 +449,7 @@ export function App(props: AppProps) {
     // As a sheet, the panel lies over the question.
     if (!canDock()) panel.close()
     setFinding(undefined)
-    for (const client of clients) client.reveal?.(sessionId)
+    revealConversation(sessionId)
     openAtNewest(sessionId)
   }
   createDesktopPager({ state, notifier: props.session.workspace.desktopNotifier, row: props.session.workspace.row, connection: props.connection, attend: attendQuestion })

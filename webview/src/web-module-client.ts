@@ -70,7 +70,7 @@ export interface WebModuleClient {
   readonly back: () => boolean
   /** Shows `sessionId`'s own conversation where a module place covers it,
    *  such as a full-size workflow card over the chat that launched the run,
-   *  before the page brings a question or a card of that session into view. */
+   *  before the page brings a question, a message or a card of that session into view. */
   readonly reveal?: (sessionId: string) => void
   readonly command?: (command: ClientCommand) => boolean
   readonly initialMessageLabel?: (block: Extract<FrontendOutputBlock, { kind: "userMessage" }>) => string | undefined

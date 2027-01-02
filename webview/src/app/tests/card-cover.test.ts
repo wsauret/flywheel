@@ -70,3 +70,33 @@ for (const phone of [true, false]) for (const from of ["an agent's menu", "a com
     assert.equal(coveredByCard(mounted), true)
   } finally { mounted.dispose() }
 })
+
+for (const phone of [true, false]) for (const from of ["the session list", "Find"]) test(`A message found with ${from} on a ${phone ? "phone" : "desktop"} leaves the full-size card that covers its chat, and Back returns to the card`, async () => {
+  const mounted = fixture.mountAppReadiness({ phone, chat: true, moduleIds: ["workflows"], historyState: CARD_ENTRY, chatSearch: async ({ request: { query } }) => ({ chats: query === "" ? [] : [{ sessionId: "chat", entryId: "found", snippet: "the [kafka] lag" }] }) })
+  mounted.props.session.workspace.searchTranscripts = async () => ({ hits: [{ sessionId: "chat", entryId: "found", role: "assistant", snippet: "the [kafka] lag" }], total: 1, page: 1, pageSize: 20 })
+  try {
+    await settle()
+    mounted.layout()
+    if (from === "Find") mounted.props.prompts.view()?.openFind()
+    else mounted.command({ type: "openSheet", sheet: "sessions" })
+    await settle()
+    const search = from === "Find" ? mounted.elements().find(node => node.tag === "input" && node.parent?.properties.class === "find-bar") : find(mounted, "sheet-search")
+    assert.ok(search)
+    const { onInput } = search.properties
+    assert.ok(typeof onInput === "function")
+    onInput({ currentTarget: { value: "kafka" } })
+    await Bun.sleep(220)
+    await settle()
+    assert.equal(coveredByCard(mounted), true, "a search alone leaves the card")
+    for (let owner: typeof search | undefined = search; owner; owner = owner.parent) {
+      const handler = owner.properties.onKeyDown
+      if (typeof handler === "function") handler({ key: "Enter", target: search, currentTarget: owner, preventDefault() {}, stopPropagation() {} })
+    }
+    await settle()
+    assert.deepEqual(mounted.landings, [["chat", "found"]])
+    assert.equal(coveredByCard(mounted), false)
+    globalThis.history.back()
+    await settle()
+    assert.equal(coveredByCard(mounted), true)
+  } finally { mounted.dispose() }
+})

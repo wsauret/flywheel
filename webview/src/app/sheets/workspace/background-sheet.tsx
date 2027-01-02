@@ -185,8 +185,6 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
   const on: BackgroundRowActions = {
     show: (row) => act((index) => {
       leave()
-      // A hidden transcript has no layout to land in, so what covers it leaves before the landing.
-      for (const extension of extensions) extension.reveal?.(index.scope)
       void client.actions.openAround(index.scope, row.cardToolUseId).then((blockId) => client.markBlock(blockId))
     }),
     open: (row) => act((index) => {
