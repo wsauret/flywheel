@@ -179,8 +179,8 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
                 <span class="toolbar-location" title={location().directory}>{locationLine()}</span>
                 <Icon path={ICONS.chevronDown} />
               </button>
-              {/* New session sits beside the picker on purpose: choosing a session and
-                  starting one are the same decision, so they share a spot. */}
+              {/* New session shares the header with the picker on purpose: choosing a
+                  session and starting one are the same decision. */}
               <button class="ghost" title="New session" aria-label="New session" aria-busy={client.actions.working(actionKey("new-chat")) || undefined} onClick={() => client.actions.newSession()}>
                 <Icon path={ICONS.plus} />
               </button>

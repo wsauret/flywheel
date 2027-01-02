@@ -302,6 +302,28 @@ test("readings that do not fit go behind one control from the first that does no
   } finally { mounted.dispose() }
 })
 
+test("the changes to review keep their room before the readings, and a module's place has none", () => {
+  const mounted = fixture.mountToolbarBudget("phone")
+  const totals = () => mounted.controls().find((node) => node.properties.class === "review-totals")
+  try {
+    mounted.setModules(["review"])
+    mounted.setBudget({ ...ready, averageGenerationTokensPerSecond: 18 })
+    mounted.setRoom(168)
+    assert.deepEqual(mounted.texts(), ["4%", "$0.50"])
+    // Six characters take 48.
+    mounted.setFrame({ modules: { review_totals: { totals: { files: 3, additions: 412, deletions: 7 } } } })
+    mounted.setRoom(215)
+    assert.equal(totals()?.textContent, "+412−7")
+    assert.deepEqual(mounted.texts(), ["4%"])
+    mounted.setRoom(216)
+    assert.deepEqual(mounted.texts(), ["4%", "$0.50"])
+    mounted.setPlace({ id: "run", title: "Agent", back: { label: "Back", run() {} }, actions: [], facts: [] })
+    assert.equal(totals(), undefined)
+    mounted.setPlace(undefined)
+    assert.ok(totals())
+  } finally { mounted.dispose() }
+})
+
 test("a mouse drag moves a reading, a press acts, and a finger only presses", async () => {
   const mounted = fixture.mountToolbarBudget("wide", ["money-spent", "subscription-value", "token-speed"])
   try {

@@ -9,7 +9,7 @@ import { fakeRuntimeConnection, type FakeConnectionScript } from "../../test-sup
 import { ReviewWorkspace } from "./workspace.js"
 import { ReviewPane } from "./review-pane.js"
 import { reviewWeb } from "./index.js"
-import { ModuleComposerRows } from "../../app/screens/module-strips.js"
+import { ModulesBesideLocation } from "../../app/screens/module-strips.js"
 import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
 
 const ROW = 20
@@ -163,20 +163,20 @@ export function mountReview(patch: string, pointer: "fine" | "coarse" = "fine") 
   }
 }
 
-/** Mounts the slot above the message box as the composer does, with Review as its module. */
-export function mountTotalsRow() {
+/** Mounts the slot beside the branch as the header does, with Review as its module. */
+export function mountHeaderTotals() {
   return createRoot(dispose => {
     const root = createElement("root")
     const [state, setState] = createSignal(fakeViewState({ sessionId: "chat" }))
     const opened: string[] = []
     const client = fakeClient({ state, modules: [reviewWeb], openSurface: id => { opened.push(id) } })
-    insert(root, <ClientContext.Provider value={client}><ModuleComposerRows /></ClientContext.Provider>)
+    insert(root, <ClientContext.Provider value={client}><ModulesBesideLocation /></ClientContext.Provider>)
     return {
       dispose, opened,
       publish: (totals: ReviewTotals | null) => setState(old => ({ ...old, modules: { ...old.modules, review_totals: { totals } } })),
       enable: (moduleIds: readonly ModuleId[]) => setState(old => ({ ...old, settings: fakePanelSettings({ moduleIds }) })),
-      row: () => nodes(root).find(node => node.tag === "button"),
-      /** The row's words with the class of each. */
+      button: () => nodes(root).find(node => node.tag === "button"),
+      /** The button's words with the class of each. */
       words: () => nodes(root).filter(node => node.tag === "span").map(node => [node.properties.class, textContent(node)]),
     }
   })

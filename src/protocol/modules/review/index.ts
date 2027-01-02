@@ -86,7 +86,8 @@ export function lineCounts({ additions, deletions }: ReviewTotals) {
   ]
 }
 
-const fileCount = ({ files }: ReviewTotals) => `${files} ${files === 1 ? "file" : "files"}`
+/** The number of changed files in words, which stands for a size without lines. */
+export const fileCount = ({ files }: ReviewTotals) => `${files} ${files === 1 ? "file" : "files"}`
 
 /** The id follows the file across scopes. The version identifies its resulting contents and mode, or deletion. */
 export type ReviewFile = ChangedFile & { readonly id: string; readonly version: string; readonly base?: string; readonly editorDirectory?: string; readonly generated?: boolean }

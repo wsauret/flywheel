@@ -1225,9 +1225,9 @@ Project data of an earlier release stays in the project directories, and that re
 
 Review shows the net Git changes of the session and its agents, including unpublished edits. The file tree combines folders up to each fork. The first visit shows all changes. After the person finishes a review, the next visit shows changes since then, with all changes still available. One press of Finish review marks every change of the open review as reviewed, on every client, also in files that were not displayed. Only changes made after it was opened are left. Review identifies work it cannot separate and never counts it as the session's own. Review never delays publication.
 
-## PI-INTERACTION-329: A chat with changes to review says so beside its prompt
+## PI-INTERACTION-329: A chat with changes to review says so
 
-When a session has changes to review, every client shows their size beside the prompt and opens Review with one press. The web client shows a row above the message box with the number of changed files and the added and removed lines. The terminal shows the added and removed lines on the prompt frame, beside the model. The numbers match what Review opens on. With nothing to review, neither shows. The last known numbers stay while newer ones are read.
+When a session has changes to review, every client shows their size and opens Review with one press. The web client shows the added and removed lines in the header, beside the project and branch. The terminal shows the added and removed lines on the prompt frame, beside the model. The numbers match what Review opens on. With nothing to review, neither shows. The last known numbers stay while newer ones are read.
 
 ## PI-INTERACTION-318: Review comments reach the agent together
 

@@ -1,0 +1,22 @@
+/* As quiet as the project and branch beside it. A number that is cut reads as another number, so nothing here shrinks. */
+.review-totals {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--fw-s1);
+  min-height: var(--fw-s5);
+  padding: 0 var(--fw-s2);
+  border-radius: var(--fw-radius);
+  background: transparent;
+  color: var(--fw-fg-muted);
+  font-size: var(--fw-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (hover: hover) { .review-totals:hover { background: var(--fw-bg-raised); } }
+.review-totals:active { background: var(--fw-press); }
+.review-totals-success { color: var(--fw-success); }
+.review-totals-error { color: var(--fw-error); }
+@media (pointer: coarse) { .review-totals { min-height: var(--toolbar-control-height); } }
+/* The second line of a narrow header has larger text. */
+@container pane (max-width: 40rem) { .review-totals { padding: 0 var(--fw-s1); font-size: var(--fw-text-sm); } }

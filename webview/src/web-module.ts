@@ -94,9 +94,9 @@ export interface WebModule {
   readonly status?: WebModuleStatus
   /** Rendered above the composer for the open session, in registry order. */
   readonly strip?: Component<{ readonly sessionId: string }>
-  /** Rendered directly above the message box, as wide as the box, for the open session, in registry order. A row that
-   *  has nothing to say renders nothing and takes no room. */
-  readonly composerRow?: Component<{ readonly sessionId: string }>
+  /** Rendered in the header after the project and branch of the open session, in registry order. It never shrinks, so
+   *  it stays short, and it renders nothing while it has nothing to say. */
+  readonly besideLocation?: Component<{ readonly sessionId: string }>
   /** A stable section for the open chat, or none. Its presence opens Agents without adding to the working count. */
   readonly agentsOverview?: (read: DomainReader, sessionId: string) => Component | undefined
   /** A client-wide notice that stays visible on the session list as well as a chat. */

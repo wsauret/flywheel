@@ -188,9 +188,19 @@
   align-items: center;
   gap: var(--fw-s2);
   min-width: 0;
+  /* It ends with the branch, so what modules say beside the branch touches it. */
+  max-width: max-content;
 }
+.toolbar-beside { flex: none; display: flex; }
 /* Not positioned: a popover hangs from the header, so a phone keeps it in view. */
 .toolbar-readings, .toolbar-reading-list { display: flex; flex: 0 0 auto; }
+.toolbar-readings { margin-inline-start: auto; }
+/* The way to the session list ends with the branch too. New session keeps its place beside the readings, so numbers
+   that come and go beside the branch never move it. */
+.toolbar-fit:has(.toolbar-sessions) > .toolbar-name { display: contents; }
+.toolbar-name > .toolbar-sessions { flex: 0 1 auto; }
+.toolbar-name > .ghost { order: 1; margin-inline-start: auto; }
+.toolbar-fit:has(.toolbar-sessions) > .toolbar-readings { order: 2; margin-inline-start: 0; }
 .toolbar-reading {
   display: inline-flex;
   align-items: center;
@@ -400,11 +410,11 @@
 .toolbar-project { display: none; }
 /* A narrow pane has no room beside the title, so the project goes under it. */
 @container pane (max-width: 40rem) {
-  /* The title spans the readings. The project starts under the title,
-     and New session sits beside both rows. */
+  /* The title spans the readings. The project starts under the title, what
+     modules say follows it, the spare room goes before the readings, and New session sits beside both rows. */
   .toolbar-fit {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+    grid-template-columns: auto minmax(0, auto) auto 1fr auto auto auto;
     grid-template-rows: auto var(--toolbar-control-height);
   }
   .toolbar-name { --name-title: 0px; }
@@ -416,7 +426,7 @@
   .toolbar-name, .toolbar-name > .toolbar-heading { display: contents; }
   .toolbar-name .toolbar-location, .toolbar-name .toolbar-subtitle { display: none; }
   .toolbar-name > .toolbar-title, .toolbar-name > .toolbar-heading > .toolbar-title { display: contents; }
-  .toolbar-name .toolbar-title-text { grid-area: 1 / 2 / 2 / 5; padding-left: var(--fw-s2); }
+  .toolbar-name .toolbar-title-text { grid-area: 1 / 2 / 2 / 7; padding-left: var(--fw-s2); }
   .toolbar-project {
     display: block;
     grid-area: 2 / 2 / 3 / 3;
@@ -430,10 +440,11 @@
   /* The picker is the tap target across both rows. */
   .toolbar-fit:has(.toolbar-sessions) .toolbar-project { pointer-events: none; }
   .toolbar-reading { padding-inline: var(--fw-s1); }
-  .toolbar-readings { grid-area: 2 / 3 / 3 / 5; }
-  .toolbar-name > .ghost { grid-area: 1 / 5 / 3; width: var(--name-controls); }
+  .toolbar-beside { grid-area: 2 / 3; align-self: center; }
+  .toolbar-readings { grid-area: 2 / 5 / 3 / 7; }
+  .toolbar-name > .ghost { grid-area: 1 / 7 / 3; width: var(--name-controls); }
   .toolbar-name > .toolbar-sessions {
-    grid-area: 1 / 1 / 3 / 5;
+    grid-area: 1 / 1 / 3 / 7;
     display: grid;
     grid-template-columns: subgrid;
     grid-template-rows: subgrid;
@@ -444,8 +455,8 @@
     line-height: var(--fw-leading-tight);
     overflow: hidden;
   }
-  .toolbar-sessions > .toolbar-title { grid-area: 1 / 2 / 2 / 4; }
-  .toolbar-sessions > .icon { grid-area: 1 / 4; }
+  .toolbar-sessions > .toolbar-title { grid-area: 1 / 2 / 2 / 6; }
+  .toolbar-sessions > .icon { grid-area: 1 / 6; }
 }
 
 /* The phone's chat header: the chevron back to the list, then the chat's

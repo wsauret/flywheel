@@ -9,6 +9,7 @@ import type { sessionLocationOf } from "../../../client/session/view-state.js"
 import { keptWithPlace, type HeaderPlace } from "../header-place.js"
 import { actionKey } from "../../../client/action-key.js"
 import { useClient } from "../../client-context.js"
+import { ModulesBesideLocation } from "../../screens/module-strips.js"
 import { keyedRows } from "../../controls/keyed-rows.js"
 import { ContextExplanation, ContextRing, contextRingClass } from "./context-reading.js"
 import { createReorder } from "./reorder.js"
@@ -23,7 +24,8 @@ const holds = (element: HTMLElement | undefined, { clientX, clientY }: PointerEv
 }
 
 /** The part of the chat header that shares its room: the chat's name in
- *  `children`, then the readings that the person chose.
+ *  `children`, what modules say beside its project and branch, then the
+ *  readings that the person chose.
  *
  *  The readings leave room for the full project in a two-line header or
  *  the title's minimum width in a single line. The first that does not fit goes behind
@@ -59,6 +61,7 @@ export function HeaderReadings(props: {
   let name: HTMLElement | undefined
   let project: HTMLElement | undefined
   let projectText: HTMLElement | undefined
+  let beside: HTMLElement | undefined
   let more: HTMLButtonElement | undefined
   const elements = new Map<string, HTMLButtonElement>()
   const [count, setCount] = createSignal(0)
@@ -74,7 +77,7 @@ export function HeaderReadings(props: {
     // includes the title indent and stays measurable past the ellipsis.
     const narrow = width(project) > 0
     const bounds = fit.getBoundingClientRect()
-    const room = bounds.width - nameWidth - (narrow && projectText ? projectText.getBoundingClientRect().right - bounds.left : 0)
+    const room = bounds.width - nameWidth - width(beside) - (narrow && projectText ? projectText.getBoundingClientRect().right - bounds.left : 0)
     const all = !narrow && countThatFit(widths, room) === widths.length
     setTwoLines(narrow)
     setCount(all ? widths.length : countThatFit(widths, room - width(more)))
@@ -86,7 +89,7 @@ export function HeaderReadings(props: {
     observer ??= new (element.ownerDocument.defaultView!).ResizeObserver(measure)
     observer.observe(element)
   }
-  onMount(() => { if (fit) observe(fit) })
+  onMount(() => { if (fit) observe(fit); if (beside) observe(beside) })
   onCleanup(() => observer?.disconnect())
   createEffect(on([() => drawn().map(({ id }) => id).join(" "), projectName], measure))
   createEffect(on(hidden, (left) => client.header.hidden[1](left.map(({ id }) => id))))
@@ -199,6 +202,8 @@ export function HeaderReadings(props: {
     <div class="toolbar-fit" ref={(element) => { fit = element }}>
       <div class="toolbar-name" ref={(element) => { name = element }}>{props.children}</div>
       <span class="toolbar-project" title={props.location?.directory} ref={(element) => { project = element }}><span class="toolbar-project-text" ref={(element) => { projectText = element }}>{projectName()}</span></span>
+      {/* A module's own place names another location than the open session's. */}
+      <div class="toolbar-beside" ref={(element) => { beside = element }}><Show when={props.place === undefined}><ModulesBesideLocation /></Show></div>
       <div class="toolbar-readings" ref={(element) => { popoverOwner = element }} onKeyDown={(event) => {
         const shown = open()
         if (event.key !== "Escape" || shown === undefined) return

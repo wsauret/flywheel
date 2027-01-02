@@ -28,7 +28,6 @@ import { appleKeyboard } from "../controls/mod-key.js"
 import { createComposerQuestion, skipQuestion } from "./questions/composer-question.js"
 import { createQuestionAttention, QuestionPanel } from "./questions/question-panel.js"
 import { publishPaneHeight } from "../transcript/transcript-scroll.js"
-import { ModuleComposerRows } from "../screens/module-strips.js"
 import { ModelButton } from "../sheets/models/model-button.js"
 import { ReadingNotUpdated } from "../sheets/sheet.js"
 import "../../styles/composer.css"
@@ -588,8 +587,6 @@ export function Composer(props: {
 
   return (
     <footer class="composer" classList={{ "composer-final": canceled() }} ref={(el) => (footer = el)}>
-      {/* Part of the composer, so the transcript keeps room for it as for the box. */}
-      <ModuleComposerRows />
       {attachMenu.view()}
       <Show when={!question.covered()}>{mention.view()}</Show>
       {panel.view()}
