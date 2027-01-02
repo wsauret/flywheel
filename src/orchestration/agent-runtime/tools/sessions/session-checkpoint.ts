@@ -1,14 +1,14 @@
 import { Schema } from "effect";
 import { readJsonValue } from "../../../../infra/providers/llm/json-parse.js";
 import { CheckpointDecisionSchema, ConversationCheckpointSchema, type ConversationCheckpoint } from "../../../session/persistence/conversation-checkpoint-facts.js";
-import { CHECKPOINT_SECTIONS } from "../../../../infra/definitions/checkpoint-sections.js";
-import { checkpointSectionInputSchema, describeCheckpointSize, renderCheckpointDecisionEntries, renderConversationCheckpoint, type ConversationCheckpointOwner } from "../../../session/conversation-records/conversation-checkpoint.js";
+import { CHECKPOINT_PARTS, CHECKPOINT_SECTIONS } from "../../../../infra/definitions/checkpoint-sections.js";
+import { CheckpointSaveSchema, checkpointSectionInputSchema, describeCheckpointSize, renderCheckpointDecisionEntries, renderConversationCheckpoint, type ConversationCheckpointOwner } from "../../../session/conversation-records/conversation-checkpoint.js";
 import { TOOL_RESULT_MAX_BYTES } from "../results/truncation.js";
 import { coerceToolInput, describeInputRepair } from "../input/coerce-input.js";
 import type { ToolInputRepair } from "../../llm/types.js";
 import type { AdvertisedTool, RuntimeTool, RuntimeToolInput } from "../types.js";
 
-export type CheckpointToolKind = "read" | "replace" | "decide";
+export type CheckpointToolKind = "read" | "save" | "replace" | "decide";
 
 /** One page of `text` from character `offset`: the most characters whose JSON page fits `budget` bytes, and at least
  *  one, so every page advances. A route with a smaller output cap reads smaller pages, never cut ones. */
@@ -25,42 +25,55 @@ function textPage(text: string, offset: number, budget: number): string {
   return JSON.stringify({ content: characters.slice(offset, end).join(""), nextOffset: end < characters.length ? end : null });
 }
 
+const DESCRIPTIONS = {
+  read: "Read one section of your checkpoint, or omit section for an overview.",
+  save: "Save the working state for the next context window in one call. Use it only when the runtime asks for a save and names it.",
+  replace: "Replace the design intent of your checkpoint, or remove decisions from it. Read the section first only when it may hold content you have not seen.",
+  decide: "Add one user decision to your checkpoint.",
+} satisfies { readonly [Kind in CheckpointToolKind]: string };
+
+const textField = (description: string) => ({ type: "string", description });
+const SAVE_PROPERTIES = {
+  designIntent: { anyOf: [{ type: "string" }, { type: "null" }], description: "The full text of the design intent, which is saved as a draft. null when the saved design intent is still right. Always null when your design intent comes from your launch." },
+  currentState: textField("The task, what is complete, and what remains."),
+  openQuestions: textField("Unresolved questions."),
+  nextStep: textField("The next action."),
+  workingNotes: textField("What you tried, what happened, and why you dropped an approach, when relevant."),
+  relevantSkills: {
+    type: "array", description: "The exact ID of each entry that still applies to ongoing work, with one short reason. Empty when none applies.",
+    items: { type: "object", properties: { id: { type: "string" }, reason: { type: "string" } }, required: ["id", "reason"], additionalProperties: false },
+  },
+  references: { type: "array", items: { type: "string" }, description: "Durable entry IDs of recorded history that you already know. Empty when you know none." },
+};
+
 /** The advertised form of one checkpoint tool. It names no checkpoint, so an
  *  agent without one advertises the same bytes as an agent that holds one. */
 export function checkpointToolDefinition(kind: CheckpointToolKind): AdvertisedTool {
   return {
     name: `checkpoint_${kind}`,
     action: "ui_meta",
-    description: kind === "read"
-      ? "Read one section of your checkpoint, or omit section for an overview."
-      : kind === "replace"
-        ? "Replace one section of your checkpoint. Read the section first only when it may hold content you have not seen."
-        : "Add one user decision to your checkpoint.",
+    description: DESCRIPTIONS[kind],
     inputSchema: {
       type: "object",
       properties: kind === "read" ? {
         section: { type: "string", enum: [...CHECKPOINT_SECTIONS] },
         offset: { type: "integer", minimum: 0, description: "workingNotes and decisions only: the character offset of a page of the section's text, which for decisions lists them oldest first. Omit for the first page, then pass nextOffset until it is null." },
-      } : kind === "decide" ? {
+      } : kind === "save" ? SAVE_PROPERTIES : kind === "decide" ? {
         date: { type: "string", description: "YYYY-MM-DD." },
         words: { type: "string", description: "The user's exact words." },
         replaces: { anyOf: [{ type: "string" }, { type: "null" }], description: "The earlier decision this replaces, or null." },
       } : {
-        section: { type: "string", enum: [...CHECKPOINT_SECTIONS], description: "For decisions, only remove those that no longer apply. Never edit the user's words. Add a decision with checkpoint_decide." },
+        section: { type: "string", enum: [...CHECKPOINT_PARTS.intent], description: "For decisions, only remove those that no longer apply. Never edit the user's words. Add a decision with checkpoint_decide." },
         value: {
-          description: "designIntent: {text, approved} or text alone; decisions: {remove: [IDs from checkpoint_read]} (identical copies go together; an unknown ID cancels the write); relevantSkills: [{id, reason}]; references: [entry id]; other sections: a string.",
+          description: "designIntent: {text, approved} or text alone; decisions: {remove: [IDs from checkpoint_read]} (identical copies go together; an unknown ID cancels the write).",
           anyOf: [
             { type: "string" },
             { type: "object", properties: { remove: { type: "array", minItems: 1, items: { type: "string" } } }, required: ["remove"], additionalProperties: false },
             { type: "object", properties: { text: { type: "string" }, approved: { type: "boolean", description: "True only after the person approved this design intent. Omitted means a draft." } }, required: ["text"], additionalProperties: false },
-            { type: "array", items: { anyOf: [
-              { type: "string" },
-              { type: "object", properties: { id: { type: "string" }, reason: { type: "string" } }, required: ["id", "reason"], additionalProperties: false },
-            ] } },
           ],
         },
       },
-      ...(kind === "read" ? {} : { required: kind === "decide" ? ["date", "words", "replaces"] : ["section", "value"] }),
+      ...(kind === "read" ? {} : { required: kind === "save" ? Object.keys(SAVE_PROPERTIES) : kind === "decide" ? ["date", "words", "replaces"] : ["section", "value"] }),
       additionalProperties: false,
     },
     isConcurrencySafe: kind === "read",
@@ -94,8 +107,9 @@ export function createCheckpointTool(kind: CheckpointToolKind, owner: Conversati
         }
         const saved = (checkpoint: ConversationCheckpoint) => ({ content: `Checkpoint saved. ${describeCheckpointSize(checkpoint)}`, outcome: "ok" as const });
         if (kind === "decide") return saved(await owner.decide(Schema.decodeUnknownSync(CheckpointDecisionSchema, { onExcessProperty: "error" })(input)));
-        const section = CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
-        if (!section) return { content: `section must be one of: ${CHECKPOINT_SECTIONS.join(", ")}.`, outcome: "error" };
+        if (kind === "save") return saved(await owner.save(Schema.decodeUnknownSync(CheckpointSaveSchema, { onExcessProperty: "error" })(input)));
+        const section = CHECKPOINT_PARTS.intent.find((candidate) => candidate === input.section);
+        if (!section) return { content: `section must be one of: ${CHECKPOINT_PARTS.intent.join(", ")}.`, outcome: "error" };
         return saved(await owner.replace(section, input.value));
       } catch (error) {
         return { content: error instanceof Error ? error.message : String(error), outcome: "error" };
@@ -104,11 +118,10 @@ export function createCheckpointTool(kind: CheckpointToolKind, owner: Conversati
   };
 }
 
-/** The section, not the tool's broad union, determines how a replacement is read. Strings valid in the stored
- *  shape stay as written, so JSON-looking working notes never change. A design intent sent as JSON text is read
- *  as its object, not saved as draft text. */
+/** The section, not the tool's broad union, determines how a replacement is read. A design intent sent as JSON text is
+ *  read as its object, not saved as draft text. */
 async function prepareSectionValue(input: Readonly<RuntimeToolInput>): Promise<{ readonly repair?: { readonly input: RuntimeToolInput; readonly notice: string } }> {
-  const section = CHECKPOINT_SECTIONS.find((candidate) => candidate === input.section);
+  const section = CHECKPOINT_PARTS.intent.find((candidate) => candidate === input.section);
   if (!section) return {};
   const sectionSchema = section === "designIntent" ? ConversationCheckpointSchema.fields.designIntent : checkpointSectionInputSchema(section);
   if (Schema.is(sectionSchema)(input.value)) return {};

@@ -6,7 +6,8 @@ import type { AgentLoopOptions, CompactionInstallation } from "../agent-loop-typ
 import { createTokenEstimationCache, estimateConversationTokens } from "../compaction/token-counter.js";
 import type { PlannedCompactionOperation } from "../compaction/triggers.js";
 import type { CacheRetention, StreamEvent, ServingAttempt } from "../llm/types.js";
-import type { ContentBlock, ConversationMessage, UnknownFields } from "../../../infra/providers/llm/conversation/conversation-message.js";
+import type { ContentBlock, ConversationMessage } from "../../../infra/providers/llm/conversation/conversation-message.js";
+import { contextKeptRecordId } from "../../session/conversation/turn-end-record.js";
 import { redactMessage } from "../../session/conversation/redact-message.js";
 import { turnContextEntry } from "../request/prompt/agent-loop-turn-context.js";
 import { modelRequestRoute, type createActiveRequestContext } from "../request/active-request-context.js";
@@ -20,48 +21,32 @@ import { Log } from "../../../infra/diagnostics/log.js";
 import { DebugLog } from "../../../infra/diagnostics/debug-log.js";
 import { effectiveProactiveTrigger, proactiveCompactionTriggers } from "../compaction/compaction-policy.js";
 import { renderConversationCheckpoint } from "../../session/conversation-records/conversation-checkpoint.js";
-import { CHECKPOINT_PARTS, CHECKPOINT_SECTIONS, type CheckpointSection } from "../../../infra/definitions/checkpoint-sections.js";
+import { isAgentRuntimeError, isContentBlock } from "../llm/routing/runtime-errors.js";
 
 const log = Log.create({ service: "agent-loop" });
 
-const CHECKPOINT_WRITE_TOOLS: ReadonlySet<string> = new Set(["checkpoint_replace", "checkpoint_decide"]);
-// A save round ends when every working-state section that it owes is written or confirmed, because some models send one
-// write in each response. A response that saves a section for the first time in the round is progress, and the sections
-// are few, so progress bounds itself. Every other response, such as a read, a refused write, or a failed answer, spends
-// one of these attempts. The turn budget and the context limit, through overflow recovery, can end the round sooner.
-const SAVE_ROUND_ATTEMPTS = 4;
+const SAVE_TOOL = "checkpoint_save";
+// One successful call saves the whole working state and ends the round. A response without one, such as a refused call or
+// an answer in text, is asked again up to this many requests. The turn budget can end the round sooner.
+const SAVE_ROUND_REQUESTS = 4;
 
-type WorkingSection = typeof CHECKPOINT_PARTS.working[number];
-type CheckpointWrite = Exclude<CheckpointSection, "decisions"> | "decision append" | "decision removal";
+const SAVE_AGAIN_NOTICE = `<context_window_reminder>\nThe checkpoint is not saved: no \`${SAVE_TOOL}\` call succeeded. If a call was refused, read its error and correct what it names. Call \`${SAVE_TOOL}\` once now, with every field. Do not continue the task or use other tools in this exhausted context.\n</context_window_reminder>`;
 
-/** The working sections that a round must write or confirm: each text section, and each list that holds saved entries.
- *  An empty list is complete as it is. */
-function owedSections(checkpoint: ConversationCheckpoint | undefined): readonly WorkingSection[] {
-  return CHECKPOINT_PARTS.working.filter((section) => (section !== "relevantSkills" && section !== "references") || (checkpoint?.[section].length ?? 0) > 0);
-}
-
-const saveReminder = (text: string): string => `<context_window_reminder>\nThe checkpoint save is not complete${text} Do not continue the task or use other tools in this exhausted context.\n</context_window_reminder>`;
-
-function saveRetryNotice(unsaved: readonly CheckpointWrite[]): string {
-  const sections = unsaved.length === 0 ? "" : ` Still not saved: ${unsaved.join(", ")}.`;
-  return saveReminder(`: no \`checkpoint_replace\` or \`checkpoint_decide\` call succeeded, or a refused write was not sent again successfully.${sections} For each refused write, read its error, remove obsolete material from the part it names if that part is over its limit, and send that write again. Save the sections that changed now.`);
-}
-
-function unwrittenSectionsNotice(unwritten: readonly WorkingSection[]): string {
-  return saveReminder(`. Not written in this save: ${unwritten.join(", ")}. Write each of them that is empty or out of date with \`checkpoint_replace\`, one call for each section, all in one response when you can. If the saved text of all of them is still right, answer with one short sentence and no tool call: that confirms them and ends the save.`);
-}
-
-/** A decision append cannot repair a refused removal or vice versa. */
-function checkpointWrite(call: { readonly name: string; readonly input: UnknownFields }): CheckpointWrite | undefined {
-  if (call.name === "checkpoint_decide") return "decision append";
-  const section = CHECKPOINT_SECTIONS.find((candidate) => candidate === call.input.section);
-  return section === "decisions" ? "decision removal" : section;
-}
+// The history keeps the notice that the window is exhausted, so a save round that ends without a reset withdraws it.
+const SAVE_WITHDRAWN_NOTICE = "<context_window_reminder>\nThe checkpoint save ended without a reset, so this context window stays open with all its messages. The request to save and the order not to continue no longer apply, and every tool is available again. The runtime asks for a save again when one is due.\n</context_window_reminder>";
 
 const SAVE_ROUND_WHITELIST: ExecutionWhitelist = {
   tools: CHECKPOINT_TOOL_NAMES,
-  deniedReason: (toolName) => `Tool '${toolName}' denied: this context window is exhausted and waits for its checkpoint save. Only checkpoint_read, checkpoint_replace, and checkpoint_decide run now. Save the checkpoint; the task continues in the next context.`,
+  deniedReason: (toolName) => `Tool '${toolName}' denied: this context window is exhausted and waits for its checkpoint save. Only the checkpoint tools run now. Save with ${SAVE_TOOL}; the task continues in the next context.`,
 };
+
+/** When the next automatic reset runs, as the transcript states it with `subject` as its first words. `windowShare` is
+ *  the last trigger, the one near the model's window. */
+function nextReset(trigger: number, windowShare: number | undefined, subject = "Automatic compaction"): string {
+  if (trigger === 0) return "Only context overflow recovery resets this context.";
+  const size = `${trigger.toLocaleString("en-US")} tokens`;
+  return trigger === windowShare ? `${subject} now runs at ${size}, near the model's context window.` : `${subject} runs at ${size}.`;
+}
 
 /** A plan with the outcome of its save round. */
 export interface SettledCompaction {
@@ -122,7 +107,7 @@ interface CompactionStateInput {
   setMessages(messages: ConversationMessage[]): void;
   onEvent(event: StreamEvent): void;
   pushUser(content: string): void | Promise<void>;
-  pushMessage(message: ConversationMessage): Promise<ConversationMessage>;
+  pushMessage(message: ConversationMessage, humanTyped?: boolean, entryId?: string): Promise<ConversationMessage>;
   /** Reports the system-origin messages that durable history already
    *  holds, as `pushUser` reports the ones it appends. */
   onUserMessage?: AgentLoopOptions["onUserMessage"];
@@ -136,31 +121,49 @@ function openingContent(text: string, images: readonly Extract<ContentBlock, { t
 
 /** Owns the loop's compaction plan and all history replacement side effects. */
 export function createAgentLoopCompactionState(input: CompactionStateInput) {
-  // `written` holds what the round saved, and `refused` what its latest write of was refused. `owed` is known once the
-  // round is announced. `asks` says which notice opens the next request.
-  let planned: {
-    operation: PlannedCompactionOperation; requests: number; attempts: number; announced: boolean; asks: "retry" | "unwritten" | undefined;
-    written: Set<CheckpointWrite>; refused: Set<CheckpointWrite>; owed: readonly WorkingSection[];
-  } | null = null;
+  // `notice` is what the next request boundary writes, and `saved` whether a save of the round succeeded. `contextLimit`
+  // is the window of the route that the round was planned on, which a later route of the same request can undercut.
+  let planned: { readonly operation: PlannedCompactionOperation; contextLimit: number; requests: number; notice: "save" | "again" | undefined; saved: boolean } | null = null;
+  let installed = 0;
   let idleCache: { key: string; observedAt: number; ttlMs: number } | undefined;
-  // The tokens that a reset reopens at: prefix, checkpoint, brief, the modules'
-  // contribution, and recovery text. Each installed reset records it; a run that opens above the trigger
-  // measures it once. It is the same for every request until the next reset.
-  let freshContextTokens: number | undefined;
+  // The context size that the next automatic reset must lie above: the tokens that a reset reopens at (prefix,
+  // checkpoint, brief, the modules' contribution, and recovery text), or the size at which the provider blocked a
+  // save. Each installed reset records it; a run that opens above the trigger measures it once. It is the same for
+  // every request until the next reset or blocked save.
+  let floorTokens: number | undefined;
   let deferralReported = false;
   const estimationCache = createTokenEstimationCache();
+  /** Whether a reset can run. One that runs no save round needs no request of the turn budget. */
   const checkpointUsable = (): boolean => canUseCheckpoint(input.checkpoint !== undefined, input.surface.current().tools);
-  /** A reset at the next request, which runs no save round and so no request of the turn budget. */
-  const canCompact = (): boolean => checkpointUsable();
-  /** A plan is admitted only when every attempt of its save round precedes
-   *  the exhaustion turn, which runs only handoff. A round that needs more
-   *  requests, because it saves one section in each, takes them only while
-   *  they precede that turn too. */
-  const canPlan = (): boolean => checkpointUsable() && input.withinTurnBudget(SAVE_ROUND_ATTEMPTS);
+  /** A plan is admitted only when every request of its save round precedes
+   *  the exhaustion turn, which runs only handoff. */
+  const canPlan = (): boolean => checkpointUsable() && input.withinTurnBudget(SAVE_ROUND_REQUESTS);
+  const sessionId = (): string | undefined => input.options.sessionId ?? input.options.artifactScopeId;
 
-  const unwritten = (round: NonNullable<typeof planned>): readonly WorkingSection[] => round.owed.filter((section) => !round.written.has(section));
+  /** The one end of a save round without a reset: a failed request, a round
+   *  that stayed unsaved, an interrupt, or a reset that was withdrawn. It
+   *  withdraws the announced order to save and stop, and every later request
+   *  reads that. No request follows a compaction that parks, so its exchange
+   *  leaves the last turn's end as it was: the history carries the recorded
+   *  end that waits for the person past it, as a reset does. */
+  const keepContext = async ({ kind, after }: PlannedCompactionOperation): Promise<void> => {
+    if (kind === "idle") idleCache = undefined;
+    const turnEnd = after === "park" && input.carryTurnEnd() ? await input.options.persistence.carryTurnEnd?.() : undefined;
+    if (turnEnd) input.messages().push(turnEnd);
+    const message = await input.pushMessage({ kind: "user", content: SAVE_WITHDRAWN_NOTICE }, false, after === "park" ? contextKeptRecordId() : undefined);
+    if (message.kind === "user") input.onUserMessage?.(message.content, "system", message);
+  };
+
+  /** Ends the plan without a reset. A plan whose order was never announced leaves no trace. */
+  const withdraw = async (): Promise<void> => {
+    if (!planned) return;
+    const { operation, notice } = planned;
+    planned = null;
+    if (notice !== "save") await keepContext(operation);
+  };
 
   const installHistory = (messages: ConversationMessage[]): void => {
+    installed += 1;
     idleCache = undefined;
     input.setMessages(messages);
     input.requestContext.anchor.reset();
@@ -192,9 +195,9 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
         input.onUserMessage?.(message.content, "system", message);
       }
       if (!recorded) input.requestContext.anchor.reset();
-      freshContextTokens = measured ?? measure(messages);
+      floorTokens = measured ?? measure(messages);
       deferralReported = false;
-      return freshContextTokens;
+      return floorTokens;
     } };
   };
 
@@ -209,7 +212,7 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
     const { operation } = settled;
     const surface = await input.surface.resolve();
     if (operation.kind === "idle" && (surface.runtimeConfig.idleCompaction === false || surface.runtimeConfig.proactiveCompactionThreshold <= 0 || signal.aborted)) {
-      log.info("idle context reset withdrawn before preparation", { sessionId: input.options.sessionId ?? input.options.artifactScopeId, reason: signal.aborted ? "interrupted" : "disabled" });
+      log.info("idle context reset withdrawn before preparation", { sessionId: sessionId(), reason: signal.aborted ? "interrupted" : "disabled" });
       return;
     }
     // The turn budget was judged when the plan was admitted; the surface resolved again.
@@ -229,33 +232,31 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
 
   return {
     prepareCompactedHistory,
-    canCompact,
+    checkpointUsable,
     canPlan,
-    /** Whether an automatic reset is due at `contextTokens` (ARCH-CONTEXT-036):
-     *  the context reached the first trigger that the fresh context is below.
-     *  A reset that cannot reopen below a trigger is never due at it. The
-     *  first deferral after each reset is recorded and shown once. Call it
+    /** The trigger of an automatic reset that is due at `contextTokens` (ARCH-CONTEXT-036), or undefined when none is:
+     *  the context reached the first trigger above the fresh context and above
+     *  the size of a blocked save. A reset that cannot reopen below a trigger
+     *  is never due at it. The first deferral after each reset is recorded and shown once. Call it
      *  after the request context is selected, because the fresh context
      *  counts its prefix. */
-    async automaticResetDue(contextTokens: number, contextLimit: number, configuredTokens: number): Promise<boolean> {
-      const [first] = proactiveCompactionTriggers(contextLimit, configuredTokens);
-      if (first === undefined || contextTokens < first) return false;
-      if (freshContextTokens === undefined) {
+    async dueTrigger(contextTokens: number, contextLimit: number, configuredTokens: number): Promise<number | undefined> {
+      const triggers = proactiveCompactionTriggers(contextLimit, configuredTokens);
+      const [first] = triggers;
+      if (first === undefined || contextTokens < first) return undefined;
+      if (floorTokens === undefined) {
         const installation = await prepareCompactedHistory({ saved: true });
-        freshContextTokens = installation.measure(installation.additions);
+        floorTokens = installation.measure(installation.additions);
       }
-      const freshTokens = freshContextTokens;
+      const freshTokens = floorTokens;
       const trigger = effectiveProactiveTrigger(contextLimit, configuredTokens, freshTokens);
       if (trigger !== first && !deferralReported) {
         deferralReported = true;
-        const sessionId = input.options.sessionId ?? input.options.artifactScopeId;
-        DebugLog.record({ type: "agent.compaction.deferred", payload: { sessionId, freshContextTokens: freshTokens, triggerTokens: first, effectiveTriggerTokens: trigger || null, contextLimit } });
+        DebugLog.record({ type: "agent.compaction.deferred", payload: { sessionId: sessionId(), freshContextTokens: freshTokens, triggerTokens: first, effectiveTriggerTokens: trigger || null, contextLimit } });
         const count = (tokens: number): string => tokens.toLocaleString("en-US");
-        input.options.onSystemMessage?.(`Automatic compaction is deferred: a fresh context would start at about ${count(freshTokens)} tokens, which is not below its trigger of ${count(first)} tokens. ${trigger === 0
-          ? "Only context overflow recovery resets this context."
-          : `It now runs at ${count(trigger)} tokens, near the model's context window.`}`);
+        input.options.onSystemMessage?.(`Automatic compaction is deferred: a fresh context would start at about ${count(freshTokens)} tokens, which is not below its trigger of ${count(first)} tokens. ${nextReset(trigger, triggers.at(-1), "It")}`);
       }
-      return trigger > 0 && contextTokens >= trigger;
+      return trigger > 0 && contextTokens >= trigger ? trigger : undefined;
     },
     /** The context size at which the next automatic reset runs under the
      *  pinned request's configuration, or 0 when none can run: no trigger
@@ -263,18 +264,19 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
      *  context measurement carries it to clients. */
     effectiveTrigger(): number {
       if (planned === null && !canPlan()) return 0;
-      return effectiveProactiveTrigger(input.attempt().contextLimit, input.surface.current().runtimeConfig.proactiveCompactionThreshold, freshContextTokens);
+      return effectiveProactiveTrigger(input.attempt().contextLimit, input.surface.current().runtimeConfig.proactiveCompactionThreshold, floorTokens);
     },
+    /** Runs the reset of a settled round. A round that ends without one keeps its context. */
     async applyCheckpoint(settled: SettledCompaction, turnSignal: AbortSignal, interruptSignal: AbortSignal): Promise<void> {
       const { operation } = settled;
+      const before = installed;
       if (operation.kind === "idle" && (!settled.saved || input.options.signal?.aborted || interruptSignal.aborted)) {
         if (!input.options.signal?.aborted && !interruptSignal.aborted) input.options.onSystemMessage?.("Idle checkpoint did not save session notes. Context has been kept.", "error");
-        return;
-      }
-      if (operation.kind === "automatic") {
+      } else if (operation.kind === "automatic") {
         const result = await runProactiveCompaction({ ...resetInput(settled), contextLimit: input.attempt().contextLimit });
         if (result.applied) input.setMessages(result.newMessages);
       } else await runRequested(turnSignal, { ...settled, operation });
+      if (installed === before && !input.options.signal?.aborted) await keepContext(operation);
     },
     observeCache(usage: AssistantTurnResult["usageAnchor"], snapshot: OutgoingContextSnapshot, attempt: ServingAttempt, observedAt: number, cacheRetention: CacheRetention | undefined): void {
       const key = JSON.stringify([snapshot.anchorKey, attempt.credentialLineage, attempt.accessProviderCandidate, cacheRetention]);
@@ -292,78 +294,86 @@ export function createAgentLoopCompactionState(input: CompactionStateInput) {
         idleCache = undefined;
         input.options.onSystemMessage?.("Idle compaction: saving session notes before the observed prompt cache expires.");
       }
-      planned = { operation, requests: 0, attempts: 0, announced: false, asks: undefined, written: new Set(), refused: new Set(), owed: [] };
+      planned = { operation, contextLimit: input.attempt().contextLimit, requests: 0, notice: "save", saved: false };
     },
-    /** Writes the planned checkpoint instruction once, and before the request
-     *  that asks again, the notice that names what is still unsaved. The loop calls
+    /** Writes the planned checkpoint instruction once, and the notice that asks
+     *  again before each later request of the round. The loop calls
      *  it at the request boundary after it pins the checkpoint request's surface,
      *  so the `recall` hint names a tool only when that request offers it. A plan
      *  made while parked otherwise reads the surface pinned before the park. */
     async announce(): Promise<void> {
-      if (!planned) return;
-      if (planned.asks === "retry") await input.pushUser(saveRetryNotice([...planned.refused]));
-      if (planned.asks === "unwritten") await input.pushUser(unwrittenSectionsNotice(unwritten(planned)));
-      if (planned.announced) return;
-      planned.announced = true;
-      planned.owed = owedSections(await input.checkpoint?.read());
-      await input.pushUser(input.checkpoint
+      if (!planned?.notice) return;
+      const { notice } = planned;
+      planned.notice = undefined;
+      planned.contextLimit = input.attempt().contextLimit;
+      if (notice === "again") {
+        await input.pushUser(SAVE_AGAIN_NOTICE);
+        return;
+      }
+      const intent = (await input.checkpoint?.read())?.designIntent;
+      await input.pushUser(renderSessionNotesAutoCompactFallback({
+        has: input.surface.current().capabilities,
         // Only a subagent and a workflow agent work from a standing brief, and both inherit their design intent.
-        ? renderSessionNotesAutoCompactFallback({ has: input.surface.current().capabilities, role: input.options.standingBrief ? "child" : "root" })
-        : "Save one concise checkpoint of the current task state now. Do not continue the task or give a final answer in this response.");
+        role: input.options.standingBrief ? "child" : "root",
+        savedDesignIntent: !intent?.text ? "none" : intent.approved ? "approved" : "draft",
+      }));
     },
     hasPlanned(): boolean {
       return planned !== null;
     },
-    /** While an announced plan waits for its save, only the checkpoint tools run. */
+    /** While a plan waits for its save, only the checkpoint tools run. Read it after `announce`. */
     executionWhitelist(): ExecutionWhitelist | undefined {
-      return planned?.announced ? SAVE_ROUND_WHITELIST : undefined;
+      return planned ? SAVE_ROUND_WHITELIST : undefined;
     },
-    isIdle(): boolean { return planned?.operation.kind === "idle"; },
-    /** Drops the plan and returns its operation, or null when none was planned. */
-    discard(): PlannedCompactionOperation | null {
-      const operation = planned?.operation ?? null;
-      planned = null;
-      return operation;
+    operation: (): PlannedCompactionOperation | undefined => planned?.operation,
+    /** Drops the plan for a reset or a handoff that takes its place. */
+    discard(): void { planned = null; },
+    /** Records whether `calls` saved the checkpoint, and returns whether the
+     *  round has its save. The save is durable however the response ends. */
+    savedBy(calls: readonly { readonly id: string; readonly name: string }[], results: readonly { readonly toolUseId: string; readonly outcome: string }[]): boolean {
+      if (!planned) return false;
+      planned.saved ||= calls.some((call) => call.name === SAVE_TOOL && results.some((result) => result.toolUseId === call.id && result.outcome === "ok"));
+      return planned.saved;
     },
     /** Settles the plan against the response that answered its instruction.
-     *  The round, not one response, decides the save: the checkpoint is saved
-     *  when the response served, a checkpoint write in the round succeeded,
-     *  every refused write was retried successfully, and every owed section
-     *  was written or confirmed. An answer with no call to the notice that
-     *  names unwritten sections confirms their saved text. Until then a plan
-     *  that resets is asked again while attempts and the turn budget remain.
-     *  An idle plan keeps its context when it does not save, so it is asked
-     *  again only after a first read and after a response that saved a section
-     *  and had no write refused. */
-    settle(responseOk: boolean, calls: readonly { name: string; input: UnknownFields; ok: boolean }[]): SettledCompaction | null {
+     *  Without a save it asks again while requests and the turn budget remain. */
+    settle(): SettledCompaction | null {
       if (!planned) return null;
       planned.requests += 1;
-      const writtenBefore = planned.written.size;
-      for (const call of calls) {
-        if (!CHECKPOINT_WRITE_TOOLS.has(call.name)) continue;
-        const write = checkpointWrite(call);
-        if (!write) continue;
-        if (call.ok) planned.written.add(write);
-        if (call.ok) planned.refused.delete(write);
-        else planned.refused.add(write);
-      }
-      const progressed = planned.written.size > writtenBefore;
-      if (!progressed) planned.attempts += 1;
-      if (planned.asks === "unwritten" && responseOk && calls.length === 0) planned.owed = [];
-      const writesAccepted = planned.written.size > 0 && planned.refused.size === 0;
-      const saved = responseOk && writesAccepted && unwritten(planned).length === 0;
-      const firstRead = planned.requests === 1 && responseOk && calls.length > 0 && calls.every((call) => call.name === "checkpoint_read" && call.ok);
-      const asksAgain = planned.operation.kind !== "idle" || firstRead || (responseOk && progressed && writesAccepted);
-      if (!saved && asksAgain && planned.attempts < SAVE_ROUND_ATTEMPTS && input.withinTurnBudget(1)) {
-        planned.asks = firstRead ? undefined : writesAccepted ? "unwritten" : "retry";
+      const { operation, requests, saved } = planned;
+      if (!saved && requests < SAVE_ROUND_REQUESTS && input.withinTurnBudget(1)) {
+        planned.notice = "again";
         return null;
       }
-      const { operation, requests } = planned;
-      const missing = unwritten(planned);
       planned = null;
-      if (operation.kind === "idle") idleCache = undefined;
-      else if (!saved) log.info("context reset without a checkpoint save", { sessionId: input.options.sessionId ?? input.options.artifactScopeId, kind: operation.kind, requests, missing });
+      if (operation.kind !== "idle" && !saved) log.info("context reset without a checkpoint save", { sessionId: sessionId(), kind: operation.kind, requests });
       return { operation, saved };
+    },
+    withdraw,
+    /** Ends the save round whose request failed with `error` after its retries
+     *  and routes. Returns the operation when the context is kept and the run
+     *  goes on: the provider blocked the save itself, which moves the next
+     *  automatic reset to the first trigger above the current context and above
+     *  the trigger that the save crossed (ARCH-CONTEXT-036), or the compaction
+     *  was idle, whose failure starts no work (PI-AGENT-091). Returns null when
+     *  no save was planned, and for an outage, which ends the run as it ends
+     *  any other request. */
+    async withdrawFailed(error: unknown): Promise<PlannedCompactionOperation | null> {
+      if (!planned || !isAgentRuntimeError(error)) return null;
+      const { operation, contextLimit } = planned;
+      await withdraw();
+      const blocked = isContentBlock(error);
+      const kept = blocked || operation.kind === "idle";
+      log.info("checkpoint save failed", { sessionId: sessionId(), kind: operation.kind, error: error._tag, blocked, kept });
+      if (blocked) {
+        const configured = input.surface.current().runtimeConfig.proactiveCompactionThreshold;
+        floorTokens = Math.max(input.requestContext.anchor.estimate(), operation.kind === "automatic" ? operation.trigger : 0);
+        deferralReported = true;
+        input.options.onSystemMessage?.(`The provider blocked the checkpoint save, so the context has been kept. ${nextReset(effectiveProactiveTrigger(contextLimit, configured, floorTokens), proactiveCompactionTriggers(contextLimit, configured).at(-1))}`);
+      } else if (kept) {
+        input.options.onSystemMessage?.(`The checkpoint save failed, so the context has been kept. ${("copy" in error ? error.copy?.message : undefined) ?? error.message}`, "error");
+      }
+      return kept ? operation : null;
     },
   };
 }

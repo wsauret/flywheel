@@ -34,6 +34,8 @@ describe("RuntimeEventProjector — tool rendering", () => {
     });
 
     it.each([
+      ["checkpoint_save", { designIntent: null, currentState: "Half done", openQuestions: "", nextStep: "Ship", workingNotes: '["literal"]', relevantSkills: [{ id: "review", reason: "Check it" }], references: ["entry-1"] },
+        '# Current state\n\nHalf done\n\n# Open questions\n\n\n\n# Next step\n\nShip\n\n# Relevant skills\n\n- review: Check it\n\n# References\n\n- entry-1\n\n# Working notes\n\n["literal"]'],
       ["checkpoint_replace", { section: "nextStep", value: "" }, "Empty section: Next step"],
       ["checkpoint_replace", { section: "references", value: [] }, "Empty section: References"],
       ["checkpoint_replace", { section: "decisions", value: { remove: ["5c121993ec02d322", "efa6d9c098eb429d"] } }, "Remove decisions:\n- 5c121993ec02d322\n- efa6d9c098eb429d"],

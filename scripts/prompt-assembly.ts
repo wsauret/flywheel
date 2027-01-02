@@ -116,6 +116,7 @@ export async function planPromptRequest(assembly: PromptAssembly, input: PlanInp
     background: { tasks: backgroundTasks, shell: createShellRuntime(backgroundTasks).client },
     checkpoint: {
       read: async () => undefined,
+      save: async () => { throw new Error("Prompt assembly does not execute tools."); },
       replace: async () => { throw new Error("Prompt assembly does not execute tools."); },
       decide: async () => { throw new Error("Prompt assembly does not execute tools."); },
     },

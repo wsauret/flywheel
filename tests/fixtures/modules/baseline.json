@@ -666,6 +666,44 @@
         }
       },
       {
+        "name": "checkpoint_save",
+        "tool": "checkpoint_save",
+        "policy": {
+          "action": "ui_meta",
+          "personaBaseline": false
+        },
+        "category": "ambient",
+        "capabilities": [],
+        "cloneInheritance": "reconstruct",
+        "learningReviewExecutable": true,
+        "semanticBundle": null,
+        "creation": {
+          "kind": "unusable",
+          "reason": "no owning conversation checkpoint available",
+          "tool": {
+            "name": "checkpoint_save",
+            "action": "ui_meta",
+            "description": "Save the working state for the next context window in one call. Use it only when the runtime asks for a save and names it.",
+            "promptGuidelines": [],
+            "promptExamples": null,
+            "codeMode": null,
+            "directOnly": null,
+            "scriptResult": null,
+            "codeModeOutput": null,
+            "gateAdmission": null,
+            "execution": {
+              "mode": "foreground",
+              "traceKind": "tool"
+            },
+            "deferUntilAssistantCommitted": false,
+            "isConcurrencySafe": false,
+            "uncappedOutput": false,
+            "validatesOwnInput": false,
+            "unboundedDuration": false
+          }
+        }
+      },
+      {
         "name": "checkpoint_replace",
         "tool": "checkpoint_replace",
         "policy": {
@@ -683,7 +721,7 @@
           "tool": {
             "name": "checkpoint_replace",
             "action": "ui_meta",
-            "description": "Replace one section of your checkpoint. Read the section first only when it may hold content you have not seen.",
+            "description": "Replace the design intent of your checkpoint, or remove decisions from it. Read the section first only when it may hold content you have not seen.",
             "promptGuidelines": [],
             "promptExamples": null,
             "codeMode": null,

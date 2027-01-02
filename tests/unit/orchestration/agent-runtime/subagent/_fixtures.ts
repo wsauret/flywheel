@@ -455,6 +455,7 @@ function memoryConversation(): ConversationTreeWriterController {
     buildContext: async () => uncommittedContext([...messages]),
     captureCommittedForkMessages: async () => [...messages],
     captureLiveContext: async () => uncommittedContext([...messages]),
+    carryTurnEnd: async () => undefined,
     recordCompaction: async () => null,
     getLeafId: async () => null,
     // The fake stores nothing, so its durable tree is empty.

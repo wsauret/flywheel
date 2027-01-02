@@ -19,12 +19,27 @@ import { projectFolders } from "../../../../helpers/directories.js";
 
 export function withSessionNotes(existing: ReadonlyMap<string, RuntimeTool> = new Map(), checkpoint: ConversationCheckpointOwner = {
   read: async () => undefined,
+  save: async () => emptyConversationCheckpoint(),
   replace: async () => emptyConversationCheckpoint(),
   decide: async () => emptyConversationCheckpoint(),
 }) {
   const tools = new RequestToolMap(existing);
-  for (const kind of ["read", "replace", "decide"] as const) tools.set(`checkpoint_${kind}`, createCheckpointTool(kind, checkpoint));
+  for (const kind of ["read", "save", "replace", "decide"] as const) tools.set(`checkpoint_${kind}`, createCheckpointTool(kind, checkpoint));
   return { tools, checkpoint };
+}
+
+/** A checkpoint owner that keeps what the tools save, over an empty checkpoint. */
+export function heldCheckpoint(): ConversationCheckpointOwner {
+  let stored: ConversationCheckpoint | undefined;
+  return {
+    read: async () => stored,
+    save: async ({ designIntent: _designIntent, ...working }) => {
+      stored = { ...stored ?? emptyConversationCheckpoint(), ...working };
+      return stored;
+    },
+    replace: async () => stored ?? emptyConversationCheckpoint(),
+    decide: async () => stored ?? emptyConversationCheckpoint(),
+  };
 }
 
 export function specs(...names: string[]): ToolPromptFields[] {
@@ -224,7 +239,7 @@ export async function resetOpeningContent(input: {
   const surface: RequestToolSurfaceOwner = { resolve: owner.resolve, planSavedWork: owner.planSavedWork, current: () => ({ ...owner.current(), capabilities: input.capabilities }) };
   const unused = (): never => { throw new Error("a reset opening needs no request"); };
   const messages: ConversationMessage[] = [];
-  const checkpoint: ConversationCheckpointOwner = { read: async () => input.checkpoint, replace: unused, decide: unused };
+  const checkpoint: ConversationCheckpointOwner = { read: async () => input.checkpoint, save: unused, replace: unused, decide: unused };
   const state = createAgentLoopCompactionState({
     options: {
       client: makeFakeLLMClient([]), tools: surface, systemPrompt: stableSystemPrompt("test"), instruction: null,

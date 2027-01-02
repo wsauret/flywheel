@@ -75,7 +75,7 @@ describe("experiment skill packages", () => {
     expect(body).toContain("`METRIC <metric_name>=<finite number>`")
     expect(body).toContain("git add .experiment/charter.md .experiment/measure.sh .experiment/checks.sh")
     expect(body).toContain("one commit holds exactly the three `.experiment` files on a clean tree")
-    expect(body).toContain("`checkpoint_replace`")
+    expect(body).toContain("`checkpoint_save`")
     expect(body).toContain("/experiment dashboard")
     expect(body).not.toMatch(/\.auto\b|log\.jsonl|ideas\.md|prompt\.md|config\.json/)
   })

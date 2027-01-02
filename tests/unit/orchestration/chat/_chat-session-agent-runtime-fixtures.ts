@@ -126,6 +126,7 @@ export function makeMemoryTreeWriter(): ConversationTreeWriterController {
     async captureLiveContext() {
       return uncommittedContext(structuredClone(messages.filter((m) => !("displayOnly" in m && m.displayOnly))))
     },
+    carryTurnEnd: async () => undefined,
     async recordCompaction(input) {
       entryId += 1
       messages.length = 0

@@ -144,8 +144,8 @@ interface Kind {
   readonly conversation: "durable" | "replay" | "context-only" | "stateless"
 }
 
-const SUBAGENT_GRANT = ["read", "search", "list", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]
-const GENERAL_GRANT = ["bash", "edit", "list", "read", "search", "write", "web", "skill", "subagent", "process", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]
+const SUBAGENT_GRANT = ["read", "search", "list", "handoff", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]
+const GENERAL_GRANT = ["bash", "edit", "list", "read", "search", "write", "web", "skill", "subagent", "process", "handoff", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]
 
 const childOf = (renderAs: "chat" | "workflow-agent" | "subagent", toolGrant: readonly string[]): Kind["options"] => ({ background }) => ({
   toolGrant, maxLLMCalls: 30,

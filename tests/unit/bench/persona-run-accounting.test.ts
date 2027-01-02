@@ -101,7 +101,7 @@ describe("direct persona timeout", () => {
     let outcomeSettled = false;
     void outcome.finally(() => { outcomeSettled = true; }).catch(() => {});
     await started.promise;
-    expect(runnerOptions?.toolNames).toEqual(["subagent", "process", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+    expect(runnerOptions?.toolNames).toEqual(["subagent", "process", "handoff", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]);
     expect([...runnerOptions?.allowedSubagentTypes ?? []]).toEqual(["researcher"]);
     expect(runnerOptions?.maxLLMCalls).toBe(persona.maxTurns);
 

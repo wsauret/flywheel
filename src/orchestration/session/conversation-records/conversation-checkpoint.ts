@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import type { CheckpointRole } from "../../../infra/definitions/agent-assets/session-notes.js";
 import type { CapabilityCheck } from "../../../infra/definitions/capability-text.js";
 import { CHECKPOINT_PARTS, CHECKPOINT_PART_LIMIT_BYTES as LIMITS, CHECKPOINT_SECTIONS, CHECKPOINT_SECTION_TITLES as TITLES, type CheckpointPart, type CheckpointSection } from "../../../infra/definitions/checkpoint-sections.js";
 import { contentEvidence } from "../../../infra/substrate/runtime-facts/content-evidence.js";
@@ -8,7 +9,6 @@ import type { AsyncEventReadSurface } from "../../../infra/substrate/store/event
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js";
 import { ConversationCheckpointSchema, parseConversationCheckpointFact, parseSessionIntentInheritedFact, type CheckpointDecision, type ConversationCheckpoint } from "../persistence/conversation-checkpoint-facts.js";
 import type { SessionFactWriter } from "../persistence/session-fact-writer.js";
-import { isOneOf } from "../../../infra/guards/is-one-of.js";
 
 const DecisionRemovalSchema = Schema.Struct({ remove: Schema.NonEmptyArray(Schema.NonEmptyString) });
 
@@ -16,11 +16,20 @@ const DecisionRemovalSchema = Schema.Struct({ remove: Schema.NonEmptyArray(Schem
  *  `approved: true` approves it; the other forms save an unapproved draft, which no child inherits (PI-AGENT-092). */
 const DesignIntentInputSchema = Schema.Union([Schema.String, Schema.Struct({ text: Schema.String, approved: Schema.optionalKey(Schema.Boolean) })]);
 
-/** A replacement accepts the stored shape except for design intent drafts and decision removals. */
-export function checkpointSectionInputSchema(section: CheckpointSection): Schema.Schema<unknown> {
-  if (section === "decisions") return DecisionRemovalSchema;
-  return section === "designIntent" ? DesignIntentInputSchema : ConversationCheckpointSchema.fields[section];
+/** A section that `replace` writes. One save writes every other section. */
+export type ReplaceableSection = typeof CHECKPOINT_PARTS.intent[number];
+
+/** What a replacement of `section` accepts: a design intent, or the removal of decisions. */
+export function checkpointSectionInputSchema(section: ReplaceableSection): Schema.Schema<unknown> {
+  return section === "decisions" ? DecisionRemovalSchema : DesignIntentInputSchema;
 }
+
+const { designIntent: _designIntent, decisions: _decisions, ...workingFields } = ConversationCheckpointSchema.fields;
+
+/** One save: every section of the working state, and the text of a new design intent draft. Null, or the saved
+ *  text, keeps the saved design intent with its approval. */
+export const CheckpointSaveSchema = Schema.Struct({ designIntent: Schema.NullOr(Schema.NonEmptyString), ...workingFields });
+type CheckpointSave = typeof CheckpointSaveSchema.Type;
 
 function storedDesignIntent(value: unknown): ConversationCheckpoint["designIntent"] {
   const intent = Schema.decodeUnknownSync(DesignIntentInputSchema, { onExcessProperty: "error" })(value);
@@ -206,13 +215,11 @@ export function renderWholeConversationCheckpoint(checkpoint: ConversationCheckp
   return renderSections(checkpoint, CHECKPOINT_SECTIONS.filter(shownTo(checkpoint, has)));
 }
 
-/** Refuses a write that grows the part it changes and leaves it over that part's limit (ARCH-SESSIONS-008). A part that
+/** Refuses a write that grows `part` and leaves it over that part's limit (ARCH-SESSIONS-008). A part that
  *  is already over its limit, such as a fork or decisions that outgrew the intent limit,
  *  accepts every write that does not grow it, and the other part stays writable. The bytes to cut are the smallest cut
  *  that lets the write succeed. */
-function refuseGrowthOverLimit(before: ConversationCheckpoint, checkpoint: ConversationCheckpoint, section: CheckpointSection): void {
-  // The sections are the intent part's followed by the working part's, so a section outside one is in the other.
-  const part: CheckpointPart = isOneOf(CHECKPOINT_PARTS.intent, section) ? "intent" : "working";
+function refuseGrowthOverLimit(before: ConversationCheckpoint, checkpoint: ConversationCheckpoint, part: CheckpointPart): void {
   const bytes = partBytes(checkpoint, part);
   if (bytes <= LIMITS[part]) return;
   const savedBytes = partBytes(before, part);
@@ -228,44 +235,54 @@ function refuseGrowthOverLimit(before: ConversationCheckpoint, checkpoint: Conve
     .join(", ");
   const [name, sections, advice] = part === "intent"
     ? ["Intent and decisions", "the design intent and decisions", "Remove decisions that no longer apply with checkpoint_replace or shorten the design intent by removing obsolete material."]
-    : ["Working state", "the working state", "Shorten the largest sections with checkpoint_replace, then try again."];
+    : ["Working state", "the working state", "Shorten the largest sections, then call checkpoint_save again with every field."];
   throw new Error(`${name} would be ${amount(bytes)}, ${amount(excess)} over the limit of ${amount(LIMITS[part])}. This write adds ${amount(growth)}.${reason} Cut at least ${amount(Math.min(excess, growth))} from this write. Sections of ${sections}, largest first: ${sizes}. ${advice} Nothing was changed.`);
 }
 
 export interface ConversationCheckpointOwner {
   read(): Promise<ConversationCheckpoint | undefined>;
+  save(input: CheckpointSave): Promise<ConversationCheckpoint>;
   // oxlint-disable-next-line anti-slop/no-unknown-parameters -- boundary: the section value of the checkpoint tool's model input, which `replace` decodes with the checkpoint schema
-  replace(section: CheckpointSection, value: unknown): Promise<ConversationCheckpoint>;
+  replace(section: ReplaceableSection, value: unknown): Promise<ConversationCheckpoint>;
   decide(decision: CheckpointDecision): Promise<ConversationCheckpoint>;
 }
 
 /** Binds writes to one owning conversation. Tools accept no session or conversation target. Each write validates the
- * complete resulting checkpoint. A replacement that grows its part over that part's limit is refused without
- * publishing it; a decision append is never refused for size. A decision replacement takes only `{remove: [ids]}`
+ * complete resulting checkpoint and publishes one version. A save or a replacement that grows a part over that part's
+ * limit is refused whole without publishing it; a save never approves a design intent, and a child,
+ * which inherits its design intent from its launch, saves none; a decision append is never refused for size. A decision replacement takes only `{remove: [ids]}`
  * and removes all copies of each decision or fails without saving if any id is unknown. */
-export function createConversationCheckpointOwner(reader: AsyncEventReadSurface, writer: SessionFactWriter, owner: DurableOwner, conversationId: string): ConversationCheckpointOwner {
+export function createConversationCheckpointOwner(reader: AsyncEventReadSurface, writer: SessionFactWriter, owner: DurableOwner, conversationId: string, role: CheckpointRole = "root"): ConversationCheckpointOwner {
   const read = () => readConversationCheckpoint(reader, owner, conversationId);
   const decode = Schema.decodeUnknownSync(ConversationCheckpointSchema, { onExcessProperty: "error" });
-  const save = async (checkpoint: ConversationCheckpoint): Promise<ConversationCheckpoint> => {
+  const publish = async (checkpoint: ConversationCheckpoint): Promise<ConversationCheckpoint> => {
     const stored = await writer.record({ type: "conversation.checkpoint.updated", version: 1, actor: "flywheel", payload: { conversationId, checkpoint } });
     if (!stored) throw new Error("The checkpoint writer is unavailable. Nothing was changed.");
     return checkpoint;
   };
   return {
     read,
+    async save({ designIntent, ...working }) {
+      if (role === "child" && designIntent !== null) throw new Error("designIntent must be null: your design intent comes from your launch. Nothing was changed. Call checkpoint_save again with every field.");
+      const current = await read() ?? emptyConversationCheckpoint();
+      const checkpoint = decode({ ...current, ...working, designIntent: designIntent === null || designIntent === current.designIntent.text ? current.designIntent : storedDesignIntent(designIntent) });
+      refuseGrowthOverLimit(current, checkpoint, "working");
+      refuseGrowthOverLimit(current, checkpoint, "intent");
+      return publish(checkpoint);
+    },
     async replace(section, value) {
       const current = await read() ?? emptyConversationCheckpoint();
       if (section === "decisions") {
         const { remove } = Schema.decodeUnknownSync(DecisionRemovalSchema, { onExcessProperty: "error" })(value);
-        return save(decode({ ...current, decisions: remainingDecisions(current.decisions, remove) }));
+        return publish(decode({ ...current, decisions: remainingDecisions(current.decisions, remove) }));
       }
-      const checkpoint = decode({ ...current, [section]: section === "designIntent" ? storedDesignIntent(value) : value });
-      refuseGrowthOverLimit(current, checkpoint, section);
-      return save(checkpoint);
+      const checkpoint = decode({ ...current, designIntent: storedDesignIntent(value) });
+      refuseGrowthOverLimit(current, checkpoint, "intent");
+      return publish(checkpoint);
     },
     async decide(decision) {
       const checkpoint = await read() ?? emptyConversationCheckpoint();
-      return save(decode({ ...checkpoint, decisions: [...checkpoint.decisions, decision] }));
+      return publish(decode({ ...checkpoint, decisions: [...checkpoint.decisions, decision] }));
     },
   };
 }

@@ -17,4 +17,4 @@ LOOP FOREVER. Never ask "should I continue?"; the user expects autonomous work.
 
 NEVER STOP. The user may be away for hours. Keep going until interrupted or until `log_experiment` returns a `stop_reason`.
 
-The charter is read-only during the loop. Flywheel keeps the run record and gives it back when your context resets. Only the ideas backlog and open questions live in the session checkpoint, through `checkpoint_replace`, never in `.experiment/`. The dashboard is `/experiment dashboard`.
+The charter is read-only during the loop. Flywheel keeps the run record and gives it back when your context resets. Only the ideas backlog and open questions live in the session checkpoint, which you write when the runtime asks for a save through `checkpoint_save`, never in `.experiment/`. The dashboard is `/experiment dashboard`.

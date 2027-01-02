@@ -53,6 +53,7 @@ export function resolveRuntimeConversation(conversation: AgentConversation, fall
           captureCommittedForkMessages: conversation.captureCommittedForkMessages,
           committedTree: conversation.committedTree,
           ...(conversation.recordInterruption ? { recordInterruption: conversation.recordInterruption } : {}),
+          ...(conversation.carryTurnEnd ? { carryTurnEnd: conversation.carryTurnEnd } : {}),
           ...(conversation.recordCompaction ? { recordCompaction: conversation.recordCompaction } : {}),
         },
         seed: () => ({ kind: "resume", priorMessages: [...conversation.priorMessages] }),

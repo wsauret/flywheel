@@ -83,7 +83,7 @@ describe("subagent tool — execute runner construction", () => {
       expect(childTask(opts)).toContain("handoff");
       // A same-directory child loads its own chain at its start (PI-AGENT-037).
       expect(opts.agentsMd).toBeUndefined();
-      expect(opts.toolGrant).toEqual(["read", "search", "list", "bash", "code", "web", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+      expect(opts.toolGrant).toEqual(["read", "search", "list", "bash", "code", "web", "handoff", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]);
       expect(opts.onNotice).toBeUndefined();
       if (opts.conversation.kind !== "durable-tree") throw new Error("Expected durable child conversation");
       expect(opts.conversation.sessionId).not.toBe(deps.sessionId);

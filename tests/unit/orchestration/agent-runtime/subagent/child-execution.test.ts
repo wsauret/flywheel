@@ -8,7 +8,7 @@ import type { RuntimeEvent } from "../../../../../src/infra/substrate/runtime-fa
 import type { Agent, AgentOptions, AgentRunResult } from "../../../../../src/orchestration/agent-runtime/types.js";
 import type { SessionFact } from "../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import type { LiveChildControl } from "../../../../../src/orchestration/session/control/live-session-control.js";
-import { buildRegistry, createNotificationCapture, grantOf, makeCapabilityAccess, makeContext, makeDeps, TEST_RATIONALE } from "./_fixtures.js";
+import { buildRegistry, createNotificationCapture, grantOf, makeCapabilityAccess, makeContext, makeDeps, makeMockRunnerFactory, TEST_RATIONALE } from "./_fixtures.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { loginWaitingRequest } from "../_login-wait-fixture.js";
 import { discardingSessionFactWriter } from "../../../../helpers/event-writer-doubles.js";
@@ -484,6 +484,26 @@ function scriptedDispatch(script: ReadonlyArray<AgentRunResult["terminal"] | "ho
   };
   return { deps, settled: settled.promise, facts, notices, runs: () => runs, bumps: () => bumps };
 }
+
+it("shows a line of the child's runtime in the child's own transcript", async () => {
+  const mock = makeMockRunnerFactory({ finalText: "Found it." });
+  const deps = makeDeps({ createRunner: (options) => {
+    options.onSystemMessage?.("The context has been kept.");
+    return mock.factory(options);
+  } });
+  const shown: unknown[] = [];
+  const publish = deps.subagentSessions.publish;
+  deps.subagentSessions.publish = async (...args) => {
+    const published = await publish(...args);
+    const emit: typeof published.emit = (type, payload) => {
+      if (type === "agent.system_message.recorded") shown.push({ child: payload.sessionId === published.sessionId, data: payload.data });
+      published.emit(type, payload);
+    };
+    return { ...published, emit };
+  };
+  await createSubagentDispatch(deps).execute({ persona: "explorer", rationale: TEST_RATIONALE, prompt: "look" }, makeContext());
+  expect(shown).toEqual([{ child: true, data: { message: "The context has been kept.", level: undefined } }]);
+});
 
 describe("child execution recovery", () => {
   it("runs a child again after a provider fault, and the child completes", async () => {

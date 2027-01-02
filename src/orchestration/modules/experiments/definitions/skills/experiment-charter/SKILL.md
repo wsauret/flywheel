@@ -23,7 +23,7 @@ Two references travel with this package; read each with the skill tool's resourc
 7. Write the charter, then `git add .experiment/charter.md .experiment/measure.sh .experiment/checks.sh` and `git commit -m "chore(experiment): add <name> charter"`. The commit holds only these three paths; confirm a clean tree afterward.
 8. Call `init_experiment` with the charter's values. It starts experiment mode in this worktree and measures the unchanged code to set the baseline and the noise floor. Then make your first change, call `run_experiment`, log it with `log_experiment`, and start looping immediately. Do not ask for another confirmation. Call `run_experiment` exactly once before each `log_experiment`, and never run the measure or checks commands yourself during the loop.
 
-Flywheel keeps the run record of the loop and gives it back when your context resets. Only the ideas backlog and open questions go to the session checkpoint, through `checkpoint_replace`, and never into the charter.
+Flywheel keeps the run record of the loop and gives it back when your context resets. Only the ideas backlog and open questions go to the session checkpoint, when the runtime asks for a save through `checkpoint_save`, and never into the charter.
 
 ## Baseline evidence
 

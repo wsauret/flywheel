@@ -103,6 +103,10 @@ export interface AgentLoopPersistence {
    *  restarted one rebuilds from the tree. Absent where nothing outlives the
    *  loop. */
   recordInterruption?: () => Promise<ConversationMessage>;
+  /** Durably appends a copy of the recorded turn end that waits for the
+   *  person behind a compaction's exchange that made no reset, and returns
+   *  it, or undefined when no such record waits. */
+  carryTurnEnd?: () => Promise<ConversationMessage | undefined>;
   recordCompaction?: RecordCompaction;
   /** The durable tree as the storage that `history` writes holds it, so a
    *  reader at loop start folds no second copy of the conversation. Absent

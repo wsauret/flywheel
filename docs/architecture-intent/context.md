@@ -181,7 +181,7 @@ Not: Repeating a rule in each place where a model might look for it.
 
 ## ARCH-CONTEXT-036: The compaction plan owner admits an automatic reset by its fresh-context size
 
-The owner of the loop's compaction plan decides whether an automatic reset is due. It compares the context with the first trigger that the fresh context is below: the configured token count, then the window share. Below neither, it plans none, and overflow recovery remains. The fresh-context size is the one that each reset measures and records, measured once more only when a run opens above the trigger. No request repeats the measurement.
+The owner of the loop's compaction plan decides whether an automatic reset is due. It compares the context with the first trigger that the fresh context is below: the configured token count, then the window share. Below neither, it plans none, and overflow recovery remains. After a save that the provider blocks, the next automatic reset is at the first trigger above the current context. The fresh-context size is the one that each reset measures and records, measured once more only when a run opens above the trigger. No request repeats the measurement.
 Because: A reset that reopens above its trigger plans itself again on every request and never returns to the task.
 Not: A retry counter or a cooldown on resets.
 

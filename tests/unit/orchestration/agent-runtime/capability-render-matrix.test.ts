@@ -225,7 +225,7 @@ async function render(capture: FirstPartyModuleComposition, live: FirstPartyModu
   if (reviewHalves.length > 0) own("learning review", reviewInstruction(reviewHalves, has));
 
   own("opening reminder", createModelReminders("matrix", 1_000)([{ kind: "user", content: "Start.", origin: "human" }], environmentFacts(linkedWorktree), has).map(({ content }) => content).join("\n"));
-  own("save-round notice", renderSessionNotesAutoCompactFallback({ has, role: purpose === CHAT || purpose === UNATTENDED_CHAT ? "root" : "child" }));
+  own("save-round notice", renderSessionNotesAutoCompactFallback({ has, role: purpose === CHAT || purpose === UNATTENDED_CHAT ? "root" : "child", savedDesignIntent: "none" }));
   if (!chat) own("budget trailer", JSON.stringify(createBudgetNudge(10, true).applyTrailer([{ toolUseId: "matrix", content: [], outcome: "ok" }], 9)));
 
   let nudge: string | undefined;

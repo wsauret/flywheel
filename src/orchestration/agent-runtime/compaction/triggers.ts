@@ -11,8 +11,9 @@ import type { CompactionAfter } from "../agent-loop-types.js";
 const log = Log.create({ service: "agent-loop" });
 
 export type PlannedCompactionOperation =
-  | { kind: "automatic"; after: "continue" }
-  | { kind: "idle"; after: "park"; saved?: boolean }
+  /** `trigger` is the context size that the context reached (ARCH-CONTEXT-036). */
+  | { kind: "automatic"; after: "continue"; trigger: number }
+  | { kind: "idle"; after: "park" }
   | { kind: "manual"; after: CompactionAfter };
 
 export function runProactiveCompaction(input: ApplyCompactionInput & { contextLimit: number }): Promise<ApplyCompactionResult> {

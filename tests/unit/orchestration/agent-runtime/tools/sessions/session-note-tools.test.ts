@@ -5,6 +5,8 @@ import { asAsyncEventReadSurface, asAsyncEventWriter, type LocalSqliteEventStore
 import { createSqliteEventStore } from "../../../../../../src/infra/substrate/store/sqlite-event-store.js";
 import { createSessionFactWriter } from "../../../../../../src/orchestration/session/persistence/session-fact-writer.js";
 import { createConversationCheckpointOwner, emptyConversationCheckpoint, readConversationCheckpoint, readInheritedCheckpointIntent, renderConversationCheckpoint } from "../../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
+import { createCheckpointTool } from "../../../../../../src/orchestration/agent-runtime/tools/sessions/session-checkpoint.js";
+import { checkpointSave } from "../../../../../helpers/checkpoint-save.js";
 import { planToolExposure } from "../../../../../../src/orchestration/agent-runtime/tools/dispatch/tool-exposure-planner.js";
 import { testKernelToolDeps, admitEveryTool } from "../../../../../helpers/request-tool-surface.js";
 import { temporaryDirectories } from "../../../../../helpers/directories.js";
@@ -33,16 +35,16 @@ describe("conversation checkpoint tools", () => {
   it("exposes checkpoint tools without file selection and isolates writes to the owning conversation", async () => {
     const { root, owner, reader, plan } = fixture();
     const tools = (await plan()).tools;
-    expect([...tools.keys()].filter((name) => name.startsWith("checkpoint_"))).toEqual(["checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+    expect([...tools.keys()].filter((name) => name.startsWith("checkpoint_"))).toEqual(["checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]);
     expect([...tools.keys()].some((name) => name.startsWith("note_"))).toBe(false);
     const absent = await planToolExposure({ kernel: testKernelToolDeps(), modules: NO_MODULE_RUNTIMES });
-    expect(absent.tools.has("checkpoint_replace")).toBe(false);
+    expect(absent.tools.has("checkpoint_save")).toBe(false);
 
     const context = makeContext({ executionCwd: root, capabilities: promptCapabilities([{ name: "skill" }]) });
     const run = (name: string, input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: name, name, input }, tools, admitEveryTool), context);
     expect((await run("checkpoint_replace", { section: "designIntent", value: { text: "Keep all decisions.", approved: true } })).outcome).toBe("ok");
     expect((await run("checkpoint_decide", { date: "2026-10-21", words: "Use the exact words.", replaces: "Summarize the decision." })).outcome).toBe("ok");
-    expect((await run("checkpoint_replace", { section: "nextStep", value: "Run the focused check." })).outcome).toBe("ok");
+    expect((await run("checkpoint_save", checkpointSave({ nextStep: "Run the focused check." }))).outcome).toBe("ok");
     const saved = await owner.read();
     expect(saved).toEqual({ ...emptyConversationCheckpoint(), designIntent: { text: "Keep all decisions.", approved: true }, decisions: [{ date: "2026-10-21", words: "Use the exact words.", replaces: "Summarize the decision." }], nextStep: "Run the focused check." });
     expect(await readConversationCheckpoint(reader, { kind: "session", sessionId: "session" }, "other")).toBeUndefined();
@@ -59,7 +61,7 @@ describe("conversation checkpoint tools", () => {
     expect((await run("checkpoint_read", { section: "nextStep", offset: 0 })).outcome).toBe("error");
     expect((await run("checkpoint_replace", { section: "designIntent", value: { approved: true } })).outcome).toBe("error");
     expect((await run("checkpoint_replace", { section: "designIntent", value: { text: "Changed.", approved: true, by: "agent" } })).outcome).toBe("error");
-    expect((await run("checkpoint_replace", { section: "nextStep", value: "changed", conversationId: "other" })).outcome).toBe("error");
+    expect((await run("checkpoint_save", { ...checkpointSave({ nextStep: "changed" }), conversationId: "other" })).outcome).toBe("error");
     expect(await owner.read()).toEqual(saved);
     expect(await readInheritedCheckpointIntent(reader, "session", "conversation")).toContain("Use the exact words.");
   });
@@ -77,31 +79,68 @@ describe("conversation checkpoint tools", () => {
       expect(await readInheritedCheckpointIntent(reader, "session", "conversation")).toBeUndefined();
     }
   });
-  it("reads a structured section sent as JSON text and keeps JSON-looking text sections as written", async () => {
+  it("saves the whole working state in one version and keeps or drafts the design intent, all or nothing", async () => {
+    const { root, owner, store, reader, writer, plan } = fixture();
+    const tools = (await plan()).tools;
+    const run = (input: { [key: string]: unknown }, over = tools) => executePreparedTool(prepareToolCall({ id: "save", name: "checkpoint_save", input }, over, admitEveryTool), makeContext({ executionCwd: root }));
+    const versions = () => store.read({ aggregateId: "session:session", types: ["conversation.checkpoint.updated"] }).length;
+    const approved = { text: "Approved earlier.", approved: true };
+    const decision = { date: "2026-12-12", words: "Use blue.", replaces: null };
+    await owner.replace("designIntent", approved);
+    await owner.decide(decision);
+    const working = { currentState: "state", openQuestions: "question", nextStep: "step", workingNotes: '{"raw": true}', relevantSkills: [{ id: "verification", reason: "Checks remain." }], references: ["entry-1"] };
+    // A null design intent, or the approved text sent again, leaves the approved one approved.
+    expect(await run({ designIntent: approved.text, ...working, currentState: "earlier" })).toMatchObject({ outcome: "ok" });
+    expect((await owner.read())?.designIntent).toEqual(approved);
+    expect(await run({ designIntent: null, ...working })).toMatchObject({ outcome: "ok", content: expect.stringMatching(SAVED) });
+    expect(versions()).toBe(4);
+    const saved = { designIntent: approved, decisions: [decision], ...working };
+    expect(await owner.read()).toEqual(saved);
+    // A missing section, an approval, an empty design intent, and a part over its limit each refuse the whole save.
+    const { nextStep: _nextStep, ...withoutNextStep } = working;
+    for (const input of [{ designIntent: null, ...withoutNextStep }, { designIntent: { text: "New.", approved: true }, ...working }, { designIntent: "", ...working }]) {
+      expect((await run(input)).outcome).toBe("error");
+    }
+    const overWorking = await run({ designIntent: "New draft.", ...working, workingNotes: "n".repeat(17_000) });
+    expect(overWorking.outcome).toBe("error");
+    expect(overWorking.content).toMatch(/^Working state would be [\d,]+ bytes, [\d,]+ bytes over the limit.* Cut at least [\d,]+ bytes from this write\..* call checkpoint_save again with every field\. Nothing was changed\.$/);
+    const overIntent = await run({ designIntent: "i".repeat(17_000), ...working, currentState: "newer" });
+    expect(overIntent.content).toMatch(/^Intent and decisions would be .* Cut at least [\d,]+ bytes from this write\./);
+    // A child inherits its design intent, so its save takes none.
+    const childTools = new Map([["checkpoint_save", createCheckpointTool("save", createConversationCheckpointOwner(reader, writer, { kind: "session", sessionId: "session" }, "conversation", "child"))]]);
+    expect(await run({ designIntent: "Mine.", ...working }, childTools)).toMatchObject({ outcome: "error", content: expect.stringContaining("designIntent must be null") });
+    expect(await owner.read()).toEqual(saved);
+    expect(versions()).toBe(4);
+    expect((await run({ designIntent: null, ...working, currentState: "child" }, childTools)).outcome).toBe("ok");
+    // New text is a draft, whatever the saved one was.
+    expect((await run({ designIntent: "New draft.", ...working })).outcome).toBe("ok");
+    expect(await owner.read()).toEqual({ ...saved, designIntent: { text: "New draft.", approved: false } });
+  });
+  it("reads a design intent sent as JSON text and refuses to replace a working section", async () => {
     const { root, owner, plan } = fixture();
     const tools = (await plan()).tools;
     const run = (input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: "replace", name: "checkpoint_replace", input }, tools, admitEveryTool), makeContext({ executionCwd: root }));
     expect(await run({ section: "designIntent", value: JSON.stringify({ text: "Keep all decisions.", approved: "false" }) })).toMatchObject({ outcome: "ok", content: expect.stringMatching(/^Note: the text value of `value` was read as an object\.\nNote: the text value of `value\.approved` was read as a boolean\.\nCheckpoint saved\. /) });
-    expect((await run({ section: "references", value: "[\"entry-1\"]" })).content).toStartWith("Note: the text value of `value` was read as a list.\nCheckpoint saved. ");
-    expect(await run({ section: "workingNotes", value: "{\"raw\": true}" })).toMatchObject({ outcome: "ok", content: expect.stringMatching(/^Checkpoint saved\. /) });
-    expect(await owner.read()).toMatchObject({ designIntent: { text: "Keep all decisions.", approved: false }, references: ["entry-1"], workingNotes: "{\"raw\": true}" });
+    expect((await owner.read())?.designIntent).toEqual({ text: "Keep all decisions.", approved: false });
+    // A working section is no longer replaced alone.
+    expect((await run({ section: "workingNotes", value: "notes" })).outcome).toBe("error");
   });
   it("measures the working state in the rendered UTF-8 text the agent reads and refuses a write above 16 KiB without changing history", async () => {
     const { root, owner, store, plan } = fixture();
     const tools = (await plan()).tools;
-    const run = (input: { [key: string]: unknown }) => executePreparedTool(prepareToolCall({ id: "replace", name: "checkpoint_replace", input }, tools, admitEveryTool), makeContext({ executionCwd: root }));
+    const run = (workingNotes: string) => executePreparedTool(prepareToolCall({ id: "save", name: "checkpoint_save", input: checkpointSave({ workingNotes }) }, tools, admitEveryTool), makeContext({ executionCwd: root }));
     // The Relevant skills heading counts whether or not the writer can load skills.
     const emptyWorkingState = "# Current state\n\n\n\n# Open questions\n\n\n\n# Next step\n\n\n\n# Relevant skills\n\n\n\n# References\n\n\n\n# Working notes\n\n";
     const room = 16_384 - Buffer.byteLength(emptyWorkingState);
     // A quote and a line break cost two bytes each in JSON but one in the rendered text.
     const text = "\"\né".repeat(Math.floor(room / 4)) + "a".repeat(room % 4);
-    expect(await run({ section: "workingNotes", value: text })).toEqual({ outcome: "ok", content: "Checkpoint saved. Working state 16,384 of 16,384 bytes; intent and decisions 40 of 16,384 bytes." });
-    expect(await run({ section: "workingNotes", value: `${text}xy` })).toEqual({ outcome: "error", content: `Working state would be 16,386 bytes, 2 bytes over the limit of 16,384 bytes. This write adds 2 bytes. Cut at least 2 bytes from this write. Sections of the working state, largest first: workingNotes ${(16_386 - Buffer.byteLength(emptyWorkingState) + 17).toLocaleString("en-US")}, relevantSkills 19, openQuestions 18, currentState 17, references 14, nextStep 13. Shorten the largest sections with checkpoint_replace, then try again. Nothing was changed.` });
+    expect(await run(text)).toEqual({ outcome: "ok", content: "Checkpoint saved. Working state 16,384 of 16,384 bytes; intent and decisions 40 of 16,384 bytes." });
+    expect(await run(`${text}xy`)).toEqual({ outcome: "error", content: `Working state would be 16,386 bytes, 2 bytes over the limit of 16,384 bytes. This write adds 2 bytes. Cut at least 2 bytes from this write. Sections of the working state, largest first: workingNotes ${(16_386 - Buffer.byteLength(emptyWorkingState) + 17).toLocaleString("en-US")}, relevantSkills 19, openQuestions 18, currentState 17, references 14, nextStep 13. Shorten the largest sections, then call checkpoint_save again with every field. Nothing was changed.` });
     expect((await owner.read())?.workingNotes).toBe(text);
     expect(store.read({ aggregateId: "session:session", types: ["conversation.checkpoint.updated"] })).toHaveLength(1);
     // When the write crosses the limit, the smallest cut is the excess over the limit, not the whole growth.
-    expect((await run({ section: "workingNotes", value: "a".repeat(10_000) })).outcome).toBe("ok");
-    const crossing = await run({ section: "workingNotes", value: "a".repeat(17_000) });
+    expect((await run("a".repeat(10_000))).outcome).toBe("ok");
+    const crossing = await run("a".repeat(17_000));
     expect(crossing.content).toContain(`This write adds 7,000 bytes. Cut at least ${(Buffer.byteLength(emptyWorkingState) + 17_000 - 16_384).toLocaleString("en-US")} bytes from this write.`);
   });
   it("fits the overview within the output cap by replacing the largest working sections with read pointers", async () => {
@@ -115,16 +154,16 @@ describe("conversation checkpoint tools", () => {
     };
     // Both parts near their limits do not fit one overview: the largest working section becomes a read pointer.
     await owner.replace("designIntent", "a".repeat(15_500));
-    await owner.replace("currentState", "c".repeat(15_500));
+    await owner.save(checkpointSave({ currentState: "c".repeat(15_500) }));
     const pointed = await overview();
     expect(pointed).toContain(`# Design intent (draft)\n\n${"a".repeat(15_500)}\n\n`);
     expect(pointed).toContain('# Current state\n\nCurrent state is too large to include (15500 bytes). Read it with `checkpoint_read({ "section": "currentState" })`.');
     expect(pointed).not.toContain("Working notes is too large");
     // A short decision is smaller than the line that would count it, so it stays whole, and the notes that fit stay inline.
-    await owner.replace("currentState", "");
+    await owner.save(checkpointSave({ currentState: "" }));
     await owner.replace("designIntent", "a".repeat(14_720));
     await owner.decide({ date: "2026-12-12", words: "Short.", replaces: null });
-    await owner.replace("workingNotes", "n".repeat(14_900));
+    await owner.save(checkpointSave({ workingNotes: "n".repeat(14_900) }));
     const inline = await overview();
     expect(inline).toContain("# Decisions\n\n## 2026-12-12\n\nShort.\n\nReplaces: None");
     expect(inline).toContain(`# Working notes\n\n${"n".repeat(14_900)}`);
@@ -168,7 +207,7 @@ describe("conversation checkpoint tools", () => {
     const intentBytes = Number(/intent and decisions ([\d,]+) of/.exec(String((await run("checkpoint_decide", last)).content))?.[1]?.replaceAll(",", ""));
     expect(intentBytes).toBeGreaterThan(16_384);
     // A working-state write succeeds while the other part is over its limit.
-    expect(await run("checkpoint_replace", { section: "workingNotes", value: "n".repeat(15_000) })).toMatchObject({ outcome: "ok", content: expect.stringMatching(SAVED) });
+    expect(await run("checkpoint_save", checkpointSave({ workingNotes: "n".repeat(15_000) }))).toMatchObject({ outcome: "ok", content: expect.stringMatching(SAVED) });
     const longer = await run("checkpoint_replace", { section: "designIntent", value: { text: "Keep every decision, and more.", approved: true } });
     expect(longer.outcome).toBe("error");
     expect(longer.content).toStartWith(`Intent and decisions would be ${(intentBytes + 10).toLocaleString("en-US")} bytes, ${(intentBytes + 10 - 16_384).toLocaleString("en-US")} bytes over the limit of 16,384 bytes. This write adds 10 bytes. The saved total is already over the limit, so it cannot grow. Cut at least 10 bytes from this write. Sections of the design intent and decisions, largest first: decisions `);
@@ -230,9 +269,9 @@ describe("conversation checkpoint tools", () => {
     const storage = await ConversationTreeStorage.create({ store: reader, writer: asAsyncEventWriter(store), sessionId: "session", conversationId: "conversation" });
     const tree = new ConversationTree(storage);
     const first = await tree.appendMessage({ kind: "user", content: "first" });
-    await owner.replace("currentState", "before");
+    await owner.save(checkpointSave({ currentState: "before" }));
     await tree.appendMessage({ kind: "assistant", content: "after" });
-    await owner.replace("currentState", "after");
+    await owner.save(checkpointSave({ currentState: "after" }));
     await tree.moveTo(first);
     expect((await owner.read())?.currentState).toBe("after");
     const versions = store.read({ aggregateId: "session:session", types: ["conversation.checkpoint.updated"] });
@@ -273,10 +312,10 @@ describe("conversation checkpoint tools", () => {
     expect(recovered).toBe(stored);
     expect((await read({ section: "workingNotes", offset: -1 })).outcome).toBe("error");
     // A write that grows the oversized part is refused, one that shrinks it succeeds, and the other part stays writable.
-    await expect(owner.replace("nextStep", "too large until curated")).rejects.toThrow(/Cut at least 23 bytes from this write\. Sections of the working state, largest first: workingNotes [\d,]+, nextStep 36, /);
-    await owner.replace("workingNotes", stored.replace("unique middle", ""));
+    await expect(owner.save(checkpointSave({ workingNotes: stored, nextStep: "too large until curated" }))).rejects.toThrow(/Cut at least 23 bytes from this write\. Sections of the working state, largest first: workingNotes [\d,]+, nextStep 36, /);
+    await owner.save(checkpointSave({ workingNotes: stored.replace("unique middle", "") }));
     await owner.replace("designIntent", "Writable while the working state is over its limit.");
-    await owner.replace("workingNotes", first);
+    await owner.save(checkpointSave({ workingNotes: first }));
     expect((await owner.read())?.workingNotes).toBe(first);
   });
 });

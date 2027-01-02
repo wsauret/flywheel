@@ -88,6 +88,7 @@ describe("context overflow recovery", () => {
     const { client, requests } = scriptedOutputClient([contextOverflow, contextOverflow]);
     const { tools, checkpoint } = withSessionNotes(new Map(), {
       read: async () => emptyConversationCheckpoint(),
+      save: async () => emptyConversationCheckpoint(),
       replace: async () => emptyConversationCheckpoint(),
       decide: async () => emptyConversationCheckpoint(),
     });

@@ -23,9 +23,9 @@ import { projectStateDir } from "../../../../../src/infra/platform/files/project
 
 /** The characters-per-token ratio of every context budget. */
 const CHARS_PER_TOKEN = 4;
-/** The context that a planned save round keeps free: one read of the 16,384-byte intent part and one read and one
- *  rewrite of the 16,384-byte working part, at the budget's ratio. */
-const SAVE_ROUND_RESERVE_TOKENS = 12_288;
+/** The context that a planned save round keeps free: one call that writes the 16,384-byte intent part and the
+ *  16,384-byte working part, at the budget's ratio. */
+const SAVE_ROUND_RESERVE_TOKENS = 8_192;
 
 function entry(id: string, chars: number, overrides: Partial<TurnBudgetEntry> = {}): TurnBudgetEntry {
   return {

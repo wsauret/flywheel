@@ -85,6 +85,13 @@ export function isAgentRuntimeError<Failure>(err: Failure): err is Failure & Age
   return AGENT_RUNTIME_ERRORS.some((member) => err instanceof member)
 }
 
+/** Whether the provider refused what the request or its response says, not the capacity to serve it: a block without a
+ *  reason that outlasted every retry and route, or a content refusal. Another request of the conversation can succeed. */
+export function isContentBlock(error: AgentRuntimeError): boolean {
+  return error instanceof ContentRefused || error instanceof ContentFiltered
+    || (error instanceof AllCandidatesExhaustedError && error.requestFault === "blocked")
+}
+
 /** An agent's execution environment is of no use any more, and `message` says why. It is no provider failure, and a run
  *  again would meet the same end, so the run rejects with it and the owner of the attempt reports it. */
 export class EnvironmentUnavailable extends Error {

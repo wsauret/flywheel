@@ -220,7 +220,7 @@ In a session, visible tool rows and shell summaries carry step-by-step progress,
 
 ## PI-AGENT-010: Agents preserve session working context
 
-Each conversation has one checkpoint with named sections for the design intent, the user's decisions, the current state, open questions, the next step, relevant skills, references to recorded history, and working notes. Only the agent that owns the conversation reads and changes its checkpoint, through scoped tools and one section at a time. The checkpoint stays current when history is rewound, and every earlier version stays inspectable.
+Each conversation has one checkpoint with named sections for the design intent, the user's decisions, the current state, open questions, the next step, relevant skills, references to recorded history, and working notes. Only the agent that owns the conversation reads and changes its checkpoint, through scoped tools. One call saves the whole working state; the design intent and the decisions have their own writes. The checkpoint stays current when history is rewound, and every earlier version stays inspectable.
 
 ## PI-AGENT-161: Checkpoint size limits are visible to the agent
 
@@ -240,7 +240,11 @@ Every execution that can compact has the checkpoint tools and instructions to ma
 
 ## PI-AGENT-090: Compaction saves work and reopens from the checkpoint
 
-Before a planned automatic or manual compaction, including one started from idle, the agent gets a bounded opportunity to save its work, and only the checkpoint tools run. Compaction then starts a fresh context that opens with the current checkpoint instead of a generated summary. The main agent's opening also points to the recorded history that the main agent can retrieve. When the context overflows before the agent can save, the opening says that the checkpoint may miss the latest work. The transcript shows the compaction report instead of this opening.
+Before a planned automatic or manual compaction, including one started from idle, the agent gets a bounded opportunity to save its work, and only the checkpoint tools run. The agent saves its whole working state in one call. Compaction then starts a fresh context that opens with the current checkpoint instead of a generated summary. The main agent's opening also points to the recorded history that it can retrieve. When the context overflows before the agent can save, the opening says that the checkpoint may miss the latest work. The transcript shows the compaction report instead of this opening.
+
+## PI-AGENT-220: A save that the provider blocks keeps the context
+
+A provider failure during a checkpoint save is retried like that of any other request. When the provider still blocks the save, the agent keeps its context and continues, and the transcript says so once. The agent saves again at the next automatic compaction size above its current context, which after a blocked automatic save is near the model's window.
 
 ## PI-AGENT-151: Agents save working state when compaction comes
 

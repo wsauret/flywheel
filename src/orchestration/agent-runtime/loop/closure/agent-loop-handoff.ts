@@ -47,8 +47,9 @@ const LANDING_NOTICE = "This call did not run, because the handoff of the same r
 
 interface HandoffTracker {
   readonly isHandingOff: boolean;
-  /** One stream's decisions survive argument assembly and execution unchanged. */
-  request(): {
+  /** One stream's decisions survive argument assembly and execution unchanged. Without `admits` no handoff of the
+   *  stream is decided here, because another policy refuses every one. */
+  request(admits?: boolean): {
     start(call: Pick<ToolCall, "id" | "modelRequestId">): void;
     refuse(call: ToolCall): ToolResult | undefined;
     /** Lands the agent's changes for the admitted handoff of this stream, before its output is checked. Undefined closes
@@ -123,7 +124,7 @@ export function createHandoffTracker(options?: {
 
   return {
     get isHandingOff() { return isHandingOff(); },
-    request() {
+    request(admits = true) {
       // The stream of the last handoff ended before the call ran, so its landing never started.
       if (landingPending) reopen();
       const calls = new Map<string, ToolResult | null>();
@@ -133,7 +134,7 @@ export function createHandoffTracker(options?: {
       const key = (call: Pick<ToolCall, "id" | "modelRequestId">) => JSON.stringify([call.modelRequestId, call.id]);
       const start = (call: Pick<ToolCall, "id" | "modelRequestId">): void => {
         const id = key(call);
-        if (calls.has(id)) return;
+        if (!admits || calls.has(id)) return;
         if (calls.size === 0) requests.push(calls);
         if ([...calls.values()].includes(null)) { calls.set(id, ended()); return; }
         if (reminded) { calls.set(id, reminded); return; }

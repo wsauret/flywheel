@@ -1,3 +1,4 @@
+import { checkpointSave } from "../../../helpers/checkpoint-save.js"
 import { afterEach, describe, expect, it } from "bun:test"
 import { mkdirSync, realpathSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -304,7 +305,7 @@ describe("SessionManager.forkChat", () => {
     expect(await promptOf(empty)).toBeUndefined()
 
     const writer = createSessionFactWriter({ sessionId: sourceSessionId, writer: asAsyncEventWriter(store) })
-    const saved = await createConversationCheckpointOwner(reader, writer, sourceOwner, source.conversationId).replace("currentState", "source state")
+    const saved = await createConversationCheckpointOwner(reader, writer, sourceOwner, source.conversationId).save(checkpointSave({ currentState: "source state" }))
     const baselines = conversationPromptBaselines(reader, writer, sourceOwner, source.conversationId)
     // Both branches copy a context that opens with the source's question.
     const fixed = { opening: promptContextOpening([{ kind: "user", content: "question" }]), identity: "code+model+tools", parts: [{ label: "chat body", tier: "stable" as const, change: "replace" as const, text: "BODY" }] }

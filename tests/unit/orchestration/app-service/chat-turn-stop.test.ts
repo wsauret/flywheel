@@ -5,9 +5,10 @@ import { completeSave } from "../../../helpers/checkpoint-save.js"
 import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { BackgroundWorkMeta, BackgroundWorkResult } from "../../../../src/orchestration/session/control/background-work/background-work-types.js"
-import { ProviderRequestValidationError } from "../../../../src/orchestration/agent-runtime/llm/errors.js"
+import { AllCandidatesExhaustedError, ProviderRequestValidationError } from "../../../../src/orchestration/agent-runtime/llm/errors.js"
 import { tryOpenConversationTree } from "../../../../src/orchestration/session/conversation/tree/conversation-tree-handle.js"
-import { turnEndOfEntry } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { readChatTurnEnd } from "../../../../src/orchestration/session/control/chat-session-run-evidence.js"
+import { turnEndOfEntry, type ChatTurnEnd } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { ask, attach, describeMessage, newSupervisor, peerMessage, pendingAsk, questionHoldChats, quiesce, reply, settle, until, type Chat, type Step } from "./_question-hold-fixtures.js"
 
 const withChat = questionHoldChats()
@@ -228,6 +229,38 @@ describe("chat turn stops", () => {
       await until("the save round", () => chat.model.requests.length === 2)
       await quiesce()
       expect(kinds(chat)).toEqual(["start", "stop"])
+    })
+  })
+
+  test.each(["answered", "interrupted"] as const)("a save that the provider blocks leaves the turn end of an %s chat as it was, also after a reopen", async (last) => {
+    const refusedSave: Step = () => [{ kind: "tool_use", toolCall: { id: "partial", name: "checkpoint_save", input: {} } }, { kind: "done", stopReason: "tool_use" }]
+    const block: Step = () => { throw new AllCandidatesExhaustedError({ message: "No route can serve.", recovery: { kind: "retry" }, requestFault: "blocked" }) }
+    const gate = Promise.withResolvers<void>()
+    const held: Step = async () => { await gate.promise; return [{ kind: "done", stopReason: "end_turn" }] }
+    await withChat([last === "answered" ? reply("The answer.") : held, refusedSave, block], async (chat) => {
+      const turnEnd = () => readChatTurnEnd(asAsyncEventReadSurface(chat.ctx.store), chat.conversationId)
+      await send(chat, "Hi.")
+      if (last === "answered") await until("the stop", () => stops(chat).length === 1)
+      else {
+        await until("the request", () => chat.model.requests.length === 1)
+        const interrupt = chat.supervisor.interruptSession(chat.sessionId, "person")
+        gate.resolve()
+        expect(await interrupt).toBe(true)
+        await until("the interrupt's park", async () => await runner(chat).messageState() === "interrupted")
+      }
+      const expected: ChatTurnEnd = last === "answered" ? { end: { reason: "settled" }, recorded: true } : { end: { reason: "paused", pausedBy: "person" }, recorded: true }
+      expect(await chat.supervisor.compactChat(chat.sessionId)).toBe(true)
+      await until("the withdrawal", async () => JSON.stringify(await branch(chat)).includes("context window stays open"))
+      await quiesce()
+      expect((await branch(chat)).some((entry) => entry.kind === "compaction")).toBe(false)
+      expect(await turnEnd()).toEqual(expected)
+
+      await chat.supervisor.disposeAll()
+      chat.supervisor = newSupervisor(chat.ctx, chat.model)
+      await attach(chat)
+      await quiesce()
+      expect(chat.model.requests).toHaveLength(3)
+      expect(await turnEnd()).toEqual(expected)
     })
   })
 

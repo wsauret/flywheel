@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { carriedTurnEndRecord, chatTurnEndEvidenceOf, chatTurnEndOf, crashedBeforeProgress, cutRunningToolCall, endsAtTurnEnd, interruptedTurnEnd, interruptedTurnMessage, isResumableTurnEnd, isVisibleTurnEnd, turnEndEntryId, turnEndOfEntry, questionExchangeOf, DEFAULT_WAIT_SECONDS, waitsForPerson, type TurnEndEntry, CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
+import { carriedTurnEndRecord, contextKeptRecordId, chatTurnEndEvidenceOf, chatTurnEndOf, crashedBeforeProgress, cutRunningToolCall, endsAtTurnEnd, interruptedTurnEnd, interruptedTurnMessage, isResumableTurnEnd, isVisibleTurnEnd, turnEndEntryId, turnEndOfEntry, questionExchangeOf, DEFAULT_WAIT_SECONDS, waitsForPerson, type TurnEndEntry, CONTINUATION_MESSAGES } from "../../../../src/orchestration/session/conversation/turn-end-record.js"
 import { toolResultMessages } from "../../../../src/orchestration/agent-runtime/loop/turn/agent-state.js"
 import { TOOL_OUTCOME_VALUES } from "../../../../src/infra/substrate/runtime-facts/tool-outcome.js"
 import { SILENT_REPLY_NUDGE } from "../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
@@ -356,6 +356,10 @@ describe("the turn end a branch tail reads", () => {
       const tail = [person(), ...opened, text(), timed(message("user", { origin: "system", content: "Save one concise checkpoint" })), calls(save), result("save-1"), text(), reset, opening, cut(planned)]
       expect(chatTurnEndOf(tail)?.backgroundWait).toBe(true)
       expect(expiryOf(tail)).toEqual(from(opened[1]!, 3600))
+      // So does a compaction that saved and then kept its context.
+      const kept = tail.flatMap((entry) => entry === reset ? [] : entry === opening ? [timed(message("user", { id: contextKeptRecordId(), origin: "system" }))] : [entry])
+      expect(chatTurnEndOf(kept)?.backgroundWait).toBe(true)
+      expect(expiryOf(kept)).toEqual(from(opened[1]!, 3600))
     })
 
     test("a planned cut in the middle of a turn hands its open wait to the successor's Resume; any other cut does not", () => {

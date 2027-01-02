@@ -601,6 +601,7 @@ function backgroundWaitOf<Entry extends TurnEndEntry>(tail: readonly Entry[], ho
   const succeeded = new Set<string>()
   for (let index = tail.length - 1; index >= 0; index -= 1) {
     const entry = tail[index]
+    if (entry && finished === undefined && endsKeptExchange(tail, index)) return endedTurnWait(tail, index, entry, holdsWait, { inputs, requestOwed, parkOnly, recovery })
     if (!entry || isSkippedByWalk(entry)) continue
     const end = turnEndOfEntry(entry)
     if (end?.reason === "crash" || (end?.reason === "paused" && end.pausedBy === "runtime")) {
@@ -816,6 +817,7 @@ function chatTurnEndDecision<Entry extends TurnEndEntry>(tail: readonly Entry[],
     const end = turnEndOfEntry(entry)
     if (end?.reason === "settled") {
       settled ??= entry
+      if (endsKeptExchange(tail, index)) return nothingOlderWaits()
       continue
     }
     if (end) {
@@ -979,11 +981,33 @@ export function contextResetRecordId(): string {
   return `${CONTEXT_RESET_RECORD_PREFIX}${crypto.randomUUID()}`
 }
 
-/** Whether an entry opens the fresh context of a reset that no request
- *  follows. The transcript shows it no row: like the same messages under a
+const CONTEXT_KEPT_RECORD_PREFIX = turnEndEntryId({ reason: "settled" }, "context-kept:")
+
+/** The id of the message that ends the exchange of a compaction that made no
+ *  reset and that no request follows. Like such a reset it closes only its own
+ *  exchange, whose tool results owe no answer, so a turn-end reader stops at
+ *  it as it stops at a reset (`endsKeptExchange`). */
+export function contextKeptRecordId(): string {
+  return `${CONTEXT_KEPT_RECORD_PREFIX}${crypto.randomUUID()}`
+}
+
+/** Whether the exchange that `tail[index]` ends leaves nothing that waits. The
+ *  carried copy of a turn end that waits for the person comes right before the
+ *  record (`carriedTurnEndRecord`), and the reader goes on to it. */
+function endsKeptExchange(tail: readonly TurnEndEntry[], index: number): boolean {
+  return tail[index]?.id.startsWith(CONTEXT_KEPT_RECORD_PREFIX) === true && !carriesTurnEnd(tail, index)
+}
+
+function carriesTurnEnd(tail: readonly TurnEndEntry[], index: number): boolean {
+  const before = tail[index - 1]
+  return before !== undefined && isResumableTurnEnd(turnEndOfEntry(before))
+}
+
+/** Whether an entry belongs to a compaction that no request follows: it opens
+ *  the fresh context of its reset, or ends its exchange without one. The transcript shows it no row: like the same messages under a
  *  reset that a request follows, it is model-facing prose. */
 export function isContextResetRecord(entryId: string): boolean {
-  return entryId.startsWith(CONTEXT_RESET_RECORD_PREFIX)
+  return entryId.startsWith(CONTEXT_RESET_RECORD_PREFIX) || entryId.startsWith(CONTEXT_KEPT_RECORD_PREFIX)
 }
 
 /** A copy of a turn-end record under a fresh id with the same reason. */

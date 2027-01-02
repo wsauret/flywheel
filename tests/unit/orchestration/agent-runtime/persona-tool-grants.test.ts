@@ -47,7 +47,7 @@ const PERSONA_DIR = fileURLToPath(new URL("../../../../src/workflows/agents/pers
 const DOCTRINE_PATH = fileURLToPath(new URL("../../../../src/infra/definitions/agent-assets/engineering-doctrine.md", import.meta.url));
 const OPTIONAL_MODULE_TOOLS = new Set(["bash", "web", "code"]);
 // Every subagent can compact, so every persona holds the checkpoint tools.
-const CHECKPOINT_TOOLS = ["checkpoint_read", "checkpoint_replace", "checkpoint_decide"];
+const CHECKPOINT_TOOLS = ["checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"];
 const READ_ONLY_TOOLS = ["list", "read", "search", "skill", "process", "handoff", ...CHECKPOINT_TOOLS];
 const IMPLEMENTER_TOOLS = ["edit", "list", "read", "search", "write", "skill", "process", "handoff", "subagent", ...CHECKPOINT_TOOLS];
 const SHIP_TOOLS = ["write", "handoff", ...CHECKPOINT_TOOLS];

@@ -28,7 +28,7 @@ function definitionOverridesService() {
 describe("tool exposure of a tree-hosted agent", () => {
   it("advertises a tree-hosted agent's surface-less tools with a surfaced agent's bytes and refuses their calls", async () => {
     const unused = async (): Promise<never> => { throw new Error("Unused checkpoint write"); };
-    const checkpoint: ConversationCheckpointOwner = { read: async () => undefined, replace: unused, decide: unused };
+    const checkpoint: ConversationCheckpointOwner = { read: async () => undefined, save: unused, replace: unused, decide: unused };
     const schema: HandoffToolSchema = { input: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] } };
     const advertised = (tool: RuntimeTool | undefined) => tool && JSON.stringify({
       name: tool.name, description: tool.description, inputSchema: tool.inputSchema, promptGuidelines: tool.promptGuidelines,
@@ -36,7 +36,7 @@ describe("tool exposure of a tree-hosted agent", () => {
     const surfaced = await plan({ checkpoint, handoff: { schema } });
     const hosted = await plan({ treeHosted: true });
     const chat = await plan();
-    const names = ["checkpoint_read", "checkpoint_replace", "checkpoint_decide", "handoff"];
+    const names = ["checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide", "handoff"];
     for (const name of names) {
       expect(advertised(hosted.tools.get(name)), name).toBe(advertised(surfaced.tools.get(name)));
       expect(surfaced.usable.has(name), name).toBe(true);

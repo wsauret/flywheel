@@ -1,3 +1,4 @@
+import { checkpointSave } from "../../../helpers/checkpoint-save.js"
 import { createWorkflowController } from "../../../../src/orchestration/workflow-host/lifecycle/controller.js"
 import { afterEach, describe, expect, it, mock } from "bun:test"
 import { asAsyncEventReadSurface, asAsyncEventWriter } from "../../../../src/infra/substrate/store/event-store-types.js"
@@ -76,7 +77,7 @@ describe("model file launches under Workflows Ask", () => {
     const checkpoint = createConversationCheckpointOwner(asAsyncEventReadSurface(setup.store), createSessionFactWriter({ sessionId: CHAT, writer: asAsyncEventWriter(setup.store) }), { kind: "session", sessionId: CHAT }, CONVERSATION)
     await checkpoint.replace("designIntent", { text: "Keep the user's exact intent.", approved })
     await checkpoint.decide({ date: "2026-10-21", words: "Do not share working notes.", replaces: null })
-    await checkpoint.replace("workingNotes", "PRIVATE-PARENT-NOTES")
+    await checkpoint.save(checkpointSave({ workingNotes: "PRIVATE-PARENT-NOTES" }))
     setup.approve()
     const attachments = [{ marker: "[Image #1]", mediaType: "image/png", data: "iVBORw0KGgo=" }]
     const result = await setup.launch({ attachments, personWords: "Fix login." })

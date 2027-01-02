@@ -1,3 +1,4 @@
+import { checkpointSave } from "../../../../helpers/checkpoint-save.js"
 import { describe, expect, it } from "bun:test"
 import { refusingLauncher } from "../../../../helpers/launcher-fake.js"
 import { FUNCTION_TOOL_PRESENTATION, type ProviderStreamEvent, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
@@ -285,7 +286,7 @@ describe("universal scoped notes assembly", () => {
     const surface = await assembled.tools.resolve()
     expect(assembled.scratchDir).toBe(join(sessionDir, "scratch"))
     expect(assembled.checkpoint).toBeDefined()
-    for (const name of ["checkpoint_read", "checkpoint_replace", "checkpoint_decide"]) expect(surface.tools.has(name)).toBe(true)
+    for (const name of ["checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]) expect(surface.tools.has(name)).toBe(true)
     for (const name of ["read", "write", "edit"]) expect(surface.tools.has(name)).toBe(false)
     if (typeof assembled.systemPrompt !== "function") throw new TypeError("expected assembled prompt")
     const prompt = renderSystemPrompt(await assembled.systemPrompt(providerRuntime(surface).plannedAttempt, providerRuntime(surface).interactionProfile, []))
@@ -307,9 +308,9 @@ describe("universal scoped notes assembly", () => {
       expect(assembled.checkpoint).toBeDefined()
       expect(assembled.scratchDir).toBe(join(sessionDir, "scratch"))
       checkpoints.push(assembled.checkpoint)
-      await assembled.checkpoint!.replace("currentState", reviewRunId)
+      await assembled.checkpoint!.save(checkpointSave({ currentState: reviewRunId }))
       const usable = (name: string) => surface.usableToolNames.has(surface.registrationIdentities.get(name) ?? name)
-      for (const name of ["checkpoint_read", "checkpoint_replace", "checkpoint_decide"]) expect([surface.tools.has(name), usable(name)]).toEqual([true, true])
+      for (const name of ["checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]) expect([surface.tools.has(name), usable(name)]).toEqual([true, true])
       for (const name of ["read", "write", "edit"]) expect(usable(name)).toBe(false)
       // One grant feeds the review's notice and its refusals.
       expect(assembled.initialRequestContext).toContain(`## Tools\n\nYou may call these tools: ${[...surface.tools.keys()].filter(usable).join(", ")}.`)

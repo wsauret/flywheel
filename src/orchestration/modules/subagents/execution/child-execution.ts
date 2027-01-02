@@ -290,6 +290,7 @@ export function createChildExecution(options: {
     sessionEventStore: published.eventStore,
     sessionEventReader: published.projectionReader,
     onEvent: onEventWithStallBump,
+    onSystemMessage: (message, level) => { published.emit("agent.system_message.recorded", { sessionId: childSessionId, data: { message, level } }); },
     waitForEventCapacity: async (signal) => {
       await published.waitForEventCapacity(signal);
       await deps.waitForEventCapacity?.(signal);

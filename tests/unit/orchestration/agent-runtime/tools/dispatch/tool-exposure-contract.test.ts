@@ -68,7 +68,7 @@ function plan(kernel: Partial<KernelToolDeps> = {}, runtimes: RuntimeEntries = [
 
 const expected = {
   core: ["apply_patch", "bash", "edit", "fetch.script", "glob_files", "list", "read", "read_file", "search", "write", "write_file"],
-  ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "optimize", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
+  ambient: ["change_directory", "handoff", "list_sessions", "message_session", "models", "optimize", "init_experiment", "log_experiment", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide", "papercut_dispose", "papercut_log", "process.native", "run_experiment", "skill"],
   "opt-in": ["artifact", "computer", "definition_overrides", "generate_image", "memory", "recall", "skill_manage", "ask_user", "code", "code.llm", "subagent", "subagent.script", "trigger", "web", "workflow"],
 } as const;
 const categories = ["core", "ambient", "opt-in"] as const;
@@ -98,6 +98,7 @@ const missingSurfaceReasons = {
   computer: "this runner has no desktop launch authority or module policy",
   generate_image: "no image generation runtime available",
   checkpoint_read: "no owning conversation checkpoint available",
+  checkpoint_save: "no owning conversation checkpoint available",
   checkpoint_replace: "no owning conversation checkpoint available",
   checkpoint_decide: "no owning conversation checkpoint available",
   models: "no live model access capture available",
@@ -225,7 +226,7 @@ describe("runtime tool exposure contract", () => {
     const composition = composeFirstPartyModules();
     const ownership = composition.contributions.filter((entry) => entry.domain === "tools").map((entry) => entry.id);
     const toolNames = new Set(Object.values(toolRegistrations).map((registration) => registration.tool));
-    expect(ownership.toSorted()).toEqual([...toolNames].filter((name) => !["change_directory", "handoff", "list_sessions", "message_session", "checkpoint_read", "checkpoint_replace", "checkpoint_decide", "process"].includes(name)).toSorted());
+    expect(ownership.toSorted()).toEqual([...toolNames].filter((name) => !["change_directory", "handoff", "list_sessions", "message_session", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide", "process"].includes(name)).toSorted());
     expect(new Set(ownership).size).toBe(ownership.length);
 
     const withoutFiles = toolRegistryFromComposition(composeFirstPartyModules(undefined, ["file-tools"]));
@@ -278,7 +279,7 @@ describe("runtime tool exposure contract", () => {
     const someCalls = new Map([["process.native", ["wait", "resume"]], ["message_session", ["wait: true"]], ["artifact", ["watch on: true"]],
       ["computer", ["click", "focus", "check", "uncheck", "clickPoint", "type", "fill", "select", "scroll", "press", "focusWindow"]]]);
     const scriptable = [
-      "apply_patch", "bash", "checkpoint_decide", "checkpoint_read", "checkpoint_replace", "definition_overrides", "edit",
+      "apply_patch", "bash", "checkpoint_decide", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_save", "definition_overrides", "edit",
       "ios_simulator", "list", "list_sessions", "log_experiment", "memory", "models", "papercut_dispose", "papercut_log", "read",
       "recall", "search", "skill_manage", "web", "write",
     ];
@@ -321,7 +322,7 @@ describe("runtime tool exposure contract", () => {
   });
 
   it("grants self-improvement review execution to exactly the learning surfaces", () => {
-    expect([...learningReviewToolNames(createToolRegistry())].sort()).toEqual(["checkpoint_decide", "checkpoint_read", "checkpoint_replace", "memory", "skill", "skill_manage"]);
+    expect([...learningReviewToolNames(createToolRegistry())].sort()).toEqual(["checkpoint_decide", "checkpoint_read", "checkpoint_replace", "checkpoint_save", "memory", "skill", "skill_manage"]);
   });
 
   for (const contract of normalRunnerContracts) {

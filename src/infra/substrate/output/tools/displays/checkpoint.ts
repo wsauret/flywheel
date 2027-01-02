@@ -1,4 +1,4 @@
-import { CHECKPOINT_SECTIONS, CHECKPOINT_SECTION_TITLES } from "../../../../definitions/checkpoint-sections.js";
+import { CHECKPOINT_PARTS, CHECKPOINT_SECTIONS, CHECKPOINT_SECTION_TITLES } from "../../../../definitions/checkpoint-sections.js";
 import { isRecord } from "../../../../guards/record.js";
 import { readJsonValue } from "../../../../providers/llm/json-parse.js";
 import { strField, type ToolInput } from "../detail-helpers.js";
@@ -27,6 +27,16 @@ function checkpointText(value: ToolInput["value"]): string | undefined {
   return lines.join("\n");
 }
 
+/** A save shows what it writes as the checkpoint renders it. A null design intent writes none. */
+function saveBody(input: ToolInput) {
+  const sections = (["designIntent", ...CHECKPOINT_PARTS.working] as const).flatMap((section) => {
+    const text = checkpointText(input[section]);
+    return text === undefined ? [] : [`# ${CHECKPOINT_SECTION_TITLES[section]}\n\n${text}`];
+  });
+  return authoredText(sections.length === 0 ? undefined : sections.join("\n\n"));
+}
+
+/** A recorded call can name a section that a save now writes: every section had its own replacement before. */
 function replacementBody(input: ToolInput) {
   let value = input.value;
   if (input.section === "designIntent" || input.section === "decisions" || input.section === "references" || input.section === "relevantSkills") {
@@ -66,6 +76,7 @@ function replacementPresentation(input: ToolInput): ToolPresentationResolution {
 
 export const checkpointDisplays: readonly ToolDisplay[] = [
   { name: "checkpoint_read", action: "ui_meta", displayName: "Read Checkpoint", isOptimistic: false, formatResult: readCheckpoint, getDetail: sectionDetail },
+  { name: "checkpoint_save", action: "ui_meta", displayName: "Save Checkpoint", isOptimistic: false, invocationBody: saveBody, getDetail: () => null },
   { name: "checkpoint_replace", action: "ui_meta", displayName: "Update Checkpoint", isOptimistic: false, invocationBody: replacementBody, getPresentation: replacementPresentation },
   { name: "checkpoint_decide", action: "ui_meta", displayName: "Record Decision", isOptimistic: false, invocationBody: (input) => authoredText(strField(input, "words")), getDetail: (input) => strField(input, "date") ?? null },
 ];

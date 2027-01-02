@@ -104,6 +104,7 @@ export function createChatRequestOptions(input: ChatRequestOptionsInput) {
           if (message.kind === "assistant") run.onAssistantMessage(message)
           return treeWriter.recordCanonicalMessage(message, entryId)
         },
+        carryTurnEnd: () => treeWriter.carryTurnEnd(),
         recordCompaction: (compaction) => treeWriter.recordCompaction(compaction).then((result) => result?.messages),
         flush: (protectedToolUseIds, finalizedCheckpointSwaps) => treeWriter.flushSavePoint(protectedToolUseIds, finalizedCheckpointSwaps),
         awaitDurableFacts: input.awaitDurableFacts,

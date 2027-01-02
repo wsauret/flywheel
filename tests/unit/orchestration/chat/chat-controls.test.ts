@@ -124,6 +124,7 @@ function treeWriterStub(): ConversationTreeWriterController {
     buildContext: async () => { throw new Error("unused") },
     captureCommittedForkMessages: async () => { throw new Error("unused") },
     captureLiveContext: async () => { throw new Error("unused") },
+    carryTurnEnd: async () => undefined,
     recordCompaction: async () => null,
     getLeafId: async () => null,
     dispose: async () => {},

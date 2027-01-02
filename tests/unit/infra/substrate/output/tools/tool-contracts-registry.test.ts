@@ -106,6 +106,7 @@ describe("base tool getDetail", () => {
   });
 
   it("checkpoint tools: name the section by its checkpoint title", () => {
+    expect(resolveToolRowPresentation("checkpoint_save", { designIntent: null, nextStep: "ship" }, executionCwd).presentation).toEqual({ name: "Save Checkpoint", detail: "" });
     expect(resolveToolRowPresentation("checkpoint_replace", { section: "nextStep", value: "ship" }, executionCwd).presentation).toEqual({ name: "Update Checkpoint", detail: "Next step" });
     expect(resolveToolRowPresentation("checkpoint_read", { section: "openQuestions" }, executionCwd).presentation).toEqual({ name: "Read Checkpoint", detail: "Open questions" });
     expect(getToolDisplay("checkpoint_read").getDetail?.({}, executionCwd)).toBeNull();

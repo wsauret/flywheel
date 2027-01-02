@@ -165,6 +165,10 @@ export interface ConversationTreeWriterController {
    *  stays hidden and keeps the capacity wait. A person or parent agent's
    *  cut retires the wait with the record. */
   commitTurnEnd(by: TurnInterruption): Promise<ConversationMessage>
+  /** Appends a copy of the newest turn end that waits for the person, behind
+   *  the exchange of a compaction that made no reset (`carriedTurnEndRecord`).
+   *  Returns the copy, or undefined when none waits. */
+  carryTurnEnd(): Promise<ConversationMessage | undefined>
   beginTurn(): void
   /** The turn owner's declaration that the turn is over: the last save-point
    *  drain, releasing every notice held behind the turn, after which idle
@@ -616,6 +620,14 @@ export function createConversationTreeWriterController(
     return { entryId, messages: rebuilt.messages, tokensAfter }
   }
 
+  async function carryTurnEnd(): Promise<ConversationMessage | undefined> {
+    const { writer, tree } = await ensureResolved()
+    await writer.flushSavePoint()
+    const carried = carriedTurnEndRecord(await tree.getBranch())
+    if (carried) await writer.enqueueMessage(carried.message, carried.id)
+    return carried?.message
+  }
+
   async function getLeafId(): Promise<string | null> {
     return resolved?.tree.getLeafId() ?? null
   }
@@ -650,7 +662,7 @@ export function createConversationTreeWriterController(
     }
   }
 
-  return { commitUserTurn, commitQueuedUserInput, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, beginTurn, endTurn, recordCanonicalMessage, movedExecutionCwd: () => movedExecutionCwd, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, closeAbandonedExchange, buildContext, captureCommittedForkMessages, captureLiveContext, recordCompaction, getLeafId, getState, recall, dispose }
+  return { commitUserTurn, commitQueuedUserInput, holdsForQuestion, awaitsAnswer, newestSincePersonMessage, readHeldMessages, releaseHeldInput, commitSystemTurn, commitBackgroundNotification, commitSystemMessage, commitTurnEnd, carryTurnEnd, beginTurn, endTurn, recordCanonicalMessage, movedExecutionCwd: () => movedExecutionCwd, reserveMessageId, releaseMessageId, suspendPending, settleSuspendedTurn, holdQueuedUserInput, recordedPersonMessage, commitHeldMessage, holdBackgroundNotification, waitForBackgroundNotification, holdsBackgroundNotification: (key) => liveNotificationKeys.has(key), dropQueuedUserInputs, ownQueuedUserInputs: (owns) => { liveQueuedInputOwner = owns }, flushSavePoint, closeAbandonedExchange, buildContext, captureCommittedForkMessages, captureLiveContext, recordCompaction, getLeafId, getState, recall, dispose }
 }
 
 /** Post-compaction working history, computed from a hypothetical rebuild BEFORE

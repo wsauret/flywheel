@@ -82,7 +82,7 @@ describe("subagent scope enforcement", () => {
 
     expect(result.outcome).toBe("ok");
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.toolGrant).toEqual(["read", "search", "list", "bash", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+    expect(calls[0]!.toolGrant).toEqual(["read", "search", "list", "bash", "handoff", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]);
   });
 
   test("hides subagents not declared for the active step", async () => {

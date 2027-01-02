@@ -110,7 +110,7 @@ describe("buildSystemPrompt -- chat", () => {
 
   it("shows notes-writing guidance only when dedicated note tools are available", () => {
     const checkpointAvailable = true;
-    const noteTools = ["checkpoint_read", "checkpoint_replace", "checkpoint_decide"].map((name) => spec(name, { action: "ui_meta" }));
+    const noteTools = ["checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"].map((name) => spec(name, { action: "ui_meta" }));
     const fileWriter = build({ checkpointAvailable, tools: noteTools });
     expect(fileWriter).toContain("For tasks that may span context windows");
     expect(fileWriter).toContain("with the checkpoint tools");

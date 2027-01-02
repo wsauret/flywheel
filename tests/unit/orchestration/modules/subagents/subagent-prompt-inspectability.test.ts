@@ -1,3 +1,4 @@
+import { checkpointSave } from "../../../../helpers/checkpoint-save.js";
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -109,7 +110,7 @@ describe("dispatched subagent prompt inspectability", () => {
       if (mode !== "absent") {
         await checkpoint.replace("designIntent", { text: "Preserve the exact user intent.", approved: mode !== "draft" });
         await checkpoint.decide({ date: "2026-10-21", words: "Keep every rejected alternative.", replaces: "Keep only the latest decision." });
-        await checkpoint.replace("workingNotes", "PRIVATE-PARENT-NOTES");
+        await checkpoint.save(checkpointSave({ workingNotes: "PRIVATE-PARENT-NOTES" }));
       }
       const originalCheckpoint = await checkpoint.read();
       const spoken = createConversationMessageEntry({ kind: "user", content: "Keep my exact words.", origin: "human" }, "person-1", null, "2026-12-24T00:00:00.000Z");

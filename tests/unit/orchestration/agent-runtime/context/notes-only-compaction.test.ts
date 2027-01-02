@@ -17,6 +17,7 @@ import { normalizeProviderAttemptFailure } from "../../../../../src/orchestratio
 import { Schema } from "effect";
 import { CompactionEntrySchema, MessageEntrySchema } from "../../../../../src/orchestration/session/conversation/conversation-entry-schemas.js";
 import { renderSessionNotesGuidance } from "../../../../../src/infra/definitions/agent-assets/session-notes.js";
+import { checkpointSave } from "../../../../helpers/checkpoint-save.js";
 import { withSessionNotes } from "./_loop-fixtures.js";
 import { renderSystemPrompt, stableSystemPrompt } from "../../../../../src/orchestration/agent-runtime/llm/system-prompt-tiers.js";
 import { createConversationCheckpointOwner, emptyConversationCheckpoint } from "../../../../../src/orchestration/session/conversation-records/conversation-checkpoint.js";
@@ -39,6 +40,11 @@ test("notes-only system guidance does not promise a retained summary", () => {
   expect(prompt).toContain("without a generated summary");
   expect(prompt).not.toContain("Retained generated summaries");
   expect(prompt).toContain("recall");
+});
+
+const WORKING = checkpointSave({
+  currentState: "Goal\n", openQuestions: "Which boundary remains?", nextStep: "Next\n", workingNotes: "Exact working notes.\r\n",
+  relevantSkills: [{ id: "verification", reason: "Check the real boundary." }], references: ["durable-request-id"],
 });
 
 // All triggers use the same opening renderer. Cover a saved update, a bounded
@@ -82,25 +88,20 @@ for (const [trigger, checkpointState] of [
       if (checkpointState === "oversized") {
         await factWriter.record({ type: "conversation.checkpoint.updated", version: 1, actor: "flywheel", payload: { conversationId: "conversation", checkpoint: { ...emptyConversationCheckpoint(), workingNotes: "oversized working notes ".repeat(2_000) } } });
       } else if (checkpointState === "present") {
-        await checkpoint.replace("nextStep", "Next\n");
+        await checkpoint.save(checkpointSave({ nextStep: "Next\n" }));
       } else if (checkpointState === "complete") {
         const context = makeContext({ executionCwd: projectRoot, capabilities: promptCapabilities([{ name: "recall" }]) });
         for (const [name, input] of [
           ["checkpoint_replace", { section: "designIntent", value: { text: "Keep the exact approved intent.", approved: true } }],
           ["checkpoint_decide", { date: "2026-10-21", words: "Use the user's exact words.", replaces: "Use a summary." }],
-          ["checkpoint_replace", { section: "currentState", value: "Goal\n" }],
-          ["checkpoint_replace", { section: "openQuestions", value: "Which boundary remains?" }],
-          ["checkpoint_replace", { section: "nextStep", value: "Next\n" }],
-          ["checkpoint_replace", { section: "relevantSkills", value: [{ id: "verification", reason: "Check the real boundary." }] }],
-          ["checkpoint_replace", { section: "references", value: ["durable-request-id"] }],
-          ["checkpoint_replace", { section: "workingNotes", value: "Exact working notes.\r\n" }],
+          ["checkpoint_save", WORKING],
         ] as const) {
           expect((await executePreparedTool(prepareToolCall({ id: name, name, input }, noteTools, admitEveryTool), context)).outcome).toBe("ok");
         }
         expect(await executePreparedTool(prepareToolCall({ id: "read", name: "checkpoint_read", input: {} }, noteTools, admitEveryTool), context))
           .toMatchObject({ outcome: "ok", content: expect.stringContaining("Goal\n") });
         expect((await executePreparedTool(prepareToolCall({
-          id: "outside", name: "checkpoint_replace", input: { section: "nextStep", value: "no", conversationId: "outside" },
+          id: "outside", name: "checkpoint_save", input: { ...WORKING, nextStep: "no", conversationId: "outside" },
         }, noteTools, admitEveryTool), context)).outcome).toBe("error");
       }
       const beforeCompaction = checkpointState === "oversized" ? await checkpoint.read() : undefined;
@@ -111,7 +112,7 @@ for (const [trigger, checkpointState] of [
           requests.push({ ...request, messages: [...request.messages] });
           if (trigger === "overflow" && requests.length === 1) throw normalizeProviderAttemptFailure(new ContextLengthExceededError());
           if (trigger !== "overflow" && checkpointState !== "oversized" && requests.length === (parked ? 2 : 1)) {
-            yield { kind: "tool_use", toolCall: { id: "latest", name: "checkpoint_replace", input: { section: "nextStep", value: "Saved immediately before compaction." } } } as const;
+            yield { kind: "tool_use", toolCall: { id: "latest", name: "checkpoint_save", input: { ...checkpointState === "complete" ? WORKING : checkpointSave(), nextStep: "Saved immediately before compaction." } } } as const;
             yield { kind: "done", stopReason: "tool_use" } as const;
             return;
           }
@@ -182,17 +183,19 @@ for (const [trigger, checkpointState] of [
       // The fresh context renders its own fixed system prompt (ARCH-CONTEXT-044).
       expect(contextResets).toBeGreaterThan(0);
       expect(requests.every((request) => renderSystemPrompt(request.systemPrompt) === "normal system")).toBe(true);
-      // A save round that never writes asks until its bound of four requests before it resets unsaved. The other rounds
-      // write one section, then confirm the rest with an answer in text.
+      // A save round that never saves asks until its bound of four requests before it resets unsaved.
       const checkpointRequests = requests.filter((request) => JSON.stringify(request.messages).includes("Save the checkpoint now:"));
-      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "oversized" ? 4 : 2);
-      if (parked) expect(requests).toHaveLength(3);
+      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "oversized" ? 4 : 1);
+      // The notice states what design intent a null one keeps.
+      const intentState = checkpointState === "complete" ? "An approved design intent is saved; null keeps it and its approval." : "No design intent is saved.";
+      for (const request of checkpointRequests) expect(JSON.stringify(request.messages)).toContain(intentState);
+      if (parked) expect(requests).toHaveLength(2);
       else if (trigger !== "manual") {
         expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain("old task");
         expect(requests.at(-1)?.messages[0]).toEqual(opening);
       }
       if (trigger === "manual") {
-        await checkpoint.replace("currentState", "Changed after reset.");
+        await checkpoint.save(checkpointSave({ currentState: "Changed after reset." }));
         expect((await tree.buildContext({ allowAssistantTail: true })).messages[0]).toEqual(opening);
       }
     } finally {

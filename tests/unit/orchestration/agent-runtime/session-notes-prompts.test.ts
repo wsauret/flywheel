@@ -41,8 +41,8 @@ const REPLACEMENTS = {
   ],
   auto_compact_fallback_prompt: [
     ["The next window will not automatically include this conversation.", "Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it."],
-    ["Make exactly one write or append call to `notes` now", "Save the checkpoint now: optionally use only `checkpoint_read` in the first response to recover saved context, then use `checkpoint_replace` or `checkpoint_decide` to save the current state, the next step, and the other sections that changed"],
-    [" with the goal, decisions, progress, learnings, next steps, and the window ID and item ID of every relevant user request still being solved, as well as important actions/tool calls for future reference.", ". Save a concise handoff. In Current state, record the task, what is complete, and what remains. Use Open questions for unresolved questions and Next step for the next action. In Working notes, record what you tried, what happened, and why you dropped an approach, when relevant. Leave enough detail to resume. Read existing content before replacing it. If you cannot recover saved user intent, leave the existing checkpoint intact rather than replace it with empty recovery prose. {skill_checkpoint_guidance} {design_intent_guidance}"],
+    ["Make exactly one write or append call to `notes` now", "{design_intent_state} Save the checkpoint now: call `checkpoint_save` once, with every field"],
+    [" with the goal, decisions, progress, learnings, next steps, and the window ID and item ID of every relevant user request still being solved, as well as important actions/tool calls for future reference.", ". Save a concise handoff. In Current state, record the task, what is complete, and what remains. Use Open questions for unresolved questions and Next step for the next action. In Working notes, record what you tried, what happened, and why you dropped an approach, when relevant. Leave enough detail to resume. {skill_checkpoint_guidance} {design_intent_save_guidance}"],
     ["Note that every non-assistant item, such as user, developer, tool response, has an item id `[id: ...]` that is immediately after its item content.", "{recall_save_guidance}"],
     ["After the notes result returns, call `functions.new_context`; do not use any tools other than `notes` and `functions.new_context`.", "After saving, continue in the next context; do not use other tools in this exhausted context."],
     [" to save a concise checkpoint", ""],
@@ -63,6 +63,8 @@ const PLACEHOLDER_TEXT = new Map([
   ["skill_checkpoint_guidance", 'The working state includes a short "Relevant skills" section .+? Do not copy skill bodies into the checkpoint\\.'],
   ["checkpoint_origin_guidance", ""],
   ["design_intent_guidance", 'Keep a clearly labeled "Design intent" section .+? do not reconstruct it from memory\\.'],
+  ["design_intent_state", "No design intent is saved\\."],
+  ["design_intent_save_guidance", "Design intent: the user's request in their own words .+? the exact design intent you revise drafts against\\."],
   ["recall_save_guidance", "In References, save the durable entry IDs you already know for active user requests and useful evidence\\. .+? next to the outcome in Working notes\\."],
   ["recall_recovery_source", ", and durable conversation recall"],
   ["recall_bookkeeping", " or recall"],
@@ -86,7 +88,7 @@ describe("session notes prompt adaptations", () => {
   it("states the working state's skill and action records only in the save round, and the design intent in both, even without recall", () => {
     const input = { has: promptCapabilities([{ name: "skill" }]), role: "root" as const };
     const guidance = renderSessionNotesGuidance(input);
-    const save = renderSessionNotesAutoCompactFallback(input);
+    const save = renderSessionNotesAutoCompactFallback({ ...input, savedDesignIntent: "none" });
     expect(guidance).not.toContain("recall");
     expect(guidance).not.toContain('"Relevant skills"');
     expect(guidance).not.toContain("record what you tried");
@@ -100,26 +102,31 @@ describe("session notes prompt adaptations", () => {
     expect(save).toContain("Remove skills for completed phases");
     expect(save).toContain("Do not copy skill bodies into the checkpoint");
     for (const rendered of [guidance, save]) {
-      expect(rendered).toContain('Keep a clearly labeled "Design intent" section and keep it first');
       expect(rendered).toContain("each rejected alternative with its reason");
-      expect(rendered).toContain("When the task changes, remove intent and decisions that no longer apply");
       expect(rendered).toContain("Keep what still applies, including rejected alternatives and replaced decisions");
       expect(rendered).toContain("Never shorten what still applies just to save space");
-      expect(rendered).toContain("Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it");
-      expect(rendered).toContain("Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction.");
-      expect(rendered).toContain("this section is the exact design intent you revise drafts against");
     }
+    expect(save).toContain("call `checkpoint_save` once, with every field");
+    expect(save).toContain("It is a draft; only the user approves it.");
+    expect(save).toContain("No design intent is saved.");
+    expect(renderSessionNotesAutoCompactFallback({ ...input, savedDesignIntent: "draft" })).toContain("A draft design intent is saved; null keeps it.");
+    expect(renderSessionNotesAutoCompactFallback({ ...input, savedDesignIntent: "approved" })).toContain("An approved design intent is saved; null keeps it and its approval.");
+    expect(guidance).toContain('Keep a clearly labeled "Design intent" section and keep it first');
+    expect(guidance).toContain("When the task changes, remove intent and decisions that no longer apply");
+    expect(guidance).toContain("Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it");
+    expect(guidance).toContain("Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction.");
+    expect(guidance).toContain("this section is the exact design intent you revise drafts against");
   });
 
   it("names no skill bookkeeping for an agent that cannot load skills, and keeps the design intent", () => {
     const input = { has: promptCapabilities([{ name: "recall" }]), role: "root" as const };
     for (const rendered of [
       renderSessionNotesGuidance(input),
-      renderSessionNotesAutoCompactFallback(input),
+      renderSessionNotesAutoCompactFallback({ ...input, savedDesignIntent: "none" }),
     ]) {
       expect(rendered).not.toContain('"Relevant skills" section');
       expect(rendered).not.toContain("with the `skill` tool");
-      expect(rendered).toContain('Keep a clearly labeled "Design intent" section and keep it first');
+      expect(rendered).toMatch(/Keep a clearly labeled "Design intent" section|Design intent: the user's request/);
       expect(rendered).not.toMatch(/ {2}| \n/);
     }
   });
@@ -144,8 +151,9 @@ describe("session notes prompt adaptations", () => {
     expect(child).toContain("After a reset, recover details from the checkpoint.");
     expect(child).not.toContain("recall");
 
-    const childSave = renderSessionNotesAutoCompactFallback(childInput);
-    expect(childSave).not.toContain("Design intent");
+    const childSave = renderSessionNotesAutoCompactFallback({ ...childInput, savedDesignIntent: "none" });
+    expect(childSave).not.toMatch(/Design intent|design intent is saved/);
+    expect(childSave).toContain("Send null as the design intent: yours comes from your launch.");
     expect(childSave).not.toMatch(/recall|durable entry IDs|distinctive search words/);
     expect(childSave).toContain("In Current state, record the task, what is complete, and what remains.");
     expect(childSave).toContain("In Working notes, record what you tried, what happened, and why you dropped an approach, when relevant.");
@@ -161,7 +169,7 @@ describe("session notes prompt adaptations", () => {
     const input = { has: promptCapabilities([{ name: "recall" }, { name: "skill" }]), role: "root" as const };
     const rendered = {
       guidance_message: renderSessionNotesGuidance(input),
-      auto_compact_fallback_prompt: renderSessionNotesAutoCompactFallback(input),
+      auto_compact_fallback_prompt: renderSessionNotesAutoCompactFallback({ ...input, savedDesignIntent: "none" }),
     };
 
     for (const key of TOKEN_BUDGET_KEYS) {
@@ -173,10 +181,10 @@ describe("session notes prompt adaptations", () => {
   it("asks a root with recall to save known IDs or search words without looking them up", () => {
     const input = { has: promptCapabilities([{ name: "recall" }, { name: "skill" }]), role: "root" as const };
     const guidance = renderSessionNotesGuidance(input);
-    const fallback = renderSessionNotesAutoCompactFallback(input);
+    const fallback = renderSessionNotesAutoCompactFallback({ ...input, savedDesignIntent: "none" });
 
     expect(guidance).toContain("with the checkpoint tools");
-    expect(fallback).toContain("`checkpoint_replace`");
+    expect(fallback).toContain("`checkpoint_save`");
     for (const rendered of [guidance, fallback]) {
       expect(rendered).not.toMatch(/`notes`|history tool|get_context_remaining|new_context|before you answer about earlier work/i);
     }

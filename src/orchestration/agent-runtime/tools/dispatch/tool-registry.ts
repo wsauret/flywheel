@@ -58,6 +58,7 @@ function messageSession({ kernel }: ToolDeps): ToolFactoryResult {
 
 const KERNEL_TOOLS = {
   checkpoint_read: sessionCheckpoint("read", 11),
+  checkpoint_save: sessionCheckpoint("save", 12),
   checkpoint_replace: sessionCheckpoint("replace", 12),
   checkpoint_decide: sessionCheckpoint("decide", 13),
   handoff: {

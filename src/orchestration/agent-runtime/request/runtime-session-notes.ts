@@ -14,7 +14,7 @@ export function createRuntimeSessionNotes(
   owner: DurableOwner | undefined,
 ): AgentLoopOptions["checkpoint"] {
   if (!conversationId || !owner || !options.sessionEventWriter) return undefined;
-  return createConversationCheckpointOwner(options.sessionEventReader, options.sessionEventWriter, owner, conversationId);
+  return createConversationCheckpointOwner(options.sessionEventReader, options.sessionEventWriter, owner, conversationId, checkpointRoleForPurpose(options.purpose));
 }
 
 export function assembleInitialRequestContextWithSessionNotes(

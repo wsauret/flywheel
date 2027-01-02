@@ -13,7 +13,7 @@ export interface SessionNotesPromptInput {
   readonly role: CheckpointRole;
 }
 
-export const CHECKPOINT_TOOL_NAMES: ReadonlySet<string> = new Set(["checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+export const CHECKPOINT_TOOL_NAMES: ReadonlySet<string> = new Set(["checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]);
 
 /** Recovery requires all scoped checkpoint tools to be advertised. */
 export function canUseCheckpoint(available: boolean, tools: { has(name: string): boolean }): boolean {
@@ -26,11 +26,10 @@ export function canUseCheckpoint(available: boolean, tools: { has(name: string):
 const SESSION_NOTES_GUIDANCE_TEMPLATE = `For tasks that may span context windows, keep your working context across compaction with the checkpoint tools. {checkpoint_origin_guidance} The design intent with the user's decisions is limited to ${CHECKPOINT_PART_LIMIT_BYTES.intent.toLocaleString("en-US")} UTF-8 bytes of the text you read, and the working state to ${CHECKPOINT_PART_LIMIT_BYTES.working.toLocaleString("en-US")}; each save reports the size of both. When a write is refused, curate the part it names. {design_intent_guidance} Write working state, such as the current state, the next step, references, and working notes, only in the save round that the runtime asks for before a compaction, not while you work. Use only the scoped checkpoint tools, not Markdown files or ordinary project file tools.\n\nCompaction starts a fresh context without a generated summary; prior conversation messages are not carried into it. After a reset, recover details from the checkpoint{recall_recovery_source}.\n\nDo not mention the checkpoint{recall_bookkeeping} in user-facing messages.\n`;
 
 const SESSION_NOTES_AUTO_COMPACT_FALLBACK_TEMPLATE = "<context_window_reminder>\nThe current context window is exhausted. Do not continue the task or give a final answer in this window. Compaction starts a fresh context without a generated summary; prior conversation messages are not carried into it. " +
-  "Save the checkpoint now: optionally use only `checkpoint_read` in the first response to recover saved context, then use `checkpoint_replace` or `checkpoint_decide` to save the current state, the next step, and the other sections that changed. " +
+  "{design_intent_state} Save the checkpoint now: call `checkpoint_save` once, with every field. " +
   "Save a concise handoff. In Current state, record the task, what is complete, and what remains. Use Open questions for unresolved questions and Next step for the next action. " +
   "In Working notes, record what you tried, what happened, and why you dropped an approach, when relevant. Leave enough detail to resume. " +
-  "Read existing content before replacing it. If you cannot recover saved user intent, leave the existing checkpoint intact rather than replace it with empty recovery prose. " +
-  "{skill_checkpoint_guidance} {design_intent_guidance} {recall_save_guidance} After saving, continue in the next context; do not use other tools in this exhausted context.\n</context_window_reminder>";
+  "{skill_checkpoint_guidance} {design_intent_save_guidance} {recall_save_guidance} After saving, continue in the next context; do not use other tools in this exhausted context.\n</context_window_reminder>";
 
 const RECALL_SAVE_GUIDANCE = "In References, save the durable entry IDs you already know for active user requests and useful evidence. Do not guess IDs or search during this save. " +
   "For important details without a known ID, put distinctive search words next to the outcome in Working notes.";
@@ -44,6 +43,15 @@ const CHILD_CHECKPOINT_ORIGIN = "Your own checkpoint starts empty and holds only
  *  version at launch (PI-AGENT-092), so a root chat writes it live only at the approval points; a draft and its
  *  refinements wait for the save round, where the whole conversation is still in context (PI-AGENT-151). */
 const DESIGN_INTENT_GUIDANCE = 'Keep a clearly labeled "Design intent" section and keep it first: the user\'s request in their own words and the current understood design (purpose, feature set with the situations that the request implies, key decisions, non-goals, constraints, each rejected alternative with its reason, and each check with the agent that runs it). Write it when you ask the user to approve a design, mark it approved when the user approves it or tells you to go ahead, and write it again when the user changes it{approved_intent_readers}. Write a draft, and the changes that discussion, inspection, and experiments make to the understood intent, only in the save round before a compaction. Record each later user decision with `checkpoint_decide` when the user makes it. When the task changes, remove intent and decisions that no longer apply with `checkpoint_replace`. Keep what still applies, including rejected alternatives and replaced decisions. Never shorten what still applies just to save space. After compaction this section is the exact design intent you revise drafts against; do not reconstruct it from memory.';
+
+/** What the save round asks of the design intent. The standing guidance states when a chat writes and approves it. */
+const DESIGN_INTENT_SAVE_GUIDANCE = "Design intent: the user's request in their own words and the current understood design (purpose, feature set with the situations that the request implies, key decisions, non-goals, constraints, each rejected alternative with its reason, and each check with the agent that runs it). It is a draft; only the user approves it. Keep what still applies, including rejected alternatives and replaced decisions. Never shorten what still applies just to save space. After compaction this is the exact design intent you revise drafts against.";
+const SAVED_DESIGN_INTENT = {
+  none: "No design intent is saved.",
+  draft: "A draft design intent is saved; null keeps it.",
+  approved: "An approved design intent is saved; null keeps it and its approval.",
+};
+const CHILD_DESIGN_INTENT_SAVE_GUIDANCE = "Send null as the design intent: yours comes from your launch.";
 
 function renderTemplate(template: string, { has, role }: SessionNotesPromptInput): string {
   const recall = has("recall");
@@ -65,6 +73,11 @@ export function renderSessionNotesGuidance(input: SessionNotesPromptInput): stri
   return renderTemplate(SESSION_NOTES_GUIDANCE_TEMPLATE, input);
 }
 
-export function renderSessionNotesAutoCompactFallback(input: SessionNotesPromptInput): string {
-  return renderTemplate(SESSION_NOTES_AUTO_COMPACT_FALLBACK_TEMPLATE, input);
+/** The notice that asks for the save of a planned compaction. `savedDesignIntent` says what design
+ *  intent the checkpoint holds, which a null design intent of the save keeps. */
+export function renderSessionNotesAutoCompactFallback(input: SessionNotesPromptInput & { readonly savedDesignIntent: keyof typeof SAVED_DESIGN_INTENT }): string {
+  const root = input.role === "root";
+  return renderTemplate(SESSION_NOTES_AUTO_COMPACT_FALLBACK_TEMPLATE
+    .replace("{design_intent_state}", root ? SAVED_DESIGN_INTENT[input.savedDesignIntent] : "")
+    .replace("{design_intent_save_guidance}", root ? DESIGN_INTENT_SAVE_GUIDANCE : CHILD_DESIGN_INTENT_SAVE_GUIDANCE), input);
 }

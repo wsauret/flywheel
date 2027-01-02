@@ -137,6 +137,7 @@ export type AgentConversation =
       /** The committed tree as the storage that `append` writes holds it. */
       readonly committedTree: () => Promise<CommittedTree>;
       readonly recordInterruption?: AgentLoopPersistence["recordInterruption"];
+      readonly carryTurnEnd?: AgentLoopPersistence["carryTurnEnd"];
       readonly recordCompaction?: AgentLoopPersistence["recordCompaction"];
     }
   | {

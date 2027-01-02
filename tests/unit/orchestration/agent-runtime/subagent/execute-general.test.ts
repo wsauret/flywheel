@@ -80,7 +80,7 @@ describe("subagent tool — general agent dispatch", () => {
     // A general clone works from its assignment alone: its task carries only
     // the subtask contract.
     expect(childTask(opts)).toStartWith("# Delegated Subtask");
-    expect(opts.toolGrant).toEqual(["read", "search", "apply_patch", "write", "bash", "code", "web", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+    expect(opts.toolGrant).toEqual(["read", "search", "apply_patch", "write", "bash", "code", "web", "handoff", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]);
     expect(opts.toolNames).toBeUndefined();
     expect(opts.runtimeSurfaces?.webSearch).toBe(webSearch);
     expect(opts.runtimeSurfaces?.moduleServices).toBe(moduleServices);
@@ -206,7 +206,7 @@ describe("subagent tool — general agent dispatch", () => {
     expect(opts.conversation.priorMessages.slice(0, -1)).toEqual([...snapshot, { kind: "user", content: forkAssignment("review the plan") }]);
     // Persona identity is unchanged by the fork: its own task after the assignment, its tools, and its role model.
     expect(childTask(opts)).toContain("focused codebase investigator");
-    expect(opts.toolGrant).toEqual(["read", "search", "list", "bash", "code", "web", "handoff", "checkpoint_read", "checkpoint_replace", "checkpoint_decide"]);
+    expect(opts.toolGrant).toEqual(["read", "search", "list", "bash", "code", "web", "handoff", "checkpoint_read", "checkpoint_save", "checkpoint_replace", "checkpoint_decide"]);
     expect(opts.model).toBe("claude-sonnet-4-6");
     expect(opts.runtimeSurfaces?.webSearch).toBe(webSearch);
     expect(opts.runtimeSurfaces?.moduleServices).toBe(moduleServices);

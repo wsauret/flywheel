@@ -17,23 +17,22 @@ export function proactiveCompactionTriggers(contextLimit: number, configuredToke
 }
 
 /** The context size at which the next automatic reset runs
- *  (ARCH-CONTEXT-036): the first trigger that `freshContextTokens` is below,
- *  or the first trigger while no reset or deferral has measured the fresh
- *  context. 0 when no automatic reset can run. The plan owner decides with
- *  it, and every context measurement publishes it. */
-export function effectiveProactiveTrigger(contextLimit: number, configuredTokens: number, freshContextTokens: number | undefined): number {
+ *  (ARCH-CONTEXT-036): the first trigger above `floorTokens`, which is the
+ *  size of the fresh context or the size at which the provider blocked a save,
+ *  or the first trigger while neither is known. 0 when no automatic reset can
+ *  run. The plan owner decides with it, and every context measurement
+ *  publishes it. */
+export function effectiveProactiveTrigger(contextLimit: number, configuredTokens: number, floorTokens: number | undefined): number {
   const triggers = proactiveCompactionTriggers(contextLimit, configuredTokens);
-  return (freshContextTokens === undefined ? triggers[0] : triggers.find((tokens) => freshContextTokens < tokens)) ?? 0;
+  return (floorTokens === undefined ? triggers[0] : triggers.find((tokens) => floorTokens < tokens)) ?? 0;
 }
 
 /** The one characters-per-token ratio of every context budget. Code-heavy
  *  output is denser, so a budget built on it is an estimate. */
 const CHARS_PER_TOKEN = 4;
-/** The context that a planned save round needs after the request that
- *  triggers it: one read of the intent part, and one read and one rewrite of
- *  the working part. The agent appends decisions or removes them by ID
- *  without sending the full list back, so the intent part counts once. */
-const SAVE_ROUND_RESERVE_TOKENS = (CHECKPOINT_PART_LIMIT_BYTES.intent + 2 * CHECKPOINT_PART_LIMIT_BYTES.working) / CHARS_PER_TOKEN;
+/** The context that a planned save needs after the request that triggers it:
+ *  one call that writes both parts of the checkpoint. */
+const SAVE_ROUND_RESERVE_TOKENS = (CHECKPOINT_PART_LIMIT_BYTES.intent + CHECKPOINT_PART_LIMIT_BYTES.working) / CHARS_PER_TOKEN;
 
 const DEFAULT_TURN_BUDGET_CHARS = 200_000;
 const MIN_TURN_BUDGET_CHARS = 16_000;

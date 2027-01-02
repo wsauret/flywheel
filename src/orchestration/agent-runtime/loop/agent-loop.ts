@@ -131,7 +131,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     checkpoint: options.checkpoint,
     recallAvailable: () => surface.current().usableToolNames.has("recall"),
   });
-  const { prepareCompactedHistory, canCompact, canPlan } = compactionState;
+  const { prepareCompactedHistory, checkpointUsable, canPlan } = compactionState;
 
   const messageInputEffects: Parameters<typeof consumeAgentLoopMessageInput>[3] = {
     clearRequestContext: turnContext.end,
@@ -148,7 +148,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     consumeAgentLoopInput(input, {
     turnHop,
     canCompact: canPlan,
-    refuseCompaction: () => options.onSystemMessage?.("Compaction is unavailable: this execution requires scoped checkpoint_read, checkpoint_replace, and checkpoint_decide tools and enough of its turn budget to save. Context has been kept.", "error"),
+    refuseCompaction: () => options.onSystemMessage?.("Compaction is unavailable: this execution requires the checkpoint tools and enough of its turn budget to save. Context has been kept.", "error"),
     consumeMessage: async (message, start, preserve) => {
       if (turnContext.hasStallNotices) await appendRequestEntries(turnContext.takeStallNotices());
       if (input?.kind === "request-context") turnContext.start(input.text);
@@ -358,7 +358,6 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     if (!handoffTracker.isHandingOff && !compactionState.hasPlanned() && (await consumeLoopInput(options.inputSource?.drainPending())) === "continue") continue;
 
     if (signal?.aborted) {
-      compactionState.discard();
       log.info("agent loop aborted by signal");
       return { kind: "aborted" };
     }
@@ -370,8 +369,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // loop was parked lands here, on the next request.
     const requestSurface = admittedRequest ?? await surface.resolve();
     admittedRequest = undefined;
-    if (compactionState.isIdle() && (requestSurface.runtimeConfig.idleCompaction === false || requestSurface.runtimeConfig.proactiveCompactionThreshold === 0)) {
-      compactionState.discard();
+    if (compactionState.operation()?.kind === "idle" && (requestSurface.runtimeConfig.idleCompaction === false || requestSurface.runtimeConfig.proactiveCompactionThreshold === 0)) {
+      await compactionState.withdraw();
       const end = await resolveTurnEnd(signal);
       if (end === "continue") continue;
       return end;
@@ -382,9 +381,9 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     } = await preparation.openCycle({
       surface: requestSurface, signal, context: () => replyNudge.consumeRequestContext(turnContext.take()),
     });
-    if (!handoffTracker.isHandingOff && canPlan() && !compactionState.hasPlanned() && !state.overflowRecoveryAttempted && preparation.messages.length > 0
-      && await compactionState.automaticResetDue(contextTokens, preparation.planned.contextLimit, requestSurface.runtimeConfig.proactiveCompactionThreshold)) {
-      compactionState.schedule({ kind: "automatic", after: "continue" });
+    if (!handoffTracker.isHandingOff && canPlan() && !compactionState.hasPlanned() && !state.overflowRecoveryAttempted && preparation.messages.length > 0) {
+      const trigger = await compactionState.dueTrigger(contextTokens, preparation.planned.contextLimit, requestSurface.runtimeConfig.proactiveCompactionThreshold);
+      if (trigger !== undefined) compactionState.schedule({ kind: "automatic", after: "continue", trigger });
     }
     await compactionState.announce();
     // Every provider request is authorized by one host-owned save point after
@@ -460,7 +459,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         await ownedTurn.end();
       }
       if (budgetInterrupted) {
-        compactionState.discard();
+        await compactionState.withdraw();
         const parked = await parkForPerson("record");
         if (parked === "continue") continue;
         return parked;
@@ -500,6 +499,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     const turnRequest: AssistantTurnRequest<{
       settled: SettledTurn<AssistantTurnResult>;
       policy: "continue" | AgentLoopTerminal | typeof finishTurn | undefined;
+      saved: boolean;
     }> = {
       client: requestClient, request: providerRequest, executionCwd: liveExecutionCwd(options), signal: requestSignal,
       onLoginWait: lifecycle?.onLoginWait,
@@ -525,7 +525,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         service: options.streamingEditValidation, executionCwd: liveExecutionCwd(options), turnOrdinal, onEvent,
       });
       let observedCalls: readonly ToolCall[] = [];
-      const handoffAdmission = handoffTracker.request();
+      // A save round refuses a handoff call, so one that starts there closes nothing.
+      const handoffAdmission = handoffTracker.request(!executionWhitelist);
       toolContext.refuseAfterHandoff = handoffAdmission.refuse;
       toolContext.landHandoff = handoffAdmission.land;
       const dispatcher = createTurnDispatcher({
@@ -593,15 +594,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         if (batch.toolResults.some((result) => askUserIds.has(result.toolUseId) && result.outcome === "ok")) replyNudge.visibleTextDelivered();
         if (handoffTracker.isHandingOff) compactionState.discard();
         if (handoffWritten) policy = { kind: "completed" };
-        else if (!handoffTracker.isHandingOff) {
-          if (!compactionState.hasPlanned() && await consumeLoopInput(options.inputSource?.drainPending()) === "continue") policy = "continue";
-          else if (!compactionState.hasPlanned() && batch.terminate) policy = (waitSignal) => resolveTurnEnd(waitSignal);
+        else if (!handoffTracker.isHandingOff && !compactionState.hasPlanned()) {
+          if (await consumeLoopInput(options.inputSource?.drainPending()) === "continue") policy = "continue";
+          else if (batch.terminate) policy = (waitSignal) => resolveTurnEnd(waitSignal);
           // A wait parks after its whole batch, whatever else the batch held:
           // the other calls have run, and their results reach the model with
           // the notification that wakes the park. Another request here would
           // follow an acknowledgement that promised a park, and a model left
           // waiting on a promised notification writes one itself.
-          else if (!compactionState.hasPlanned() && batchWaits) policy = finishTurn;
+          else if (batchWaits) policy = finishTurn;
         }
       }
       // After handoff admission no input enters, so only a served response
@@ -610,10 +611,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       // provider requires. A failed request takes the outcome switch below,
       // whose errors have their own bounds.
       if (handoffTracker.isHandingOff && policy === undefined && attemptSettled.turn.outcome.kind === "ok") { if (toolCalls.length === 0) await pushUser(HANDOFF_OWED_NOTICE); policy = "continue"; }
-      return {
-        value: { settled: attemptSettled, policy },
-        stop: policy !== undefined || compactionState.hasPlanned(),
-      };
+      const saved = compactionState.savedBy(toolCalls, batch.toolResults);
+      return { value: { settled: attemptSettled, policy, saved }, stop: policy !== undefined || saved };
       });
       return execution;
       } finally {
@@ -625,7 +624,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       },
     };
     const completed = await streamAssistantTurn(turnRequest);
-    const { settled } = completed;
+    const { settled, saved } = completed;
     // A turn end can park for the person, and the park can take an interrupt
     // and resume with their next message. It runs only after the provider
     // attempt settles: an attempt that outlived its answer would still carry
@@ -638,7 +637,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     // The one park for an interruption that lands after the request answered, such as during its tools. A turn
     // that already parked settled its policy, and an interruption that ends the request parks in the catch below.
     if (policy === undefined && interruptSignal.aborted && !signal?.aborted) {
-      if (settled.turn.outcome.kind === "aborted") compactionState.discard();
+      await compactionState.withdraw();
       const parked = await parkForPerson("record");
       if (parked === "continue") continue;
       return parked;
@@ -660,18 +659,19 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     if (singleRequest && (outcome.kind === "output_overflow" || outcome.kind === "stream_error")) throw outcome.error;
     switch (outcome.kind) {
       case "aborted": {
-        compactionState.discard();
         options.onConnectionState?.("connected");
         return { kind: "aborted" };
       }
       case "context_overflow": {
-        if (!canCompact()) return { kind: "context_overflow" };
-        const plannedOperation = compactionState.discard();
+        if (!checkpointUsable()) return { kind: "context_overflow" };
+        const plannedOperation = compactionState.operation();
         if (plannedOperation?.kind === "idle") {
+          await compactionState.withdraw();
           const end = await afterPlannedCompaction(plannedOperation, interruptSignal, requestSignal);
           if (end === "continue") continue;
           return end;
         }
+        compactionState.discard();
         const attempt = await attemptContextOverflowRecovery({
           guard: overflowGuard, turnCount: state.turn,
           messages: preparation.messages, onEvent,
@@ -686,21 +686,15 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
         return end;
       }
       case "output_overflow": {
-        if (compactionState.isIdle()) {
-          // SAFETY: the one plan owner is read and cleared synchronously, without an intervening transition.
-          const operation = compactionState.discard()!;
-          const end = await afterPlannedCompaction(operation, interruptSignal, requestSignal);
-          if (end === "continue") continue;
-          return end;
-        }
         if (compactionState.hasPlanned()) break;
         log.warn("output length exceeded, auto-resuming", { contentBlocks: assistantContent.length, continuation: state.consecutiveOutputOverflows });
         await pushUser("Your previous response was cut off at the output-length limit. Resume directly: no apology, no recap of what you were doing.");
         continue;
       }
       case "stream_error": {
-        if (compactionState.hasPlanned()) break;
-        if (await contentFilter.recover(outcome, {
+        if (saved) break;
+        // Its recovery is for refused task work: a refused save ends its round.
+        if (!compactionState.hasPlanned() && await contentFilter.recover(outcome, {
           turnCount: state.turn, accessProvider: preparation.planned.accessProvider, tools: requestSurface.usableToolNames,
           handoffRequired, handoffNotice: handoffTracker.isHandingOff ? HANDOFF_OWED_NOTICE : undefined,
         })) continue;
@@ -709,8 +703,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
       case "incomplete": break;
     }
 
-    const okResults = new Set(settled.batch.toolResults.flatMap((result) => result.outcome === "ok" ? [result.toolUseId] : []));
-    const checkpoint = compactionState.settle(outcome.kind === "ok", toolCalls.map((call) => ({ name: call.name, input: call.input, ok: okResults.has(call.id) })));
+    const checkpoint = compactionState.settle();
     if (checkpoint) {
       await compactionState.applyCheckpoint(checkpoint, requestSignal, interruptSignal);
       const end = await afterPlannedCompaction(checkpoint.operation, interruptSignal, requestSignal);
@@ -729,8 +722,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
     } catch (error) {
       if (error instanceof PersistenceWriteRefused) throw error;
       if (signal?.aborted) return { kind: "aborted" };
-      if (!interruptSignal.aborted) throw error;
-      compactionState.discard();
+      if (!interruptSignal.aborted) {
+        const kept = await compactionState.withdrawFailed(error);
+        if (!kept) throw error;
+        const end = await afterPlannedCompaction(kept, interruptSignal, requestSignal);
+        if (end === "continue") continue;
+        return end;
+      }
+      await compactionState.withdraw();
       const parked = await parkForPerson("record");
       if (parked === "continue") continue;
       return parked;
