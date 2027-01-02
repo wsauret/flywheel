@@ -186,7 +186,7 @@ Each entry: the canonical term, its definition, and the synonyms it retires. Ret
 
 ### Tools and modules
 
-- **Review**: the net Git changes of one chat and its agents. **Viewed** folds one version of a file in the current view. **Finish review** saves the displayed versions with the chat as the baseline for **Since last review** on every client.
+- **Review**: the net Git changes of one chat and its agents. **Viewed** folds one version of a file in the current view. **Finish review** marks every change of the open review as reviewed and saves that state with the chat as the baseline for **Since last review** on every client.
 - **tool**: a model-callable runtime function. Per-layer type names mark their layer explicitly rather than inventing new nouns.
 - **tool call**: one invocation of a tool. The canonical id is `toolUseId`: durable fact payload schemas and session launch metadata store that key, so it is the spelling the substrate already speaks, and a different in-memory name would split the codebase into two vocabularies. Provider wire spellings (`tool_call_id`, `tool_use_id`) map at the adapters. Retires internally: toolCallId.
 - **tool action**: the permission category a tool exercises (`file_write`, `shell_exec`). Scoping keys use the action names.

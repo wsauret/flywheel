@@ -61,7 +61,7 @@ function Header(props: { readonly model: ReviewModel }) {
       <box flexDirection="row" gap={1}>
         <Button label={compact() ? "All" : "All changes"} hotkey="1" muted={props.model.opened().scope !== "all"} disabled={locked()} onPress={props.model.scope.all} />
         <Button label={compact() ? "Since" : "Since last review"} hotkey="2" muted={props.model.opened().scope !== "since"} disabled={locked() || !props.model.hasReview()} onPress={props.model.scope.since} />
-        <Button label={compact() ? "Finish" : "Finish review"} hotkey="F" disabled={locked() || !!newestAttempt(props.model.reading()) || !props.model.finishable().length} onPress={props.model.scope.finish} />
+        <Button label={compact() ? "Finish" : "Finish review"} hotkey="F" disabled={locked() || !!newestAttempt(props.model.reading()) || !props.model.canFinish()} onPress={props.model.scope.finish} />
       </box>
     </box>
     <Show when={readingWords(props.model.reading())} fallback={<box flexDirection="row" gap={2} flexShrink={0}>

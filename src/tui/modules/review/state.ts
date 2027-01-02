@@ -2,7 +2,7 @@ import type { TextareaRenderable } from "@opentui/core"
 import { batch, createEffect, createMemo, createSignal, mapArray, on, onCleanup, type Accessor } from "solid-js"
 import { isOutdated, placeComments, QUOTE_LINES_MAX, type ReviewAnchor } from "../../../protocol/modules/review/anchors.js"
 import type { ReviewClient } from "../../../protocol/modules/review/client.js"
-import type { ReviewComment, ReviewResult, ReviewScope, ReviewViewState } from "../../../protocol/modules/review/index.js"
+import { hasChanges, type ReviewComment, type ReviewResult, type ReviewScope, type ReviewViewState } from "../../../protocol/modules/review/index.js"
 import { IDLE, isReading, newestAttempt } from "../../../protocol/runtime/reading.js"
 import { COMMENT_LIMIT, spanWords } from "./comment.js"
 import { createFileColumn, headerKey, pathOf, type OpenBox } from "./files.js"
@@ -82,7 +82,7 @@ export function createReviewState(host: ReviewHost) {
     const path = target()?.anchor.path ?? picked()
     const selected = all.find(file => file.path === path) ?? all[0]
     const files: ReviewFile[] = single() && selected ? [selected] : [...all]
-    // A missing file has a place for its quotes, but is never in the file list or a Finish request.
+    // A missing file has a place for its quotes, but is never in the file list.
     const present = new Set(all.map(file => file.path))
     const current = target()
     for (const { anchor, repositoryId } of current ? [...comments(), current] : comments()) {
@@ -191,15 +191,11 @@ export function createReviewState(host: ReviewHost) {
     if (!answer.ok) say(answer.error)
     return answer.ok ? answer.value : undefined
   }
-  const finishable = createMemo(() => opened().files.filter(file => {
-    const shown = source.patch(file)
-    return shown?.version === file.version && shown.answer.ok && !shown.answer.value.cut
-  }))
+  const canFinish = () => { const shown = frame(); return shown !== null && hasChanges(shown) }
   const finish = async () => {
     if (newestAttempt(reading()) || target() || sheet()) return
-    const versions = finishable().map(({ repositoryId, id, version }) => ({ repositoryId, fileId: id, version }))
-    if (!versions.length) { say("Open a complete file before finishing"); return }
-    if (await mutate(() => client.finish(versions))) refresh("since")
+    if (!canFinish()) { say("There is nothing to finish"); return }
+    if (await mutate(client.finish)) refresh("since")
   }
 
   // Files
@@ -453,7 +449,7 @@ export function createReviewState(host: ReviewHost) {
   createEffect(on(geometry, () => { if (target()) revealBox() }, { defer: true }))
 
   return {
-    host, opened, hasReview, busy, finish, finishable, reading, geometry, diff, column, place, marked, list, say, notice, clearNotice: () => { setNotice(undefined) },
+    host, opened, hasReview, busy, finish, canFinish, reading, geometry, diff, column, place, marked, list, say, notice, clearNotice: () => { setNotice(undefined) },
     currentPath, drafts, comments, viewedCount, visible, pinned, selecting, setSelecting,
     refresh, goToFile, toggleFile, toggleViewed, openGap, nextChange, nextFile, nextComment,
     target, text, overLimit, comment, editComment, save, closeBox, askRemove, resolve, forgetRemove: () => { deleting = undefined }, attach,

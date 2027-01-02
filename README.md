@@ -38,7 +38,7 @@ The workflow card shows what every agent tried and how it checked the result. If
 
 Open **Review** or type `/review` to see the net Git changes from this chat and its agents, including unpublished edits. Review flags work it cannot separate from other sessions. Select lines on either side, save comments as drafts, then send them together. If the agent is busy, the message waits as a follow-up.
 
-**Viewed** folds a file on this device. **Finish review** saves the file versions you reviewed across devices. Next time, you see what changed since then. Choose **All changes** for the full session. Review never blocks a push.
+**Viewed** folds a file on this device. **Finish review** marks every change as reviewed across devices. Next time, you see what changed since then. Choose **All changes** for the full session. Review never blocks a push.
 
 ### Keep going when an account hits its limit
 

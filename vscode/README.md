@@ -29,7 +29,7 @@ Every action is also in the command palette under **Flywheel:**, such as **Flywh
 
 ### Review the changes in a session
 
-Open **Review** to read the session's Git changes. Select a line or range on either side of a diff and save a draft. Send all drafts together to the agent. **Finish review** saves your place across clients, so you can return to just the new changes.
+Open **Review** to read the session's Git changes. Select a line or range on either side of a diff and save a draft. Send all drafts together to the agent. **Finish review** marks every change as reviewed across clients, so you can return to just the new changes.
 
 ### Close the window while the work continues
 

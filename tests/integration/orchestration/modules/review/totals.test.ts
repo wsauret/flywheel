@@ -45,7 +45,6 @@ test("the totals are those of what Review opens on, with new folders counted by 
   expect([listed("additions"), listed("deletions")]).toEqual([all.additions - NEW_FOLDER_FILES, all.deletions])
   const finish = await frame.finish()
   const checkpoint = finished(empty, finish)
-  rmSync(join(root, "generated"), { recursive: true })
   expect(await total(checkpoint)).toEqual({ files: 0, additions: 0, deletions: 0 })
   write(root, { "untracked.txt": "x\ny\nz\n" })
   expect(await total(checkpoint)).toEqual({ files: 1, additions: 1, deletions: 0 })

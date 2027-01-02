@@ -20,7 +20,7 @@ export interface ReviewPoint {
   readonly tip: string
   /** The tree of the tip without the work of branches that could still move. */
   readonly base: string
-  /** The same tree as the person reviewed it: with each reviewed version, and without work that is still to review. */
+  /** The state of the session when the person finished: the tip with all its work. */
   readonly reviewed: string
   /** The sources whose work is part of `base` and can never change. */
   readonly settled: ReadonlySet<string>
@@ -41,7 +41,7 @@ export interface Checkpoint {
 export interface FinishedReview {
   readonly files: readonly Pick<ReviewedFile, "repositoryId" | "path" | "version" | "upstream">[]
   readonly packs: readonly StoredAttachment[]
-  /** None for a repository whose point was too large to keep. */
+  /** None for a repository in a review whose point an earlier build could not keep. */
   readonly points?: readonly (Omit<ReviewPoint, "settled" | "pack"> & {
     readonly repositoryId: string
     readonly settled: readonly string[]

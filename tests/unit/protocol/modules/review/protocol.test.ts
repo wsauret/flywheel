@@ -34,7 +34,7 @@ it("round-trips edits, conditional finish, cancellation and send, including disa
   for (const fields of [
     ...([add, { ...draft, kind: "edit", body: "Edit" }, { ...draft, kind: "remove" }, { ...draft, kind: "resolve", resolved: true }] as const)
       .map(action => ({ type: "review.comment" as const, action })),
-    { type: "review.finish", snapshot: "frame", checkpoint: null, files: [{ repositoryId: "repo", fileId: "file", version: "blob" }] },
+    { type: "review.finish", snapshot: "frame", checkpoint: null },
     { type: "review.cancel", requestId: "read" },
     { type: "review.send", revision: 1 },
   ] as const) {
@@ -42,7 +42,7 @@ it("round-trips edits, conditional finish, cancellation and send, including disa
     expect(Schema.encodeSync(FrontendMutationSchema)(decodeMutation(mutation))).toEqual(mutation)
   }
   expect(moduleMutationRefusal({ type: "review.send" }, "Disabled")).toEqual({ ok: false, kind: "unavailable", error: "Disabled" })
-  expect(() => decodeMutation({ type: "review.finish", sessionId, snapshot: "frame", checkpoint: null, files: [{ fileId: "file", repositoryId: "repo" }] })).toThrow()
+  expect(() => decodeMutation({ type: "review.finish", sessionId, snapshot: "frame", checkpoint: null, files: [] }), "a client does not choose files").toThrow()
 })
 
 it("accepts at most 50 lines and 8000 characters, never a client-supplied anchor", () => {

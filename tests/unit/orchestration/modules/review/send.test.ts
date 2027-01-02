@@ -114,16 +114,16 @@ test("refusal keeps drafts, retries do not duplicate them and a delayed add cann
   expect(view(await state.snapshot(sessionId))).toEqual(removed)
 })
 
-test("finish compares the checkpoint inside the lane, preserves versions not shown, and moves the review point", async () => {
+test("finish compares the checkpoint inside the lane, keeps the versions of earlier reviews, and moves the review point", async () => {
   const { state, sessionId, source, services } = await setup()
   const first = { repositoryId: "one", path: "a", version: "one", upstream: "base" }
   const second = { ...first, path: "b" }
   const point = { repositoryId: "one", tip: "tip", base: "base", reviewed: "tree", settled: ["first"], omitted: [], extends: false }
-  const request = { type: "review.finish", sessionId, snapshot: "first", checkpoint: null, files: [first, second].map(file => ({ ...file, fileId: file.path })) } as const
+  const request = { type: "review.finish", sessionId, snapshot: "first", checkpoint: null } as const
   const [finished, stale] = await Promise.all([state.finish(request, { files: [first, second], packs: [], points: [point] }), state.finish(request, { files: [first, second], packs: [] })])
   expect(stale).toMatchObject({ ok: false, kind: "stale" })
   const changed = { ...first, version: "two" }
-  view(await state.finish({ ...request, snapshot: "next", files: [{ ...changed, fileId: "a" }], checkpoint: view(finished).checkpoint }, { files: [changed], packs: [], points: [{ ...point, tip: "next", settled: ["second"], extends: true }] }))
+  view(await state.finish({ ...request, snapshot: "next", checkpoint: view(finished).checkpoint }, { files: [changed], packs: [], points: [{ ...point, tip: "next", settled: ["second"], extends: true }] }))
   const published = { ...source("one"), published: true, commits: ["tip"], head: "tip" }
   await recordSource(services.eventWriter, sessionId, published)
   await recordSource(services.eventWriter, sessionId, "Missing history")

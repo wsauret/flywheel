@@ -3,7 +3,7 @@ import { createComputed, createMemo, createSignal, For, on, onCleanup, Show } fr
 import { isOutdated } from "../../../../src/protocol/modules/review/anchors.js"
 import { acrossLanes } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { createReviewClient, reviewTransport, type ReviewClient } from "../../../../src/protocol/modules/review/client.js"
-import type { ReviewComment, ReviewFinishRequest, ReviewFolder, ReviewFrame, ReviewRepository, ReviewResult, ReviewViewState } from "../../../../src/protocol/modules/review/index.js"
+import { hasChanges, type ReviewComment, type ReviewFolder, type ReviewFrame, type ReviewRepository, type ReviewResult, type ReviewViewState } from "../../../../src/protocol/modules/review/index.js"
 import { currentOf, hold, IDLE, newestAttempt, readingOf, type Held } from "../../../../src/protocol/runtime/reading.js"
 import { useClient } from "../../app/client-context.js"
 import type { WorkspacePlace } from "../../app/screens/workspace-navigation.js"
@@ -76,23 +76,12 @@ function SessionReview(props: {
     return [...result.values()]
   }, [])
   const selected = createMemo(() => repositories().find(repo => repo.id === picked()) ?? repositories()[0])
-  type Version = ReviewFinishRequest["files"][number]
-  const [shown, setShown] = createSignal<readonly Version[]>([])
   const [folders, setFolders] = createSignal(new Map<string, ReviewFolder>())
-  const versionKey = ({ repositoryId, fileId, version }: Version) => JSON.stringify([repositoryId, fileId, version])
-  createComputed(on(() => props.frame, (frame, previous) => {
+  createComputed(on(() => props.frame, () => {
     setFolders(new Map())
     setProblem(undefined)
-    // A collapsed or off-screen diff cannot report itself again. Lazy files need a fresh listing.
-    if (frame.scope !== previous?.scope) { setShown([]); return }
-    const listed = new Set(frame.repositories.flatMap(repo => repo.files.map(file =>
-      versionKey({ repositoryId: repo.id, fileId: file.id, version: file.version }))))
-    setShown(all => all.filter(file => listed.has(versionKey(file))))
   }))
-  const finish = () => {
-    const files = shown()
-    if (files.length) void mutate(() => props.review.finish(files), () => { void props.review.refresh("since") })
-  }
+  const finish = () => { void mutate(props.review.finish, () => { void props.review.refresh("since") }) }
   const empty = () => props.frame.scope === "since" ? "No changes since your last review." : "No changes to review."
   return <div class="review-workspace">
     <header class="review-controls" aria-busy={locked()}>
@@ -103,8 +92,8 @@ function SessionReview(props: {
           onClick={() => { void props.review.refresh("since") }}>Since last review</button>
       </div>
       <button type="button" class="ghost-text" disabled={working()} onClick={() => { void props.review.refresh() }}>Refresh</button>
-      <button type="button" class="primary" disabled={locked() || !shown().length}
-        title={`Mark ${shown().length} displayed files reviewed`} onClick={finish}>Finish review</button>
+      <button type="button" class="primary" disabled={locked() || !hasChanges(props.frame)}
+        title="Mark every change in this review as reviewed" onClick={finish}>Finish review</button>
       <Show when={drafts()}>
         <button type="button" class="secondary" disabled={locked()} onClick={() => { void mutate(props.review.send, () => {}) }}>
           {`Send ${drafts()} ${drafts() === 1 ? "comment" : "comments"}`}
@@ -145,10 +134,6 @@ function SessionReview(props: {
         get locked() { return locked() },
         openFile: client.actions.canOpenFiles ? file => { if (!locked() && file.editorDirectory) client.actions.openFile(file.path, file.editorDirectory) } : undefined,
         comment: (action, done) => { void mutate(() => props.review.comment(action), done) },
-        displayed(file) {
-          setShown(all => all.some(item => item.repositoryId === id && item.fileId === file.id)
-            ? all : [...all, { repositoryId: id, fileId: file.id, version: file.version }])
-        },
         load(file, whole, accept) {
           let active = true
           void props.review.patch(id, file.id, whole).then(answer => {

@@ -1,5 +1,5 @@
-import { rm } from "node:fs/promises"
-import { join } from "node:path"
+import { mkdir, rm } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { readStoredContent, stageStoredAttachments, type SessionContentTextReader } from "../../../../infra/substrate/stored-images.js"
 import type { AsyncEventWriter } from "../../../../infra/substrate/store/event-store-types.js"
@@ -15,7 +15,7 @@ import type { ReviewPoint, TreeVersion } from "./checkpoint.js"
 import { COMMIT_ID, createGitReads, type ReviewRange } from "./git-reads.js"
 import { Git, GitRefused, LIST_MAX_BYTES, output } from "./git-run.js"
 import { environmentsOf, holdPrivateRepository, type PrivateRepository } from "./private-repository.js"
-import { DELETED, rawPath, replay, treeWith, versionsIn, versionsOf, type Step } from "./replay.js"
+import { DELETED, rawPath, replay, treeWith, versionsIn, versionsOf, type RawPath, type Step } from "./replay.js"
 
 export interface FrameOptions extends CheckoutOptions {
   readonly reader: SessionContentTextReader
@@ -155,13 +155,15 @@ async function compare(git: Git, writer: Git, place: Place, options: FrameOption
   const tip = history.trees.get(history.ancestry.tip)!
   /** The reviewed state, as steps after the undo of the segments that `from` does not hold. */
   async function finishedSteps(from: ReviewPoint | undefined): Promise<Step[]> {
-    if (from) {
-      await ensureObjects([{ path: "", version: DELETED, upstream: from.base, ...(from.pack ? { pack: from.pack } : {}) }, { path: "", version: DELETED, upstream: from.reviewed }])
-      return [{ base: from.base, result: from.reviewed }]
-    }
-    await ensureObjects(reviewed)
-    return [...Map.groupBy(reviewed, file => file.upstream)].map(([base, files]) =>
+    const saved = from ? [from.base, from.reviewed].map(upstream => ({ path: "", version: DELETED, upstream, ...(from.pack ? { pack: from.pack } : {}) })) : reviewed
+    await ensureObjects(saved)
+    const steps: Step[] = from ? [{ base: from.base, result: from.reviewed }] : [...Map.groupBy(reviewed, file => file.upstream)].map(([base, files]) =>
       ({ base, versions: new Map(files.map(file => [rawPath(file.path), file.version])) }))
+    if (!saved.some(({ pack }) => pack?.mediaType === PARTIAL_PACK)) return steps
+    return Promise.all(steps.map(async step => {
+      const versions = "versions" in step ? step.versions : new Map([...await versionsOf(git, step.base, step.result)].map(([path, version]) => [rawPath(path), version]))
+      return { base: step.base, versions: await withoutLost(git, versions) }
+    }))
   }
   const omit = new Set<string>()
   const included: Step[] = []
@@ -184,7 +186,7 @@ async function compare(git: Git, writer: Git, place: Place, options: FrameOption
   const to = await apply(git, tip, included, omit)
   const finishedBefore = scope === "all" ? [] : await finishedSteps(used.point)
   let from = await apply(git, tip, [...undo(segments), ...finishedBefore], omit)
-  // Before the conflicting paths are hidden, because Finish also refuses a collision with a hidden one.
+  // Before the conflicting paths are hidden, because Finish marks them too.
   const visible = from
   const earlier = used.point?.omitted ?? []
   const known = omit.size || earlier.length ? await versionsOf(git, visible, to) : undefined
@@ -211,9 +213,11 @@ async function compare(git: Git, writer: Git, place: Place, options: FrameOption
     return { versions, editors }
   }
 
-  /** The point after the person reviewed `files`, which this comparison showed. Finish can come from either scope, so
-   *  this starts from the last point and not from what was shown. Every other change stays to review. */
-  async function finish(reader: Git, files: readonly Pick<TreeVersion, "path" | "version">[]) {
+  /** The point after the person finished all of this comparison, and the version of each path for a comparison that cannot
+   *  start at the point. The reviewed state is `to` itself, so the same state compares as equal, also in a path that
+   *  could not be separated. Finish can come from either scope, so this starts from the last point and not from what was
+   *  shown. */
+  async function finish(reader: Git) {
     const last = used.point ?? (point && segments.every(({ source, related, incorporated }) => related && (incorporated || !point.settled.has(source.id))) ? point : undefined)
     const rest = last ? segments.filter(({ source }) => !last.settled.has(source.id)) : segments
     // Work below a branch that can still move must be taken out after it, so nothing later settles.
@@ -223,41 +227,60 @@ async function compare(git: Git, writer: Git, place: Place, options: FrameOption
     const base = await apply(reader, tip, undo(rest.filter(({ source }) => !settledIds.has(source.id))))
     const omitted = new Set(last?.omitted)
     await apply(reader, base, undo(settled), omitted)
-    const before = await apply(reader, tip, [...undo(rest), ...await finishedSteps(last)], omitted)
-    // A path that cannot be separated now counts as it is in `base`, so that a later change of it shows alone.
-    const unclear = [...omitted].map(rawPath)
-    const now = await versionsIn(reader, before, unclear)
-    // A path that neither tree has as a file can be a folder with the files of others.
-    const state = new Map([...await versionsIn(reader, base, unclear)].filter(([path, version]) => now.get(path) !== version))
-    for (const { path, version } of files) {
-      state.set(rawPath(path), version)
-      omitted.delete(path)
+    const versions = new Map(known ?? await versionsOf(reader, visible, to))
+    for (const path of versions.keys()) if (!omit.has(path)) omitted.delete(path)
+    // An edit that was taken back after its review is a change since that review, but none of the whole session.
+    const back = scope === "all" ? reviewed.filter(({ path }) => !versions.has(path)) : []
+    const now = await versionsIn(reader, to, back.map(({ path }) => rawPath(path)))
+    for (const { path, version } of back) {
+      const current = now.get(rawPath(path))
+      if (current && current !== version) versions.set(path, current)
     }
+    const upstream = await withoutSession(reader)
     return {
-      point: { tip: history.ancestry.tip, base, reviewed: await treeWith(reader, before, state), settled: [...settledIds], omitted: [...omitted], extends: last !== undefined },
-      tip, ...await withoutSession(reader),
+      point: { tip: history.ancestry.tip, base, reviewed: to, settled: [...settledIds], omitted: [...omitted], extends: last !== undefined },
+      files: [...versions].map(([path, version]) => ({ path, version, upstream })),
+      trees: [upstream, base, to], tip,
     }
   }
 
-  /** The tip without any work of the session, and the trees that the recorded commits hold. */
+  /** The tip without any work of the session. */
   async function withoutSession(reader: Git) {
-    const upstream = await apply(reader, tip, undo(segments))
-    if (!used.point) return { upstream, committed: [...history.trees.values()] }
-    const found = await historyOf(reader, request.sources, undefined, undefined).catch(unlessGone)
-    if (found?.history.ancestry.tip !== history.ancestry.tip) return { upstream, committed: [...history.trees.values()] }
-    return { upstream: await apply(reader, tip, undo(segmentsOf(request.sources, found.history))), committed: [...history.trees.values(), ...found.history.trees.values()] }
+    const whole = used.point && await historyOf(reader, request.sources, undefined, undefined).catch(unlessGone)
+    return apply(reader, tip, undo(whole?.history.ancestry.tip === history.ancestry.tip ? segmentsOf(request.sources, whole.history) : segments))
   }
   const learned: Learned = { merges, history, refused }
   return { range: { from, to }, finish, listed, learned }
 }
 
-/** Include the synthetic upstream and selected blobs, not the repository's existing objects or other dirty files.
- * A submodule version names a commit in another repository, never an object to pack here. */
+const PACK = "application/x-git-packed-objects"
+/** A pack without all contents of files, because they are too large for the project store. They are only in scratch. */
+const PARTIAL_PACK = `${PACK}; partial`
+/** What a pack leaves out, until it is small enough. The trees alone still tell which files changed. */
+const PACK_FILTERS = [[], ["--filter=blob:limit=256k"], ["--filter=blob:none"]] as const
+
+/** The search for similar parts in large binary files can take longer than a Git process may run. */
+const SMALL_DELTAS = ["-c", "core.bigFileThreshold=1m"] as const
+
+/** The versions, with each one whose content is gone as if the file was never there. So a later change of that file shows
+ *  the whole file. A version that the session still has is never gone, because the comparison wrote or found it. */
+async function withoutLost(git: Git, versions: ReadonlyMap<RawPath, string>) {
+  const contents = [...new Set(versions.values())].filter(isContent)
+  if (!contents.length) return versions
+  const lines = (await output(git, ["cat-file", "--batch-check=%(objectname)"], contents.map(version => `${version.slice(7)}\n`).join(""))).split("\n")
+  const lost = new Set(contents.filter((_, index) => lines[index]?.endsWith(" missing")))
+  return new Map([...versions].map(([path, version]) => [path, lost.has(version) ? DELETED : version]))
+}
+
+/** A submodule version names a commit in another repository, never an object here. */
+const isContent = (version: string) => version !== DELETED && !version.startsWith("160000 ")
+
+/** Include the synthetic upstream and selected blobs, not the repository's existing objects or other dirty files. */
 function objects(files: readonly TreeVersion[]) {
   const ids = new Set<string>()
   for (const { upstream, version } of files) {
     ids.add(upstream)
-    if (version !== DELETED && !version.startsWith("160000 ")) ids.add(version.slice(7))
+    if (isContent(version)) ids.add(version.slice(7))
   }
   for (const id of ids) if (!COMMIT_ID.test(id)) throw new Error("Invalid review object")
   return [...ids].join("\n") + "\n"
@@ -343,35 +366,33 @@ export async function reviewTrees(options: FrameOptions, request: TreesRequest, 
   const repository = await holdPrivateRepository(options.command, home, first.head.length === 64 ? "sha256" : "sha1", signal)
   const { root } = repository
   const index = join(root, `index-${crypto.randomUUID()}`)
-  const { own, all, reviewed: reviewedEnv } = environmentsOf(home, root, index, first.commonDir)
+  const { own, all, reviewed: reviewedEnv, reviewedPacks } = environmentsOf(home, root, index, first.commonDir)
   const git = new Git(root, options.command, signal, all)
   try {
     const ensureObjects = (files: readonly TreeVersion[]) => restore(git, new Git(root, options.command, signal, reviewedEnv), first.ownerSessionId, files, options.reader)
     const comparison = await compare(git, new Git(root, options.command, signal, own), { repository, index }, options, request, ensureObjects, previous)
-    const finish = async (files: readonly Pick<TreeVersion, "path" | "version">[], stop: AbortSignal) => {
+    const finish = async (stop: AbortSignal) => {
       const reader = new Git(root, options.command, stop, all)
-      const { point, upstream, tip, committed } = await comparison.finish(reader, files)
-      const reviewedFiles = files.map(file => ({ ...file, upstream }))
+      const { point, files, trees, tip } = await comparison.finish(reader)
       // Exclude whole trees, not every object in the alternate store. A staged blob can have a loose duplicate there
-      // that Git will prune after the next edit.
-      const pack = (trees: readonly string[], present: readonly string[]) => reader.run(["pack-objects", "--revs", "--stdout"], LIST_MAX_BYTES, [0],
-        objects([...reviewedFiles, ...trees.map(tree => ({ path: "", version: DELETED, upstream: tree }))]) + present.map(id => `^${id}\n`).join(""))
-      const state = [point.base, point.reviewed]
-      // Git can remove the commits of a branch after a rebase, so the pack holds their files while it is not too large.
-      let saved = await pack(state, [tip])
-      if (saved.cut) saved = await pack(state, committed)
-      // Without the point, the next comparison reads the files of all finished reviews.
-      const whole = !saved.cut
-      if (!whole) saved = await pack([], committed)
-      if (saved.cut) return undefined
-      const bytes = Buffer.from(saved.bytes)
-      const answer = { files: reviewedFiles, points: whole ? [{ repositoryId: first.repositoryId, ...point }] : [] }
-      if (bytes.readUInt32BE(8) === 0) return { ...answer, packs: [] }
-      // The next process then reads them without a restore.
-      await keepPack(new Git(root, options.command, stop, reviewedEnv), bytes)
-      return { ...answer, packs: await stageStoredAttachments(options.writer, first.ownerSessionId, [{
-        marker: first.repositoryId, mediaType: "application/x-git-packed-objects", data: bytes.toString("base64"),
-      }]) }
+      // that Git will prune after the next edit. It can also remove the commits of a branch after a rebase.
+      const wanted = [...trees, `^${tip}`].map(id => `${id}\n`).join("")
+      for (const filter of PACK_FILTERS) {
+        const saved = await reader.run([...SMALL_DELTAS, "pack-objects", "--revs", "--stdout", ...filter], LIST_MAX_BYTES, [0], wanted)
+        if (saved.cut) continue
+        const bytes = Buffer.from(saved.bytes)
+        const answer = { files, points: [{ repositoryId: first.repositoryId, ...point }] }
+        if (bytes.readUInt32BE(8) === 0) return { ...answer, packs: [] }
+        // The next process then reads them without a restore.
+        if (filter.length) {
+          await mkdir(dirname(reviewedPacks), { recursive: true })
+          await output(reader, ["pack-objects", "--revs", "--quiet", "--window=0", "--compression=0", reviewedPacks], wanted)
+        } else await keepPack(new Git(root, options.command, stop, reviewedEnv), bytes)
+        return { ...answer, packs: await stageStoredAttachments(options.writer, first.ownerSessionId, [{
+          marker: first.repositoryId, mediaType: filter.length ? PARTIAL_PACK : PACK, data: bytes.toString("base64"),
+        }]) }
+      }
+      return undefined
     }
     const outdated = (comments: readonly Pick<ReviewComment, "id" | "anchor">[], files: readonly ChangedFile[]) =>
       outdatedComments(git, comparison.range, comments, files)
