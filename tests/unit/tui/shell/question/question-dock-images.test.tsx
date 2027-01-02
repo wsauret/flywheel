@@ -163,6 +163,37 @@ describe("QuestionDock image choices", () => {
     }
   })
 
+  it("moves between a question whose choices have images and questions whose choices have none", async () => {
+    const { reads } = readsOf(async () => ({ kind: "image", mediaType: "image/png", data: twoColorPng(64, 32) }))
+    // Choices are numbered within their question, so every question has a choice-1.
+    const asked = (header: string, image: boolean) => ({
+      header,
+      question: `${header}?`,
+      choices: [{ kind: "option" as const, choiceId: "choice-1", label: `${header} A`, ...(image ? { image: size } : {}) }, { kind: "freeform" as const, label: "Other" }],
+      multiSelect: false,
+    })
+    const { result, handles } = await renderDock({
+      kind: "question",
+      toolUseId: "tool-mixed",
+      questions: [asked("Before", false), asked("Mockups", true), asked("After", false)],
+      timestamp: 1,
+    }, reads, 40)
+    const press = async (name: string) => { handles.input?.input({ name }); await loadImages(result); return result.captureCharFrame() }
+    try {
+      await loadImages(result)
+      expect(await press("right")).toContain("View Mockups A")
+      const after = await press("right")
+      expect(after).toContain("1  ○ After A")
+      expect(after).not.toContain("View")
+      expect(await press("left")).toContain("View Mockups A")
+      const before = await press("left")
+      expect(before).toContain("1  ○ Before A")
+      expect(before).not.toContain("View")
+    } finally {
+      result.renderer.destroy()
+    }
+  })
+
   it("scrolls a focused choice into view with its image", async () => {
     const labels = ["A", "B", "C", "D"]
     const { reads } = readsOf(async () => ({ kind: "image", mediaType: "image/png", data: twoColorPng(64, 32) }))
