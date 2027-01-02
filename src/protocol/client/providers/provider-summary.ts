@@ -51,11 +51,24 @@ export function compareAuthProviders(left: AuthProviderStatus, right: AuthProvid
 
 type ListProvider = Pick<AuthProviderStatus, "source" | "kind" | "expired" | "attention" | "catalog" | "server" | "loginMethod" | "accounts"> & { readonly id: string }
 
-/** Pin the initial action order for each open list. New arrivals follow the rows already on screen. */
+/** Every connected provider belongs to one section: a plan that the person subscribes to, or a key or server. The
+ *  credential does not decide it, because some subscriptions sign in with a key. */
+const CONNECTED_SECTIONS = [
+  { label: "Subscriptions", subscription: true },
+  { label: "API keys and servers", subscription: false },
+] as const
+
+/** Whether the person must repair the provider or one of its logins before it can serve. */
+export function providerNeedsAction(provider: Pick<ListProvider, "source" | "expired" | "attention" | "catalog" | "accounts">): boolean {
+  return provider.source === "unconfigured" || [provider, ...provider.accounts].some(login => authStatusReading(login).tone === "warning")
+}
+
+/** The connected providers by section, without empty sections, and the providers to add.
+ *  Pin the initial action order for each open list. New arrivals follow the rows already on screen in their section. */
 export function authProviderSections<T extends ListProvider>(providers: readonly T[], consent?: SubscriptionSpendConsentView, order = new Map<string, number>()) {
   const add = providers.filter(provider => provider.loginMethod !== "none" && provider.source !== "misconfigured"
     && (provider.kind === "subscription" || (provider.source === "unconfigured" && provider.server === undefined)))
-  const yours = providers.filter(provider => provider.source !== "unconfigured" || provider.server !== undefined
+  const connected = providers.filter(provider => provider.source !== "unconfigured" || provider.server !== undefined
     || provider.accounts.length > 0 || provider.attention !== undefined)
   const capabilities = new Map(consent?.kind === "available" ? consent.accounts.map(row => [row.accountCorrelationId, row] as const) : [])
 
@@ -73,13 +86,13 @@ export function authProviderSections<T extends ListProvider>(providers: readonly
     return rows.toSorted((a, b) => order.get(key(a))! - order.get(key(b))!)
   }
 
-  const ordered = pinned(yours, provider => `provider:${provider.id}`, provider =>
-    authStatusReading(provider).tone === "warning" || provider.source === "unconfigured" ? 0 : Math.min(3, ...provider.accounts.map(priority)))
+  const ordered = pinned(connected, provider => `provider:${provider.id}`, provider =>
+    providerNeedsAction(provider) ? 0 : Math.min(3, ...provider.accounts.map(priority)))
+    .map(provider => ({ ...provider, accounts: pinned(provider.accounts, account => `account:${account.accountCorrelationId}`, priority) }))
   return {
-    yours: ordered.map(provider => ({
-      ...provider,
-      accounts: pinned(provider.accounts, account => `account:${account.accountCorrelationId}`, priority),
-    })),
+    sections: CONNECTED_SECTIONS
+      .map(({ label, subscription }) => ({ label, providers: ordered.filter(provider => (provider.kind === "subscription") === subscription) }))
+      .filter(section => section.providers.length > 0),
     add: pinned(add, provider => `add:${provider.id}`, provider => provider.accounts.length ? 0 : 1),
   }
 }

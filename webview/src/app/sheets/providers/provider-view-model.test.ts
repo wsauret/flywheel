@@ -5,6 +5,9 @@ import type { RuntimeAuthStatusSnapshotResult } from "../../../../../src/protoco
 import { subscriptionSpendAccountCorrelationId } from "../../../../../src/protocol/auth/subscription-spend-consent-protocol-types.js"
 import { buildProviderViewState, createProviderConsentMutation } from "./provider-view-model.js"
 
+/** Every connected provider in the order shown. */
+const listed = (auth: RuntimeAuthStatusSnapshotResult["auth"]) => buildProviderViewState(auth).sections.flatMap(section => section.providers)
+
 const profileId = "profile"
 const firstAccountId = subscriptionSpendAccountCorrelationId(profileId, "supergrok", "first")
 const secondAccountId = subscriptionSpendAccountCorrelationId(profileId, "chatgpt", "second")
@@ -50,18 +53,19 @@ function snapshot(): RuntimeAuthStatusSnapshotResult {
 describe("provider view model", () => {
   test("shows evidence without preventing edits to any supported paid mode", () => {
     const state = buildProviderViewState(snapshot().auth)
+    const providers = listed(snapshot().auth)
 
     assert.equal(state.pendingCount, 2)
-    assert.deepEqual(state.providers.map(provider => provider.accounts[0]?.status), ["Connected", "Usage low"])
+    assert.deepEqual(providers.map(provider => provider.accounts[0]?.status), ["Connected", "Usage low"])
     assert.equal(state.profile.displayName, "Personal")
-    assert.deepEqual(state.providers.map((provider) => provider.name), ["SuperGrok", "ChatGPT"])
-    assert.deepEqual(state.providers[0]?.accounts[0]?.modes.map((mode) => [mode.label, mode.status, mode.checked]), [
+    assert.deepEqual(providers.map((provider) => provider.name), ["SuperGrok", "ChatGPT"])
+    assert.deepEqual(providers[0]?.accounts[0]?.modes.map((mode) => [mode.label, mode.status, mode.checked]), [
       ["Use prepaid credits", "Funded", false],
       ["Allow automatic billing", "Provider billing: off", true],
     ])
-    assert.deepEqual(state.providers[1]?.accounts[0]?.modes.map((mode) => mode.status), ["Balance: empty", "Provider billing: on"])
-    assert.deepEqual(state.providers[0]?.accounts[0]?.modes[0]?.details, ["Remaining 12.5 USD"])
-    assert.deepEqual(state.providers.flatMap((provider) => provider.accounts.flatMap((account) => account.modes.map((mode) => mode.pending))), [true, false, false, true])
+    assert.deepEqual(providers[1]?.accounts[0]?.modes.map((mode) => mode.status), ["Balance: empty", "Provider billing: on"])
+    assert.deepEqual(providers[0]?.accounts[0]?.modes[0]?.details, ["Remaining 12.5 USD"])
+    assert.deepEqual(providers.flatMap((provider) => provider.accounts.flatMap((account) => account.modes.map((mode) => mode.pending))), [true, false, false, true])
     const current = snapshot().auth
     if (current.subscriptionSpendConsent.kind !== "available") throw new Error("expected available consent")
     const withoutPositiveEvidence = { ...current, subscriptionSpendConsent: {
@@ -75,10 +79,13 @@ describe("provider view model", () => {
     assert.equal(buildProviderViewState(withoutPositiveEvidence).pendingCount, 0)
   })
 
-  test("shows what names a stored key beside its state", () => {
+  test("shows what names a stored key apart from its state", () => {
     const { auth } = snapshot()
     const provider = { providerId: "groq", kind: "singleton" as const, source: "stored_key" as const, expired: false, configured: true, modelCapable: true, loginMethod: "api-key" as const, statusRank: 1, group: "model" as const, displayName: "Groq", accounts: [], keyHint: "$CORP_KEY" }
-    assert.equal(buildProviderViewState({ ...auth, providers: [provider] }).providers[0]?.status, "Connected · $CORP_KEY")
+    const shown = (changes: Partial<typeof auth.providers[number]>) => listed({ ...auth, providers: [{ ...provider, ...changes }] }).map(({ status, note }) => [status, note])
+    assert.deepEqual(shown({}), [["Connected", "$CORP_KEY"]])
+    assert.deepEqual(shown({ keyHint: undefined }), [["Connected", undefined]])
+    assert.deepEqual(shown({ server: { id: "groq", section: "custom_providers", api: "responses", removable: false } }), [["Connected", "Responses API · $CORP_KEY"]])
   })
 
   test("names each account's plan, states what a provider or account needs, offers Log in again for a refused login, offers Rename only where the account takes a label, and says what Disconnect does", () => {
@@ -92,7 +99,7 @@ describe("provider view model", () => {
       accounts: [{ instanceId: "uuid-person", accountCorrelationId: claudeAccount, identity: "person@example.com", displayLabel: "person@example.com", plan: "Claude Max", expired: true, source: "oauth" as const, attention: { kind: "login-rejected" as const, message: refused } }],
     }] }
 
-    const providers = buildProviderViewState(auth).providers
+    const providers = listed(auth)
     const claude = providers.find((provider) => provider.id === "claude_agent_sdk")
     assert.equal(claude?.problem, providerProblem)
     assert.equal(claude?.status, "Needs attention")
@@ -108,8 +115,8 @@ describe("provider view model", () => {
     assert.equal(supergrok?.accounts[0]?.disconnectDetail, "Its stored credential is removed from this profile. Sign in again to reconnect.")
     // An account whose credential only expired offers Reconnect, and a healthy account offers no repair.
     const expired = { ...auth, providers: auth.providers.map((provider) => provider.providerId === "chatgpt" ? { ...provider, accounts: provider.accounts.map((account) => ({ ...account, expired: true })) } : provider) }
-    assert.equal(buildProviderViewState(expired).providers.find((provider) => provider.id === "chatgpt")?.accounts[0]?.status, "Expired")
-    assert.equal(buildProviderViewState(expired).providers.find((provider) => provider.id === "chatgpt")?.accounts[0]?.repair, "Reconnect")
+    assert.equal(listed(expired).find((provider) => provider.id === "chatgpt")?.accounts[0]?.status, "Expired")
+    assert.equal(listed(expired).find((provider) => provider.id === "chatgpt")?.accounts[0]?.repair, "Reconnect")
     assert.equal(supergrok?.accounts[0]?.repair, undefined)
   })
 
@@ -124,7 +131,7 @@ describe("provider view model", () => {
       accounts: [{ instanceId: "uuid-person", accountCorrelationId: claudeAccount, identity: "person@example.com", displayLabel: "person@example.com", expired: false, source: "oauth" as const, catalog: refusedCatalog }],
     }] }
 
-    const providers = buildProviderViewState(auth).providers
+    const providers = listed(auth)
     assert.equal(providers.find((provider) => provider.id === "supergrok")?.status, "Needs attention")
     assert.equal(providers.find((provider) => provider.id === "supergrok")?.accounts[0]?.status, "Needs attention")
     assert.deepEqual(providers.find((provider) => provider.id === "claude_agent_sdk")?.accounts.map(({ status, problem }) => ({ status, problem })), [{ status: "Needs attention", problem: undefined }])

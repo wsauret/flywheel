@@ -168,10 +168,10 @@ export function buildAuthRows(providers: readonly ProviderOption[], profile?: Ru
     total: Math.max(1, profile.availableProfiles.length),
     scopeLabel,
   }]
-  const { yours, add } = authProviderSections(providers, consent, order)
+  const { sections, add } = authProviderSections(providers, consent, order)
   const rows: AuthRow[] = [...profileRow]
   if (fileAttention) rows.push({ kind: "file-attention", attention: fileAttention })
-  if (yours.length) rows.push({ kind: "heading", label: "Your providers" }, ...yours.flatMap(option => providerRows(option, consent)))
+  for (const { label, providers: options } of sections) rows.push({ kind: "heading", label }, ...options.flatMap(option => providerRows(option, consent)))
   rows.push({ kind: "heading", label: "Add a provider" })
   for (const option of add) rows.push({ kind: "provider", option, add: true })
   rows.push({ kind: "add-server" })

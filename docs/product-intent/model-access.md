@@ -100,7 +100,11 @@ Provider and account rows open Provider Settings, whose subscription model contr
 
 ## PI-MODEL-116: Authentication lists the person's providers before those to add
 
-Authentication first lists each provider that has an account, a key, a server, or a problem, those that need action first. Each account shows one state, in the same words on every client. Below, a list to add from holds every provider that can take an account, also one that already has accounts, so a second account is added like the first. A provider that takes one key leaves that list while it holds a key, and its row offers to replace it. Rows keep their order while the view is open.
+Authentication first lists each provider that has an account, a key, a server, or a problem. Each account shows one state, in the same words on every client. Below, a list to add from holds every provider that can take an account, also one that already has accounts, so a second account is added like the first. A provider that takes one key leaves that list while it holds a key, and its row offers to replace it. Rows keep their order while the view is open.
+
+## PI-MODEL-123: Authentication separates subscriptions from API keys and servers
+
+The person's providers stand in two sections: Subscriptions, then API keys and servers, which also holds search keys. An empty section shows no heading. In each section, the providers that need action come first, and the terminal opens with its highlight on the first provider that needs action. Each provider stands at the top level under its own name. Only a provider with several accounts shows them indented below its name.
 
 ## PI-MODEL-117: A login reads expired only when it needs the person
 

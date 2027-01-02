@@ -170,7 +170,7 @@ const TYPED = { a: "a", work: "ab", b: "abc" } as const
 
 const SURFACES: readonly RegisteredSurface[] = [
   { surface: "Settings", open: (t) => t.command("settings"), read: "authStatusSnapshot", what: "the active profile", says: (scope) => `Available models · ${profileOf(scope)}`, line: "All settings" },
-  { surface: "Authentication", open: (t) => t.command("auth"), read: "authStatusSnapshot", what: "authentication", says: (scope) => `Profile: ${profileOf(scope)}`, line: "Your providers", leaves: "line", act: ["d"] },
+  { surface: "Authentication", open: (t) => t.command("auth"), read: "authStatusSnapshot", what: "authentication", says: (scope) => `Profile: ${profileOf(scope)}`, line: "API keys and servers", leaves: "line", act: ["d"] },
   { surface: "Active profile", open: (t) => t.command("profile"), read: "authStatusSnapshot", says: (scope) => `${profileOf(scope)} This session`, line: "Active profile", act: ["enter"] },
   { surface: "Models", open: (t) => t.command("model"), read: "modelAssignments", what: "the model assignments", says: (scope) => `model-of-${scope === "work" ? "defaults" : "session"}`, line: "Available models", change: (t) => t.keys("g"), act: ["enter"] },
   { surface: "Built-in instructions", open: async (t) => { await t.command("settings"); await t.type("built-in"); await t.keys("enter") }, read: "promptSections", what: "the text", says: (scope) => `text-of-${scope}`, line: "Finish without asking", retry: "r" },

@@ -168,7 +168,7 @@ test("a server's card offers Disconnect while the profile holds its key, then Re
   const mounted = mountProviderBrowserLogin(undefined, [CORP_ROW])
   try {
     await mounted.ready()
-    assert.match(mounted.text(), /Connected · Responses API/)
+    assert.match(mounted.text(), /corpResponses APIConnected/)
     const header = mounted.elements().find(node => node.tag === "button" && node.textContent.startsWith("corp"))
     assert.ok(header)
     assert.equal(header.properties["aria-expanded"], false)

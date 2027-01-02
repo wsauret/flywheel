@@ -449,109 +449,128 @@ export function ProvidersSheet() {
               <SheetRow label="Profile" mark={shownScope() === "defaults" ? "New sessions" : "This session"} value={state().profile.displayName} onClick={() => client.openSheet("profiles", { kind: "pick-profile" })} />
             </Show>
             <Show when={auth()?.fileAttention}>{(attention) => <div class="sheet-problem" role="status">{authFileRepair(attention())}</div>}</Show>
-            {/* What to review, or why paid use cannot be read, comes and goes on the line of the heading, so it never moves a row that the person is about to press. */}
-            <Show when={state().providers.length > 0}>
-              <div class="sheet-section provider-section">Your providers<span class="provider-review" role="status" title={consentUnavailable()}>{consentUnavailable() ? PAID_USE_UNREADABLE : review(state().pendingCount)}</span></div>
-            </Show>
-            <Show when={state().providers.length + state().add.length > 0} fallback={
+            <Show when={state().sections.length + state().add.length > 0} fallback={
               <SheetRow label="Capabilities" detail="No model providers are configured. Turn one on here." onClick={() => client.openSheet("capabilities")} />
             }>
-              {/* Each auth snapshot builds a new view. Keyed rows update in
-                  place, so a card or box the sheet focused, and the scroll
-                  that shows it, outlive the next snapshot. */}
-              <Key each={state().providers} by={(row) => row.id}>
-                {(provider) => {
-                  const [keyOpen, setKeyOpen] = createSignal(false)
-                  return (
-                    <section class="provider-card" tabIndex={-1} ref={(element) => registerProvider(providerElements, provider().id, element)}>
-                      <div class={provider().keyAction ? "account-card" : "provider-card-head"}>
-                        <ProviderHeading label={providerLabel(provider().name, provider().group)} reading={provider()}
-                          kind={provider().keyAction ? "account" : provider().accounts.length ? "group" : "provider"} expanded={keyOpen()} onToggle={() => setKeyOpen(open => !open)} />
-                        <div class={provider().keyAction ? "account-detail account-card-actions" : "provider-card-actions"} hidden={!!provider().keyAction && !keyOpen()}>
-                          <Show when={provider().keyAction}>
-                            <ModelsButton providerId={provider().id} />
-                            <AccountButton label={provider().keyAction ?? ""} onPress={() => { const found = providerOf(provider().id); if (found) void begin(found) }} />
+              <Key each={state().sections} by="label">
+                {(section, index) => <>
+                  {/* What to review, or why paid use cannot be read, comes and goes on the line of the first heading, so it
+                      never moves a row that the person is about to press. Only a subscription has paid modes, so a count
+                      always stands beside Subscriptions. */}
+                  <div class="sheet-section provider-section">{section().label}<Show when={index() === 0}><span class="provider-review" role="status" title={consentUnavailable()}>{consentUnavailable() ? PAID_USE_UNREADABLE : review(state().pendingCount)}</span></Show></div>
+                  {/* Each auth snapshot builds a new view. Keyed rows update in
+                      place, so a card or box the sheet focused, and the scroll
+                      that shows it, outlive the next snapshot. */}
+                  <Key each={section().providers} by={(row) => row.id}>
+                    {(provider) => {
+                      const [keyOpen, setKeyOpen] = createSignal(false)
+                      const title = () => providerLabel(provider().name, provider().group)
+                      const sole = () => provider().accounts.length === 1
+                      /** What is wrong with the whole provider, under the row that names it. */
+                      const Problems = () => <>
+                        <Show when={provider().source === "misconfigured" && provider().detail}>{(detail) => <p class="account-note">{detail()}</p>}</Show>
+                        <Show when={provider().problem}>{(problem) => <p class="card-problem" role="status">{problem()}</p>}</Show>
+                      </>
+                      return (
+                        <section class="provider-card" tabIndex={-1} ref={(element) => registerProvider(providerElements, provider().id, element)}>
+                          <Show when={provider().accounts.length > 1}>
+                            <div class="provider-group"><ProviderHeading label={title()} /><Problems /></div>
                           </Show>
-                          {/* One button, so the focus stays on it when a Disconnect leaves a server that Remove can take. */}
-                          <Show when={provider().withdrawal}>
-                            {(withdrawal) => (
-                              <AccountButton label={withdrawal()} working={client.actions.working(withdrawal() === "Remove" ? removeServerKey(provider().id) : disconnectKey(provider().id))} onPress={() => {
-                                const { id, name, server, disconnectDetail } = provider()
-                                if (withdrawal() === "Disconnect") disconnect(id, name, disconnectDetail)
-                                else if (server) removeServer(id, server, name)
-                              }} />
-                            )}
-                          </Show>
-                          <Show when={!provider().keyAction}><ModelsButton providerId={provider().id} /></Show>
-                        </div>
-                      </div>
-                      <Show when={provider().source === "misconfigured" && provider().detail}>{(detail) => <p class="account-note">{detail()}</p>}</Show>
-                      <Show when={provider().problem}>{(problem) => <p class="card-problem" role="status">{problem()}</p>}</Show>
-                      <Key each={provider().accounts} by={(row) => JSON.stringify([auth()?.profile.id, row.id])}>
-                        {(account) => {
-                          const profileId = state().profile.id
-                          const [expanded, setExpanded] = createSignal(false)
-                          const pending = createMemo(() => account().modes.some(mode => mode.pending))
-                          createEffect(on(pending, needsAnswer => { if (needsAnswer) setExpanded(true) }))
-                          return (
-                            <article class="account-card">
-                              <ProviderHeading kind="account" label={account().label} reading={account()} expanded={expanded()} onToggle={() => setExpanded(open => !open)} />
-                              <div class="account-detail" hidden={!expanded()}>
-                                <Show when={account().renamable}>
-                                  <SheetRow label="Name">
-                                    <SheetField label="Name" value={account().login.label ?? ""} placeholder="Optional"
-                                      disabled={busy()} waiting={waiting()} working={client.actions.working(renameKey(provider().id, account().login.instanceId))}
-                                      onCommit={(label) => rename(provider().id, account().login, label, profileId)} />
-                                  </SheetRow>
+                          <Show when={provider().accounts.length === 0}>
+                            <div class="account-card">
+                              <ProviderHeading label={title()} note={provider().note} reading={provider()}
+                                disclosure={provider().keyAction ? { expanded: keyOpen(), onToggle: () => setKeyOpen(open => !open) } : undefined} />
+                              <Problems />
+                              <div class="account-detail account-card-actions" hidden={!!provider().keyAction && !keyOpen()}>
+                                <Show when={provider().keyAction}>
+                                  <ModelsButton providerId={provider().id} />
+                                  <AccountButton label={provider().keyAction ?? ""} onPress={() => { const found = providerOf(provider().id); if (found) void begin(found) }} />
                                 </Show>
-                                <Show when={account().problem}>{(problem) => <p class="card-problem" role="status">{problem()}</p>}</Show>
-                                <Show when={account().modes.length > 0}>
-                                  <div class="account-note">{PAID_USE_CONDITION}</div>
-                                  <Key each={account().modes} by={(row) => row.envelopeId}>
-                                    {(mode) => {
-                                      // The answered row keeps the line of its note, so the rows below stay under the pointer.
-                                      const reviewed = createMemo<boolean>(before => before || mode().pending, false)
-                                      const saving = () => client.actions.working(consentKey(mode().envelopeId)) || undefined
-                                      // The label is busy too, because it can show the work without a change of size and a checkbox cannot.
-                                      return <label class="mode-row" classList={{ pending: mode().pending }} aria-busy={saving()}>
-                                        <input
-                                          type="checkbox"
-                                          ref={(element) => registerPaidUseElement(paidUseElementKey(provider().id, account().id, mode().envelopeId), element, () => setExpanded(true))}
-                                          aria-disabled={waiting() || account().modes.some((row) => client.actions.working(consentKey(row.envelopeId))) || undefined}
-                                          aria-busy={saving()}
-                                          checked={mode().checked}
-                                          onChange={(event) => {
-                                            const checked = event.currentTarget.checked
-                                            event.currentTarget.checked = mode().checked
-                                            if (account().modes.some((row) => client.actions.working(consentKey(row.envelopeId)))) return
-                                            void tick(provider().id, account().id, mode().envelopeId, checked)
-                                          }}
-                                        />
-                                        <span class="mode-text">
-                                          <span class="mode-label">{mode().label} <span class="mode-status">{mode().status}</span></span>
-                                          <Show when={mode().details.length > 0}><span class="mode-details">{mode().details.join(" · ")}</span></Show>
-                                          <Show when={reviewed()}><span class="mode-details mode-pending-note" aria-hidden={!mode().pending || undefined}>{PAID_USE_PENDING_NOTE}</span></Show>
-                                        </span>
-                                      </label>
-                                    }}
-                                  </Key>
+                                {/* One button, so the focus stays on it when a Disconnect leaves a server that Remove can take. */}
+                                <Show when={provider().withdrawal}>
+                                  {(withdrawal) => (
+                                    <AccountButton label={withdrawal()} working={client.actions.working(withdrawal() === "Remove" ? removeServerKey(provider().id) : disconnectKey(provider().id))} onPress={() => {
+                                      const { id, name, server, disconnectDetail } = provider()
+                                      if (withdrawal() === "Disconnect") disconnect(id, name, disconnectDetail)
+                                      else if (server) removeServer(id, server, name)
+                                    }} />
+                                  )}
                                 </Show>
-                                <div class="account-card-actions">
-                                  <ModelsButton providerId={provider().id} accountId={account().id} />
-                                  <Show when={account().billingUrl && client.actions.canOpenExternal}>
-                                    <button class="ghost-text" onClick={() => client.actions.openExternal(account().billingUrl ?? "")}>Billing</button>
-                                  </Show>
-                                  <AccountButton label="Sign in again" onPress={() => { const owner = providerOf(provider().id); if (owner) void begin(owner, account().login) }} />
-                                  <AccountButton label="Disconnect" working={client.actions.working(disconnectKey(provider().id, account().login.instanceId))} onPress={() => disconnect(provider().id, account().label, account().disconnectDetail, account().login.instanceId)} />
-                                </div>
+                                <Show when={!provider().keyAction}><ModelsButton providerId={provider().id} /></Show>
                               </div>
-                            </article>
-                          )
-                        }}
-                      </Key>
-                    </section>
-                  )
-                }}
+                            </div>
+                          </Show>
+                          <Key each={provider().accounts} by={(row) => JSON.stringify([auth()?.profile.id, row.id])}>
+                            {(account) => {
+                              const profileId = state().profile.id
+                              const [expanded, setExpanded] = createSignal(false)
+                              const pending = createMemo(() => account().modes.some(mode => mode.pending))
+                              createEffect(on(pending, needsAnswer => { if (needsAnswer) setExpanded(true) }))
+                              return (
+                                <article class="account-card">
+                                  {/* One row for the account whether it stands alone or under the provider's name, so it keeps its
+                                      focus and its open details when another account arrives or leaves. */}
+                                  <ProviderHeading label={sole() ? title() : account().label} note={sole() ? account().label : undefined} reading={account()}
+                                    disclosure={{ expanded: expanded(), onToggle: () => setExpanded(open => !open) }} />
+                                  <Show when={sole()}><Problems /></Show>
+                                  <div class="account-detail" hidden={!expanded()}>
+                                    <Show when={account().renamable}>
+                                      <SheetRow label="Name">
+                                        <SheetField label="Name" value={account().login.label ?? ""} placeholder="Optional"
+                                          disabled={busy()} waiting={waiting()} working={client.actions.working(renameKey(provider().id, account().login.instanceId))}
+                                          onCommit={(label) => rename(provider().id, account().login, label, profileId)} />
+                                      </SheetRow>
+                                    </Show>
+                                    <Show when={account().problem}>{(problem) => <p class="card-problem" role="status">{problem()}</p>}</Show>
+                                    <Show when={account().modes.length > 0}>
+                                      <div class="account-note">{PAID_USE_CONDITION}</div>
+                                      <Key each={account().modes} by={(row) => row.envelopeId}>
+                                        {(mode) => {
+                                          // The answered row keeps the line of its note, so the rows below stay under the pointer.
+                                          const reviewed = createMemo<boolean>(before => before || mode().pending, false)
+                                          const saving = () => client.actions.working(consentKey(mode().envelopeId)) || undefined
+                                          // The label is busy too, because it can show the work without a change of size and a checkbox cannot.
+                                          return <label class="mode-row" classList={{ pending: mode().pending }} aria-busy={saving()}>
+                                            <input
+                                              type="checkbox"
+                                              ref={(element) => registerPaidUseElement(paidUseElementKey(provider().id, account().id, mode().envelopeId), element, () => setExpanded(true))}
+                                              aria-disabled={waiting() || account().modes.some((row) => client.actions.working(consentKey(row.envelopeId))) || undefined}
+                                              aria-busy={saving()}
+                                              checked={mode().checked}
+                                              onChange={(event) => {
+                                                const checked = event.currentTarget.checked
+                                                event.currentTarget.checked = mode().checked
+                                                if (account().modes.some((row) => client.actions.working(consentKey(row.envelopeId)))) return
+                                                void tick(provider().id, account().id, mode().envelopeId, checked)
+                                              }}
+                                            />
+                                            <span class="mode-text">
+                                              <span class="mode-label">{mode().label} <span class="mode-status">{mode().status}</span></span>
+                                              <Show when={mode().details.length > 0}><span class="mode-details">{mode().details.join(" · ")}</span></Show>
+                                              <Show when={reviewed()}><span class="mode-details mode-pending-note" aria-hidden={!mode().pending || undefined}>{PAID_USE_PENDING_NOTE}</span></Show>
+                                            </span>
+                                          </label>
+                                        }}
+                                      </Key>
+                                    </Show>
+                                    <div class="account-card-actions">
+                                      <ModelsButton providerId={provider().id} accountId={account().id} />
+                                      <Show when={account().billingUrl && client.actions.canOpenExternal}>
+                                        <button class="ghost-text" onClick={() => client.actions.openExternal(account().billingUrl ?? "")}>Billing</button>
+                                      </Show>
+                                      <AccountButton label="Sign in again" onPress={() => { const owner = providerOf(provider().id); if (owner) void begin(owner, account().login) }} />
+                                      <AccountButton label="Disconnect" working={client.actions.working(disconnectKey(provider().id, account().login.instanceId))} onPress={() => disconnect(provider().id, account().label, account().disconnectDetail, account().login.instanceId)} />
+                                    </div>
+                                  </div>
+                                </article>
+                              )
+                            }}
+                          </Key>
+                        </section>
+                      )
+                    }}
+                  </Key>
+                </>}
               </Key>
             </Show>
             <div class="sheet-section">Add a provider</div>

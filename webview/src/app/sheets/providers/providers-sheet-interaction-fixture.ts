@@ -312,6 +312,10 @@ export function mountProviderBrowserLogin(deviceCode?: { readonly userCode?: str
       submit(): void {
         invoke(find("form"), "onSubmit", { preventDefault() {} })
       },
+      /** The name rows of the connected providers and their accounts, in the order shown. */
+      rows: () => nodes(root).filter((node) => String(node.properties.class).split(" ").includes("provider-row")),
+      /** The button that opens the details of the provider or account whose text starts with `name`. */
+      row: (name: string) => nodes(root).find((node) => node.tag === "button" && node.properties["aria-expanded"] !== undefined && textContent(node).startsWith(name)),
       /** The rendered card for one provider, by its display name. */
       card: (name: string) => nodes(root).find((node) => node.tag === "section" && node.properties.class === "provider-card" && textContent(node).startsWith(name)),
       /** Publishes an equal auth view built from new objects, as each runtime snapshot is. */

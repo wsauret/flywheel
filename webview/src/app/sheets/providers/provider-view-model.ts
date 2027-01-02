@@ -49,7 +49,8 @@ export function createProviderSheetSource(client: ClientContextValue) {
 export interface ProviderViewState {
   readonly profile: RuntimeAuthView["profile"]
   readonly pendingCount: number
-  readonly providers: readonly ProviderViewProviderRow[]
+  /** The connected providers under their headings. A section that holds none is absent. */
+  readonly sections: readonly { readonly label: string; readonly providers: readonly ProviderViewProviderRow[] }[]
   readonly add: RuntimeAuthView["providers"]
 }
 
@@ -60,6 +61,8 @@ interface ProviderViewProviderRow {
   readonly keyAction?: "Connect" | "Replace key"
   readonly tone: ReturnType<typeof authStatusReading>["tone"]
   readonly status: string
+  /** What tells the provider's own key or server apart: the server's API, then what names the key. */
+  readonly note?: string
   readonly source: RuntimeAuthView["providers"][number]["source"]
   readonly detail?: string
   /** The flywheel.toml entry that the card shows, healthy or misconfigured. */
@@ -109,8 +112,8 @@ export function buildProviderViewState(auth: RuntimeAuthView, order?: Map<string
   const sorted = auth.providers
     .toSorted(compareAuthProviders)
     .map(provider => ({ ...provider, id: provider.providerId }))
-  const { yours, add } = authProviderSections(sorted, auth.subscriptionSpendConsent, order)
-  const providers = yours.map((provider): ProviderViewProviderRow => {
+  const { sections: connected, add } = authProviderSections(sorted, auth.subscriptionSpendConsent, order)
+  const sections = connected.map(({ label, providers }) => ({ label, providers: providers.map((provider): ProviderViewProviderRow => {
     const accounts = provider.accounts.map((account): ProviderViewAccount => {
       const accountCorrelationId = account.accountCorrelationId
       const capability = capabilities.find((candidate) => candidate.providerId === provider.providerId && candidate.accountCorrelationId === accountCorrelationId)
@@ -141,14 +144,15 @@ export function buildProviderViewState(auth: RuntimeAuthView, order?: Map<string
     const holdsCredential = accounts.length === 0 && (provider.source === "stored_key" || provider.source === "oauth" || provider.source === "invalid")
     const withdrawal = provider.server?.removable ? "Remove" as const : holdsCredential ? "Disconnect" as const : undefined
     const state = authStatusReading(provider)
-    const apiNote = serverApiNote(provider.server)
+    const note = [serverApiNote(provider.server), provider.keyHint].filter((part) => part !== undefined).join(" · ")
     return {
       id: provider.providerId,
       name: provider.displayName,
       group: provider.group,
       ...(provider.kind === "subscription" || provider.loginMethod !== "api-key" || provider.source === "misconfigured" ? {} : { keyAction: provider.source === "unconfigured" ? "Connect" : "Replace key" }),
       tone: state.tone,
-      status: [state.text, ...(apiNote === undefined ? [] : [apiNote]), ...(provider.keyHint === undefined ? [] : [provider.keyHint])].join(" · "),
+      status: state.text,
+      ...(note === "" ? {} : { note }),
       source: provider.source,
       ...(provider.detail === undefined ? {} : { detail: provider.detail }),
       ...(provider.server === undefined ? {} : { server: provider.server }),
@@ -157,16 +161,16 @@ export function buildProviderViewState(auth: RuntimeAuthView, order?: Map<string
       disconnectDetail: disconnectConsequence(provider),
       accounts,
     }
-  })
-  const pendingCount = providers.reduce((total, provider) => total + provider.accounts.reduce((accountTotal, account) => accountTotal + account.modes.filter((mode) => mode.pending).length, 0), 0)
-  return { profile: auth.profile, pendingCount, providers, add }
+  }) }))
+  const pendingCount = sections.flatMap(({ providers }) => providers).flatMap(({ accounts }) => accounts).flatMap(({ modes }) => modes).filter((mode) => mode.pending).length
+  return { profile: auth.profile, pendingCount, sections, add }
 }
 
 /** Builds one paid-mode decision from the saved account view. Returns nothing for a hidden control. */
 export function createProviderConsentMutation(snapshot: RuntimeAuthStatusSnapshotResult, providerId: string, accountCorrelationId: string, envelopeId: string, checked: boolean): SubscriptionSpendConsentMutation | undefined {
   const consent = snapshot.auth.subscriptionSpendConsent
   if (consent.kind !== "available") return undefined
-  const visibleAccount = buildProviderViewState(snapshot.auth).providers.find((provider) => provider.id === providerId)?.accounts.find((account) => account.id === accountCorrelationId)
+  const visibleAccount = buildProviderViewState(snapshot.auth).sections.flatMap(({ providers }) => providers).find((provider) => provider.id === providerId)?.accounts.find((account) => account.id === accountCorrelationId)
   if (visibleAccount === undefined) return undefined
   const mode = visibleAccount.modes.find((candidate) => candidate.envelopeId === envelopeId)
   if (mode === undefined) return undefined

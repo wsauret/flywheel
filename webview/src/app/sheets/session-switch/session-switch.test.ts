@@ -93,15 +93,15 @@ test("the slash menu keeps its Settings rows and the highlight while the next ch
 }, "commands"))
 
 test("Authentication keeps its cards while the next chat's accounts are read, and no account control acts", () => mounted(async (page) => {
-  await page.press("Account one")
-  const cards = page.classed("account-card-head")
+  await page.press("ChatGPT")
+  const cards = page.classed("provider-row")
   page.hold("authStatusSnapshot")
   await page.select("b")
-  assertSame(page.classed("account-card-head"), cards)
+  assertSame(page.classed("provider-row"), cards)
   assert.equal(cards[0]?.properties["aria-expanded"], true)
   for (const label of ["Refresh", "Sign in again", "Disconnect", "Available models"]) await page.press(label)
   await page.answer("authStatusSnapshot")
-  assertSame(page.classed("account-card-head"), cards)
+  assertSame(page.classed("provider-row"), cards)
   assert.equal(cards[0]?.properties["aria-expanded"], true)
   assert.deepEqual([page.writes(), page.opened], [[], []])
   await page.press("Disconnect")
@@ -274,7 +274,7 @@ test("Apply to keeps its choices and the chosen one while the next chat's profil
 for (const [surface, label, draft, prepare] of [
   ["profiles", "Profile name", "Defau", async () => {}],
   ["settings", "Copilot limit", "55", (page: Mounted) => page.type("Search settings", "/")],
-  ["providers", "Name", "hal", (page: Mounted) => page.press("Account one")],
+  ["providers", "Name", "hal", (page: Mounted) => page.press("ChatGPT")],
 ] as const) {
   for (const [end, next] of [["fail", "b"], ["fail", "work"], ["answer", "work"]] as const) {
     test(`${surface} saves no half-typed ${label} when the read of ${next} ends with ${end}`, () => mounted(async (page) => {
@@ -305,7 +305,7 @@ for (const [surface, label, draft, prepare] of [
 }
 
 test("a name that the person left while another chat's accounts were read is saved for its own profile when they arrive", () => mounted(async (page) => {
-  await page.press("Account one")
+  await page.press("ChatGPT")
   await page.edit("Name")
   await page.type("Name", "Home")
   page.hold("authStatusSnapshot")

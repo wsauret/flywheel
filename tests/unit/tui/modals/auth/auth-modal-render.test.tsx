@@ -71,7 +71,8 @@ describe("AuthModal list scrolling", () => {
     }
     try {
       await result.renderOnce()
-      expect(result.captureCharFrame()).toContain("Your providers")
+      expect(result.captureCharFrame()).toContain("Subscriptions")
+      if (height >= 40) expect(result.captureCharFrame()).toMatch(/ {2}Subscriptions[^]*Testing[^]* {2}API keys and servers[^]*Exa API Key/)
       harness.modals.input({ name: "up" })
       let maximumScroll = 0
       const selectableCount = harness.modal.authRows().filter((row) => row.kind === "profile" || row.kind === "provider" || row.kind === "account").length
@@ -435,7 +436,7 @@ describe("AuthModal attention footers", () => {
     // An external login names each account by its email and takes no label, so its account row offers no rename.
     const external = { ...multi, id: "claude_agent_sdk" as const, label: "Anthropic Subscription", loginProgram: "Example CLI" }
     const rows = buildAuthRows([singleton, multi, external])
-    const [cursor, setCursor] = createSignal(1)
+    const [cursor, setCursor] = createSignal(rows.findIndex((row) => row.kind === "provider" && row.option.id === singleton.id))
     const result = await testRender(() => createComponent(ThemeProvider, {
       mode: "dark",
       get children() {

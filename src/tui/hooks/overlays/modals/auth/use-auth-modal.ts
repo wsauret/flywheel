@@ -18,6 +18,7 @@ import type { ModalHandle } from "../../../../components/modal-stack.js"
 import { paidModeAwaitsAnswer, type SubscriptionSpendConsentView } from "../../../../../protocol/auth/subscription-spend-consent-protocol-types.js"
 import { SUBSCRIPTION_SPEND_CONSENT_COPY } from "../../../../components/modal/modal-copy.js"
 import { authRowKey, buildAuthRows, buildProviderOptions, isConfigured, nestedAuthViewProviderId, refreshProviderSettings, soleAccount, type AuthRow, type AuthView, type ProviderOption } from "../../../../modals/auth/auth-modal-options.js"
+import { providerNeedsAction } from "../../../../../protocol/client/providers/provider-summary.js"
 import { createAuthModalDisconnect, resolveDisconnect } from "./dialogs/auth-modal-disconnect.js"
 import { createAuthModalServer } from "./dialogs/auth-modal-server.js"
 import { createAuthModalDeviceCodeCopy } from "./login/auth-modal-device-code.js"
@@ -196,7 +197,12 @@ export function useAuthModal(deps: AuthModalDeps): AuthModalHook {
     if (row.kind === "account" || (row.kind === "provider" && !row.add)) providerOfAccount.set(key, row.option.id)
     return key
   }), {
-    initial: () => { const row = authRows().find((candidate) => isSelectable(candidate) && candidate.kind !== "profile"); return row && authRowKey(row) },
+    // A login to repair can stand in a later section, so the list opens on it and not on its first row.
+    initial: () => {
+      const rows = authRows().filter((candidate) => isSelectable(candidate) && candidate.kind !== "profile")
+      const row = rows.find((candidate) => (candidate.kind === "account" || (candidate.kind === "provider" && !candidate.add)) && providerNeedsAction(candidate.option)) ?? rows[0]
+      return row && authRowKey(row)
+    },
     parent: (key) => { const row = authRows().find((candidate) => candidate.kind === "provider" && !candidate.add && candidate.option.id === providerOfAccount.get(key)); return row && authRowKey(row) },
   })
   const highlightedRow = (): AuthRow | undefined => authRows()[listSelection.cursor()]

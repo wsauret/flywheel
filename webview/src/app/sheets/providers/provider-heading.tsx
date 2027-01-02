@@ -1,23 +1,22 @@
 import { Show } from "solid-js"
 import type { authStatusReading } from "../../../../../src/protocol/client/auth/auth-status-state.js"
 
-/** A subscription group identifies its accounts below. An individual account or key opens its own controls. */
+/** The name row of a provider or an account: its name, what tells it apart on a second line, and its state at the right.
+ *  A row with `disclosure` opens the controls below it. A name above several accounts has neither a state nor controls. */
 export function ProviderHeading(props: {
   readonly label: string
-  readonly reading: { readonly status: string; readonly tone: ReturnType<typeof authStatusReading>["tone"] }
-  readonly expanded: boolean
-  readonly onToggle: () => void
-  readonly kind: "account" | "group" | "provider"
+  readonly note?: string | undefined
+  readonly reading?: { readonly status: string; readonly tone: ReturnType<typeof authStatusReading>["tone"] }
+  readonly disclosure?: { readonly expanded: boolean; readonly onToggle: () => void } | undefined
 }) {
-  return <Show when={props.kind === "account"} fallback={
-    <div class="provider-card-title">
-      <span class="provider-card-name">{props.label}</span>
-      <Show when={props.kind === "provider"}><span class="provider-card-status" data-tone={props.reading.tone}>{props.reading.status}</span></Show>
-    </div>
-  }>
-    <button class="account-card-head" type="button" aria-expanded={props.expanded} onClick={props.onToggle}>
-      <span class="account-card-label">{props.label}</span>
-      <span class="account-card-status" data-tone={props.reading.tone}>{props.reading.status}</span>
-    </button>
+  const body = <>
+    <span class="sheet-row-main">
+      <span class="sheet-row-label">{props.label}</span>
+      <Show when={props.note}><span class="sheet-row-detail">{props.note}</span></Show>
+    </span>
+    <Show when={props.reading}>{reading => <span class="sheet-row-value" data-tone={reading().tone}>{reading().status}</span>}</Show>
+  </>
+  return <Show when={props.disclosure !== undefined} fallback={<div class="sheet-row provider-row">{body}</div>}>
+    <button class="sheet-row sheet-row-button provider-row" type="button" aria-expanded={props.disclosure?.expanded} onClick={() => props.disclosure?.onToggle()}>{body}</button>
   </Show>
 }

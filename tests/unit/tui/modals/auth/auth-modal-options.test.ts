@@ -49,7 +49,7 @@ describe("auth modal options", () => {
     const render = (items: typeof options) => buildAuthRows(items, undefined, "New sessions", undefined, undefined, pinned)
     const rows = render(options)
     expect(rows.map(rowKey)).toEqual([
-      "Your providers", "chatgpt", "one", "two", "Add a provider", "chatgpt", "anthropic_api", "openai_api", "google_api", "exa", "add-server",
+      "Subscriptions", "chatgpt", "one", "two", "Add a provider", "chatgpt", "anthropic_api", "openai_api", "google_api", "exa", "add-server",
     ])
     const disconnected = options.map(option => option.id === "chatgpt" ? { ...option, source: "unconfigured" as const, accounts: [] } : option)
     expect(render(disconnected).map(rowKey)).toEqual(rows.slice(4).map(rowKey))
@@ -59,6 +59,30 @@ describe("auth modal options", () => {
     const list = (provider: typeof problem) => buildAuthRows([provider], undefined, "New sessions", undefined, undefined, order).map(rowKey)
     expect(list(problem).slice(2, 4)).toEqual(["two", "one"])
     expect(list({ ...problem, accounts: [...accounts] }).slice(2, 4)).toEqual(["two", "one"])
+  })
+
+  test("lists subscriptions before keys and servers, those that need action first in each, and keeps the order while open", () => {
+    const login = (id: string): AuthProviderAccountStatus => ({ instanceId: id, accountCorrelationId: `opaque-${id}`, identity: id, displayLabel: id, expired: false, source: "oauth" })
+    const subscription = (id: string, overrides: Partial<AuthProviderStatus> = {}) => status(id, { kind: "subscription", source: "oauth", loginMethod: "browser-auth", accounts: [login(id)], ...overrides })
+    const connected = [
+      status("openai_api", { source: "stored_key", statusRank: 1 }),
+      status("exa", { kind: "connect", group: "web", modelCapable: false, source: "stored_key" }),
+      status("ollama", { source: "keyless", loginMethod: "none", statusRank: 2, server: { id: "ollama", section: "local_providers", removable: true } }),
+      status("google_api", { source: "invalid", statusRank: 3 }),
+      subscription("chatgpt", { statusRank: 4 }),
+      subscription("omp_pass", { source: "stored_key", loginMethod: "api-key", statusRank: 5, accounts: [{ ...login("omp_pass"), source: "stored_key", expired: true }] }),
+    ]
+    const order = new Map<string, number>()
+    const list = (statuses: readonly AuthProviderStatus[]) => {
+      const keys = buildAuthRows(buildProviderOptions(statuses), undefined, "New sessions", undefined, undefined, order).map(rowKey)
+      return keys.slice(0, keys.indexOf("Add a provider"))
+    }
+    const subscriptions = ["Subscriptions", "omp_pass", "chatgpt"]
+    const keys = ["API keys and servers", "google_api", "openai_api", "ollama", "exa"]
+    expect(list(connected)).toEqual([...subscriptions, ...keys])
+    expect(list(connected.map(row => row.providerId === "google_api" ? { ...row, source: "stored_key" } : row.providerId === "ollama" ? { ...row, source: "misconfigured" } : row))).toEqual([...subscriptions, ...keys])
+    expect(list(connected.filter(row => row.kind === "subscription"))).toEqual(subscriptions)
+    expect(list(connected.filter(row => row.kind !== "subscription"))).toEqual(keys)
   })
 
   test("offers Add server last also when no model provider is listed", () => {

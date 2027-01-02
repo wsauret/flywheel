@@ -74,7 +74,7 @@ display_name = "LM Studio"
 base_url = "http://localhost:1234/v1"
 ```
 
-In `/auth`, a local provider shows under **Your providers** as `No key needed`. It has no login or logout, so `flywheel auth login --provider <id>` does not apply to it.
+In `/auth`, a local provider shows under **API keys and servers** as `No key needed`. It has no login or logout, so `flywheel auth login --provider <id>` does not apply to it.
 
 Ollama does not report the context window that it serves through its OpenAI-compatible API. Set `context_limit` to the context that your Ollama server serves (for example its `num_ctx` or `OLLAMA_CONTEXT_LENGTH`). Otherwise Flywheel uses its default of 128000 tokens, and a long session can overflow the context that Ollama really serves.
 
@@ -91,7 +91,7 @@ models = ["llama-3.3-70b-versatile", "qwen-2.5-coder-32b"]
 
 ### Store the API key
 
-Keys never go in `flywheel.toml`. When you add a server with **Add server**, Flywheel stores its key for you. For a table that you wrote yourself, open Flywheel, type `/auth`, and your provider appears under **Your providers**. Select it, paste the key, and press Enter. The list shows it as `Connected`. To remove the key, highlight the provider and press `d`.
+Keys never go in `flywheel.toml`. When you add a server with **Add server**, Flywheel stores its key for you. For a table that you wrote yourself, open Flywheel, type `/auth`, and your provider appears under **API keys and servers**. Select it, paste the key, and press Enter. The list shows it as `Connected`. To remove the key, highlight the provider and press `d`.
 
 Instead of the key, you can type `$` and the name of an environment variable, such as `$GROQ_API_KEY`. This works for every provider that takes an API key. Flywheel stores only the name. It reads the variable from its own environment, and else from your login shell, so export it in a startup file such as `~/.zshrc`. On Windows, Flywheel reads only its own environment. When the variable is not set, Flywheel refuses the login and says so. After you change the value, restart Flywheel, because it keeps the value that it read.
 
