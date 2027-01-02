@@ -1,0 +1,18 @@
+tests/helpers/shared-prompt-facts.ts
+  h_4b47e9e4a8b456 50-55
+tests/unit/orchestration/modules/cloud-agents/tool-host/tool-host.test.ts
+  h_4b47e9e4a8b456 174-175,178
+tests/unit/cli/readline-prompt.test.ts
+  h_4b47e9e4a8b456 1,206-214,216-217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "13fddf37b01187e48eb7ffe98f93647cc8b4db6e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
