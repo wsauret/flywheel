@@ -1,0 +1,38 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 171-175
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 22
+src/orchestration/modules/subscription-usage/notification-materializer.ts
+  h_4b47e9e4a8b456 7
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 5,109-112
+src/protocol/modules/subscription-usage/windows.ts
+  h_4b47e9e4a8b456 1-207
+src/tui/modules/subscription-usage/modal.tsx
+  h_4b47e9e4a8b456 10-11,279,288
+tests/unit/protocol/modules/subscription-usage/windows-headline.test.ts
+  h_4b47e9e4a8b456 1-49
+tests/unit/protocol/modules/subscription-usage/windows-history-series.test.ts
+  h_4b47e9e4a8b456 3-4,35,44-45
+tests/unit/tui/modules/subscription-usage/modal.test.tsx
+  h_4b47e9e4a8b456 156,174-175,183-196
+tests/unit/tui/usage-fixtures.ts
+  h_4b47e9e4a8b456 19
+webview/src/modules/subscription-usage/sheet.tsx
+  h_4b47e9e4a8b456 9-10,209
+webview/src/modules/subscription-usage/usage-format.test.ts
+  h_4b47e9e4a8b456 17,49,52-53,57,62,64,70,76-78,87,100,106-109,111-122,127,129,132
+webview/src/modules/subscription-usage/usage-format.ts
+  h_4b47e9e4a8b456 3-4,96-101,110-115,157,160,174
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "e33dddc2c25ceb728d22ad56a9c62c6badf257f4",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
