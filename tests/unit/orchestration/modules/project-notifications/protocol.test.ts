@@ -38,7 +38,7 @@ function serviceOver(modules: ModuleServices, calls: string[], enabledModuleIds:
     manager,
     sessionStore,
     definitions: repoDefinitions(),
-    onStored: () => () => {},
+    onStored: () => () => {}, onSelectionChanged: () => () => {},
     publish: bus.publish,
     snapshotPosition(scope) {
       calls.push("anchor")

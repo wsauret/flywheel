@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test"
 import { spinnerPattern } from "../../../../../helpers/tui-render.js"
 import { RGBA } from "@opentui/core"
-import type { ModuleComposerStatus } from "../../../../../../src/protocol/protocol-module.js"
+import type { ModuleComposerStatus, ModuleRowAction } from "../../../../../../src/protocol/protocol-module.js"
+import type { ReviewTotals } from "../../../../../../src/protocol/modules/review/index.js"
+import { moduleDomainReader } from "../../../../../../src/protocol/client/modules/module-domain.js"
 import { defineProtocolModule } from "../../../../../../src/protocol/protocol-module.js"
 import { moduleComposerStatus } from "../../../../../../src/protocol/modules.js"
 import { computeComposerBorderLayout } from "../../../../../../src/tui/components/composer/frame/composer-border-layout.js"
@@ -16,11 +18,11 @@ import { contrastRatio } from "../../../../../../src/protocol/settings/color-con
 import { baseInput, primary, resolvedTheme, renderPromptLabelsFrame, renderStatusFrame, sameColor, spanColor } from "./prompt-border-fixtures.js"
 
 describe("computeComposerBorderLayout", () => {
-  it("renders a synthetic registered composer contribution with styled suffix and no phantom click target", async () => {
+  it("renders a synthetic registered composer contribution with styled parts and no phantom click target", async () => {
     const module = defineProtocolModule({ id: "development", domains: [], composer: { status: () => [
-      { id: "synthetic", text: "Peer ready", suffix: { text: "verified", tone: "success" as const } },
+      { parts: [{ text: "Peer ready" }, { text: "verified", tone: "success" as const }] },
     ] } })
-    const labels = moduleComposerStatus(() => undefined, undefined, "terminal", [module])
+    const labels = moduleComposerStatus(() => undefined, undefined, [module])
     let actions = 0
     const result = await renderPromptLabelsFrame({ theme: resolvedTheme, modelLabel: "model-x", hints: [], composerStatus: labels, onModuleAction: () => { actions++ } })
     try {
@@ -31,21 +33,47 @@ describe("computeComposerBorderLayout", () => {
       const line = result.captureCharFrame().split("\n")[0]!
       await result.mockMouse.click(line.indexOf("Peer ready"), 0)
       expect(actions).toBe(0)
-      expect(moduleComposerStatus(() => undefined, [], "terminal", [module])).toEqual([])
+      expect(moduleComposerStatus(() => undefined, [], [module])).toEqual([])
     } finally { result.renderer.destroy() }
   })
 
-  it("dismisses the update from its own prompt-border target beside remote and the model", async () => {
+  it("shows the size of the changes left of the model in the diff colors, opens Review on a click, and drops the whole label without room", async () => {
+    const labels = (totals: ReviewTotals | null) => moduleComposerStatus(moduleDomainReader(domain => domain.domain === "review_totals" ? { totals } : undefined), ["review"])
+    const shown = labels({ files: 3, additions: 42, deletions: 7 })
+    const actions: ModuleRowAction[] = []
+    const result = await renderPromptLabelsFrame({ theme: resolvedTheme, modelLabel: "model-x", hints: [], composerStatus: shown, onModuleAction: action => { actions.push(action) } })
+    try {
+      await result.renderOnce()
+      const line = result.captureCharFrame().split("\n")[0]!
+      expect(line).toContain(" review +42 −7 ── model-x ")
+      const spans = result.captureSpans()
+      for (const [text, color] of [["review", resolvedTheme.textMuted], ["+42", resolvedTheme.success], ["−7", resolvedTheme.error]] as const) {
+        expect(sameColor(spanColor(spans, text)!, color)).toBe(true)
+      }
+      for (const text of ["review", "−7"]) await result.mockMouse.click(line.indexOf(text), 0)
+      expect(actions).toEqual([{ kind: "surface", id: "review" }, { kind: "surface", id: "review" }])
+    } finally { result.renderer.destroy() }
+    // 5 margin + 13 model + 4 separator + 13 label = 35 columns exactly.
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 35, composerStatus: shown }).composerStatus).toEqual(shown)
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 34, composerStatus: shown })).toMatchObject({ composerStatus: [], modelLabel: "claude-opus-4" })
+    const text = (totals: ReviewTotals | null) => labels(totals).map(({ parts }) => parts.map(part => part.text).join(" "))
+    expect(text({ files: 1, additions: 0, deletions: 4 })).toEqual(["review −4"])
+    expect(text({ files: 2, additions: 0, deletions: 0 })).toEqual(["review 2 files"])
+    expect(text({ files: 0, additions: 0, deletions: 0 })).toEqual([])
+    expect(text(null)).toEqual([])
+  })
+
+  it("dismisses the update from its own prompt-border target beside a module label and the model", async () => {
     let dismissals = 0
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme, width: 100, modelLabel: "model-x", hints: [],
-      update: { label: "✓ Update installed · Restart to update ×", tone: "success" }, composerStatus: [{ id: "synthetic", text: "remote control", suffix: { text: "✓", tone: "success" }, action: { kind: "surface", id: "synthetic-details" } }],
+      update: { label: "✓ Update installed · Restart to update ×", tone: "success" }, composerStatus: [{ parts: [{ text: "peer control" }, { text: "✓", tone: "success" }], action: { kind: "surface", id: "synthetic-details" } }],
       onDismissUpdate: () => { dismissals++ },
     })
     try {
       await result.renderOnce()
       const line = result.captureCharFrame().split("\n")[0]!
-      expect(line).toContain("✓ Update installed · Restart to update × ── remote control ✓ ── model-x")
+      expect(line).toContain("✓ Update installed · Restart to update × ── peer control ✓ ── model-x")
       await result.mockMouse.click(line.indexOf("model-x"), 0)
       expect(dismissals).toBe(0)
       await result.mockMouse.click(line.indexOf("Update installed"), 0)
@@ -84,50 +112,50 @@ describe("computeComposerBorderLayout", () => {
       result.renderer.destroy()
     }
   })
-  it("opens the remote and active-model controls once and shows subtle hover chrome", async () => {
-    let remoteOpens = 0
+  it("opens the module and active-model controls once and shows subtle hover chrome", async () => {
+    let moduleOpens = 0
     let modelOpens = 0
     let parentFocuses = 0
     const result = await renderPromptLabelsFrame({
       theme: resolvedTheme,
       modelLabel: "claude-opus-4",
-      composerStatus: [{ id: "synthetic", text: "remote control", suffix: { text: "✓", tone: "success" }, action: { kind: "surface", id: "synthetic-details" } }],
+      composerStatus: [{ parts: [{ text: "peer control" }, { text: "✓", tone: "success" }], action: { kind: "surface", id: "synthetic-details" } }],
       hints: [],
-      onModuleAction: (action) => { expect(action).toEqual({ kind: "surface", id: "synthetic-details" }); remoteOpens++ },
+      onModuleAction: (action) => { expect(action).toEqual({ kind: "surface", id: "synthetic-details" }); moduleOpens++ },
       onOpenModel: () => { modelOpens++ },
       onMouseDown: () => { parentFocuses++ },
     })
     try {
       await result.renderOnce()
       const line = result.captureCharFrame().split("\n")[0]!
-      const remoteColumn = line.indexOf("remote control")
+      const moduleColumn = line.indexOf("peer control")
       const modelColumn = line.indexOf("claude-opus-4")
-      expect(line).toContain(" remote control ✓ ── claude-opus-4 ")
+      expect(line).toContain(" peer control ✓ ── claude-opus-4 ")
       const originalSpans = result.captureSpans()
-    expect(sameColor(spanColor(originalSpans, "remote control")!, resolvedTheme.textMuted)).toBe(true)
+    expect(sameColor(spanColor(originalSpans, "peer control")!, resolvedTheme.textMuted)).toBe(true)
     expect(sameColor(spanColor(originalSpans, "✓")!, resolvedTheme.success)).toBe(true)
     expect(sameColor(spanColor(originalSpans, "claude-opus-4")!, resolvedTheme.textMuted)).toBe(true)
-      await result.mockMouse.moveTo(remoteColumn, 0)
+      await result.mockMouse.moveTo(moduleColumn, 0)
       await result.renderOnce()
       const hoveredSpans = result.captureSpans()
       expect(result.captureCharFrame().split("\n")[0]).toBe(line)
-      expect(sameColor(spanColor(hoveredSpans, "remote control")!, spanColor(originalSpans, "remote control")!)).toBe(true)
+      expect(sameColor(spanColor(hoveredSpans, "peer control")!, spanColor(originalSpans, "peer control")!)).toBe(true)
       expect(sameColor(spanColor(hoveredSpans, "✓")!, spanColor(originalSpans, "✓")!)).toBe(true)
       expect(hoveredSpans.lines[0]?.spans.some((span) =>
-        span.text.includes("remote control") && sameColor(span.bg, resolvedTheme.backgroundRaised)
+        span.text.includes("peer control") && sameColor(span.bg, resolvedTheme.backgroundRaised)
       )).toBe(true)
-      for (const column of [remoteColumn - 1, remoteColumn, remoteColumn + "remote control ✓".length - 1, remoteColumn + "remote control ✓".length]) {
+      for (const column of [moduleColumn - 1, moduleColumn, moduleColumn + "peer control ✓".length - 1, moduleColumn + "peer control ✓".length]) {
         await result.mockMouse.click(column, 0)
       }
       for (const column of [modelColumn - 1, modelColumn, modelColumn + "claude-opus-4".length - 1, modelColumn + "claude-opus-4".length]) {
         await result.mockMouse.click(column, 0)
       }
-      expect(remoteOpens).toBe(4)
+      expect(moduleOpens).toBe(4)
       expect(modelOpens).toBe(4)
       expect(parentFocuses).toBe(0)
 
-      await result.mockMouse.click(remoteColumn + "remote control ✓".length + 1, 0)
-      expect(remoteOpens).toBe(4)
+      await result.mockMouse.click(moduleColumn + "peer control ✓".length + 1, 0)
+      expect(moduleOpens).toBe(4)
     } finally {
       result.renderer.destroy()
     }
@@ -241,11 +269,11 @@ describe("computeComposerBorderLayout", () => {
     }
   })
 
-  it("measures the remote chip with its check mark when deciding whether it fits", () => {
-    const chip: ModuleComposerStatus = { id: "synthetic", text: "remote control", suffix: { text: "✓", tone: "success" } }
-    // 5 margin + 13 model + 4 separator + 16 chip = 38 columns exactly.
-    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 38, composerStatus: [chip] }).composerStatus).toEqual([chip])
-    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 37, composerStatus: [chip] }).composerStatus).toEqual([])
+  it("measures every part of a module label when deciding whether it fits", () => {
+    const chip: ModuleComposerStatus = { parts: [{ text: "peer control" }, { text: "✓", tone: "success" }] }
+    // 5 margin + 13 model + 4 separator + 14 label = 36 columns exactly.
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 36, composerStatus: [chip] }).composerStatus).toEqual([chip])
+    expect(computeComposerBorderLayout({ ...baseInput, terminalWidth: 35, composerStatus: [chip] }).composerStatus).toEqual([])
   })
 
   it("renders prompt-border status without footer parentheses or ellipses", async () => {

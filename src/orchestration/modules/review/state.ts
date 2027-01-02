@@ -1,20 +1,18 @@
 import { createKeyedLanes } from "../../../infra/async/ordered-lane.js"
 import { createEventProjection, parseProjectionFact } from "../../../infra/substrate/projection/event-projection.js"
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js"
-import type { StoredAttachment } from "../../../infra/substrate/stored-images.js"
 import type { AsyncEventStateReadSurface, StoredFact } from "../../../infra/substrate/store/event-store-types.js"
 import type { ReviewAnchor } from "../../../protocol/modules/review/anchors.js"
 import type { ReviewAction, ReviewComment, ReviewFinishRequest, ReviewResult, ReviewViewState } from "../../../protocol/modules/review/index.js"
 import type { ModuleProtocolServices } from "../../app-service/module-protocol-host.js"
 import { parseReviewFact, recordReview, reviewFactTypes, type ReviewChange } from "./facts.js"
-import type { ReviewedFile } from "./git/frames.js"
+import { afterReview, NOTHING_REVIEWED, type Checkpoint, type FinishedReview } from "./git/checkpoint.js"
 import type { ReviewSource } from "./ownership.js"
 import { deliverDrafts } from "./send.js"
 
-interface ReviewHistory {
+interface ReviewHistory extends Pick<Checkpoint, "reviewed" | "points"> {
   readonly sources: readonly ReviewSource[]
   readonly warnings: readonly string[]
-  readonly reviewed: readonly ReviewedFile[]
   readonly view: ReviewViewState
   /** A delayed retry of Add must not recreate a removed comment. */
   readonly removed: ReadonlySet<string>
@@ -33,16 +31,8 @@ function advance(history: ReviewHistory, event: StoredFact): ReviewHistory {
     }
     case "review.warning.recorded":
       return warnings.includes(fact.payload.warning) ? history : { ...history, warnings: [...warnings, fact.payload.warning] }
-    case "review.finished": {
-      const versions = new Map<string, ReviewedFile>()
-      const packs = new Map(fact.payload.packs.map(pack => [pack.marker, pack]))
-      for (const file of history.reviewed) versions.set(`${file.repositoryId}\0${file.path}`, file)
-      for (const file of fact.payload.files) {
-        const pack = packs.get(file.repositoryId)
-        versions.set(`${file.repositoryId}\0${file.path}`, pack ? { ...file, pack } : file)
-      }
-      return { ...history, reviewed: [...versions.values()], view: { ...view, revision, checkpoint: revision } }
-    }
+    case "review.finished":
+      return { ...history, ...afterReview(history, fact.payload), view: { ...view, revision, checkpoint: revision } }
     case "review.comment.added":
       return withComments([...view.comments, { ...fact.payload, revision, sent: false, resolved: false }])
     case "review.comment.edited":
@@ -62,7 +52,7 @@ export function heldReview(reader: AsyncEventStateReadSurface, sessionId: string
   const key = `review:${sessionId}`
   return heldProjection(reader, key, () => createEventProjection<ReviewHistory>(reader, {
     name: key, aggregateId: `session:${sessionId}`, factTypes: reviewFactTypes,
-    initialState: () => ({ sources: [], warnings: [], reviewed: [], removed: new Set(), view: { revision: 0, checkpoint: null, comments: [] } }),
+    initialState: () => ({ sources: [], warnings: [], ...NOTHING_REVIEWED, removed: new Set(), view: { revision: 0, checkpoint: null, comments: [] } }),
     reduce: advance,
   }))
 }
@@ -120,8 +110,8 @@ export function createReviewState(services: Services) {
   }
   return {
     snapshot: (sessionId: string) => run(sessionId),
-    finish: (request: ReviewFinishRequest, reviewed: readonly ReviewedFile[], packs: readonly StoredAttachment[]) => run(request.sessionId, ({ view }) =>
-      view.checkpoint === request.checkpoint ? { type: "review.finished", payload: { files: reviewed, packs } } : stale),
+    finish: (request: ReviewFinishRequest, finished: FinishedReview) => run(request.sessionId, ({ view }) =>
+      view.checkpoint === request.checkpoint ? { type: "review.finished", payload: finished } : stale),
     comment: (sessionId: string, action: ReviewAction, anchor?: ReviewAnchor) => run(sessionId, history => changeComment(history, action, anchor)),
     sendReview: (sessionId: string, revision: number) => run(sessionId, revision),
   }

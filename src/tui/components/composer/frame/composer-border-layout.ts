@@ -11,11 +11,6 @@ import { keyHintPlainText, PROMPT_LABEL_SEPARATOR, type KeyHintSpec } from "./ke
  *  renderer then suppresses entirely instead of degrading. */
 const BORDER_LABEL_MARGIN = 5
 
-/** Complete label width, including separately styled metadata. */
-function composerStatusText(label: ModuleComposerStatus): string {
-  return label.suffix ? `${label.text} ${label.suffix.text}` : label.text
-}
-
 /** The label that names how many other chats need the person, by a question
  *  or by a stop that the person has not read, or none when no other chat does. */
 export function needsYouCountLabel(count: number): string | undefined {
@@ -94,7 +89,7 @@ export function composerTopLabels(input: Pick<ComposerBorderLayoutInput, "termin
   const modelLabel = (!input.update || update) && input.modelLabel && fits(input.modelLabel) ? input.modelLabel : undefined
   const needsYouText = needsYouCountLabel(input.needsYouCount ?? 0)
   const needsYouLabel = needsYouText && fits(needsYouText) ? needsYouText : undefined
-  const composerStatus = (input.composerStatus ?? []).filter((label) => fits(composerStatusText(label)))
+  const composerStatus = (input.composerStatus ?? []).filter(({ parts }) => fits(parts.map(({ text }) => text).join(" ")))
   return { agents, modelLabel, update, composerStatus, ...(commandsLabel ? { commandsLabel } : {}), ...(needsYouLabel ? { needsYouLabel } : {}) }
 }
 

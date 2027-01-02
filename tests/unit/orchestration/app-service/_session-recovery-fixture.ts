@@ -143,7 +143,7 @@ export async function interruptChild(ctx: SupervisorTestContext, writer: AsyncEv
     sessionStore: ctx.sessionStore,
     interruptSession: (id) => supervisor.interruptSession(id, "person"),
     definitions: repoDefinitions(),
-    onStored: () => () => {},
+    onStored: () => () => {}, onSelectionChanged: () => () => {},
     publish: bus.publish,
     snapshotPosition: bus.snapshotPosition,
     hasLiveSession: () => false,

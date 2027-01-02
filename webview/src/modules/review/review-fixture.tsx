@@ -1,13 +1,16 @@
 import { createComponent, createRoot, createSignal } from "solid-js"
 
 import { createElement, insert, nodes, textContent, withPointer } from "../../test-support/render-ownership-host-fixture.js"
-import type { ReviewComment, ReviewFile, ReviewViewState } from "../../../../src/protocol/modules/review/index.js"
+import type { ReviewComment, ReviewFile, ReviewTotals, ReviewViewState } from "../../../../src/protocol/modules/review/index.js"
 import { parsePatch } from "../../../../src/protocol/git/diff/patch.js"
 import { ClientContext } from "../../app/client-context.js"
-import { fakeClient, fakeClientActions, fakeViewState } from "../../app/client-context-fixture.js"
+import { fakeClient, fakeClientActions, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
 import { fakeRuntimeConnection, type FakeConnectionScript } from "../../test-support/runtime-connection-fixture.js"
 import { ReviewWorkspace } from "./workspace.js"
 import { ReviewPane } from "./review-pane.js"
+import { reviewWeb } from "./index.js"
+import { ModuleComposerRows } from "../../app/screens/module-strips.js"
+import type { ModuleId } from "../../../../src/protocol/runtime/module-ids.js"
 
 const ROW = 20
 const HEADER = 40
@@ -159,6 +162,25 @@ export function mountReview(patch: string, pointer: "fine" | "coarse" = "fine") 
     text: () => textContent(root),
     refresh: (next: string) => { layout(); page.setFiles([{ path: "src/a.ts", patch: next }]) },
   }
+}
+
+/** Mounts the slot above the message box as the composer does, with Review as its module. */
+export function mountTotalsRow() {
+  return createRoot(dispose => {
+    const root = createElement("root")
+    const [state, setState] = createSignal(fakeViewState({ sessionId: "chat" }))
+    const opened: string[] = []
+    const client = fakeClient({ state, modules: [reviewWeb], openSurface: id => { opened.push(id) } })
+    insert(root, <ClientContext.Provider value={client}><ModuleComposerRows /></ClientContext.Provider>)
+    return {
+      dispose, opened,
+      publish: (totals: ReviewTotals | null) => setState(old => ({ ...old, modules: { ...old.modules, review_totals: { totals } } })),
+      enable: (moduleIds: readonly ModuleId[]) => setState(old => ({ ...old, settings: fakePanelSettings({ moduleIds }) })),
+      row: () => nodes(root).find(node => node.tag === "button"),
+      /** The row's words with the class of each. */
+      words: () => nodes(root).filter(node => node.tag === "span").map(node => [node.properties.class, textContent(node)]),
+    }
+  })
 }
 
 /** Exercise the workspace through its shared runtime adapter, including the delayed patch queue. */

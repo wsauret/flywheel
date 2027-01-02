@@ -23,6 +23,7 @@ async function withQuestion(blocks: AnyBlock[] = [explanation, { ...question, ti
     alpha.queries.persistentSnapshot = () => ({ mode: null, snapshotPosition: 0 })
     const emptyView = () => ({ view: null, snapshotPosition: 0 })
     alpha.queries.reviewSnapshot = emptyView
+    alpha.queries.reviewTotalsSnapshot = () => ({ totals: null, snapshotPosition: 0 })
     alpha.queries.sideQuestionSnapshot = emptyView
     alpha.queries.sideQuestionRequestSnapshot = emptyView
     alpha.queries.questionSnapshot = ({ sessionIds }) => ({ views: sessionIds.map(sessionId => ({ sessionId, view: sessionId === "older" ? question : null })), snapshotPosition: 0 })

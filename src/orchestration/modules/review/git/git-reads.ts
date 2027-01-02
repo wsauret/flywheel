@@ -1,7 +1,8 @@
 import type { OwnedCommandRunner } from "../../../../infra/owned-command.js"
 import type { ChangedFile, ChangedFiles } from "../../../../protocol/git/diff/tree-model.js"
+import type { ReviewTotals } from "../../../../protocol/modules/review/index.js"
 import { changedFiles, nameStatus, numStats } from "./git-parse.js"
-import { Git, GitRefused, type GitRefusal } from "./git-run.js"
+import { Git, GitRefused, LIST_MAX_BYTES, type GitRefusal } from "./git-run.js"
 import { grouped, innermostOf, newFolderCandidates, underAny } from "./new-folders.js"
 
 /** What a review reads from Git. Each read starts its own bounded processes, answers a refusal with its reason, and
@@ -11,8 +12,6 @@ import { grouped, innermostOf, newFolderCandidates, underAny } from "./new-folde
 export const COMMITS_MAX = 200
 const FILES_MAX = 3_000
 export const PATCH_MAX_BYTES = 1024 * 1024
-
-export const LIST_MAX_BYTES = 8 * 1024 * 1024
 
 export type GitAnswer<Value> =
   | { readonly ok: true; readonly value: Value }
@@ -37,6 +36,8 @@ export interface GitReads {
   /** The files that `range` changes, only those under `folder` when it is given. A folder that the range makes with
    *  `NEW_FOLDER_FILES` files or more stands in `folders` in place of its files. */
   files(root: string, range: ReviewRange, signal: AbortSignal, folder?: string): Promise<GitAnswer<ChangedFiles>>
+  /** The size of all that `range` changes, with no list of its files. */
+  totals(root: string, range: ReviewRange, signal: AbortSignal): Promise<GitAnswer<ReviewTotals>>
   /** The patch of one file that `files` answered, with every line of the file as context when `whole` is true. */
   patch(root: string, range: ReviewRange, file: PatchedFile, signal: AbortSignal, whole?: boolean): Promise<GitAnswer<FilePatch>>
 }
@@ -52,6 +53,7 @@ export function createGitReads(command: OwnedCommandRunner, isolated?: { readonl
   }
   return {
     files: (root, range, signal, folder) => read(root, signal, (git) => filesOf(git, range, folder)),
+    totals: (root, range, signal) => read(root, signal, (git) => totalsOf(git, range)),
     patch: (root, range, file, signal, whole = false) => read(root, signal, (git) => patchOf(git, range, file, whole)),
   }
 }
@@ -86,6 +88,13 @@ async function filesOf(git: Git, range: ReviewRange, folder: string | undefined)
     folders: folders.slice(0, FILES_MAX),
     cut: files.length > FILES_MAX || folders.length > FILES_MAX || statuses.cut || counts.cut,
   }
+}
+
+/** Git leaves out a count that is zero, and prints nothing for equal trees. */
+async function totalsOf(git: Git, range: ReviewRange): Promise<ReviewTotals> {
+  const { stdout } = await git.run([...DIFF, "--shortstat", ...endsOf(range), "--"], 1024)
+  const count = (unit: string) => Number(new RegExp(`(\\d+) ${unit}`).exec(stdout)?.[1] ?? 0)
+  return { files: count("file"), additions: count("insertion"), deletions: count("deletion") }
 }
 
 /** The whole records of a command whose records end with a NUL. */

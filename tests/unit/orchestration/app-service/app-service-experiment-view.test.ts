@@ -37,7 +37,7 @@ function experimentsServices(liveIds: string[]) {
     projectionReader: asAsyncEventReadSurface(reader),
     eventWriter: asAsyncEventWriter(createMemoryStore([])),
     manager: fakeManager(),
-    eventStore: asAsyncEventReadSurface(reader), sessionStore: store, definitions: repoDefinitions(), onStored: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition, modules: NO_MODULE_SERVICES, enabled: () => true,
+    eventStore: asAsyncEventReadSurface(reader), sessionStore: store, definitions: repoDefinitions(), onStored: () => () => {}, onSelectionChanged: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition, modules: NO_MODULE_SERVICES, enabled: () => true,
     interruptSession: async () => false,
     hasLiveSession: (sessionId) => store.has(sessionId),
     backgroundQuery: async () => { throw new Error("Unexpected background query") },

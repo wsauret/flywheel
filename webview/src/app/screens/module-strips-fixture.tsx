@@ -16,6 +16,7 @@ export function mountModuleStrips(modules: readonly WebModule[]) {
     insertNode(composer, createTextNode("composer"))
     insertNode(root, composer)
     insert(root, createComponent(ModuleStrips, {
+      slot: "strip",
       modules,
       get enabled() { return enabled() },
       sessionId: "chat-1",

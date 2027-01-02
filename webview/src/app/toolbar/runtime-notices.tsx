@@ -2,9 +2,6 @@ import { createSignal, For, Index, onCleanup, Show } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { webModuleEnabled, type WebModule } from "../../web-module.js"
 
-import { pageDomainReader } from "../../client/domains/module-domain-views.js"
-import { moduleComposerStatus } from "../../../../src/protocol/modules.js"
-import type { ModuleComposerStatus } from "../../../../src/protocol/protocol-module.js"
 import { runtimeFaultCopy, type FaultReach } from "../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"
 import { useClient } from "../client-context.js"
 import { backgroundReads } from "../../../../src/protocol/client/runtime/background-reads.js"
@@ -36,22 +33,4 @@ export function BackgroundNotice() {
   return <Show when={client.state().health.kind === "healthy"}>
     <p class="background-notice" role="status"><Show when={failing()}><span>Some views could not load. Flywheel keeps trying.</span></Show></p>
   </Show>
-}
-
-/** The enabled modules' composer labels, as chips in the toolbar. */
-export function ComposerStatus() {
-  const client = useClient()
-  const labels = () => moduleComposerStatus(pageDomainReader(client.state), client.state().settings?.moduleIds, "webview")
-  const run = (label: ModuleComposerStatus) => {
-    if (label.action?.kind === "surface") client.openSurface(label.action.id)
-    else if (label.action?.kind === "command") client.actions.invokeCommand(label.action.id)
-  }
-  return <>
-    <For each={labels()}>{(label) => {
-      const text = () => <>{label.text}<Show when={label.suffix}>{(suffix) => <> <span class={`connection-${suffix().tone ?? "plain"}`}>{suffix().text}</span></>}</Show></>
-      return <Show when={label.action} fallback={<span class={`connection connection-${label.tone ?? "plain"}`} data-module-status={label.id}>{text()}</span>}>
-        <button class={`connection connection-${label.tone ?? "plain"}`} data-module-status={label.id} aria-busy={(label.action?.kind === "command" && client.actions.commandWorking(client.state().sessionId, label.action.id)) || undefined} onClick={() => run(label)}>{text()}</button>
-      </Show>
-    }}</For>
-  </>
 }

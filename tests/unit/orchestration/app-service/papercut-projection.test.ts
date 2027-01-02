@@ -93,7 +93,7 @@ function countOver(deps: {
     manager: fakeManager(),
     sessionStore: fakeSessionStore(new Map()),
     definitions: repoDefinitions(),
-    onStored: deps.onStored,
+    onStored: deps.onStored, onSelectionChanged: () => () => {},
     publish: deps.publish,
     snapshotPosition: () => 0,
     hasLiveSession: () => false,
@@ -230,7 +230,7 @@ describe("papercut app-service query", () => {
     const projections = fakeProjections()
     const configView = { ...projections.config.view(), diagnostics: [] }
     const moduleProtocol = composeModuleProtocolRuntimes([papercutsModule], {
-      eventStore: asAsyncEventReadSurface(primary), sessionStore, definitions: repoDefinitions(), onStored: primary.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
+      eventStore: asAsyncEventReadSurface(primary), sessionStore, definitions: repoDefinitions(), onStored: primary.onStored, onSelectionChanged: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
       projectionReader: asAsyncEventReadSurface(primary),
       eventWriter: asAsyncEventWriter(primary),
       manager,

@@ -19,6 +19,10 @@ describe("the output of Git", () => {
     expect(counts.get("logo.png")).toEqual({ additions: undefined, deletions: undefined })
   })
 
+  test("counts read under a path that holds tabs", () => {
+    expect([...numStats("3\t1\ta\tb\t\0")]).toEqual([["a\tb\t", { additions: 3, deletions: 1 }]])
+  })
+
   test("statuses and counts merge into files in path order", () => {
     expect(changedFiles(
       [
@@ -41,5 +45,6 @@ test("the copied parser is the pinned upstream file with only its listed edits",
     ["import { epochOf } from \"@earendil-works/pi-roam/v1\";\nimport type { ChangedFile, FileStatus, Revision } from \"@earendil-works/pi-roam/v1/vcs\";\n\n/** The `log --format` that `logRevisions` reads: hash, short hash, author, author time, subject, a record end. */\nexport const LOG_FORMAT = \"--format=%H%x00%h%x00%an%x00%at%x00%s%x1e\";\n\n/** The commits `git log` printed with `LOG_FORMAT`, in its order (newest first). */\nexport function logRevisions(stdout: string): Revision[] {\n\tconst revisions: Revision[] = [];\n\tfor (const record of stdout.split(\"\\x1e\")) {\n\t\tconst fields = record.replace(/^\\n/, \"\").split(\"\\0\");\n\t\tif (fields.length < 5) continue;\n\t\tconst [revision, short, author, at, title] = fields as [string, string, string, string, string];\n\t\trevisions.push({\n\t\t\trevision,\n\t\t\tkind: \"commit\",\n\t\t\tshort: short.slice(0, 40),\n\t\t\ttitle: title.slice(0, 500),\n\t\t\tauthor: author.slice(0, 200),\n\t\t\tat: epochOf(Number(at) * 1000),\n\t\t});\n\t}\n\treturn revisions;\n}\n\n", "import type { ChangedFile, FileStatus } from \"../../../../protocol/git/diff/tree-model.js\";\n\n"],
     ["const STATUS_OF: Readonly<Record<string, FileStatus>> = {\n\tA: \"added\",\n\tM: \"modified\",\n\tD: \"deleted\",\n\tT: \"typechange\",\n\tU: \"modified\",\n};", "const STATUS_OF: ReadonlyMap<string, FileStatus> = new Map<string, FileStatus>([\n\t[\"A\", \"added\"],\n\t[\"M\", \"modified\"],\n\t[\"D\", \"deleted\"],\n\t[\"T\", \"typechange\"],\n\t[\"U\", \"modified\"],\n]);"],
     ["STATUS_OF[letter ?? \"\"]", "STATUS_OF.get(letter ?? \"\")"],
+    ["const [added = \"\", deleted = \"\", inline = \"\"] = head.split(\"\\t\");", "const [added = \"\", deleted = \"\", ...rest] = head.split(\"\\t\");\n\t\tconst inline = rest.join(\"\\t\");"],
   ])
 })

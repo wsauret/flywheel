@@ -26,6 +26,7 @@ interface GitOutput {
 }
 
 const GIT_TIMEOUT_MS = 15_000
+export const LIST_MAX_BYTES = 8 * 1024 * 1024
 const CONFIG_MAX_BYTES = 64 * 1024
 
 /** No lock that the agent's own Git would wait for, no question to a person, and no program that the configuration of
@@ -86,22 +87,24 @@ export class Git {
    *  Keep the checkout rules: Git for Windows installs `core.autocrlf` in its system configuration, and
    *  without it each line of an edited file with Windows line endings reads as changed. */
   async #configurationOverrides() {
-    const { stdout, cut } = await this.#capture(["config", "-z", "--get-regexp", "^(filter\\..*|core\\.(autocrlf|filemode|symlinks))$"], CONFIG_MAX_BYTES, [0, 1])
+    const { stdout, cut } = await this.#capture(["config", "-z", "--get-regexp", "^(filter\\.|core\\.(autocrlf|filemode|symlinks)$)"], CONFIG_MAX_BYTES, [0, 1])
     // A filter that this read did not see would run.
     if (cut) throw failed("the repository configures too many filters")
     const drivers = new Set<string>()
     const rules = new Map<string, string>()
     for (const entry of stdout.split("\0")) {
       const [key = "", value = "true"] = entry.split("\n")
-      const driver = /^filter\.(.+)\.[^.]+$/.exec(key)?.[1]
-      if (driver !== undefined) drivers.add(driver)
-      else if (key.startsWith("core.")) rules.set(key, value)
+      // A filter can have any name, also an empty one. A key with a single dot names no filter.
+      const [start, end] = [key.indexOf("."), key.lastIndexOf(".")]
+      if (key.startsWith("core.")) rules.set(key, value)
+      else if (start < end) drivers.add(key.slice(start + 1, end))
     }
     return {
       checkout: [...rules].flatMap(([key, value]) => ["-c", `${key}=${value}`]),
       filters: [...drivers].flatMap((driver) => {
-        // `-c` ends the name at its first equals sign, so it cannot turn this filter off.
-        if (driver.includes("=")) throw failed(`the repository configures a filter with an unsupported name: ${driver}`)
+        // `-c` ends the name at its first equals sign, and a name that is not UTF-8 cannot be written back, so neither
+        // of these filters can be turned off.
+        if (driver.includes("=") || driver.includes("�")) throw failed(`the repository configures a filter with an unsupported name: ${driver}`)
         return ["-c", `filter.${driver}.clean=`, "-c", `filter.${driver}.smudge=`, "-c", `filter.${driver}.process=`, "-c", `filter.${driver}.required=false`]
       }),
     }
@@ -137,6 +140,13 @@ export class Git {
       throw failed(errorMessage(error))
     }
   }
+}
+
+/** The whole output of a plumbing command. Never assemble a tree or a checkpoint from a partial answer. */
+export async function output(git: Git, args: readonly string[], stdin?: string | Uint8Array, maxBytes = LIST_MAX_BYTES): Promise<string> {
+  const result = await git.run(args, maxBytes, [0], stdin)
+  if (result.cut || result.stdout.includes("�")) throw new Error("Cannot read all Git paths.")
+  return result.stdout
 }
 
 function failed(detail: string): GitRefused {

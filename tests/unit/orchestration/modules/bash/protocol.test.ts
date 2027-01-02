@@ -70,7 +70,7 @@ async function project() {
   const protocol = composeModuleProtocolRuntimes([bashModule], {
     eventStore: reader, projectionReader: reader, eventWriter: asAsyncEventWriter(store),
     manager, sessionStore, definitions: repoDefinitions(), modules: NO_MODULE_SERVICES,
-    publish: bus.publish, snapshotPosition: bus.snapshotPosition, onStored: store.onStored,
+    publish: bus.publish, snapshotPosition: bus.snapshotPosition, onStored: store.onStored, onSelectionChanged: () => () => {},
     hasLiveSession: () => false, interruptSession: async () => { throw new Error("Unexpected interrupt") },
     backgroundQuery: async () => { throw new Error("Unexpected background query") },
     background: async () => { throw new Error("Unexpected background read") },

@@ -566,9 +566,6 @@
   color: var(--fw-fg-muted);
   flex: 0 0 auto;
 }
-.connection-fault { color: var(--fw-error); }
-.connection-success { color: var(--fw-success); }
-.connection-warning { color: var(--fw-warning); }
 /* The words give way after the readings and before the chat's name, down to
    what a person can still press beside the control that dismisses them. */
 .toolbar-update { display: flex; align-items: center; flex: 0 999 auto; min-width: calc(var(--fw-s5) + 26px); }

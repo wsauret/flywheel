@@ -1,5 +1,5 @@
 // Copied from the source that THIRD-PARTY-NOTICES.md credits for this file. The whole source file is in the unit tests
-// as upstream-git-parse.txt. The drift test lists the import, removal of log parsing and status map.
+// as upstream-git-parse.txt. The drift test lists the import, removal of log parsing, status map and a path with a tab.
 
 // What git prints, read: `diff --name-status -z` and `diff --numstat -z` merged into changed files.
 // Pure text in, values out, so each form is tested on its own.
@@ -48,7 +48,8 @@ export function numStats(stdout: string): Map<string, NumStat> {
 	for (let at = 0; at < parts.length; ) {
 		const head = parts[at++] ?? "";
 		if (head === "") continue;
-		const [added = "", deleted = "", inline = ""] = head.split("\t");
+		const [added = "", deleted = "", ...rest] = head.split("\t");
+		const inline = rest.join("\t");
 		// A rename's record ends its head at the tab and names both paths after it.
 		let path = inline;
 		if (inline === "") {

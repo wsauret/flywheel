@@ -24,7 +24,7 @@ export function createUsageAppService(deps: UsageAppServiceDeps) {
   const moduleProtocol = composeModuleProtocolRuntimes([subscriptionUsageModule], {
     eventWriter: asAsyncEventWriter(createMemoryStore([])),
     eventStore: reader, projectionReader: reader, sessionStore: fakeSessionStore(new Map()), definitions: repoDefinitions(),
-    onStored: () => () => {}, publish: deps.bus.publish, snapshotPosition: deps.bus.snapshotPosition,
+    onStored: () => () => {}, onSelectionChanged: () => () => {}, publish: deps.bus.publish, snapshotPosition: deps.bus.snapshotPosition,
     hasLiveSession: () => false, background: async () => { throw new Error("No background usage domain") }, modules,
     backgroundQuery: deps.backgroundLane.moduleQuery,
     interruptSession: async () => false,

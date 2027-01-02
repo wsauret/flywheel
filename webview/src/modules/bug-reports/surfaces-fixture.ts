@@ -4,7 +4,7 @@ import type { BugReportConsentResult, BugReportResult } from "../../../../src/pr
 import { ClientContext } from "../../app/client-context.js"
 import { fakeClient, fakeClientHost, fakePanelSettings, fakeViewState } from "../../app/client-context-fixture.js"
 import { fakeRuntimeConnection } from "../../test-support/runtime-connection-fixture.js"
-import { RuntimeFaultNotice } from "../../app/toolbar/composer-status.js"
+import { RuntimeFaultNotice } from "../../app/toolbar/runtime-notices.js"
 import { createElement, insert, nodes, textContent } from "../../test-support/render-ownership-host-fixture.js"
 import { bugReportsWeb } from "./index.js"
 import { BugReportSheet, ViewErrorReport } from "./surfaces.js"

@@ -9,6 +9,7 @@ import { createReviewProtocol } from "../../../../../src/orchestration/modules/r
 import { createReviewService } from "../../../../../src/orchestration/modules/review/service.js"
 import type { RuntimeUiPatch } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { countStateRequests, factsRead } from "../../../../helpers/state-requests.js"
 import { moduleProcessServices } from "../../../../helpers/module-kernel.js"
 import { fakeManager } from "../../app-service/app-service-doubles.js"
 
@@ -67,4 +68,100 @@ test("a Review cursor publishes only its chat's committed view, without a Git re
   expect(await open(sessionId)).toMatchObject({ ok: false, kind: "unavailable" })
   enabled = true
   expect(await snapshot()).toEqual(seen)
+})
+
+/** The Review runtime over a real store. Its sessions own no branch, so no totals read starts Git. */
+async function totalsRuntime(resources: AsyncDisposableStack, installed = true) {
+  const root = temporary("review-totals-")
+  const store = createRuntimeEventStore(join(root, "history.sqlite"))
+  resources.defer(() => store.close())
+  const counter = countStateRequests(asAsyncEventReadSurface(store))
+  const manager = fakeManager({ read: async () => ({
+    label: "", lastUpdated: "", lifecycleState: "active", executionCwd: root, conversationId: "conversation", kind: "chat", command: "chat",
+  }) })
+  const live = { enabled: installed }
+  const selection = new Set<() => void | Promise<void>>()
+  const published: RuntimeUiPatch[] = []
+  const bus = createRuntimeUiPatchSequencer()
+  const kernel = moduleProcessServices({
+    directories: testDirectories(root), projectionReader: counter.reader, sessionManager: manager, eventWriter: store, onStored: store.onStored,
+    enabled: () => live.enabled, onSelectionChanged: listener => { selection.add(listener); return () => { selection.delete(listener) } }, onFrontendEvent: () => () => {}, snapshotPosition: bus.snapshotPosition,
+    publish(input) {
+      const patch = bus.publish(input)
+      if (input.payload.kind === "review.totals.changed") published.push(patch)
+      return patch
+    },
+  })
+  const instances: (readonly ["review", ReturnType<typeof createReviewService>])[] = []
+  let modules = composeModuleServices(instances)
+  /** Composition builds the service when the module is first on. */
+  const install = () => {
+    const service = createReviewService(kernel)
+    resources.defer(() => service.dispose())
+    service.start()
+    instances.push(["review", service])
+    modules = composeModuleServices(instances)
+    live.enabled = true
+    for (const listener of selection) listener()
+  }
+  if (installed) install()
+  const runtime = createReviewProtocol({ ...kernel, manager, modules: { get: handle => modules.get(handle) } })
+  resources.defer(() => runtime.dispose())
+  const settled = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)) }
+  const take = async (sessionId: string) => {
+    const answer = await runtime.serve.reviewTotalsSnapshot({ type: "reviewTotalsSnapshot", sessionId })
+    await settled()
+    return answer
+  }
+  return { store, counter, published, install, settled, take, live }
+}
+
+const finished = { type: "review.finished", payload: { packs: [], files: [] } } as const
+const none = { files: 0, additions: 0, deletions: 0 }
+
+test("a totals view starts unknown, follows with its first reading, and is the last reading for the next client", async () => {
+  await using resources = new AsyncDisposableStack()
+  const { take, published, live } = await totalsRuntime(resources)
+  expect(await take("chat")).toEqual({ snapshotPosition: 0, totals: null })
+  expect(published).toMatchObject([{ cursor: { sessionId: "chat", domain: "review_totals" }, payload: { kind: "review.totals.changed", totals: none } }])
+  expect(await take("chat")).toEqual({ snapshotPosition: published[0]?.position ?? -1, totals: none })
+  live.enabled = false
+  expect((await take("chat")).totals).toBeNull()
+})
+
+test("a chat that was open before Review was turned on gets its totals at once", async () => {
+  await using resources = new AsyncDisposableStack()
+  const { take, published, install, settled } = await totalsRuntime(resources, false)
+  expect((await take("chat")).totals).toBeNull()
+  install()
+  await settled()
+  expect(published.map(({ cursor }) => cursor)).toMatchObject([{ sessionId: "chat" }])
+})
+
+test("a finished review and a recorded source read only their own shown session again, and a reading costs the same for any number of sessions and any history", async () => {
+  const cost = async (sessions: number, history: number) => {
+    await using resources = new AsyncDisposableStack()
+    const { take, store, counter, settled } = await totalsRuntime(resources)
+    for (let i = 0; i < history; i++) await recordReview(store, "chat-0", finished)
+    for (let i = 0; i < sessions; i++) await take(`chat-${i}`)
+    counter.take()
+    const requests = async (change: () => Promise<void>) => {
+      await change()
+      await settled()
+      return counter.take().filter(({ aggregateId }) => aggregateId !== undefined)
+    }
+    const unseen = await requests(() => recordReview(store, "unseen", finished))
+    const source = { id: "one", ownerSessionId: "another", actorSessionId: "chat-0", repositoryId: "repo", label: "Files", commonDir: "/scratch/.git",
+      checkout: "/scratch", branch: "main", start: "a", upstream: "a", head: "a", commits: [], published: true }
+    return { unseen, finish: await requests(() => recordReview(store, "chat-0", finished)), source: await requests(() => recordReview(store, "chat-0", { type: "review.source.recorded", payload: source })) }
+  }
+  const small = await cost(2, 1)
+  const large = await cost(20, 200)
+  expect(small.source.length).toBeGreaterThan(0)
+  for (const change of ["finish", "source"] as const) {
+    expect(new Set(large[change].map(({ aggregateId }) => aggregateId))).toEqual(new Set(["session:chat-0"]))
+    expect(large[change].length).toBe(small[change].length)
+    expect(factsRead(large[change])).toBe(factsRead(small[change]))
+  }
+  expect(large.unseen.length).toBe(small.unseen.length)
 })

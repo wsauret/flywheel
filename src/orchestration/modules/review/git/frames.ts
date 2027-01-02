@@ -1,4 +1,3 @@
-import type { StoredAttachment } from "../../../../infra/substrate/stored-images.js"
 import { parsePatch } from "../../../../protocol/git/diff/patch.js"
 import type { ChangedFile } from "../../../../protocol/git/diff/tree-model.js"
 import { QUOTE_LINES_MAX, type ReviewAnchor } from "../../../../protocol/modules/review/anchors.js"
@@ -7,22 +6,15 @@ import type {
   ReviewPatch, ReviewPatchRequest, ReviewRepository, ReviewResult, ReviewScope,
 } from "../../../../protocol/modules/review/index.js"
 import type { ReviewSource } from "../ownership.js"
-import { COMMITS_MAX, type GitAnswer } from "./git-reads.js"
-import { GitRefused } from "./git-run.js"
-import { reviewTrees, type FrameOptions, type TreeVersion } from "./trees.js"
+import type { Checkpoint, FinishedReview } from "./checkpoint.js"
+import { answer, compareRepositories, defaultScope, refused, type Comparison } from "./comparisons.js"
+import type { FrameOptions } from "./trees.js"
 
-export interface ReviewedFile extends TreeVersion {
-  readonly repositoryId: string
-}
-
-interface Checkpoint {
-  readonly checkpoint: number | null
+interface FrameCheckpoint extends Checkpoint {
   readonly comments?: readonly Pick<ReviewComment, "id" | "repositoryId" | "anchor">[]
-  readonly reviewed: readonly ReviewedFile[]
 }
 
-type Comparison = Awaited<ReturnType<typeof reviewTrees>>
-interface Repository extends Comparison {
+interface Repository extends Comparison, Awaited<ReturnType<Comparison["listed"]>> {
   readonly folders: Map<string, string>
   readonly files: Map<string, ReviewFile>
 }
@@ -32,23 +24,13 @@ interface Snapshot {
   readonly repositories: Map<string, Repository>
 }
 
+/** Lets the objects of the frame go. */
+const releaseAll = ({ repositories }: Pick<Snapshot, "repositories">) => Promise.all([...repositories.values()].map(repository => repository.release()))
+
 type Location = Pick<ReviewPatchRequest, "sessionId" | "snapshot" | "repositoryId">
+/** How many frames stay readable, over all sessions. */
+const FRAMES_MAX = 32
 const stale = { ok: false, kind: "stale", error: "This review is no longer available. Refresh and try again." } as const
-
-function refused(error: unknown) {
-  const kind = error instanceof GitRefused ? error.refusal.kind : "failed"
-  const reason = {
-    "not-a-repository": "The repository is no longer available.",
-    "revision-gone": "Part of the Git history is no longer available.",
-    failed: "Git could not read these changes.",
-  }
-  return { ok: false, kind, error: reason[kind] } as const
-}
-
-function answer<T>(result: GitAnswer<T>): T {
-  if (!result.ok) throw new GitRefused(result.refusal)
-  return result.value
-}
 
 function admit(repositoryId: string, repository: Repository, files: readonly ChangedFile[]) {
   return files.map(file => {
@@ -73,30 +55,18 @@ export function createReviewFrames(options: FrameOptions) {
     return frame?.sessionId === request.sessionId ? frame.repositories.get(request.repositoryId) : undefined
   }
 
-  async function open(sessionId: string, sources: readonly ReviewSource[], checkpoint: Checkpoint, requested: ReviewScope | undefined, signal: AbortSignal): Promise<ReviewResult<ReviewFrame>> {
+  async function open(sessionId: string, sources: readonly ReviewSource[], checkpoint: FrameCheckpoint, requested: ReviewScope | undefined, signal: AbortSignal): Promise<ReviewResult<ReviewFrame>> {
     signal.throwIfAborted()
-    const scope = requested ?? (checkpoint.checkpoint === null ? "all" : "since")
+    const scope = requested ?? defaultScope(checkpoint)
     const warnings: string[] = []
     const outdated: string[] = []
-    const repositories: ReviewRepository[] = []
     const frame: Snapshot = { sessionId, checkpoint: checkpoint.checkpoint, repositories: new Map() }
-    const owned = sources.filter(source => source.ownerSessionId === sessionId)
-    if (!owned.length) warnings.push("This chat has no confirmed Git history. Changes cannot be attributed to it.")
-    const latest = new Map(owned.map(source => [source.id.split(":")[0], source]))
-    if ([...latest.values()].filter(source => !source.published).length > COMMITS_MAX) return { ok: false, kind: "unavailable", error: "Too many branches to separate this review." }
-    let failure: ReturnType<typeof refused> | undefined
-    for (const [id, group] of Map.groupBy(owned, source => source.repositoryId)) {
-      // SAFETY: Map.groupBy only produces nonempty groups.
-      const { label, commonDir } = group[0]!
-      if (group.some(source => source.commonDir !== commonDir)) {
-        warnings.push(`${label}: The repository identity changed. Its changes are not included.`)
-        continue
-      }
-      const reviewed = scope === "since" ? checkpoint.reviewed.filter(file => file.repositoryId === id) : []
+    const result = await compareRepositories(options, {
+      sessionId, sources, checkpoint, scope, signal, warnings,
+    }, async ({ id, label, compare }): Promise<ReviewRepository> => {
+      const comparison = await compare([...frames.values()].findLast(item => item.sessionId === sessionId)?.repositories.get(id)?.learned)
       try {
-        const previous = [...frames.values()].findLast(item => item.sessionId === sessionId)?.repositories.get(id)
-        const comparison = await reviewTrees(options, group, reviewed, warnings, signal, previous?.merges)
-        const repository: Repository = { ...comparison, files: new Map(), folders: new Map() }
+        const repository: Repository = { ...comparison, ...await comparison.listed(), files: new Map(), folders: new Map() }
         const changes = answer(await repository.reads.files(repository.root, repository.range, signal))
         const comments = checkpoint.comments?.filter(comment => comment.repositoryId === id) ?? []
         outdated.push(...await comparison.outdated(comments, changes.files))
@@ -106,23 +76,28 @@ export function createReviewFrames(options: FrameOptions) {
           repository.folders.set(folderId, item.path)
           return { ...item, id: folderId }
         })
-        repositories.push({ id, label, files, folders, cut: changes.cut })
         frame.repositories.set(id, repository)
+        return { id, label, files, folders, cut: changes.cut }
       } catch (error) {
-        signal.throwIfAborted()
-        failure = refused(error)
-        warnings.push(`${label}: ${failure.error}`)
+        await comparison.release()
+        throw error
       }
-    }
-    if (failure && !repositories.length) return failure
+    }).catch(async (error: unknown) => {
+      await releaseAll(frame)
+      throw error
+    })
+    if (!result.ok) return result
+    if (signal.aborted) await releaseAll(frame)
     signal.throwIfAborted()
     const snapshot = crypto.randomUUID()
     frames.set(snapshot, frame)
-    // SAFETY: the cache has more than 32 keys when it evicts the oldest.
-    if (frames.size > 32) frames.delete(frames.keys().next().value!)
-    return { ok: true, value: { snapshot, scope, checkpoint: checkpoint.checkpoint, repositories, warnings, outdated } }
+    for (const [oldest, { repositories }] of frames) {
+      if (frames.size <= FRAMES_MAX) break
+      frames.delete(oldest)
+      await releaseAll({ repositories })
+    }
+    return { ok: true, value: { snapshot, scope, checkpoint: checkpoint.checkpoint, repositories: result.value, warnings, outdated } }
   }
-
   async function folder(request: ReviewFolderRequest, signal: AbortSignal): Promise<ReviewResult<ReviewFolder>> {
     const repository = find(request)
     const path = repository?.folders.get(request.folderId)
@@ -174,19 +149,18 @@ export function createReviewFrames(options: FrameOptions) {
     return stale
   }
 
-  async function finish(request: ReviewFinishRequest, signal: AbortSignal): Promise<ReviewResult<{ files: readonly ReviewedFile[]; packs: readonly StoredAttachment[] }>> {
+  async function finish(request: ReviewFinishRequest, signal: AbortSignal): Promise<ReviewResult<Required<FinishedReview>>> {
     const frame = frames.get(request.snapshot)
     if (!frame || frame.sessionId !== request.sessionId || frame.checkpoint !== request.checkpoint || !request.files.length) return stale
-    const reviewed: ReviewedFile[] = []
+    const reviewed: { repositoryId: string; path: string; version: string }[] = []
     for (const { repositoryId, fileId, version } of request.files) {
       const repository = frame.repositories.get(repositoryId)
       const file = repository?.files.get(fileId)
       if (!repository || !file || version !== file.version) return stale
-      const { upstream } = repository
-      reviewed.push({ repositoryId, path: file.path, version, upstream })
-      if (file.status === "renamed" && file.previous) reviewed.push({ repositoryId, path: file.previous, version: "deleted", upstream })
+      reviewed.push({ repositoryId, path: file.path, version })
+      if (file.status === "renamed" && file.previous) reviewed.push({ repositoryId, path: file.previous, version: "deleted" })
     }
-    const packs: StoredAttachment[] = []
+    const finished: Required<FinishedReview>[] = []
     for (const [id, files] of Map.groupBy(reviewed, file => file.repositoryId)) {
       // SAFETY: each selected file was looked up in this same immutable frame above.
       const repository = frame.repositories.get(id)!
@@ -202,12 +176,19 @@ export function createReviewFrames(options: FrameOptions) {
           }
         }
       }
-      const saved = await repository.preserve(files, signal)
+      const saved = await repository.finish(files.map(({ path, version }) => ({ path, version })), signal)
       if (!saved) return { ok: false, kind: "failed", error: "The reviewed files are too large to save together. Review fewer files at a time." }
-      packs.push(...saved)
+      finished.push({ ...saved, files: saved.files.map(file => ({ ...file, repositoryId: id })) })
     }
-    return { ok: true, value: { files: reviewed, packs } }
+    return { ok: true, value: { files: finished.flatMap(({ files }) => files), packs: finished.flatMap(({ packs }) => packs), points: finished.flatMap(({ points }) => points) } }
   }
 
-  return { open, folder, patch, anchor, finish }
+  /** No frame can be read after this. */
+  async function dispose() {
+    const held = [...frames.values()]
+    frames.clear()
+    await Promise.all(held.map(releaseAll))
+  }
+
+  return { open, folder, patch, anchor, finish, dispose }
 }

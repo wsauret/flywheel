@@ -26,7 +26,7 @@ import { createConfirmationQueue } from "./dialogs/confirmation-queue.js"
 import { observeLoginQuestions } from "./dialogs/login-question.js"
 import type { ComposerHandle } from "./composer/composer.js"
 import { ConversationBody } from "./composer/conversation-body.js"
-import { BackgroundNotice, RuntimeFaultNotice } from "./toolbar/composer-status.js"
+import { BackgroundNotice, RuntimeFaultNotice } from "./toolbar/runtime-notices.js"
 import { FileViewer } from "./files/file-viewer.js"
 import type { FileLink } from "./files/linked-file.js"
 import { FindBar } from "./transcript/reading/find-bar.js"
@@ -653,7 +653,7 @@ export function App(props: AppProps) {
 
                   {/* Module strips belong to the open session and remount with it. */}
                   <Show when={state().sessionId} keyed>
-                    {(sessionId) => <ModuleStrips modules={props.modules} enabled={state().settings?.moduleIds} sessionId={sessionId} report={(module, error) => report("warning", `The ${module.id} module could not draw its strip: ${describeFailure(error)}`)} />}
+                    {(sessionId) => <ModuleStrips slot="strip" modules={props.modules} enabled={state().settings?.moduleIds} sessionId={sessionId} report={(module, error) => report("warning", `The ${module.id} module could not draw its strip: ${describeFailure(error)}`)} />}
                   </Show>
 
                   <Show when={finding()} keyed>{(find) => <FindBar query={find.query} onClose={closeFind} onTranscriptChange={props.session.workspace.onTranscriptChange} />}</Show>

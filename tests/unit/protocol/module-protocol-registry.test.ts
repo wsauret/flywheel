@@ -229,7 +229,7 @@ describe("protocol module registry composition", () => {
       manager: fakeManager(),
       sessionStore: fakeSessionStore(new Map()),
       definitions: repoDefinitions(),
-      onStored: () => () => {},
+      onStored: () => () => {}, onSelectionChanged: () => () => {},
       publish: () => undefined,
       snapshotPosition: () => 0,
       hasLiveSession: () => false,

@@ -13,12 +13,16 @@ const source = Schema.Struct({
   commits: Schema.Array(id), published: Schema.Boolean,
 })
 const file = Schema.Struct({ repositoryId: id, path: id, version: id, upstream: id })
+/** Absent for a repository whose point was too large to keep with the fact. */
+const point = Schema.Struct({
+  repositoryId: id, tip: id, base: id, reviewed: id, settled: Schema.Array(id), omitted: Schema.Array(id), extends: Schema.Boolean,
+})
 const { anchor, body, revision } = ReviewCommentSchema.fields
 
 export const ReviewFactSchemas = [
   defineFact({ type: "review.source.recorded", version: 1, actor, payload: source }),
   defineFact({ type: "review.warning.recorded", version: 1, actor, payload: Schema.Struct({ warning: Schema.NonEmptyString }) }),
-  defineFact({ type: "review.finished", version: 1, actor, payload: Schema.Struct({ files: Schema.Array(file), packs: Schema.Array(StoredAttachmentSchema) }) }),
+  defineFact({ type: "review.finished", version: 1, actor, payload: Schema.Struct({ files: Schema.Array(file), packs: Schema.Array(StoredAttachmentSchema), points: Schema.optionalKey(Schema.Array(point)) }) }),
   defineFact({ type: "review.comment.added", version: 1, actor, payload: Schema.Struct({ id, repositoryId: id, anchor, body }) }),
   defineFact({ type: "review.comment.edited", version: 1, actor, payload: Schema.Struct({ id, body }) }),
   defineFact({ type: "review.comment.removed", version: 1, actor, payload: Schema.Struct({ id }) }),

@@ -65,7 +65,7 @@ function protocolOver(manager: McpManager, options: { readonly enabled?: boolean
     manager: fakeManager(),
     sessionStore: fakeSessionStore(new Map()),
     definitions: repoDefinitions(),
-    onStored: () => () => {},
+    onStored: () => () => {}, onSelectionChanged: () => () => {},
     publish: (input) => { patches.push(input); return { ...input, position: patches.length, prevPosition: patches.length - 1 } },
     snapshotPosition: () => 37,
     hasLiveSession: () => false,

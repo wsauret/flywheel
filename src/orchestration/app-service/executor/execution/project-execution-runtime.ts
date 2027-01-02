@@ -588,7 +588,8 @@ async function composeRuntime(options: RuntimeCompositionOptions, scope: Runtime
     sessionStore,
     interruptSession: (sessionId) => runtimeSupervisor.interruptSession(sessionId, "person"),
     sendChat: runtimeSupervisor.sendChat, definitions: runtimeDefinitions,
-    onStored: eventStore.onStored,
+    // The module projection subscribed to the selection first, and it creates the services.
+    onStored: eventStore.onStored, onSelectionChanged: (listener) => capabilities.onChange(() => { listener() }),
     publish: bus.publish,
     snapshotPosition: bus.snapshotPosition,
     hasLiveSession: projections.projection.hasLiveSession,

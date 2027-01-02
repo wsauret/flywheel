@@ -216,10 +216,9 @@ export function protocolModuleQuery(domain: ProtocolModuleDomain, ownerId: strin
   return domain.scope === "workflow" ? { type: domain.snapshot.query, workflowId: ownerId } : { type: domain.snapshot.query, sessionId: ownerId }
 }
 
-/** Declarative composer labels of the enabled modules, in registry order,
- *  after the kernel's connection reading. */
-export function moduleComposerStatus(read: DomainReader, enabled?: readonly ModuleId[], surface: "terminal" | "webview" = "terminal", modules: readonly ProtocolModule[] = PROTOCOL_MODULES): readonly ModuleComposerStatus[] {
-  return modules.flatMap((module) => enabled === undefined || enabled.includes(module.id) ? module.composer?.status(read, surface) ?? [] : [])
+/** The prompt-frame labels of the enabled modules, in registry order. */
+export function moduleComposerStatus(read: DomainReader, enabled?: readonly ModuleId[], modules: readonly ProtocolModule[] = PROTOCOL_MODULES): readonly ModuleComposerStatus[] {
+  return modules.flatMap((module) => enabled === undefined || enabled.includes(module.id) ? module.composer?.status(read) ?? [] : [])
 }
 
 /** Resolves one host integration to its declared module command. A missing or

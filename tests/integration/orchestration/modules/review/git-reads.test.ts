@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { chmodSync, existsSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { asAsyncEventReadSurface } from "../../../../../src/infra/substrate/store/event-store-types.js"
 import { createRuntimeEventStore } from "../../../../../src/infra/substrate/store/sqlite-event-store.js"
@@ -13,43 +13,16 @@ import { createReviewFrames } from "../../../../../src/orchestration/modules/rev
 import { NEW_FOLDER_FILES } from "../../../../../src/orchestration/modules/review/git/new-folders.js"
 import { createGitReads, PATCH_MAX_BYTES, type ReviewRange } from "../../../../../src/orchestration/modules/review/git/git-reads.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
+import { commit, empty, finished, git, PERSON, repositoryId, reviewRepositories, sessionId, write } from "./_review-repository.js"
 import { descendantProcesses, unguardedSpawnOwned } from "../../../../helpers/real-process-fixture.js"
 
 setDefaultTimeout(60_000)
 
 const temporaryDirectory = temporaryDirectories()
+const { repository, live } = reviewRepositories(temporaryDirectory)
 const reads = createGitReads(ownedCommandRunner({ spawnOwned: unguardedSpawnOwned() }))
 
 const { signal } = new AbortController()
-
-const PERSON = { GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "ann@example.com", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "ann@example.com" }
-
-function git(cwd: string, args: readonly string[], input = ""): string {
-  const result = Bun.spawnSync(["git", ...args], { cwd, env: { ...process.env, ...PERSON }, stdin: Buffer.from(input), windowsHide: true })
-  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`)
-  return result.stdout.toString().trim()
-}
-
-function write(root: string, files: { readonly [path: string]: string }): void {
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(join(root, path, ".."), { recursive: true })
-    writeFileSync(join(root, path), text)
-  }
-}
-
-function commit(root: string, title: string, files: { readonly [path: string]: string } = {}): string {
-  write(root, files)
-  git(root, ["add", "-A"])
-  git(root, ["commit", "-q", "--allow-empty", "-m", title])
-  return git(root, ["rev-parse", "HEAD"])
-}
-
-function repository(files: { readonly [path: string]: string } = { "a.txt": "one\ntwo\nthree\n" }): string {
-  const root = realpathSync(temporaryDirectory("flywheel-review-git-"))
-  git(root, ["init", "-q", "-b", "main"])
-  commit(root, "Base", files)
-  return root
-}
 
 /** Sets variables of this process, which the reads inherit, for one case. */
 function environment(values: { readonly [name: string]: string }): Disposable {
@@ -63,51 +36,6 @@ function environment(values: { readonly [name: string]: string }): Disposable {
       }
     },
   }
-}
-
-const sessionId = "chat"
-const repositoryId = "repo"
-const empty = { checkpoint: null, reviewed: [] }
-function live(root: string) {
-  const stateDir = projectStateDir(temporaryDirectory("review-state-"))
-  const writer = createRuntimeEventStore(join(stateDir, "history.sqlite"))
-  const run = ownedCommandRunner({ spawnOwned: unguardedSpawnOwned() })
-  let calls = 0
-  const frames = createReviewFrames({
-    stateDir, writer, reader: asAsyncEventReadSurface(writer), sameGeneration: async () => true,
-    command: (...args) => { calls++; return run(...args) },
-  })
-  const base = git(root, ["rev-parse", "HEAD"])
-  const source = {
-    id: "main", repositoryId, checkout: root, commonDir: join(root, ".git"), branch: "main",
-    ownerSessionId: sessionId, actorSessionId: sessionId, label: "Files", start: base, upstream: base, head: base, commits: [], published: false,
-  }
-  async function open(sources: readonly ReviewSource[] = [source], checkpoint: Parameters<typeof frames.open>[2] = empty) {
-    calls = 0
-    const result = await frames.open(sessionId, sources, checkpoint, undefined, signal)
-    if (!result.ok) throw new Error(result.error)
-    const { snapshot, repositories, warnings, outdated } = result.value
-    const listing = repositories[0]!
-    const request = { sessionId, snapshot, repositoryId, requestId: "read" }
-    const file = (path: string) => {
-      const found = listing.files.find(item => item.path === path)
-      if (!found) throw new Error(`Missing ${path}`)
-      return found
-    }
-    return {
-      ...listing, warnings, outdated, calls, request, file,
-      async patch(path: string, whole = false) {
-        const answer = await frames.patch({ ...request, fileId: file(path).id, whole }, signal)
-        if (!answer.ok) throw new Error(answer.error)
-        return answer.value
-      },
-      finish(paths = listing.files.map(item => item.path)) {
-        const selected = paths.map(path => ({ repositoryId, fileId: file(path).id, version: file(path).version }))
-        return frames.finish({ sessionId, snapshot, checkpoint: checkpoint.checkpoint, files: selected }, signal)
-      },
-    }
-  }
-  return { frames, source, open, stateDir, [Symbol.dispose]: () => writer.close() }
 }
 
 describe("immutable session frames", () => {
@@ -126,8 +54,7 @@ describe("immutable session frames", () => {
     }
     expect((await review.open(undefined, { ...empty, comments })).outdated).toEqual([])
     const finish = await first.finish()
-    if (!finish.ok) throw new Error(finish.error)
-    const checkpoint = { checkpoint: 1, reviewed: finish.value.files, comments }
+    const checkpoint = { ...finished(empty, finish), comments }
     expect(await review.open(undefined, checkpoint)).toMatchObject({ files: [], outdated: [] })
     write(root, { "a.txt": ["moved", ...lines].join("\n"), new: "not also here\n" })
     expect((await review.open(undefined, checkpoint)).outdated).toEqual(["new"])
@@ -191,13 +118,11 @@ describe("immutable session frames", () => {
     write(root, { "a.txt": "staged\n" })
     git(root, ["add", "a.txt"])
     const saved = await (await review.open()).finish()
-    if (!saved.ok) throw new Error(saved.error)
-    const reviewed = saved.value.files.map(file => ({ ...file, pack: saved.value.packs[0] }))
     write(root, { "a.txt": "later\n" })
     git(root, ["add", "a.txt"])
     git(root, ["prune", "--expire=now"])
     rmSync(resolveSessionDir(sessionId, review.stateDir), { recursive: true })
-    const next = await review.open(undefined, { checkpoint: 1, reviewed })
+    const next = await review.open(undefined, finished(empty, saved))
     expect((await next.patch("a.txt")).text).toContain("-staged\n+later")
   })
 
@@ -276,9 +201,9 @@ describe("immutable session frames", () => {
     const options = { stateDir, command, sameGeneration, writer, reader: asAsyncEventReadSurface(writer) }
     const frames = createReviewFrames(options)
     const gone = { ...source, published: true, head: "f".repeat(base.length) }
-    expect(await frames.open(sessionId, [gone], { checkpoint: null, reviewed: [] }, undefined, signal))
+    expect(await frames.open(sessionId, [gone], empty, undefined, signal))
       .toMatchObject({ ok: false, kind: "revision-gone" })
-    const first = await frames.open(sessionId, [source], { checkpoint: null, reviewed: [] }, undefined, signal)
+    const first = await frames.open(sessionId, [source], empty, undefined, signal)
     if (!first.ok) throw new Error(first.error)
     const { snapshot, repositories } = first.value
     const listing = repositories[0]!
@@ -295,7 +220,7 @@ describe("immutable session frames", () => {
     expect((await frames.patch({ ...patchRequest, repositoryId: "other" }, signal)).ok).toBe(false)
     const result = await frames.finish(finish, signal)
     if (!result.ok) throw new Error(result.error)
-    const reviewed = result.value.files.map(file => ({ ...file, pack: result.value.packs[0] }))
+    const checkpoint = finished(empty, result)
     write(checkout, { "a.txt": "newer\r\n" })
     const folder = await frames.folder({ ...request, folderId: listing.folders[0]!.id }, signal)
     if (!folder.ok) throw new Error(folder.error)
@@ -306,7 +231,7 @@ describe("immutable session frames", () => {
     rmSync(resolveSessionDir(sessionId, stateDir), { recursive: true })
     const fresh = createReviewFrames(options)
     const prior = await fresh.open(sessionId, [source],
-      { checkpoint: 1, reviewed }, undefined, signal)
+      checkpoint, undefined, signal)
     if (!prior.ok) throw new Error(prior.error)
     const reversal = await fresh.patch({ ...patchRequest, snapshot: prior.value.snapshot }, signal)
     expect(reversal).toMatchObject({ ok: true, value: { text: expect.stringContaining("-displayed\n+newer") } })
@@ -314,7 +239,7 @@ describe("immutable session frames", () => {
     const head = commit(checkout, "Keep the displayed version")
     git(root, ["worktree", "remove", checkout])
     const reopened = await createReviewFrames(options).open(sessionId, [{ ...source, head, published: true, commits: [head] }],
-      { checkpoint: 1, reviewed }, undefined, signal)
+      checkpoint, undefined, signal)
     expect(reopened).toMatchObject({ ok: true, value: { scope: "since", repositories: [{ files: [], folders: [{ path: "generated" }] }] } })
   })
 })
@@ -509,6 +434,23 @@ describe("a repository whose configuration names programs", () => {
     }
   })
 
+  test("with a filter of any name runs it for no edit that keeps the size of the file", async () => {
+    for (const [name, refused] of [["", false], ["line\u2028end", false], ["a.b", false], ["\xe9", true]] as const) {
+      const { program, ran, isReachedBy } = trap()
+      const root = repository({ "a.txt": "one\n" })
+      writeFileSync(join(root, ".gitattributes"), Buffer.from(`*.txt filter=${name}\n`, refused ? "latin1" : "utf8"))
+      commit(root, "Attributes")
+      const config = join(root, ".git", "config")
+      writeFileSync(config, Buffer.concat([readFileSync(config), Buffer.from(`[filter "${name}"]\n\tclean = ${program}\n`, refused ? "latin1" : "utf8")]))
+      write(root, { "a.txt": "two\n" })
+      isReachedBy(root, ["status"])
+      using review = live(root)
+      const opened = await review.open().catch((error: unknown) => error)
+      if (refused) expect(opened).toHaveProperty("message", expect.stringContaining("Git could not read"))
+      else expect(opened).toMatchObject({ files: [{ path: "a.txt", additions: 1, deletions: 1 }] })
+      expect(ran(), JSON.stringify(name)).toBe(false)
+    }
+  })
   test("with a filter that the reads cannot turn off is refused, and does not run it", async () => {
     const root = repository({ ".gitattributes": "*.txt filter=a=b\n", "a.txt": "one\n" })
     write(root, { "a.txt": "two\n" })

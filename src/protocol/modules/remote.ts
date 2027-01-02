@@ -179,15 +179,4 @@ export const remoteProtocol = defineProtocolModule({
       return [{ id: "remote", label: REMOTE_COMMAND_NAME, value, ...(view.lastError ? { hint: view.lastError, tone: "warning" as const } : {}), action: open }]
     },
   },
-  composer: {
-    status: (read, surface = "terminal") => {
-      if (surface === "webview") return []
-      const view = read(remoteDomain)
-      if (!view || (view.devices.length === 0 && view.pairing === null)) return []
-      if (view.pairing !== null) return [{ id: "remote", text: "pairing", action: open }]
-      if (view.attachedClients > 0) return [{ id: "remote", text: `${view.attachedClients} remote`, suffix: { text: "✓", tone: "success" as const }, action: open }]
-      if (view.connection === "connected") return [{ id: "remote", text: "remote control", suffix: { text: "✓", tone: "success" as const }, action: open }]
-      return view.connection === "off" ? [] : [{ id: "remote", text: "remote control…", action: open }]
-    },
-  },
 })

@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { exactStruct } from "../../../infra/guards/exact-struct.js"
 import type { ChangedFile, NewFolder } from "../../git/diff/tree-model.js"
-import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation, defineProtocolQuery } from "../../protocol-module.js"
+import { defineProtocolDomain, defineProtocolModule, defineProtocolMutation, defineProtocolQuery, type DomainReader } from "../../protocol-module.js"
 import { QUOTE_LINES_MAX, type ReviewAnchor } from "./anchors.js"
 
 export const REVIEW_SURFACE = "review"
@@ -45,6 +45,48 @@ export const reviewDomain = defineProtocolDomain({
   patch: Schema.Struct({ kind: Schema.Literal("review.changed"), view }),
   view: { snapshot: snapshot => snapshot.view, patch: payload => payload.view },
 })
+
+const totals = Schema.Struct({ files: count, additions: count, deletions: count })
+/** The size of the comparison that Review opens on, over the whole session. */
+export type ReviewTotals = typeof totals.Type
+
+interface ReviewTotalsView {
+  /** Null until the service that now runs has read the session. */
+  readonly totals: ReviewTotals | null
+}
+
+/** A live reading, never a stored fact. A restarted service knows no totals until Git answers, so a client keeps the
+ *  last ones that it has. */
+export const reviewTotalsDomain = defineProtocolDomain({
+  domain: "review_totals",
+  scope: "session",
+  delivery: "latest-collapsible",
+  content: "whole-value",
+  snapshot: {
+    query: "reviewTotalsSnapshot",
+    result: Schema.Struct({ snapshotPosition: Schema.Number, totals: Schema.NullOr(totals) }),
+    deadline: "control",
+  },
+  patch: Schema.Struct({ kind: Schema.Literal("review.totals.changed"), totals }),
+  view: { snapshot: (answer): ReviewTotalsView => ({ totals: answer.totals }), patch: (payload): ReviewTotalsView => ({ totals: payload.totals }) },
+  settle: (held, fresh) => fresh.totals === null ? held : fresh,
+})
+
+/** What a client shows of the totals, or undefined while nothing is known or there is nothing to review. */
+export function totalsToReview(read: DomainReader): ReviewTotals | undefined {
+  const known = read(reviewTotalsDomain)?.totals
+  return known && known.files > 0 ? known : undefined
+}
+
+/** The added and removed lines as every client writes them. A count of zero is left out. */
+export function lineCounts({ additions, deletions }: ReviewTotals) {
+  return [
+    ...(additions > 0 ? [{ text: `+${additions}`, tone: "success" } as const] : []),
+    ...(deletions > 0 ? [{ text: `−${deletions}`, tone: "error" } as const] : []),
+  ]
+}
+
+const fileCount = ({ files }: ReviewTotals) => `${files} ${files === 1 ? "file" : "files"}`
 
 /** The id follows the file across scopes. The version identifies its resulting contents and mode, or deletion. */
 export type ReviewFile = ChangedFile & { readonly id: string; readonly version: string; readonly base?: string; readonly editorDirectory?: string; readonly generated?: boolean }
@@ -118,7 +160,17 @@ const cancelled = Schema.Union([Schema.Struct({ ok: Schema.Literal(true) }), Sch
 /** Git reads use opaque frame handles. Only Finish advances the checkpoint, for the supplied versions. */
 export const reviewProtocol = defineProtocolModule({
   id: "review",
-  domains: [reviewDomain],
+  domains: [reviewDomain, reviewTotalsDomain],
+  composer: {
+    status(reader) {
+      const known = totalsToReview(reader)
+      if (!known) return []
+      // Binary and mode changes have no lines to count.
+      const counts = lineCounts(known)
+      const size = counts.length > 0 ? counts : [{ text: fileCount(known) }]
+      return [{ parts: [{ text: "review" }, ...size], action: { kind: "surface", id: REVIEW_SURFACE } }]
+    },
+  },
   queries: [
     defineProtocolQuery({ query: "reviewFiles", input: filesInput, result: result(frame), deadline: "output" }),
     defineProtocolQuery({ query: "reviewFolder", input: folderInput, result: result(folder), deadline: "output" }),

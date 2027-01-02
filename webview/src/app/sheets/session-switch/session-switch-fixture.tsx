@@ -113,6 +113,7 @@ export function mountSessionSwitch(surface: Surface, options: { readonly focus?:
         serverSuggestion: () => ({ address: null }),
         "provider_models.query": (request) => later("provider_models.query", () => catalog(request)),
         reviewSnapshot: () => ({ snapshotPosition: 0, view: { revision: 0, checkpoint: null, comments: [] } }),
+        reviewTotalsSnapshot: () => ({ snapshotPosition: 0, totals: null }),
         reviewFiles: ({ sessionId, scope = "all" }) => later("reviewFiles", () => ({ ok: true as const, value: {
           snapshot: sessionId, scope, checkpoint: null, warnings: [],
           repositories: [{ id: "repo", label: "Project", cut: false, folders: [], files: [

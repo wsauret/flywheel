@@ -89,6 +89,7 @@ function createSessionDomainIntake(
       },
       isPayload: (payload): payload is RuntimeUiPatchPayload => binding.isPayload(payload),
       payloadView: (payload, current) => binding.payloadView(payload, current),
+      settle: (held, fresh) => binding.settle(held, fresh),
     }),
   }
 }

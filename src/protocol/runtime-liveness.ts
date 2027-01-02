@@ -487,8 +487,10 @@
  *  mutations, and grouped review comments on chat input. Older peers lack these routes.
  *  Version 145: a module setting in a long topic names its heading, and can carry a
  *  heading rank and search keywords. An older peer sends no heading.
+ *  Version 146: `reviewTotalsSnapshot` and its session cursor carry the size of
+ *  what Review shows. An older runtime rejects the query.
  */
-export const RUNTIME_PROTOCOL_VERSION = 145
+export const RUNTIME_PROTOCOL_VERSION = 146
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

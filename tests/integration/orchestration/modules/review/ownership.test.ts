@@ -8,6 +8,7 @@ import { repositoryCommands } from "../../../../../src/orchestration/agent-runti
 import { interceptBashCommand, type ResolvedShellCommands } from "../../../../../src/orchestration/agent-runtime/tools/bash/policy/bash-command-policy.js"
 import { LandingRecord } from "../../../../../src/orchestration/modules/cloud-agents/landing/landing-record.js"
 import { sameGeneration } from "../../../../../src/orchestration/modules/review/generation.js"
+import { NOTHING_REVIEWED } from "../../../../../src/orchestration/modules/review/git/checkpoint.js"
 import { createReviewFrames } from "../../../../../src/orchestration/modules/review/git/frames.js"
 import { createReviewOwnership } from "../../../../../src/orchestration/modules/review/ownership.js"
 import { heldReview } from "../../../../../src/orchestration/modules/review/state.js"
@@ -51,7 +52,7 @@ async function fixture(cleanup: AsyncDisposableStack) {
   }
   async function files(expectedWarnings: string[] = []) {
     const { sources, warnings } = await history.replay()
-    const result = await frames.open(sessionId, sources, { checkpoint: null, reviewed: [] }, undefined, new AbortController().signal)
+    const result = await frames.open(sessionId, sources, { checkpoint: null, ...NOTHING_REVIEWED }, undefined, new AbortController().signal)
     if (!result.ok) throw new Error(result.error)
     expect([...warnings, ...result.value.warnings]).toEqual(expectedWarnings)
     return result.value.repositories.flatMap(repo => repo.files.map(file => file.path))

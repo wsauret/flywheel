@@ -123,10 +123,9 @@ function promptTopRightLabel(theme: TuiTheme, layout: ComposerBorderLayout) {
   const segments: BorderSegment[] = []
   if (update) segments.push({ action: "update", chunks: [stFg(theme[update.tone])(update.label)] })
   if (needsYouLabel) segments.push({ action: "sessions", chunks: [stFg(theme.warning)(needsYouLabel)] })
-  const toneColor = (tone: "warning" | "success" | undefined) => tone === "warning" ? theme.warning : tone === "success" ? theme.success : theme.textMuted
+  const toneColor = { success: theme.success, error: theme.error, muted: theme.textMuted }
   for (const label of composerStatus ?? []) {
-    const chunks = [stFg(toneColor(label.tone))(label.text)]
-    if (label.suffix) chunks.push(stFg(theme.textMuted)(" "), stFg(toneColor(label.suffix.tone))(label.suffix.text))
+    const chunks = label.parts.flatMap(({ text, tone = "muted" }, index) => [...(index > 0 ? [stFg(theme.textMuted)(" ")] : []), stFg(toneColor[tone])(text)])
     segments.push({ ...(label.action ? { action: label.action } : {}), chunks })
   }
   if (agents) segments.push({ action: "agents", chunks: agentsCountChunks(theme, agents) })

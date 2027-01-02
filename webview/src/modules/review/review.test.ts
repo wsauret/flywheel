@@ -4,7 +4,7 @@ import { jest, test } from "bun:test"
 import type { FrontendMutation, RuntimeQuery } from "../../../../src/protocol/runtime/app-service-types.js"
 import { buildMemoryHostFixture } from "../../test-support/budget-render-test-loader.js"
 
-const { mountReview, mountWorkspace }: typeof import("./review-fixture.js") = await buildMemoryHostFixture(new URL("review-fixture.tsx", import.meta.url))
+const { mountReview, mountTotalsRow, mountWorkspace }: typeof import("./review-fixture.js") = await buildMemoryHostFixture(new URL("review-fixture.tsx", import.meta.url))
 
 /** A new file with `texts` as its lines. */
 const added = (texts: readonly string[]) => `diff --git a/src/a.ts b/src/a.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/a.ts\n@@ -0,0 +1,${texts.length} @@\n${texts.map(text => `+${text}\n`).join("")}`
@@ -506,4 +506,37 @@ test("opening a counted folder reads it once and only the picked file requests a
     assert.equal(page.files().filter(node => !node.properties.hidden).length, 1)
     assert.match(page.text(), /hello/)
   } finally { page.dispose(); jest.useRealTimers() }
+})
+
+test("the row above the message box keeps its button while its totals change, and its press opens Review", () => {
+  const mounted = mountTotalsRow()
+  try {
+    assert.equal(mounted.row(), undefined, "nothing shows before the first reading")
+    mounted.publish({ files: 3, additions: 42, deletions: 7 })
+    const row = mounted.row()
+    assert.ok(row)
+    assert.equal(row.properties["aria-label"], "Review 3 changed files, 42 lines added, 7 lines removed")
+    const words = mounted.words()
+    assert.deepEqual(words, [["review-totals-files", "3"], ["review-totals-words", "files changed"], ["review-totals-success", "+42"], ["review-totals-error", "−7"], ["review-totals-open", "Review"]])
+    mounted.publish({ files: 1, additions: 1, deletions: 0 })
+    assert.equal(mounted.row(), row, "new totals must not replace the row")
+    assert.equal(row.properties["aria-label"], "Review 1 changed file, 1 line added")
+    assert.deepEqual(mounted.words(), [["review-totals-files", "1"], ["review-totals-words", "file changed"], ["review-totals-success", "+1"], ["review-totals-open", "Review"]])
+    row.click()
+    assert.deepEqual(mounted.opened, ["review"])
+  } finally { mounted.dispose() }
+})
+
+test("the row shows a binary change by its file count alone, and leaves with the changes and with the module", () => {
+  const mounted = mountTotalsRow()
+  try {
+    mounted.publish({ files: 2, additions: 0, deletions: 0 })
+    assert.deepEqual(mounted.words(), [["review-totals-files", "2"], ["review-totals-words", "files changed"], ["review-totals-open", "Review"]])
+    mounted.enable([])
+    assert.equal(mounted.row(), undefined)
+    mounted.enable(["review"])
+    assert.ok(mounted.row())
+    mounted.publish({ files: 0, additions: 0, deletions: 0 })
+    assert.equal(mounted.row(), undefined)
+  } finally { mounted.dispose() }
 })

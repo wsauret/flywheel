@@ -144,7 +144,7 @@ function experimentsProtocolOver(deps: {
     sessionStore: deps.store,
     interruptSession: async () => false,
     definitions: repoDefinitions(),
-    onStored: deps.onStored,
+    onStored: deps.onStored, onSelectionChanged: () => () => {},
     publish: deps.publish,
     snapshotPosition: () => 0,
     hasLiveSession: (sessionId) => deps.store.get(sessionId) !== undefined,

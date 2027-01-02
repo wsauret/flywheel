@@ -40,6 +40,8 @@ export interface ModuleProtocolServices {
   readonly definitions: ProjectDefinitionRegistry
   /** The store's post-commit broadcast. */
   readonly onStored: (listener: (facts: readonly StoredFact[]) => void) => () => void
+  /** Runs after the module selection changed, when the services of the selected modules exist. */
+  readonly onSelectionChanged: (listener: () => void) => () => void
   readonly publish: (input: RuntimeUiPatchInput) => RuntimeUiPatch | undefined
   readonly snapshotPosition: RuntimeUiPatchSequencer["snapshotPosition"]
   readonly hasLiveSession: (sessionId: string) => boolean

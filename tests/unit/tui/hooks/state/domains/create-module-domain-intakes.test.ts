@@ -2,9 +2,9 @@ import { describe, expect, it } from "bun:test"
 import { createRoot } from "solid-js"
 import type { AttachedRuntimeClient, FrontendEvent } from "../../../../../../src/protocol/runtime/app-service-types.js"
 import { createRuntimeUiPatchSequencer } from "../../../../../../src/orchestration/app-service/projections/runtime-ui-patch-sequencer.js"
-import { workspaceDomainCursor } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
+import { sessionDomainCursor, workspaceDomainCursor } from "../../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
 import { createModuleDomainIntakes } from "../../../../../../src/tui/hooks/state/domains/create-module-domain-intakes.js"
-import { fakeLanes } from "../../../../../helpers/fake-lanes.js"
+import { fakeLanes, LANE_BREAK } from "../../../../../helpers/fake-lanes.js"
 import { runtimeQuery } from "../../../../../helpers/runtime-dispatch.js"
 
 /** A client that answers the workspace papercut snapshot and counts those
@@ -93,6 +93,37 @@ describe("module domain intakes", () => {
       intakes.experiment_view.ensure("chat-1")
       await flush()
       expect(fake.experimentReads).toEqual(["chat-1"])
+      dispose()
+    })
+  })
+
+  it("keeps a session's last Review totals through a reconnect to a service that has not read them yet", async () => {
+    await createRoot(async (dispose) => {
+      const lanes = fakeLanes()
+      const listeners = new Set<(event: FrontendEvent) => void>()
+      const sequencer = createRuntimeUiPatchSequencer()
+      const known = { files: 3, additions: 42, deletions: 7 }
+      const answers = [known, null]
+      let reads = 0
+      const client = {
+        query: runtimeQuery({ reviewTotalsSnapshot: () => ({ snapshotPosition: 0, totals: answers[reads++] ?? null }) }),
+        subscribe: (next: (event: FrontendEvent) => void) => { listeners.add(next); return () => { listeners.delete(next) } },
+        onLane: lanes.onLane,
+      }
+      const deliver = (event: FrontendEvent) => { for (const receive of listeners) receive(event) }
+      const intakes = createModuleDomainIntakes({ appService: client, hydration: client })
+      intakes.review_totals.ensure("chat")
+      await flush()
+      expect(intakes.review_totals.view("chat")).toEqual({ totals: known })
+      lanes.end()
+      deliver(LANE_BREAK)
+      lanes.open()
+      await flush()
+      expect(reads).toBe(2)
+      expect(intakes.review_totals.view("chat")).toEqual({ totals: known })
+      const fresh = { files: 0, additions: 0, deletions: 0 }
+      deliver({ type: "patch", patch: sequencer.publish({ cursor: sessionDomainCursor("review_totals", "chat"), payload: { kind: "review.totals.changed", totals: fresh } }) })
+      expect(intakes.review_totals.view("chat")).toEqual({ totals: fresh })
       dispose()
     })
   })

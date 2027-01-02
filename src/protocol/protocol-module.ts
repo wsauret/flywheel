@@ -148,13 +148,10 @@ export interface ModuleRow {
   readonly action?: ModuleRowAction
 }
 
-/** A module's label in composer chrome. The optional suffix carries separately
- *  styled status metadata and participates in the host's width calculation. */
+/** A module's label on the terminal prompt frame. Its parts are drawn with one
+ *  space between them, muted unless a part states its own tone. */
 export interface ModuleComposerStatus {
-  readonly id: string
-  readonly text: string
-  readonly tone?: "warning" | "success"
-  readonly suffix?: { readonly text: string; readonly tone?: "warning" | "success" }
+  readonly parts: readonly HeaderReadingPart[]
   readonly action?: ModuleRowAction
 }
 
@@ -267,7 +264,7 @@ export interface ProtocolModule {
   readonly mutations?: readonly AnyProtocolMutation[]
   readonly rows?: ProtocolModuleRows
   readonly quickAccess?: QuickAccessSurface
-  readonly composer?: { readonly status: (read: DomainReader, surface?: "terminal" | "webview") => readonly ModuleComposerStatus[] }
+  readonly composer?: { readonly status: (read: DomainReader) => readonly ModuleComposerStatus[] }
   /** The header readings a person can choose while the module is on. */
   readonly header?: readonly HeaderReading[]
   /** Stable host integration keys resolve to this module's command vocabulary. */

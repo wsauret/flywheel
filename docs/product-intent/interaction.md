@@ -352,7 +352,7 @@ On every client, a command opens one view of the session's latest model request,
 
 ## PI-INTERACTION-021: Action buttons have consistent affordances
 
-Ordinary terminal action buttons have consistent padding, readable default styling, and visible hover and keyboard-focus feedback. Terminal prompt-bar controls share the context control's subtle background highlight on hover, and their clickable areas include the adjacent spacing without changing the bar's layout. Remote Control opens its modal, and New, Close tab, Switch, and Sessions perform their displayed actions. The tab-close control reads "close tab", never plain "close". Dots separate terminal header readings. Short border segments separate labels in the prompt frame.
+Ordinary terminal action buttons have consistent padding, readable default styling, and visible hover and keyboard-focus feedback. Terminal prompt-bar controls share the context control's subtle background highlight on hover, and their clickable areas include the adjacent spacing without changing the bar's layout. Review opens Review, and New, Close tab, Switch, and Sessions perform their displayed actions. The tab-close control reads "close tab", never plain "close". Dots separate terminal header readings. Short border segments separate labels in the prompt frame.
 
 ## PI-INTERACTION-306: Control labels stay unselected
 
@@ -1192,6 +1192,10 @@ Project data of an earlier release stays in the project directories, and that re
 ## PI-INTERACTION-320: Review shows the net changes of a session
 
 Review shows the net Git changes of the session and its agents, including unpublished edits. The file tree combines folders up to each fork. The first visit shows all changes. After the person finishes a review, the next visit shows changes since then, with all changes still available. Finishing marks only the versions shown, across clients. Review identifies work it cannot separate and never counts it as the session's own. Review never delays publication.
+
+## PI-INTERACTION-329: A chat with changes to review says so beside its prompt
+
+When a session has changes to review, every client shows their size beside the prompt and opens Review with one press. The web client shows a row above the message box with the number of changed files and the added and removed lines. The terminal shows the added and removed lines on the prompt frame, beside the model. The numbers match what Review opens on. With nothing to review, neither shows. The last known numbers stay while newer ones are read.
 
 ## PI-INTERACTION-318: Review comments reach the agent together
 

@@ -57,7 +57,7 @@ async function project(resume: (childSessionId: string) => Promise<{ readonly ou
     sessionStore: ctx.sessionStore,
     interruptSession: interruptLiveChild(asAsyncEventReadSurface(ctx.store)),
     definitions: repoDefinitions(),
-    onStored: () => () => {},
+    onStored: () => () => {}, onSelectionChanged: () => () => {},
     publish: bus.publish,
     snapshotPosition: bus.snapshotPosition,
     hasLiveSession: () => false,
@@ -185,7 +185,7 @@ test("a person and the parent assign new work in one conversation, each with its
   const protocol = composeModuleProtocolRuntimes([subagentsModule], {
     eventStore: reader, projectionReader: reader, eventWriter: writer, manager, sessionStore: harness.sessionStore,
     interruptSession: interruptLiveChild(reader), definitions: repoDefinitions(), modules,
-    onStored: harness.store.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
+    onStored: harness.store.onStored, onSelectionChanged: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
     hasLiveSession: () => false, openChatRunner: async () => parent.runner,
     backgroundQuery: async () => { throw new Error("Unexpected query") },
     background: async () => { throw new Error("Unexpected background snapshot") },
@@ -367,7 +367,7 @@ describe("the registered Resume route", () => {
       const protocol = composeModuleProtocolRuntimes([subagentsModule], {
         eventStore: harness.reader, projectionReader: harness.reader, eventWriter: harness.writer,
         manager: harness.manager, sessionStore: harness.sessionStore, interruptSession: async () => false,
-        definitions: repoDefinitions(), onStored: harness.store.onStored, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
+        definitions: repoDefinitions(), onStored: harness.store.onStored, onSelectionChanged: () => () => {}, publish: bus.publish, snapshotPosition: bus.snapshotPosition,
         hasLiveSession: () => false, openChatRunner: async () => { throw new Error("Resume must not activate the parent") },
         backgroundQuery: async () => { throw new Error("Unexpected background query") },
         background: async () => { throw new Error("Resume reads no background snapshot") }, modules: composeModuleServices([["subagents", service]]),

@@ -9,7 +9,6 @@ import { agentsHeader, type AgentsHeader } from "../../../../src/protocol/client
 import { WorkMark } from "../work/work-mark.js"
 import { Icon, ICONS } from "../controls/icons.js"
 import { SessionMark } from "./session-mark.js"
-import { ComposerStatus } from "./composer-status.js"
 import { HeaderReadings } from "./readings/header-readings.js"
 import { branchUpdating } from "../../../../src/protocol/git/held-git-directories.js"
 import { keptWithPlace, type HeaderPlace } from "./header-place.js"
@@ -198,7 +197,6 @@ export function Toolbar(props: { readonly wide: boolean; readonly nested?: boole
         </Show>
       </Show></HeaderReadings>
 
-      <ComposerStatus />
       {/* An update the runtime has fetched but not yet running, the way the
           TUI's composer border shows it. Opening Status says what to do. A
           narrow header cuts the words short, down to the arrow, so the

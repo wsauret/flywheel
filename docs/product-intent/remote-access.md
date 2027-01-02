@@ -16,7 +16,7 @@ Every channel frame between a paired device and a runtime is sealed end to end, 
 
 ## PI-REMOTE-004: Remote reachability is always visible
 
-On every surface, the user can see whether the machine is attached to the relay, how many devices are paired, and whether a remote device is attached now. The terminal shows a remote indicator, and the web client shows these readings in Status and Remote access, not as a header badge. Within 75 seconds, an attachment the relay no longer holds shows as not attached with its reason, and a machine that lost its network leaves the phone's machine list. A relay that refuses the machine raises a project notification, but a device that attaches raises none.
+On every surface, the user can see whether the machine is attached to the relay, how many devices are paired, and whether a remote device is attached now. Every client shows these readings in Status, never in the header or beside the prompt. Within 75 seconds, an attachment the relay no longer holds shows as not attached with its reason, and a machine that lost its network leaves the phone's machine list. A relay that refuses the machine raises a project notification, but a device that attaches raises none.
 
 ## PI-REMOTE-027: A failure to offer asleep projects is explained
 
@@ -104,7 +104,7 @@ When opening the hosted page is in trouble, the loading screen names in plain wo
 
 ## PI-REMOTE-011: The machine's Remote view shows a code or the remote state, never both
 
-While a pairing code is showing, the machine's Remote view shows only the code, its link, and its lifetime. The view returns to the remote state when a phone pairs or the code expires. The remote state lists each paired phone, whether it is attached, and when it paired. A phone appears under the name the person gave it on the phone before pairing or on the machine after. The remote state also lists each known project a phone can open, with paths under the account home shortened to ~. It omits relay reachability, which the prompt frame already shows.
+While a pairing code is showing, the machine's Remote view shows only the code, its link, and its lifetime. The view returns to the remote state when a phone pairs or the code expires. The remote state lists each paired phone, whether it is attached, and when it paired. A phone appears under the name the person gave it on the phone before pairing or on the machine after. The remote state also lists each known project a phone can open, with paths under the account home shortened to ~. It omits relay reachability, which Status shows.
 
 ## PI-REMOTE-029: Process initiation decides whether Flywheel starts at login
 
