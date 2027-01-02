@@ -1,3 +1,4 @@
+import { completeSave } from "../../../../helpers/checkpoint-save.js";
 import { describe, expect, test } from "bun:test";
 
 import { messageInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
@@ -20,7 +21,7 @@ describe("context usage after proactive compaction", () => {
     const { client } = makeCaptureClient(
       [
         { events: [
-          { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } },
+          ...completeSave("saved"),
           { kind: "done", stopReason: "tool_use" },
         ] },
         { events: [

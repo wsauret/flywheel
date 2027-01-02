@@ -1,3 +1,4 @@
+import { completeSave } from "../../../../helpers/checkpoint-save.js";
 import { describe, expect, test } from "bun:test";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
 import { createBackgroundExecutionOwner } from "../../../../../src/orchestration/agent-runtime/background-execution/background-execution-owner.js";
@@ -327,7 +328,7 @@ const batch = (...calls: ProviderStreamEvent[]): Events => [...calls, { kind: "d
 const LAUNCH_WAIT = batch(call("launch-1", "launch"), call("wait-1", "process", { action: "wait", soft_timeout: 3600 }));
 const WAIT = batch(call("wait-1", "process", { action: "wait", soft_timeout: 3600 }));
 const ASK = batch(call("ask-1", "ask"));
-const SAVE = batch(call("save-1", "checkpoint_replace", { section: "currentState", value: "watching CI" }));
+const SAVE = batch(...completeSave("watching CI"));
 const peer = (sessionId: string) => ({ kind: "session" as const, sessionId, conversationId: `${sessionId}-conversation`, toolUseId: `${sessionId}-call`, hop: 0, envelope: { name: sessionId, relation: "other" as const, waits: false } });
 
 interface OpenWaitWorld {

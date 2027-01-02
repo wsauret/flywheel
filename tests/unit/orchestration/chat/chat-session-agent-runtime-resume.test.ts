@@ -1,3 +1,4 @@
+import { completeSave } from "../../../helpers/checkpoint-save.js"
 import { afterEach, describe, expect, it } from "bun:test"
 import type { RuntimeEvent } from "../../../../src/infra/substrate/runtime-facts/runtime-event-types"
 import type { AnyBlock } from "../../../../src/infra/substrate/events/output-blocks"
@@ -489,7 +490,7 @@ describe("chat session with agent runtime — interrupt + resume", () => {
           return
         }
         if (index === 1) {
-          yield { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "working" } } } as const
+          yield* completeSave("working")
           yield { kind: "done", stopReason: "tool_use" } as const
           return
         }

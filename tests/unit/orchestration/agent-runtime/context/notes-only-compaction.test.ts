@@ -182,10 +182,11 @@ for (const [trigger, checkpointState] of [
       // The fresh context renders its own fixed system prompt (ARCH-CONTEXT-044).
       expect(contextResets).toBeGreaterThan(0);
       expect(requests.every((request) => renderSystemPrompt(request.systemPrompt) === "normal system")).toBe(true);
-      // A save round that never writes asks until its bound of four requests before it resets unsaved.
+      // A save round that never writes asks until its bound of four requests before it resets unsaved. The other rounds
+      // write one section, then confirm the rest with an answer in text.
       const checkpointRequests = requests.filter((request) => JSON.stringify(request.messages).includes("Save the checkpoint now:"));
-      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "oversized" ? 4 : 1);
-      if (parked) expect(requests).toHaveLength(2);
+      expect(checkpointRequests.length).toBe(trigger === "overflow" ? 0 : checkpointState === "oversized" ? 4 : 2);
+      if (parked) expect(requests).toHaveLength(3);
       else if (trigger !== "manual") {
         expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain("old task");
         expect(requests.at(-1)?.messages[0]).toEqual(opening);

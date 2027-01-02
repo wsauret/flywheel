@@ -19,6 +19,7 @@ import { createSessionFactWriter } from "../../../../../src/orchestration/sessio
 import { contextGroupTokens, contextMoved, contextPartNotes, contextShare, type ContextPart, type ContextRequest } from "../../../../../src/protocol/modules/context-view.js"
 import { newTestRunner } from "../../../../helpers/agent-runner.js"
 import { temporaryDirectories, testDirectories } from "../../../../helpers/directories.js"
+import { completeSave } from "../../../../helpers/checkpoint-save.js"
 import { conversationTierEntry } from "../../../../helpers/hosted-engine-text.js"
 import { roleCapture } from "../../../../helpers/role-capture.js"
 import { createStoredChatSession, createTestChatSessionDeps } from "../../chat/_chat-session-agent-runtime-fixtures.js"
@@ -47,7 +48,7 @@ async function chatOver(seed: readonly ConversationMessage[] = [], toolPresentat
       await options.onDispatch?.()
       const last = options.messages.at(-1)
       if (last?.kind === "user" && typeof last.content === "string" && last.content.includes("<context_window_reminder>")) {
-        yield { kind: "tool_use", toolCall: { id: `save-${received.length}`, name: "checkpoint_replace", input: { section: "currentState", value: "Saved." } } }
+        yield* completeSave("Saved.", `save-${received.length}`)
         yield { kind: "done", stopReason: "tool_use" }
         return
       }

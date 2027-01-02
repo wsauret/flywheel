@@ -1,3 +1,4 @@
+import { completeSave } from "../../../helpers/checkpoint-save.js"
 import { attemptBrief, planEveryCapability } from "../../../helpers/attempt-brief"
 import { fixedAvailability } from "../../../helpers/project-definitions.js"
 import { workflowAgentInputs } from "../../../helpers/workflow-agent-inputs"
@@ -588,7 +589,7 @@ describe("workflow interruption ownership", () => {
         return
       }
       if (providerCalls === 2) {
-        yield { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "working" } } }
+        yield* completeSave("working")
         yield { kind: "done", stopReason: "tool_use" }
         return
       }

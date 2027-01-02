@@ -1,3 +1,4 @@
+import { completeSave } from "../../../helpers/checkpoint-save.js"
 import { Scope } from "effect"
 import { EventBus } from "../../../../src/infra/substrate/events/event-bus"
 import { chatInputContent, type ChatInputLike } from "../../../../src/infra/substrate/events/chat-input"
@@ -359,7 +360,7 @@ export async function createStoredChatSession(input: {
       // A compaction's checkpoint instruction is answered with the save it asks for; every other request with text.
       const last = options.messages.at(-1)
       if (last?.kind === "user" && typeof last.content === "string" && last.content.includes("<context_window_reminder>")) {
-        yield { kind: "tool_use", toolCall: { id: `save-${calls.length}`, name: "checkpoint_replace", input: { section: "currentState", value: "The letter is Q." } } } as const
+        yield* completeSave("The letter is Q.", `save-${calls.length}`)
         yield { kind: "done", stopReason: "tool_use" } as const
         return
       }

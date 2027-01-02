@@ -1,6 +1,7 @@
 // When a root chat records `chat.turn.stopped` and `chat.turn.started`
 // (ARCH-SESSIONS-051, PI-INTERACTION-186), on a real supervisor, chat
 // runner, and agent loop with a scripted model.
+import { completeSave } from "../../../helpers/checkpoint-save.js"
 import { describe, expect, test } from "bun:test"
 import { asAsyncEventReadSurface, type StoredFact } from "../../../../src/infra/substrate/store/event-store-types.js"
 import type { BackgroundWorkMeta, BackgroundWorkResult } from "../../../../src/orchestration/session/control/background-work/background-work-types.js"
@@ -218,7 +219,7 @@ describe("chat turn stops", () => {
   })
 
   test("a compaction of a stopped chat records neither a start nor a second stop", async () => {
-    const save: Step = () => [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "durable checkpoint" } } }, { kind: "done", stopReason: "tool_use" }]
+    const save: Step = () => [...completeSave("durable checkpoint"), { kind: "done", stopReason: "tool_use" }]
     await withChat([reply("The answer."), save], async (chat) => {
       await send(chat, "Hi.")
       await until("the stop", () => stops(chat).length === 1)

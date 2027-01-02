@@ -1,3 +1,4 @@
+import { completeSave } from "../../../../helpers/checkpoint-save.js";
 import { describe, expect, spyOn, test } from "bun:test";
 
 import { Log } from "../../../../../src/infra/diagnostics/log.js";
@@ -44,7 +45,7 @@ describe("planned agent-loop compaction", () => {
     });
     const { client, capturedMessages } = makeCaptureClient([
       { events: [text("Finished.", "initial"), done("end_turn")] },
-      { events: [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "intent" } } }, done("tool_use")] },
+      { events: [...completeSave("intent"), done("tool_use")] },
     ]);
     let compactions = 0;
     let parks = 0;
@@ -75,6 +76,27 @@ describe("planned agent-loop compaction", () => {
     if (outcome === "interrupted") expect(notices).not.toContain("Idle checkpoint did not save session notes. Context has been kept.");
   });
 
+  test.each([
+    ["saves every section, one in each response, and resets", ["currentState", "openQuestions", "nextStep", "workingNotes"], 1],
+    ["saves one section and then only reads keeps its context", ["currentState", "read"], 0],
+  ] as const)("an idle round that %s", async (_case, steps, resets) => {
+    let compactions = 0;
+    let parks = 0;
+    const { client, capturedMessages } = makeCaptureClient([
+      { events: [text("Finished.", "initial"), done("end_turn")] },
+      ...steps.map((step) => ({ events: [{ kind: "tool_use" as const, toolCall: step === "read" ? { id: step, name: "checkpoint_read", input: {} } : { id: step, name: "checkpoint_replace", input: { section: step, value: "saved" } } }, done("tool_use")] })),
+    ]);
+    const result = await runAgentLoop({
+      client, ...withSessionNotes(), systemPrompt: stableSystemPrompt("test"), instruction: "original request",
+      executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"), artifactScopeId: "idle-sections", retrievalSessionId: "idle-sections", providerSessionKey: "idle-sections", promptCacheKey: "idle-sections",
+      seed: { kind: "fresh" }, onEvent: (event) => { if (event.kind === "compaction_done" && event.success) compactions++; }, persistence: { history: { append: () => {} } },
+      inputSource: { drainPending: () => null, prepareWaitForInput: () => ({ commit: async () => parks++ === 0 ? compactInput("idle") : null, cancel: async () => {} }) },
+    });
+    expect(result.kind).toBe("input_closed");
+    expect(compactions).toBe(resets);
+    expect(capturedMessages).toHaveLength(1 + steps.length);
+  });
+
   test("an idle checkpoint read followed by output overflow parks without a reset or another request", async () => {
     const notes = withSessionNotes();
     notes.tools.set("checkpoint_read", { ...notes.tools.get("checkpoint_read")!, execute: async () => ({ content: "intent", outcome: "ok" }) });
@@ -82,7 +104,7 @@ describe("planned agent-loop compaction", () => {
       { events: [text("Finished.", "initial"), done("end_turn")] },
       { events: [{ kind: "tool_use", toolCall: { id: "read", name: "checkpoint_read", input: {} } }, done("tool_use")] },
       { events: [] },
-      { events: [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "intent" } } }, done("tool_use")] },
+      { events: [...completeSave("intent"), done("tool_use")] },
     ], { onRequest: () => { if (capturedMessages.length === 3) throw normalizeProviderAttemptFailure(new OutputLengthExceededError()); } });
     let compactions = 0;
     let parks = 0;
@@ -224,7 +246,7 @@ describe("planned agent-loop compaction", () => {
       });
     }
     const toolRound = (name: string, id: string) => ({
-      events: [{ kind: "tool_use" as const, toolCall: { id, name, input: name === "checkpoint_replace" ? { section: "currentState", value: "preserved intent" } : {} } }, done("tool_use")],
+      events: [...name === "checkpoint_replace" ? completeSave("preserved intent", id) : [{ kind: "tool_use" as const, toolCall: { id, name, input: {} } }], done("tool_use")],
     });
     const { client, capturedMessages } = makeCaptureClient([
       { events: [text("Ready.", "ready"), done("end_turn")] },
@@ -254,21 +276,25 @@ describe("planned agent-loop compaction", () => {
       },
     });
     expect(result.kind).toBe("input_closed");
-    expect(calls).toEqual(["checkpoint_read", "checkpoint_replace"]);
+    expect(calls).toEqual(["checkpoint_read", ...completeSave().map(() => "checkpoint_replace")]);
     expect(capturedMessages).toHaveLength(3);
     expect(JSON.stringify(capturedMessages[2])).toContain("Approved intent: preserve the original request");
     // A root conversation, which works from no standing brief, keeps its design intent in the save round.
     expect(JSON.stringify(capturedMessages[1])).toContain("Keep a clearly labeled");
   });
 
-  // A reset after an unsaved round opens with no record of the latest work, so a response that saves nothing, or
-  // leaves a section whose write was refused unsaved, is asked again, and the round resets unsaved only at its bound
-  // of four responses. An empty round answers in text only; a "fail" round is a failed provider response. The owner
-  // refuses every value that holds REFUSED, as it refuses a checkpoint over its limit.
+  // A reset after an unsaved round opens with no record of the latest work, so the round is asked again until every text
+  // section and every list with saved entries is written or confirmed, and no write stays refused. Four responses that
+  // save nothing new end it unsaved. An empty round answers in text only; a "fail" round is a failed provider response.
+  // The owner refuses every value that holds REFUSED, as it refuses a checkpoint over its limit. The checkpoint starts
+  // with one reference and no relevant skill.
   const REFUSED = "over the limit";
   const probe = { id: "probe", name: "probe", input: {} };
   const read = { id: "read", name: "checkpoint_read", input: {} };
-  const save = { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved state" } };
+  const write = (section: string, value: string | readonly string[] = "saved") => ({ id: `save-${section}`, name: "checkpoint_replace", input: { section, value } });
+  const currentState = write("currentState", "saved state");
+  const references = write("references", ["entry-2"]);
+  const save = [...completeSave("saved state").map((event) => event.toolCall), references];
   const refusedSave = { id: "refused", name: "checkpoint_replace", input: { section: "currentState", value: REFUSED } };
   const refusedTail = [
     refusedSave,
@@ -276,29 +302,35 @@ describe("planned agent-loop compaction", () => {
     { id: "refused-skills", name: "checkpoint_replace", input: { section: "relevantSkills", value: [{ id: "implementation", reason: REFUSED }] } },
   ];
   const savedTail = [
-    save,
-    { id: "save-next", name: "checkpoint_replace", input: { section: "nextStep", value: "next" } },
+    ...save,
     { id: "save-skills", name: "checkpoint_replace", input: { section: "relevantSkills", value: [{ id: "implementation", reason: "Code remains." }] } },
   ];
   const decide = { id: "decide", name: "checkpoint_decide", input: { date: "2026-12-04", words: "Keep it.", replaces: null } };
   const remove = { id: "remove", name: "checkpoint_replace", input: { section: "decisions", value: { remove: ["abcd1234"] } } };
   const SAVED = "Continue the task from the checkpoint above.";
   const UNSAVED = "This reset came before a checkpoint save, so the checkpoint above may not include the latest work. Then continue the task.";
+  const unwritten = (sections: string) => `Not written in this save: ${sections}.`;
+  const ALL_BUT_STATE = unwritten("openQuestions, nextStep, references, workingNotes");
   const TAIL_UNSAVED = "Still not saved: currentState, nextStep, relevantSkills.";
   test.each([
-    ["saves", [[probe, save]], [], SAVED],
-    ["reads twice, then saves", [[read], [read], [save]], [""], SAVED],
-    ["saves one write beside a refused one of the same section, then saves", [[save, refusedSave], [save]], ["Still not saved: currentState."], SAVED],
-    ["appends after a refused removal", [[{ ...remove, id: "stale", input: { section: "decisions", value: { remove: [REFUSED] } } }, decide], [remove]], ["Still not saved: decision removal."], SAVED],
-    ["removes after a refused append", [[{ ...decide, id: "bad-date", input: { ...decide.input, date: "invalid" } }, remove], [decide]], ["Still not saved: decision append."], SAVED],
+    ["saves", [[probe, ...save]], [], SAVED],
+    ["saves one section in each response", [[read], [currentState], [write("openQuestions")], [write("nextStep")], [references], [write("relevantSkills", [])], [write("workingNotes")]],
+      [ALL_BUT_STATE, unwritten("nextStep, references, workingNotes"), unwritten("references, workingNotes"), unwritten("workingNotes"), unwritten("workingNotes")], SAVED],
+    ["saves one section, then confirms the others", [[currentState], []], [ALL_BUT_STATE], SAVED],
+    ["saves one section, fails, then confirms the others", [[currentState], "fail", []], [ALL_BUT_STATE, ALL_BUT_STATE], SAVED],
+    ["saves the same section again and again", [[currentState], [currentState], [currentState], [currentState], [currentState]], [ALL_BUT_STATE, ALL_BUT_STATE, ALL_BUT_STATE, ALL_BUT_STATE], UNSAVED],
+    ["reads twice, then saves", [[read], [read], save], [""], SAVED],
+    ["saves one write beside a refused one of the same section, then saves", [[...save, refusedSave], [currentState]], ["Still not saved: currentState."], SAVED],
+    ["appends after a refused removal", [[{ ...remove, id: "stale", input: { section: "decisions", value: { remove: [REFUSED] } } }, decide], [remove, ...save]], ["Still not saved: decision removal."], SAVED],
+    ["removes after a refused append", [[{ ...decide, id: "bad-date", input: { ...decide.input, date: "invalid" } }, remove], [decide, ...save]], ["Still not saved: decision append."], SAVED],
     ["has three writes refused, saves another section, then resends them", [refusedTail, [decide], savedTail], [TAIL_UNSAVED, TAIL_UNSAVED], SAVED],
-    ["has three writes refused and only saves another section", [refusedTail, [decide], [decide], [decide]], [TAIL_UNSAVED, TAIL_UNSAVED, TAIL_UNSAVED], UNSAVED],
-    ["answers in text only, then saves", [[], [save]], [""], SAVED],
-    ["fails, then saves", ["fail", [save]], [""], SAVED],
+    ["has three writes refused and only saves another section", [refusedTail, [decide], [decide], [decide], [decide]], [TAIL_UNSAVED, TAIL_UNSAVED, TAIL_UNSAVED, TAIL_UNSAVED], UNSAVED],
+    ["answers in text only, then saves", [[], save], [""], SAVED],
+    ["fails, then saves", ["fail", save], [""], SAVED],
     ["writes nothing", [[probe], [], [read], [probe]], ["", "", ""], UNSAVED],
     ["is cut off three times, then answers in text only", ["cut", "cut", "cut", []], ["", "", ""], UNSAVED],
   ] as const)("a save round that %s runs only the checkpoint tools and opens the reset with its save state", async (_case, rounds, notices, recovery) => {
-    let stored: ConversationCheckpoint | undefined = { ...emptyConversationCheckpoint(), currentState: "earlier state" };
+    let stored: ConversationCheckpoint | undefined = { ...emptyConversationCheckpoint(), currentState: "earlier state", references: ["entry-1"] };
     const notes = withSessionNotes(new RequestToolMap([["probe", {
       name: "probe", description: "Probes", action: "file_read", isConcurrencySafe: true, inputSchema: { type: "object", properties: {} },
       execute: async () => { probes++; return { content: "probed", outcome: "ok", terminate: false }; },
@@ -342,14 +374,14 @@ describe("planned agent-loop compaction", () => {
     // One request before the compaction, then one per save-round response.
     expect(capturedMessages).toHaveLength(1 + rounds.length);
     const unsavedResets = infoCalls.filter(([message]) => message === "context reset without a checkpoint save");
-    expect(unsavedResets).toEqual(recovery === UNSAVED ? [["context reset without a checkpoint save", { sessionId: "save-round", kind: "manual", requests: 4 }]] : []);
+    expect(unsavedResets).toEqual(recovery === UNSAVED ? [["context reset without a checkpoint save", { sessionId: "save-round", kind: "manual", requests: rounds.length, missing: expect.any(Array) }]] : []);
     expect(probes).toBe(0);
     // The batch observers speak only before the round: a notice raised in it would open the fresh context (PI-AGENT-176).
     expect(observedResponses).toEqual([1]);
     if (typeof rounds[0] !== "string" && rounds[0].some((call) => call.name === "probe")) expect(JSON.stringify(history)).toContain("Tool 'probe' denied: this context window is exhausted");
-    // Each retry notice names the sections whose writes were refused and are still unsaved.
+    // Each notice names the sections whose writes were refused and are still unsaved, or else those not written yet.
     const retryNotices = history.flatMap((message) => message.kind === "user" && typeof message.content === "string" && message.content.includes("The checkpoint save is not complete")
-      ? [/Still not saved: [^.]*\./.exec(message.content)?.[0] ?? ""] : []);
+      ? [/(?:Still not saved|Not written in this save): [^.]*\./.exec(message.content)?.[0] ?? ""] : []);
     expect(retryNotices).toEqual([...notices]);
     // An agent with a standing brief inherits its design intent, so its save round asks for none (PI-AGENT-151).
     expect(JSON.stringify(history)).toContain("The current context window is exhausted");
@@ -432,7 +464,7 @@ describe("planned agent-loop compaction", () => {
 
   test("a brief above the trigger still gets one saved reset at the window share", async () => {
     const run = await runAboveTrigger("brief-at-window-share", [{ kind: "user", content: BRIEF }, { kind: "assistant", content: "w".repeat(1_100_000) }, { kind: "user", content: "work" }], [
-      [{ kind: "tool_use", toolCall: save }, done("tool_use")], [text("Task work done.", "done"), done("end_turn")],
+      [...completeSave("saved state"), done("tool_use")], [text("Task work done.", "done"), done("end_turn")],
     ]);
     expect(run.result.kind).toBe("completed");
     expect(run.resets).toHaveLength(1);
@@ -496,7 +528,7 @@ describe("planned agent-loop compaction", () => {
     };
     const { client, capturedMessages } = makeCaptureClient([
       { events: [text("First.", "text-0"), done("end_turn")] },
-      { events: [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } }, done("tool_use")] },
+      { events: [...completeSave("saved"), done("tool_use")] },
       { events: [{ kind: "tool_use", toolCall: { id: "tc_follow_up", name: "follow_up", input: {} } }, done("tool_use")] },
       { events: [text("Second.", "text-4"), done("end_turn")] },
     ]);
@@ -565,7 +597,7 @@ describe("planned agent-loop compaction", () => {
     let resets = 0;
     const { client, capturedMessages } = makeCaptureClient([
       { events: [text("Ready.", "text-0"), done("end_turn")] },
-      { events: [{ kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } }, done("tool_use")] },
+      { events: [...completeSave("saved"), done("tool_use")] },
       { events: [text("Second.", "text-2"), done("end_turn")] },
     ], { onRequest: (options) => {
       advertised.push(options.tools.map((tool) => tool.name));

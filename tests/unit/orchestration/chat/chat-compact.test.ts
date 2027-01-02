@@ -1,3 +1,4 @@
+import { completeSave } from "../../../helpers/checkpoint-save.js"
 import { afterEach, describe, expect, it } from "bun:test"
 
 import { EventBus } from "../../../../src/infra/substrate/events/event-bus"
@@ -66,7 +67,7 @@ describe("idle chat compaction", () => {
       async *streamWithTools(options: StreamOptions) {
         requests.push({ model, messages: [...options.messages] })
         activity.push("request")
-        yield { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "durable checkpoint" } } } as const
+        yield* completeSave("durable checkpoint")
         yield { kind: "done", stopReason: "tool_use" } as const
       },
     })
@@ -156,7 +157,7 @@ describe("idle chat compaction", () => {
           priceFor() { return { status: "unavailable", reason: "missing-rate-card" } as const },
           async *streamWithTools() {
             requests += 1
-            yield { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } } as const
+            yield* completeSave("saved")
             yield { kind: "done", stopReason: "tool_use" } as const
           },
         })
@@ -217,7 +218,7 @@ describe("idle chat compaction", () => {
           requests += 1
           if (requests === 2) throw new AllCandidatesExhaustedError({ message: "No account can serve.", recovery: { kind: "at", atMs: Date.now() + 5, hold: { kind: "recheck" } } })
           if (requests === 3) {
-            yield { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } } as const
+            yield* completeSave("saved")
             yield { kind: "done", stopReason: "tool_use" } as const
             return
           }

@@ -1,3 +1,4 @@
+import { completeSave } from "../../../helpers/checkpoint-save.js"
 import { afterEach, describe, expect, it, spyOn } from "bun:test"
 import type { ExecutionEnvironment } from "../../../../src/orchestration/agent-runtime/tools/environment/execution-environment.js"
 import * as moduleComposition from "../../../../src/orchestration/module-contract/module-composition.js"
@@ -508,9 +509,9 @@ async function agentRequests(config: Parameters<typeof captureRuntimeConfigReque
   const respond = (last: string): ProviderStreamEvent[] => {
     const usage = usages[requests.length - 1]
     if (usage) return [
-      { kind: "tool_use", toolCall: last.includes("context_window_reminder")
-        ? { id: `save-${requests.length}`, name: "checkpoint_replace", input: { section: "currentState", value: "Reading." } }
-        : { id: `read-${requests.length}`, name: "read", input: { file_path: `missing-${requests.length}.txt` } } },
+      ...last.includes("context_window_reminder")
+        ? completeSave("Reading.", `save-${requests.length}`)
+        : [{ kind: "tool_use" as const, toolCall: { id: `read-${requests.length}`, name: "read", input: { file_path: `missing-${requests.length}.txt` } } }],
       { kind: "usage", final: true, ...usage, cacheReadTokens: 0, cacheCreateTokens: 0, reasoningTokens: 0 },
       { kind: "done", stopReason: "tool_use" },
     ]

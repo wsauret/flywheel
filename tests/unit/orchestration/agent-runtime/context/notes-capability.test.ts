@@ -1,3 +1,4 @@
+import { completeSave } from "../../../../helpers/checkpoint-save.js";
 import { expect, test } from "bun:test";
 import { compactInput, holdInput, resumeInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
@@ -85,7 +86,7 @@ for (const [start, awaitsPerson, requests, parks, turnsEnded] of [
 ] as const) {
   test(`maintenance ${start} parks ${awaitsPerson ? "for the person when the last turn waits for the person" : "as an answered turn"}`, async () => {
     // A compaction's request saves the checkpoint; the resumed turn answers.
-    const save = { events: [{ kind: "tool_use" as const, toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } }, { kind: "done" as const, stopReason: "tool_use" as const }] };
+    const save = { events: [...completeSave("saved"), { kind: "done" as const, stopReason: "tool_use" as const }] };
     const answer = { events: [{ kind: "text_delta" as const, text: "answered", blockKey: "text" }, { kind: "done" as const, stopReason: "end_turn" as const }] };
     const { client, capturedMessages } = makeCaptureClient(start === "compact" ? [save, answer, save] : [answer, save]);
     const observedParks: { userResumeRequired: boolean; turnCount: number }[] = [];
@@ -163,17 +164,18 @@ for (const awaitsPerson of [false, true]) {
   });
 }
 
-// A plan is admitted only when its whole save round, a checkpoint read and
-// up to three writes, precedes the exhaustion turn at the cap.
+// A plan is admitted only when the four attempts of its save round precede the exhaustion turn at the cap. A round that
+// saves one section in each response goes on past four only while it precedes that turn too.
+const read = [{ kind: "tool_use" as const, toolCall: { id: "read", name: "checkpoint_read", input: {} } }];
 test.each([
-  [3, "refuses a plan whose save round would reach the cap", 0],
-  [4, "saves after a read-only first response when the save round fits the cap", 1],
-] as const)("automatic checkpoint with a %d-call budget %s", async (maxLLMCalls, _case, expectedResets) => {
-  const toolRound = (id: string, name: string, input: { section?: string; value?: string; summary?: string }) => ({ events: [{ kind: "tool_use" as const, toolCall: { id, name, input } }, { kind: "done" as const, stopReason: "tool_use" as const }] });
+  [3, "refuses a plan whose save round would reach the cap", [], 0, "completed"],
+  [4, "saves after a read-only first response when the save round fits the cap", [read, completeSave("saved state")], 1, "completed"],
+  [5, "ends a round of one section in each response before the exhaustion turn", [read, ...completeSave("saved state").map((write) => [write])], 1, "budget_exhausted"],
+  [4, "resets an unfinished round of one section in each response before the exhaustion turn", [read, ...completeSave("saved state").slice(0, 3).map((write) => [write])], 1, "budget_exhausted"],
+] as const)("automatic checkpoint with a %d-call budget %s", async (maxLLMCalls, _case, saveRound, expectedResets, expectedEnd) => {
   const { client, capturedMessages } = makeCaptureClient([
-    ...(maxLLMCalls === 3 ? [] : [toolRound("read", "checkpoint_read", {}), toolRound("save", "checkpoint_replace", { section: "currentState", value: "saved state" })]),
-    toolRound("done", "handoff", { summary: "done" }),
-  ], { contextLimit: 10_000 });
+    ...saveRound, [{ kind: "tool_use" as const, toolCall: { id: "done", name: "handoff", input: { summary: "done" } } }],
+  ].map((calls) => ({ events: [...calls, { kind: "done" as const, stopReason: "tool_use" as const }] })), { contextLimit: 10_000 });
   const notes = withSessionNotes(new RequestToolMap([["handoff", handoffDefinition]]));
   let resets = 0;
   const publishedTriggers: number[] = [];
@@ -189,14 +191,14 @@ test.each([
     },
     persistence: { history: { append: () => {} } },
   });
-  expect(result.kind).toBe("completed");
+  expect(result.kind).toBe(expectedEnd);
   expect(resets).toBe(expectedResets);
   // A run that cannot admit a plan states that no automatic reset runs.
   if (maxLLMCalls === 3) expect(new Set(publishedTriggers)).toEqual(new Set([0]));
   else expect(publishedTriggers[0]).toBeGreaterThan(0);
-  expect(capturedMessages).toHaveLength(maxLLMCalls === 3 ? 1 : 3);
+  expect(capturedMessages).toHaveLength(saveRound.length + 1);
   if (maxLLMCalls === 3) expect(JSON.stringify(capturedMessages[0])).toContain("retain this task");
-  else expect(JSON.stringify(capturedMessages[2])).not.toContain("retain this task");
+  else expect(JSON.stringify(capturedMessages.at(-1))).not.toContain("retain this task");
 });
 
 // A reactive reset runs no save round, so it takes no request of the turn budget: an overflow on the last call of the

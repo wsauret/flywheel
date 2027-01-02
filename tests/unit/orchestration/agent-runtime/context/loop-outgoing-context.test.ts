@@ -1,3 +1,4 @@
+import { completeSave } from "../../../../helpers/checkpoint-save.js";
 import { expect, spyOn, test } from "bun:test";
 import { compactInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js";
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js";
@@ -257,7 +258,7 @@ test("manual compaction counts the full resumed history and checkpoint growth", 
       requests.push({ ...request, messages: [...request.messages] });
       yield { kind: "text_delta", text: compactQueued ? checkpoint : "ready", blockKey: "answer" } as const;
       if (requests.length === 2) {
-        yield { kind: "tool_use", toolCall: { id: "checkpoint", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } } as const;
+        yield* completeSave("saved", "checkpoint");
         yield { kind: "done", stopReason: "tool_use" } as const;
         return;
       }
@@ -337,7 +338,7 @@ test("proactive reset counts retained tool output and the next request including
       requests.push({ ...request, messages: [...request.messages] });
       yield { kind: "text_delta", text: "checkpoint output ".repeat(200), blockKey: "text" } as const;
       if (requests.length === 1) {
-        yield { kind: "tool_use", toolCall: { id: "save", name: "checkpoint_replace", input: { section: "currentState", value: "saved" } } } as const;
+        yield* completeSave("saved");
         yield { kind: "done", stopReason: "tool_use" } as const;
         return;
       }
