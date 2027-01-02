@@ -179,17 +179,12 @@ export interface ClaudeLoginHost {
   readonly accountId: string;
   /** The login as a person reads it, such as an email address. */
   readonly identity: string;
-  /** Starts an engine on the login that runs no model turn. It never writes to the login's directory and stops by
-   *  the login's stop procedure. Rejects when the engine cannot start or the login is signed out. */
-  start(launch: ClaudeLoginEngineLaunch): Promise<ClaudeLoginEngine>;
-}
-
-export interface ClaudeLoginEngineLaunch {
-  /** Whether the engine fetches the login's claude.ai connectors and connects them. */
-  readonly connectors: boolean;
-  /** Receives each stderr line of an engine that writes its API client's debug log there, with every credential
-   *  header masked by that client. Without it the engine writes no such log and its stderr is dropped. */
-  readonly debugLog?: (line: string) => void;
+  /** Starts an engine on the login that fetches the login's claude.ai connectors, connects them, and carries calls to
+   *  them. Like the discovery engine, it runs no model turn, never writes to the login's directory, and stops by the
+   *  login's stop procedure. Rejects when the engine cannot start or the login is signed out. */
+  start(): Promise<ClaudeLoginEngine>;
+  /** Starts an engine on the login that holds only the connectors that its caller sets, and reads their tools. */
+  startDiscovery(): Promise<ClaudeDiscoveryEngine>;
 }
 
 export interface ClaudeLoginEngine {
@@ -198,6 +193,31 @@ export interface ClaudeLoginEngine {
   readonly ended: Promise<void>;
   /** Stops the engine, after any token refresh of the login ended, and removes what it ran on. */
   stop(): Promise<void>;
+}
+
+/** One tool definition as the engine gives it to a model, named `mcp__<server>__<tool>`. */
+export interface CapturedTool {
+  readonly name: string;
+  readonly description?: string;
+  readonly input_schema: unknown;
+}
+
+export interface ClaudeDiscoveryEngine extends ClaudeLoginEngine {
+  /** Reads the definitions of connected tools by their `mcp__<server>__<tool>` names, with each input schema whole.
+   *  The engine cuts a description at 20,000 characters and marks the cut (CLI 2.1.358). A name that the engine does
+   *  not offer to a model is missing from the answer. It sends no request to the Anthropic API. One read runs at a
+   *  time. Rejects with `ClaudeToolDefinitionsError`, or with the abort reason when `signal` aborts. */
+  describe(tools: readonly string[], signal: AbortSignal): Promise<readonly CapturedTool[]>;
+}
+
+/** Why a discovery engine gave no tool definitions: its Code Mode is off, such as when Anthropic turned it off for the
+ *  account; a definition was not readable; the read took too long, such as when a managed setting keeps Flywheel's hook
+ *  from loading; or the engine stopped. */
+export class ClaudeToolDefinitionsError extends Error {
+  constructor(readonly kind: "code-mode-off" | "unreadable" | "timeout" | "engine-stopped") {
+    super(`The Claude engine gave no tool definitions: ${kind}`);
+    this.name = "ClaudeToolDefinitionsError";
+  }
 }
 
 /**

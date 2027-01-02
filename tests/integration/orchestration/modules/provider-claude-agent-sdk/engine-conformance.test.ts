@@ -373,7 +373,8 @@ describe("the shipped engine sends what the native Anthropic route sends", () =>
       expect(second.error).toBeUndefined();
       expect(payloads("provider.claude_sdk.query.reloaded")).toEqual([expect.objectContaining({ trigger: "identity", systemPrompt: true })]);
       // set_model with the query's own model sends no model check: ANTHROPIC_CUSTOM_MODEL_OPTION names it.
-      expect(host.requests.map((sent) => systemTexts(sent).at(-1))).toEqual([`${SYSTEM.stable}\n\n${SYSTEM.session}`, changed.stable]);
+      // The engine's billing header and identity line come before Flywheel's prompt.
+      expect(host.requests.map((sent) => systemTexts(sent).slice(2).join(""))).toEqual([`${SYSTEM.stable}\n\n${SYSTEM.session}`, changed.stable]);
     });
   }, 60_000);
 

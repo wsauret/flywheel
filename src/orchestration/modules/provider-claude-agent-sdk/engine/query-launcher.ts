@@ -6,7 +6,7 @@ import { Effect, Option, Schedule } from "effect";
 import { awaitWithAbortSignal } from "../../../../infra/timing/abort.js";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import { isProcessAlive } from "../../../../infra/platform/process-liveness.js";
-import type { ClaudeLoginEngine, ClaudeLoginEngineLaunch } from "../../../../infra/providers/claude-engine.js";
+import type { ClaudeDiscoveryEngine, ClaudeLoginEngine } from "../../../../infra/providers/claude-engine.js";
 import { engineModelId } from "../../../agent-runtime/llm/history/runtime-reminders.js";
 import { SYSTEM_PROMPT_SEPARATOR } from "../../../agent-runtime/llm/system-prompt-tiers.js";
 import type { LauncherScope } from "../../../../infra/process-supervisor.js";
@@ -15,6 +15,7 @@ import { ownedClaudeProcess, type OwnedClaudeProcess } from "../../../../infra/p
 import { agentHostEnvironment, cliEnvironment, planUsageEnvironment, projectConfigRoot, type CliEnvironmentConfig } from "./cli-environment.js";
 import type { BridgeRequest, CliBlock } from "../cli-view.js";
 import { serveStepGate, type PluginGateServer, type StepGate, type StepGateEvidence } from "./step-gate.js";
+import { serveToolDefinitions, TOOL_DEFINITIONS_SOCKET_VARIABLE, type ToolDefinitions } from "./tool-definitions.js";
 import { countTokensFailureStatus, countTokensRefusesModel } from "./stderr-signals.js";
 import type { CliAssistantMessage } from "./transcript.js";
 import { usageReplyWindows, type UsageReply } from "../account-usage.js";
@@ -228,7 +229,8 @@ export function createQueryLauncher(config: QueryLauncherConfig, sdkQuery: Query
  * CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS (CLI 2.1.293 `Qle`). The CLI environment sets neither that toggle nor
  * a base URL, so only a HIPAA-organization login fails the condition. On that login the CLI drops the boundary
  * and joins the tiers with "\n\n", not the tier separator, into one org-scoped block. A later query then reads
- * only the tools and the identity line from cache.
+ * only the tools and the identity line from cache. CLI 2.1.358 also splits for a custom base URL, such as a fake
+ * host's, where it marks neither block global and opens the second one with "\n\n".
  */
 function cliSystemPrompt(blocks: readonly string[]): string | string[] {
   const [stable = "", ...rest] = blocks;
@@ -325,7 +327,8 @@ export interface LaunchedHost {
   stopTask(agentId: string): Promise<void>;
   /** Loads the agent definitions that the plugin's `agents` folder holds now. */
   reloadPlugins(): Promise<void>;
-  /** Cuts the dispatcher's conversation before its user row `target` (`LaunchedQuery.rewind`). Its agents run on. */
+  /** Cuts the dispatcher's conversation before its user row `target` (`LaunchedQuery.rewind`). The
+   *  engine ends each running agent that a removed message started (since engine 2.1.347); every other agent runs on. */
   rewind(target: string, lastSeen: string): Effect.Effect<RewindOutcome, Error>;
   /** Ends the engine by bridge rule 3 with no interrupt, after the host's gate closed. */
   stop(): Effect.Effect<QueryStop>;
@@ -613,17 +616,43 @@ export function privateLoginSettings(config: Pick<CliEnvironmentConfig, "configD
   };
 }
 
+/** Starts the engine that fetches the login's claude.ai connectors and carries calls to them (`startConnectorEngine`). */
+export function startLoginEngine(config: QueryLauncherConfig, sdkQuery: QueryFunction = query, files: StopFiles = configDirFiles(config)): Promise<ClaudeLoginEngine> {
+  return startConnectorEngine(config, undefined, sdkQuery, files);
+}
+
+/** Starts the engine that reads the tools of the connectors that its caller sets (`startConnectorEngine`). */
+export async function startDiscoveryEngine(config: QueryLauncherConfig, sdkQuery: QueryFunction = query, files: StopFiles = configDirFiles(config)): Promise<ClaudeDiscoveryEngine> {
+  const definitions = serveToolDefinitions();
+  try {
+    const engine = await startConnectorEngine(config, definitions, sdkQuery, files);
+    void engine.ended.then(definitions.close);
+    return {
+      ...engine,
+      describe: definitions.describe,
+      stop: async () => {
+        await engine.stop();
+        definitions.close();
+      },
+    };
+  } catch (error) {
+    definitions.close();
+    throw error;
+  }
+}
+
 /**
  * Starts an engine on the login in `config.configDir` for the MCP module's claude.ai connectors. It runs like the usage
  * engine (`idleEngine`), on a private copy of the login's settings with the login's own credential store, so it never
- * writes to the login's directory, and with no nonessential traffic. It gets no tools, no settings, no project MCP
- * servers, and a prompt that never yields, so it runs no turn; its connector fetch is on only when `launch.connectors`
- * asks for it. A discovery engine (`launch.debugLog`) also writes its API client's debug log, inspected deep enough to
- * hold whole tool schemas, to stderr. The engine stops by bridge rule 3. A stop and the engine's own end run the same
- * release once: the stop procedure, the close of its launch scope, the removal of its settings copy, and one record.
+ * writes to the login's directory, and with no nonessential traffic. It gets no settings, no project MCP servers, and a
+ * prompt that never yields, so it runs no turn. The engine for calls gets no tools and fetches the login's connectors.
+ * A discovery engine (`definitions`) fetches none. It runs in Code Mode, the one state in which the engine tells a
+ * plugin the input schema of an MCP tool, with the tool definitions plugin and Code Mode's own tool, which only that
+ * plugin calls. The engine stops by bridge rule 3. A stop and the engine's own end run the same release once: the stop
+ * procedure, the close of its launch scope, the removal of its settings copy, and one record.
  */
-export async function startLoginEngine(config: QueryLauncherConfig, launch: ClaudeLoginEngineLaunch, sdkQuery: QueryFunction = query, files: StopFiles = configDirFiles(config)): Promise<ClaudeLoginEngine> {
-  const purpose: IdleCliPurpose = launch.debugLog === undefined ? "connector-calls" : "connector-discovery";
+async function startConnectorEngine(config: QueryLauncherConfig, definitions: ToolDefinitions | undefined, sdkQuery: QueryFunction, files: StopFiles): Promise<ClaudeLoginEngine> {
+  const purpose: IdleCliPurpose = definitions === undefined ? "connector-calls" : "connector-discovery";
   const engine = idleEngine(config, purpose);
   const { ENABLE_CLAUDEAI_MCP_SERVERS: _connectorFetch, ...usageEnvironment } = engine.env;
   const env = {
@@ -631,11 +660,9 @@ export async function startLoginEngine(config: QueryLauncherConfig, launch: Clau
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     // The engine cuts MCP tool descriptions at 2048 characters by default; the model reads Flywheel's copy whole.
     CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH: "100000",
-    ...(launch.connectors ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: "0" }),
-    // Bun's console inspection cuts objects past depth 2, which would cut every tool schema in the debug log.
-    ...(launch.debugLog === undefined ? {} : { BUN_OPTIONS: "--console-depth=64" }),
+    ...(definitions === undefined ? {} : { ENABLE_CLAUDEAI_MCP_SERVERS: "0", [TOOL_DEFINITIONS_SOCKET_VARIABLE]: definitions.socketPath }),
   };
-  const owned = ownedClaudeProcess(config.launcher, launch.debugLog ?? (() => {}), refreshStopHold(config.configDir));
+  const owned = ownedClaudeProcess(config.launcher, () => {}, refreshStopHold(config.configDir));
   const sessionId = randomUUID();
   const released = Promise.withResolvers<undefined>();
   const prompt: AsyncIterable<SDKUserMessage> = {
@@ -646,14 +673,20 @@ export async function startLoginEngine(config: QueryLauncherConfig, launch: Clau
     env,
     pathToClaudeCodeExecutable: config.enginePath,
     spawnClaudeCodeProcess: owned.spawn,
-    tools: [],
+    ...(definitions === undefined ? { tools: [] } : {
+      tools: ["REPL"],
+      plugins: [{ type: "local" as const, path: definitions.pluginPath }],
+      // An engine without a terminal reads this switch only from the settings that its launch states.
+      settings: { env: { CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1" } },
+      settingsDelivery: "initialize" as const,
+    }),
     settingSources: [],
     // The engine loads claude.ai connectors only without the strict switch; `settingSources` and the project config
     // root still keep every settings file and project MCP server out.
     strictMcpConfig: false,
     permissionMode: "default",
     persistSession: false,
-    extraArgs: { "project-config-root": engine.projectConfigRoot, ...(launch.debugLog === undefined ? {} : { "debug-to-stderr": null }) },
+    extraArgs: { "project-config-root": engine.projectConfigRoot },
     sessionId,
   } });
   let stopping: Promise<void> | undefined;

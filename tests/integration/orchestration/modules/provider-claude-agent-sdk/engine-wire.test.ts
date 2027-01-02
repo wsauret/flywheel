@@ -133,8 +133,10 @@ describe("the bundled Claude engine on a fake host", () => {
         // The native route's tools under the runtime server's prefix, with the same descriptions, schemas, and fields.
         // The engine places its own prompt-cache breakpoints, so only the native route's breakpoint is left out.
         expect(sdk?.body["tools"]).toEqual((native.params.tools ?? []).map(({ cache_control: _breakpoint, ...tool }) => ({ ...tool, name: `mcp__runtime__${tool.name}` })));
-        // Flywheel's prompt tiers reach the API as the engine's last system block.
-        expect(sdk?.body["system"]).toEqual(expect.arrayContaining([expect.objectContaining({ text: `${SYSTEM.stable}\n\n${SYSTEM.session}` })]));
+        // Flywheel's prompt tiers reach the API after the engine's billing header and identity line, as a marked block for
+        // the stable tier and one for the rest, which the engine opens with the separator on a custom base URL.
+        expect(sdk?.body["system"]).toEqual([expect.anything(), expect.anything(), ...[SYSTEM.stable, `\n\n${SYSTEM.session}`]
+          .map((text) => ({ type: "text", text, cache_control: expect.objectContaining({ type: "ephemeral" }) }))]);
         // No name that the engine or the bridge chooses carries the product's name.
         expect(JSON.stringify([sdk?.headerNames, declaredTools(sdk?.body ?? {}), sdk?.body["metadata"]]).toLowerCase()).not.toContain("flywheel");
       }, { model, contextLimit, ...(toolSearch ? { environment: { ENABLE_TOOL_SEARCH: "true" } } : {}) });

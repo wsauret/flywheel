@@ -240,7 +240,7 @@ describe(`the bundled Claude engine on the ${LIVE_AUTH_PROFILE} profile`, () => 
     });
   }, 180_000);
 
-  test("reads the login's claude.ai connectors, reads each one's tools from the masked debug log, and calls a read-only tool", async () => {
+  test("reads the login's claude.ai connectors, reads each one's tools with their whole schemas, and calls a read-only tool", async () => {
     // The connectors run on the logins of the live profile, which the provider service resolves as a runtime does.
     const previousProfile = process.env["FLYWHEEL_AUTH_PROFILE"];
     process.env["FLYWHEEL_AUTH_PROFILE"] = LIVE_AUTH_PROFILE;
@@ -256,7 +256,7 @@ describe(`the bundled Claude engine on the ${LIVE_AUTH_PROFILE} profile`, () => 
       if (listed.length === 0) throw new Error(`this test needs a claude.ai connector on a Claude login of the auth profile "${LIVE_AUTH_PROFILE}"; add one at claude.ai`);
       const tools = [];
       for (const name of listed) {
-        // A connection exists only when the capture found every credential header masked and every schema whole.
+        // A connection exists only when the discovery engine gave every tool that is for the model a parsed schema.
         const connection = await connectors.connect(name, AbortSignal.timeout(60_000));
         expect(connection.tools().length).toBeGreaterThan(0);
         for (const tool of connection.tools()) {

@@ -41,7 +41,7 @@ Not: A provider subprocess that owns its stream.
 
 ## ARCH-PROVIDERS-074: A Claude engine as MCP client carries only admitted MCP calls
 
-A Claude engine that the MCP module runs as an MCP client carries only MCP tool calls that Flywheel's tool dispatch admitted, and it sends no model request. An engine for claude.ai connectors holds a Claude login. Its only Anthropic API requests are the connector list and the token counts from which Flywheel reads tool definitions.
+A Claude engine that the MCP module runs as an MCP client carries only MCP tool calls that Flywheel's tool dispatch admitted, and it sends no model request. An engine for claude.ai connectors holds a Claude login. Flywheel reads tool definitions inside that engine, which sends no token count for them.
 Because: The engine reaches servers that accept Claude, while Flywheel stays the one owner of tool admission and records.
 Not: An MCP engine that runs a tool that a model requested, or that sends a model request.
 

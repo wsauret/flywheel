@@ -1,12 +1,11 @@
 import { createHash } from "node:crypto";
-import type { ClaudeLoginEngine, ClaudeLoginHost } from "../../../../infra/providers/claude-engine.js";
+import { ClaudeToolDefinitionsError, type ClaudeDiscoveryEngine, type ClaudeLoginEngine, type ClaudeLoginHost } from "../../../../infra/providers/claude-engine.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
-import { callThroughEngine, engineToolPart, toolsOf } from "./claude-engine.js";
+import { callThroughEngine, engineToolPart, modelToolNames, toolsOf } from "./claude-engine.js";
 import { claudeEngineControl, type ClaudeEngineControl, type EngineServerStatus } from "./claude-engine-session.js";
 import type { McpConnectorServer } from "../config.js";
 import type { McpConnection } from "../connection.js";
-import { createDebugToolCapture, ConnectorToolsRefusedError } from "./connector-tools-capture.js";
 import { McpConnectorError, McpConnectorLoginError, McpNeedsAuthError } from "../errors.js";
 
 const log = Log.create({ service: "mcp" });
@@ -34,9 +33,8 @@ interface McpConnectorRead {
 /**
  * The person's claude.ai connectors as MCP servers (PI-CAP-020). Each Claude login of the profile runs one call engine,
  * which fetches the login's connectors, names them, and carries every tool call to them. It runs while a read or a
- * connection holds it. A connector's tool definitions come from a short-lived discovery engine on the same login,
- * which writes its API client's debug log with every credential masked; Flywheel reads that connector's tools from the
- * log of a token count. A connector that several logins have is served by the first login in profile order.
+ * connection holds it. A connector's tool definitions come from a short-lived discovery engine on the same login. A
+ * connector that several logins have is served by the first login in profile order.
  */
 export interface McpConnectors {
   /** Reads the connectors of every login. It stops the call engine of a login that left the profile. */
@@ -109,7 +107,7 @@ export function createMcpConnectors(logins: () => Promise<readonly ClaudeLoginHo
 
   function startSlot(login: ClaudeLoginHost): CallEngineSlot {
     const startedAt = Date.now();
-    const running = login.start({ connectors: true }).then((engine): CallEngine => {
+    const running = login.start().then((engine): CallEngine => {
       log.info("MCP connector engine started", { login: loginDigest(login), purpose: "calls", durationMs: Date.now() - startedAt });
       const call: CallEngine = { engine, control: claudeEngineControl(engine.query), connections: new Set() };
       // The engine released what it ran on at its end; its connections close, and the next holder starts another.
@@ -174,11 +172,10 @@ export function createMcpConnectors(logins: () => Promise<readonly ClaudeLoginHo
 
   async function startDiscovery(login: ClaudeLoginHost): Promise<Discovery> {
     const startedAt = Date.now();
-    const capture = createDebugToolCapture();
     try {
-      const engine = await login.start({ connectors: false, debugLog: capture.onLine });
+      const engine = await login.startDiscovery();
       log.info("MCP connector engine started", { login: loginDigest(login), purpose: "discovery", durationMs: Date.now() - startedAt });
-      return { engine, control: claudeEngineControl(engine.query), capture };
+      return { engine, control: claudeEngineControl(engine.query) };
     } catch (error) {
       log.warn("MCP connector engine failed to start", { login: loginDigest(login), purpose: "discovery", durationMs: Date.now() - startedAt, errorKind: error instanceof Error ? error.name : typeof error });
       throw new McpConnectorLoginError({ cause: error });
@@ -246,15 +243,15 @@ export function createMcpConnectors(logins: () => Promise<readonly ClaudeLoginHo
   async function readTools(connector: ListedConnector, status: EngineServerStatus, signal: AbortSignal): Promise<ReturnType<typeof toolsOf>> {
     const startedAt = Date.now();
     try {
-      const captured = await withDiscovery(connector.login, (discovery) => discoverTools(discovery, status.name, connector, signal));
+      const captured = await withDiscovery(connector.login, (discovery) => discoverTools(discovery, status, connector, signal));
       const tools = toolsOf(connector.engineName, connector.engineName, status, captured);
       log.info("MCP connector tools read", { login: loginDigest(connector.login), tools: tools.tools.length, durationMs: Date.now() - startedAt });
       return tools;
     } catch (error) {
-      const refusal = signal.aborted ? "aborted" : error instanceof ConnectorToolsRefusedError ? error.kind : error instanceof McpConnectorError ? "login" : "unreadable";
+      const refusal = signal.aborted ? "aborted" : error instanceof ClaudeToolDefinitionsError ? error.kind : error instanceof McpConnectorError ? "login" : "unreadable";
       log.info("MCP connector tools refused", { login: loginDigest(connector.login), refusal, durationMs: Date.now() - startedAt });
       if (signal.aborted || error instanceof McpConnectorError) throw error;
-      throw new ConnectorToolsRefusedError("unreadable");
+      throw new McpConnectorError("tools_unreadable", "Flywheel cannot read this connector's tools", { cause: error });
     }
   }
 
@@ -301,24 +298,23 @@ export function createMcpConnectors(logins: () => Promise<readonly ClaudeLoginHo
 }
 
 interface Discovery {
-  readonly engine: ClaudeLoginEngine;
+  readonly engine: ClaudeDiscoveryEngine;
   readonly control: ClaudeEngineControl;
-  readonly capture: ReturnType<typeof createDebugToolCapture>;
 }
 
-/** Reads one connector's tools: the discovery engine holds that connector alone, so the token count that its context
- *  usage request sends carries only that connector's tools. */
-async function discoverTools(discovery: Discovery, engineServer: string, connector: ListedConnector, signal: AbortSignal) {
+/** Connects one connector, which its call engine reports as `listed`, to the discovery engine and reads its tools. */
+async function discoverTools(discovery: Discovery, listed: EngineServerStatus, connector: ListedConnector, signal: AbortSignal) {
+  const engineServer = listed.name;
   await discovery.control.setServers({ [engineServer]: { type: CONNECTOR_TYPE, url: connector.url, id: connector.id } });
   const deadline = Date.now() + CONNECT_SETTLE_MS;
   while (true) {
     signal.throwIfAborted();
     const status = (await discovery.control.status()).find((entry) => entry.name === engineServer);
     if (status?.status === "connected") break;
-    if ((status !== undefined && status.status !== "pending") || Date.now() > deadline) throw new ConnectorToolsRefusedError("no-definitions");
+    if ((status !== undefined && status.status !== "pending") || Date.now() > deadline) throw new Error("The connector did not connect to the discovery engine");
     await Bun.sleep(POLL_MS);
   }
-  return await discovery.capture.capture(connector.engineName, async () => { await discovery.engine.query.getContextUsage({ detail: "full" }); });
+  return await discovery.engine.describe(modelToolNames(connector.engineName, listed), signal);
 }
 
 /** The login's connectors once the call engine fetched them and none is still connecting, within the settle bound. */

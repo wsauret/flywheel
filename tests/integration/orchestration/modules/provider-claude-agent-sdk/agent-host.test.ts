@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { agentFilePath } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/agent-file.js";
 import type { LaunchedHost } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.js";
 import { DISPATCH_TEXT } from "../../../../../src/orchestration/modules/provider-claude-agent-sdk/agent-host/engine-text.js";
@@ -488,33 +488,6 @@ describe("the shared agent host's history and records", () => {
       expect(result.error).toBeUndefined();
       expect(streamedText(result)).toBe("Done.");
     }, { seams: { createHostLauncher: (config) => { const launch = createHostLauncher(config); return (input) => lateStart(launch(input)); } } });
-  }, 120_000);
-
-  test("the host cuts the dispatcher's conversation after each frame, and no frame goes out while the cut runs", async () => {
-    const cut = Promise.withResolvers<void>();
-    let cuts = 0;
-    let dispatcherAtCut = 0;
-    const heldCut = (launched: LaunchedHost): LaunchedHost => ({
-      ...launched,
-      rewind: (target, lastSeen) => Effect.promise(async () => { cuts += 1; await cut.promise; }).pipe(Effect.andThen(launched.rewind(target, lastSeen))),
-    });
-    await onFakeHost(temporary, hostScript(() => ({ blocks: [{ thinking: "Done." }, { text: "Done." }] })), async ({ host, stage, projectRoot }) => {
-      const agent = agentLoop(await stage({ sharedHost: TREE }), projectRoot, "Report.");
-      expect((await agent.request()).error).toBeUndefined();
-      await until(() => cuts === 1, "the cut after the first frame");
-      dispatcherAtCut = host.requests.filter(isDispatcher).length;
-      agent.history.push({ kind: "user", origin: "human", content: "After the cut." });
-      const next = agent.request();
-      await Bun.sleep(1_000);
-      expect(host.requests.filter(isDispatcher)).toHaveLength(dispatcherAtCut);
-      cut.resolve();
-      expect((await next).error).toBeUndefined();
-      const after = host.requests.filter(isDispatcher).slice(dispatcherAtCut);
-      expect(after.length).toBeGreaterThan(0);
-      // The cut emptied the conversation, so the second frame's first request holds only that frame.
-      expect(wireMessages(after[0]!).filter((message) => message.role === "assistant")).toEqual([]);
-      await until(() => cuts === 2, "the cut after the second frame");
-    }, { seams: { createHostLauncher: (config) => { const launch = createHostLauncher(config); return (input) => heldCut(launch(input)); } } });
   }, 120_000);
 
   test("an agent that answered keeps its host while its lifetime lasts, and the host closes when the last lifetime that uses it ends", async () => {

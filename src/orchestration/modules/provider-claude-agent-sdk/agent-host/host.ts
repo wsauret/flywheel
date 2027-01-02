@@ -222,7 +222,8 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
   const definitions = new Set<string>();
   let reloadNeeded = false;
   let frame: Frame | undefined;
-  let conversationStart: string | undefined;
+  /** The frames that the dispatcher's conversation still holds, oldest first (`cutConversation`). */
+  const heldFrames: Frame[] = [];
   /** A cut of the dispatcher's conversation, or the decision on a failed frame, is running, so no frame goes out until
    *  it settles. */
   let cutting = false;
@@ -350,8 +351,29 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
       await launched.reloadPlugins();
       DebugLog.record({ type: "provider.claude_sdk.host.plugins_reloaded", payload: { sessionId, definitions: definitions.size } });
     }
-    conversationStart ??= next.uuid;
+    heldFrames.push(next);
     Queue.offerUnsafe(prompt, { type: "user", uuid: next.uuid, message: { role: "user", content: [{ type: "text", text: `${next.nonce}\nagents: ${batch.map(({ agentId }) => agentId).join(" ")}` }] }, parent_tool_use_id: null });
+  };
+  /** Cuts the frames that the dispatcher no longer needs off the end of its conversation, before the next frame goes
+   *  out, so its requests stay short. The engine ends every running agent that a removed message started (since engine
+   *  2.1.347), so the cut keeps each frame up to the newest one that names a running agent, and the end of an agent's
+   *  task cuts again. A refused cut leaves its frames to the next one. */
+  const cutConversation = () => {
+    if (frame !== undefined || cutting || closed) return;
+    const kept = heldFrames.findLastIndex(({ batch }) => batch.some(({ agentId }) => running.has(agentId))) + 1;
+    const first = heldFrames[kept];
+    const last = heldFrames.at(-1);
+    if (first === undefined || last === undefined) return;
+    cutting = true;
+    void Effect.runPromiseExit(launched.rewind(first.uuid, last.uuid)).then((exit) => {
+      cutting = false;
+      if (Exit.isSuccess(exit) && exit.value.rewound) {
+        heldFrames.splice(kept);
+        // An agent of a kept frame can have ended while the cut ran.
+        cutConversation();
+      } else DebugLog.record({ type: "provider.claude_sdk.host.rewind_refused", payload: { sessionId, reason: Exit.isSuccess(exit) && !exit.value.rewound ? exit.value.reason : "error" } });
+      kick();
+    });
   };
   const kick = () => { sendFrame().catch((error: unknown) => { void close(`frame-failed:${error instanceof Error ? error.name : typeof error}`); }); };
 
@@ -463,20 +485,7 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
       void close("quota", failure);
       return;
     }
-    if (conversationStart !== undefined) {
-      const target = conversationStart;
-      // The cut runs before the next frame, so each frame's dispatcher reads only its own frame. A refused cut keeps
-      // its target for the next one.
-      cutting = true;
-      void Effect.runPromiseExit(launched.rewind(target, done.uuid)).then((exit) => {
-        if (Exit.isSuccess(exit) && exit.value.rewound) conversationStart = undefined;
-        else DebugLog.record({ type: "provider.claude_sdk.host.rewind_refused", payload: { sessionId, reason: Exit.isSuccess(exit) && !exit.value.rewound ? exit.value.reason : "error" } });
-      }).finally(() => {
-        cutting = false;
-        kick();
-      });
-      return;
-    }
+    cutConversation();
     kick();
   };
 
@@ -580,6 +589,7 @@ export function openAgentHost(config: AgentHostConfig): AgentHost {
         running.delete(taskId);
         stopping.delete(taskId);
         requests.retire(taskId);
+        cutConversation();
         // The task's end is its listener's last news, so the host keeps the listener no longer.
         const listener = listeners.get(taskId);
         listeners.delete(taskId);

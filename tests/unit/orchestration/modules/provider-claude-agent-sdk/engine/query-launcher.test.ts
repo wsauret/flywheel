@@ -615,7 +615,7 @@ describe("the connector engines on a login", () => {
       initializationResult: async () => initReply([], { tokenSource: "claude.ai" }),
       close: () => { events.push("close"); },
     });
-    const engine = await startLoginEngine(config, { connectors: true }, sdkQuery, noLock);
+    const engine = await startLoginEngine(config, sdkQuery, noLock);
     exit.resolve();
     await engine.ended;
 

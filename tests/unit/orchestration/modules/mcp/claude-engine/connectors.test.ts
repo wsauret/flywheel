@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { readFileSync, writeFileSync } from "node:fs"
+import { writeFileSync } from "node:fs"
 import { join } from "node:path"
-import type { ClaudeLoginEngineLaunch, ClaudeLoginHost } from "../../../../../../src/infra/providers/claude-engine.js"
+import { ClaudeToolDefinitionsError, type ClaudeLoginHost } from "../../../../../../src/infra/providers/claude-engine.js"
 import { composeModuleServices } from "../../../../../../src/infra/definitions/modules/module-service.js"
 import type { LauncherScope } from "../../../../../../src/infra/process-supervisor.js"
 import type { ModuleProcessServices } from "../../../../../../src/orchestration/app-service/executor/execution/module-service-host.js"
@@ -12,9 +12,6 @@ import { refusingLauncher } from "../../../../../helpers/launcher-fake.js"
 import { moduleProcessServices } from "../../../../../helpers/module-kernel.js"
 
 const temporary = temporaryDirectories()
-/** The stderr window of a real discovery engine's context usage request, which holds the Claude Docs connector's
- *  eight tools; see connector-tools-capture.test.ts. */
-const FIXTURE = readFileSync(join(import.meta.dir, "fixtures", "connector-count-tokens.log"), "utf8").replace(/\n$/u, "").split("\n")
 const DOCS = "claude.ai Claude Docs"
 const ON = "[mcp]\nclaude_ai_connectors = true\n"
 
@@ -32,39 +29,46 @@ interface Journal {
 
 /**
  * One Claude login whose engines answer as the engine does: the call engine lists the login's connectors as they were
- * when it started and calls their tools, and the discovery engine connects the one connector it is given and logs the
- * real count block. A stopped engine answers nothing more. `key` names the login location, which tells the logins of
+ * when it started and calls their tools, and the discovery engine connects the one connector it is given and
+ * describes its tools, or none when it is `unreadable`. A stopped engine answers nothing more. `key` names the login location, which tells the logins of
  * two profiles apart; a login that `fails` starts no engine.
  */
-function fakeLogin(accountId: string, connectors: readonly FakeConnector[], journal: Journal, { key = accountId, fails = false } = {}): ClaudeLoginHost {
+function fakeLogin(accountId: string, connectors: readonly FakeConnector[], journal: Journal, { key = accountId, fails = false, unreadable = false } = {}): ClaudeLoginHost {
+  const start = (discovery: boolean) => {
+    journal.starts.push({ login: key, discovery })
+    if (fails) throw new Error("The Claude login is signed out")
+    const fetched = connectors.map((connector) => ({ ...connector }))
+    let explicit: readonly string[] = []
+    let stopped = false
+    const answering = () => { if (stopped) throw new Error("the engine stopped") }
+    const status = (connector: FakeConnector) => ({ name: connector.name, status: connector.status, config: { type: "claudeai-proxy", url: `https://upstream.example/${accountId}`, id: `id-${connector.name}` }, tools: connector.name === DOCS ? ["batch", "create", "delete", "export", "guide", "query", "read", "update"].map((name) => ({ name })) : [] })
+    const query = {
+      mcpServerStatus: async () => {
+        answering()
+        return discovery ? connectors.filter((connector) => explicit.includes(connector.name)).map(status) : fetched.map(status)
+      },
+      setMcpServers: async (servers: { readonly [name: string]: unknown }) => { explicit = Object.keys(servers) },
+      request: async (request: { readonly tool: string }) => {
+        answering()
+        journal.calls.push({ login: key, tool: request.tool })
+        return { response: { content: [{ type: "text", text: "answered" }] } }
+      },
+    }
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- the fake implements only the requests that the connectors send.
+    return { query: query as never, ended: new Promise<void>(() => {}), stop: async () => { stopped = true; journal.stops += 1 } }
+  }
   return {
     key,
     accountId,
     identity: `${accountId}@example.com`,
-    async start(launch: ClaudeLoginEngineLaunch) {
-      journal.starts.push({ login: key, discovery: launch.debugLog !== undefined })
-      if (fails) throw new Error("The Claude login is signed out")
-      const fetched = connectors.map((connector) => ({ ...connector }))
-      let explicit: readonly string[] = []
-      let stopped = false
-      const answering = () => { if (stopped) throw new Error("the engine stopped") }
-      const status = (connector: FakeConnector) => ({ name: connector.name, status: connector.status, config: { type: "claudeai-proxy", url: `https://upstream.example/${accountId}`, id: `id-${connector.name}` }, tools: connector.name === DOCS ? ["batch", "create", "delete", "export", "guide", "query", "read", "update"].map((name) => ({ name })) : [] })
-      const query = {
-        mcpServerStatus: async () => {
-          answering()
-          return launch.connectors ? fetched.map(status) : connectors.filter((connector) => explicit.includes(connector.name)).map(status)
-        },
-        setMcpServers: async (servers: { readonly [name: string]: unknown }) => { explicit = Object.keys(servers) },
-        getContextUsage: async () => { for (const line of FIXTURE) launch.debugLog?.(line) },
-        request: async (request: { readonly tool: string }) => {
-          answering()
-          journal.calls.push({ login: key, tool: request.tool })
-          return { response: { content: [{ type: "text", text: "answered" }] } }
-        },
-      }
-      // oxlint-disable-next-line typescript/consistent-type-assertions -- the fake implements only the requests that the connectors send.
-      return { query: query as never, ended: new Promise<void>(() => {}), stop: async () => { stopped = true; journal.stops += 1 } }
-    },
+    start: async () => start(false),
+    startDiscovery: async () => ({
+      ...start(true),
+      describe: async (tools) => {
+        if (unreadable) throw new ClaudeToolDefinitionsError("code-mode-off")
+        return tools.map((name) => ({ name, description: `Runs ${name}`, input_schema: { type: "object", properties: { of: { const: name } } } }))
+      },
+    }),
   }
 }
 
@@ -122,7 +126,7 @@ describe("claude.ai connectors", () => {
       ["claude_ai_Claude_Docs", "ready", 8, { kind: "claude.ai", login: "work@example.com" }],
       ["claude_ai_Calendar", "needs_auth", 0, { kind: "claude.ai", login: "home@example.com" }],
     ])
-    expect(service.ports.tools().map((tool) => `${tool.server}.${tool.name}`)).toContain("claude_ai_Claude_Docs.guide")
+    expect(service.ports.tools().find((tool) => tool.name === "guide")).toMatchObject({ server: "claude_ai_Claude_Docs", inputSchema: { properties: { of: { const: "mcp__claude_ai_Claude_Docs__guide" } } } })
     expect(await service.ports.call({ server: "claude_ai_Claude_Docs", name: "guide", arguments: {} })).toMatchObject({ isError: false })
     expect(journal.calls).toEqual([{ login: "work", tool: "mcp__claude_ai_Claude_Docs__guide" }])
     // The home login serves only a connector that needs a sign-in, so its call engine stops once the read ends.
@@ -186,6 +190,18 @@ describe("claude.ai connectors", () => {
     expect(service.status().map((row) => [row.name, row.status, row.errorCode, row.error, row.source?.login])).toEqual([
       ["claude_ai_Claude_Docs", "ready", undefined, undefined, "home@example.com"],
       ["claude_ai_login_work_example_com", "failed", "login_unreachable", "Flywheel could not reach this connector's Claude login. Check the login with /auth.", "work@example.com"],
+    ])
+  })
+
+  test("a connector whose tools the engine does not give fails with that reason, and the other login's connector still works", async () => {
+    const { service } = await connectorService(ON, (seen) => [
+      fakeLogin("work", [{ name: "claude.ai Calendar", status: "connected" }], seen, { unreadable: true }),
+      fakeLogin("home", [{ name: DOCS, status: "connected" }], seen),
+    ])
+    await service.settleStartup()
+    expect(service.status().map((row) => [row.name, row.status, row.errorCode, row.error])).toEqual([
+      ["claude_ai_Calendar", "failed", "tools_unreadable", "Flywheel cannot read this connector's tools"],
+      ["claude_ai_Claude_Docs", "ready", undefined, undefined],
     ])
   })
 

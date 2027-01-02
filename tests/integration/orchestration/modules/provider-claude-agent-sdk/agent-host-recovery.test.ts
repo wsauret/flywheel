@@ -13,7 +13,7 @@ import { fakeAvailability } from "../../../../unit/orchestration/agent-runtime/l
 import { CONTINUATION_MESSAGES } from "../../../../../src/orchestration/session/conversation/turn-end-record.js";
 import { turnContextEntry } from "../../../../../src/orchestration/agent-runtime/request/prompt/agent-loop-turn-context.js";
 import { temporaryDirectories } from "../../../../helpers/directories.js";
-import { agentLoop, dispatchedIds, hiddenRequests, hostScript, isDispatcher, lastUserTexts, LOOKUP, lookupThenAnswer, SYSTEM, textOf, TREE, wireMessages } from "./_agent-host.js";
+import { agentLoop, answersResults, dispatchedIds, hiddenRequests, hostScript, isDispatcher, lastUserTexts, LOOKUP, lookupThenAnswer, SYSTEM, textOf, TREE, wireMessages } from "./_agent-host.js";
 import type { NotificationEpisodeInput } from "../../../../../src/infra/substrate/events/notification-episode.js";
 import { captureDiagnostics, onFakeHost, removeEngineProbes, streamedText, streamedToolCalls, until } from "./_claude-sdk-client.js";
 import type { FakeReply, RecordedRequest } from "./_fake-host.js";
@@ -192,11 +192,13 @@ describe("the shared agent host's recovery", () => {
   }, 120_000);
 
   test("a dispatcher request that fails is recorded once, with its status, by the next record", async () => {
-    // The engine (CLI 2.1.321) answers an HTTP 400 that it does not recognise by sending the request once more without
-    // `thinking-token-count-2026-05-13`, so the host fails that resend too, and each failed request is recorded once.
+    // The engine answers an HTTP 400 that it does not recognise with resends of its own, and their count depends on its
+    // version and on the base URL. So the host fails every resend of the first frame, and each failed request is
+    // recorded once.
+    let refusing = true;
     let failures = 0;
     await onFakeHost(temporary, (request, index) => {
-      if (isDispatcher(request) && failures < 2) {
+      if (isDispatcher(request) && refusing) {
         failures += 1;
         return { blocks: [], status: 400 };
       }
@@ -204,10 +206,11 @@ describe("the shared agent host's recovery", () => {
     }, async ({ host, stage, projectRoot }) => {
       const agent = agentLoop(await stage({ sharedHost: TREE }), projectRoot, "Report.");
       expect((await agent.request()).error).toBeDefined();
+      refusing = false;
       const retried = await agent.request();
       expect(retried.error).toBeUndefined();
       const hidden = hiddenRequests(retried);
-      expect(failures).toBe(2);
+      expect(failures).toBeGreaterThan(0);
       expect(hidden.filter(({ status }) => status !== 200)).toEqual(Array.from({ length: failures }, () => ({ source: "agent-host-dispatcher", status: 400 })));
       expect(hidden.filter(({ status }) => status === 200)).toHaveLength(host.requests.filter(isDispatcher).length - failures);
     });
@@ -366,12 +369,6 @@ const onHaiku = (request: RecordedRequest) => request.body["model"] === "claude-
 /** The service's refusal of the request's model: a 404 whose message names the model, as the service words it. */
 function modelRefused(request: RecordedRequest): FakeReply {
   return { blocks: [], status: 404, error: { type: "not_found_error", message: `model: ${String(request.body["model"])}` } };
-}
-
-/** Whether a request's newest user message holds tool results, as a dispatcher's step after its messages does. */
-function answersResults(request: RecordedRequest): boolean {
-  const last = wireMessages(request).findLast((message) => message.role === "user");
-  return last !== undefined && typeof last.content !== "string" && last.content.some((block) => block.type === "tool_result");
 }
 
 /** The HTTP requests that one refused coordinator step costs: the engine sends its own second request after a 404. */

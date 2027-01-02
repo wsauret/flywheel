@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Redacted } from "effect";
-import { processEngineHost } from "../../../../infra/providers/claude-engine.js";
+import { processEngineHost, type CapturedTool } from "../../../../infra/providers/claude-engine.js";
 import { Log } from "../../../../infra/diagnostics/log.js";
 import { osAccount } from "../../../../infra/platform/os-account.js";
 import type { LauncherScope } from "../../../../infra/process-supervisor.js";
 import { createOrderedLane } from "../../../../infra/async/ordered-lane.js";
 import type { ClaudeClientOAuth } from "../clients.js";
 import { isRecord } from "../../../../infra/guards/record.js";
-import { EngineServerAnswer, launchClaudeEngineSession, type CapturedTool, type ClaudeEngineControl, type ClaudeEngineSession, type EngineServerConfig, type EngineServerStatus, type EngineStatusTool } from "./claude-engine-session.js";
+import { EngineServerAnswer, launchClaudeEngineSession, type ClaudeEngineControl, type ClaudeEngineSession, type EngineServerConfig, type EngineServerStatus, type EngineStatusTool } from "./claude-engine-session.js";
 import { redactMcpError } from "../config.js";
 import type { McpCallResult, McpConnection, McpToolHit } from "../connection.js";
 import { McpNeedsAuthError, McpOutcomeUnknownError, McpSignInPortBusyError } from "../errors.js";
@@ -371,14 +371,19 @@ function toolNamesOf(status: EngineServerStatus): string {
 }
 
 /** Whether a tool is for the model. An MCP Apps tool whose `_meta.ui.visibility` omits "model" serves only the app
- *  that renders the server's UI: the engine keeps it from the model, so no token count carries its definition. */
+ *  that renders the server's UI: the engine keeps it from the model, so the engine gives no definition of it. */
 function forModel(tool: EngineStatusTool): boolean {
   const ui = tool._meta?.["ui"];
   const visibility = isRecord(ui) ? ui["visibility"] : undefined;
   return !Array.isArray(visibility) || visibility.includes("model");
 }
 
-/** The tools of one server: the engine's status names them and gives their annotations, and the captured token count
+/** The engine's names of a server's tools that are for the model. */
+export function modelToolNames(engineName: string, status: EngineServerStatus): readonly string[] {
+  return (status.tools ?? []).filter(forModel).map((tool) => `mcp__${engineName}__${engineToolPart(tool.name)}`);
+}
+
+/** The tools of one server: the engine's status names them and gives their annotations, and `captured`
  *  gives each one's description and input schema. A tool that the engine keeps from the model is left out. Any other
  *  status tool with no captured definition fails the whole list, because a tool without its schema cannot be called. */
 export function toolsOf(server: string, engineName: string, status: EngineServerStatus, captured: readonly CapturedTool[]): EngineTools {

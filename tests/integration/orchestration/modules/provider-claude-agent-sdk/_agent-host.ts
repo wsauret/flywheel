@@ -59,13 +59,19 @@ export const textOf = (message: ConversationMessage): string | undefined => mess
 
 export const isDispatcher = (request: RecordedRequest) => declaredTools(request.body).includes("SendMessage");
 
+/** Whether a request ends with the results of its model's tool calls. A kept dispatcher frame whose turn failed ends with
+ *  results too, and the engine sends the next frame's text after them in one user message, which answers no call. */
+export function answersResults(request: RecordedRequest): boolean {
+  const last = wireMessages(request).findLast((message) => message.role === "user");
+  return last !== undefined && typeof last.content !== "string" && last.content.at(-1)?.type === "tool_result";
+}
+
 /** The dispatcher's answers: one SendMessage per agent id that its frame names, then a short reply. Each agent's
  *  answers come from `agent`. */
 export function hostScript(agent: (request: RecordedRequest, index: number) => FakeReply) {
   return (request: RecordedRequest, index: number): FakeReply => {
     if (!isDispatcher(request)) return agent(request, index);
-    const last = wireMessages(request).findLast((message) => message.role === "user");
-    if (last !== undefined && typeof last.content !== "string" && last.content.some((block) => block.type === "tool_result")) return { blocks: [{ text: "Sent" }] };
+    if (answersResults(request)) return { blocks: [{ text: "Sent" }] };
     const ids = lastUserTexts(request).join("\n").match(/\ba[0-9a-f]{16}\b/gu) ?? [];
     return { blocks: ids.map((to) => ({ tool: "SendMessage", input: { to, message: "Continue." } })) };
   };

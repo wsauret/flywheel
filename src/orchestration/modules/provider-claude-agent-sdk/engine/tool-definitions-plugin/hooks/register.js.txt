@@ -1,0 +1,62 @@
+// Tool definitions: an engine plugin that only the connector discovery engine loads (tool-definitions.ts). It waits for
+// the host's reads on the engine's Unix socket and answers each tool's definition from `describeTool`, a function of
+// the engine's Code Mode. It only reads definitions: it calls no MCP tool and sends nothing but them to the host.
+
+const CODE_TOOL = "REPL";
+/** The engine cuts a script's result at 30,000 characters (CLI 2.1.358), so a definition is read in slices. */
+const SLICE = 25000;
+
+/** Posts `body` to the host at `path` and returns its JSON answer. The host names its socket in the engine's
+ *  environment. */
+async function ask($, path, body) {
+  const socketPath = await $.env.get("TOOL_DEFINITIONS_SOCKET");
+  const response = await $.http.fetch("http://localhost/" + path, {
+    method: "POST", socketPath, body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error("the host refused the request");
+  return JSON.parse(response.text);
+}
+
+/** The JSON text of what `describeTool` answers for `tool`. The script escapes every character outside ASCII, so a
+ *  slice never cuts one in half. */
+async function definition($, tool) {
+  const json = `JSON.stringify(await describeTool(${JSON.stringify(tool)})).replace(/[^ -~]/g, (c) => "\\\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))`;
+  let text = "";
+  for (;;) {
+    const answer = await $.tool.call({ tool: CODE_TOOL, code: `(${json}).slice(${text.length}, ${text.length + SLICE})` });
+    const part = answer.result?.result;
+    if (typeof part !== "string" || answer.result.error !== undefined) throw new Error("the script gave no definition");
+    text += part;
+    if (part.length < SLICE) return text;
+  }
+}
+
+async function answer($, read, tool) {
+  let text = null;
+  try {
+    text = await definition($, tool);
+  } catch {
+    // The host fails the read on a tool without text.
+  }
+  await ask($, "definition", { read, tool, text });
+}
+
+/** Serves the host's reads one after another until the host is gone. */
+async function serve($) {
+  for (;;) {
+    const next = await ask($, "next", {});
+    if (next.read === undefined) continue;
+    const listed = await $.tool.list();
+    if (!listed.some((tool) => tool.name === CODE_TOOL)) await ask($, "unavailable", { read: next.read });
+    else await Promise.all(next.tools.map((tool) => answer($, next.read, tool)));
+  }
+}
+
+export const register = (on) => {
+  on("session.start", async ($, e, next) => {
+    const started = await next(e);
+    // The loop outlives the hook. It ends when the host closes its socket, which it does after the engine stopped.
+    serve($).catch(() => {});
+    return started;
+  });
+};

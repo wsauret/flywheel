@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type { Options, Query, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { ownedClaudeProcess } from "../../../../infra/providers/claude-engine-process.js";
-import { separatedEngineEnvironment, type EngineHost } from "../../../../infra/providers/claude-engine.js";
+import { separatedEngineEnvironment, type CapturedTool, type EngineHost } from "../../../../infra/providers/claude-engine.js";
 import type { LauncherScope } from "../../../../infra/process-supervisor.js";
 import type { ClaudeClientOAuth } from "../clients.js";
 
@@ -28,13 +28,6 @@ export interface EngineStatusTool {
   readonly name: string;
   readonly annotations?: { readonly readOnly?: boolean; readonly destructive?: boolean; readonly openWorld?: boolean };
   readonly _meta?: { readonly [key: string]: unknown };
-}
-
-/** One tool definition as the engine sends it to the model API, named `mcp__<server>__<tool>`. */
-export interface CapturedTool {
-  readonly name: string;
-  readonly description?: string;
-  readonly input_schema: unknown;
 }
 
 /** The control requests of one running engine, whichever engine it is. This is the one place that sends the

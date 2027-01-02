@@ -144,7 +144,8 @@ function createClaudeAgentSdkService(services: Pick<PortableModuleServices, "ena
           accountId: account.accountId,
           identity: account.identity,
           // The launcher loads the Agent SDK, which stays off the start path until an engine starts.
-          start: async (engine) => (await import("./engine/query-launcher.js")).startLoginEngine(launch.config, engine),
+          start: async () => (await import("./engine/query-launcher.js")).startLoginEngine(launch.config),
+          startDiscovery: async () => (await import("./engine/query-launcher.js")).startDiscoveryEngine(launch.config),
         }];
       });
     },

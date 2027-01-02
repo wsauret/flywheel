@@ -297,6 +297,8 @@ const DIAGNOSTICS: ReadonlyMap<string, DiagnosticDeclaration> = new Map([
   ["provider.claude_sdk.step.refused", { tier: "info" }],
   // Per request that the gate cannot read; the stop that the gate decides carries the count at INFO.
   ["provider.claude_sdk.step_gate.rejected", { tier: "debug" }],
+  // Per answer of the discovery engine that the host cannot read; the read then ends with its own INFO line.
+  ["provider.claude_sdk.tool_definitions.rejected", { tier: "debug" }],
   ["provider.claude_sdk.api_error.unattributed", { tier: "info" }],
   ["provider.claude_sdk.response_log.unread", { tier: "info" }],
   ["provider.claude_sdk.bridge.defect", { tier: "info" }],

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { processClaudeEngine } from "../../../../../../src/orchestration/modules/mcp/claude-engine/claude-engine.js";
-import { EngineServerAnswer, type CapturedTool, type ClaudeEngineSession, type EngineServerConfig, type EngineServerStatus } from "../../../../../../src/orchestration/modules/mcp/claude-engine/claude-engine-session.js";
+import type { CapturedTool } from "../../../../../../src/infra/providers/claude-engine.js"
+import { EngineServerAnswer, type ClaudeEngineSession, type EngineServerConfig, type EngineServerStatus } from "../../../../../../src/orchestration/modules/mcp/claude-engine/claude-engine-session.js";
 import type { McpServerRegistry } from "../../../../../../src/orchestration/modules/mcp/config.js";
 import type { McpConnectionOptions } from "../../../../../../src/orchestration/modules/mcp/connection.js";
 import { McpOutcomeUnknownError, McpSignInPortBusyError } from "../../../../../../src/orchestration/modules/mcp/errors.js";
