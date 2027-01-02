@@ -1,0 +1,14 @@
+.github/workflows/ci.yml
+  h_4b47e9e4a8b456 136-138,141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8f31189741f1ca8018e2ed2476bdb9169ffe622d",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
