@@ -410,7 +410,10 @@ export function QuestionDock(props: QuestionDockProps) {
       </Show>
 
       <box flexDirection="column" paddingTop={gap("choicesTop")} paddingBottom={gap("choicesBottom")}>
-        <Key each={form.currentChoices()} by={(choice) => choice.kind === "option" ? `option:${choice.choiceId}` : "freeform"}>
+        {/* Choice ids repeat between questions, so the key names the question too. A row
+            kept for the next question reads its removed image while it updates, and
+            Solid throws a stale read. */}
+        <Key each={form.currentChoices()} by={(choice) => `${form.tab()}:${choice.kind === "option" ? `option:${choice.choiceId}` : "freeform"}`}>
           {(choice, i) => {
             const editable = () => { const current = choice(); return current.kind === "freeform" || current.requiresText }
             const heading = createMemo(() => choiceHeading(choice(), i()))
