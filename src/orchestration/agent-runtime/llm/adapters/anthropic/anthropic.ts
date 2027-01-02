@@ -36,6 +36,7 @@ import {
   buildBetaHeaders,
   cacheControlFor,
   classifyAnthropicError,
+  withServiceBody,
   anthropicHistoryTarget,
   convertMessages,
   ANTHROPIC_SDK_HEADER_TIMEOUT_MS,
@@ -315,7 +316,7 @@ export async function createAnthropicAdapter(
   // SDK 1.x sends `apiKey` as `Authorization: Bearer`; OpenCode Go rejects that with a 401, so the key keeps its
   // `x-api-key` header. Null credentials stop the SDK from reading ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN.
   const operations = overrides?.operations ?? operationsFromAnthropicClient(
-    new Anthropic({ apiKey: null, authToken: null, defaultHeaders: { "x-api-key": Redacted.value(apiKey) }, maxRetries: 0, timeout: ANTHROPIC_SDK_HEADER_TIMEOUT_MS, fetch: timingFetch, ...(overrides?.baseURL ? { baseURL: overrides.baseURL } : {}) }),
+    new Anthropic({ apiKey: null, authToken: null, defaultHeaders: { "x-api-key": Redacted.value(apiKey) }, maxRetries: 0, timeout: ANTHROPIC_SDK_HEADER_TIMEOUT_MS, streamIdleTimeout: null, fetch: timingFetch, ...(overrides?.baseURL ? { baseURL: overrides.baseURL } : {}) }),
   );
   const accessProvider = overrides?.accessProvider ?? "anthropic_api";
   const extraHeaders = overrides?.extraHeaders;
@@ -435,7 +436,7 @@ export async function createAnthropicAdapter(
                 try {
                   return await (params.speed === "fast" ? withinFastLimit({ accessProvider, model }, () => send(descriptor), sendStandard) : send(descriptor));
                 } catch (error) {
-                  throw thrownFailure(error);
+                  throw thrownFailure(withServiceBody(error));
                 }
               },
               { telemetry: options.telemetry, turnStart, coldAdapter },
@@ -468,7 +469,7 @@ export async function createAnthropicAdapter(
                   try {
                     return await providerEvents.next();
                   } catch (error) {
-                    throw thrownFailure(error);
+                    throw thrownFailure(withServiceBody(error));
                   }
                 });
               } catch (error) {

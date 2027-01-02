@@ -136,6 +136,8 @@ export function buildCopilotClients(
     defaultHeaders: { ...COPILOT_STATIC_HEADERS },
     // The failover walk owns retries; SDK retries would stack multiplicatively.
     maxRetries: 0,
+    // The adapter's stream liveness owns the idle deadline.
+    streamIdleTimeout: null,
     fetch,
   });
 

@@ -12,7 +12,7 @@ forwardDiagnostics();
 
 describe("the chat engine's service requests in its debug output", () => {
   test("preserves a non-JSON HTTP error body", () => {
-    const plain = wireFailure({ status: 400, body: "Bad Request", headers: new Headers() });
+    const plain = wireFailure({ status: 400, body: "Bad Request", headers: new Headers({ "request-id": "req_1" }) });
     expect(plain).toBeInstanceOf(Anthropic.BadRequestError);
     expect(plain.message).toBe("400 Bad Request");
   });

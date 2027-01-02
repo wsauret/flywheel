@@ -10,7 +10,7 @@ import { createGoogleAdapter } from "../../../../../src/orchestration/agent-runt
 import { createOpenAIAdapter } from "../../../../../src/orchestration/agent-runtime/llm/adapters/openai/openai.js";
 import { createChatCompletionsAdapter } from "../../../../../src/orchestration/agent-runtime/llm/adapters/chat-completions/chat-completions.js";
 import { ContentFilteredError, ContentRefusedError, LlmStreamError, OutputLengthExceededError, QuotaCoordinationError, QuotaExhaustedError } from "../../../../../src/orchestration/agent-runtime/llm/errors.js";
-import { isProviderAttributedFailure, normalizeProviderAttemptFailure, ProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
+import { isProviderAttributedFailure, normalizeProviderAttemptFailure, providerAnswer, ProviderAttemptFailure } from "../../../../../src/orchestration/agent-runtime/llm/stream/provider-failure.js";
 import { createProviderAvailability } from "../../../../../src/orchestration/agent-runtime/llm/routing/provider-availability.js";
 import { createAvailabilityAuthority } from "../../../../../src/infra/providers/llm/access/availability-store.js";
 import { availabilityFixtures } from "./_provider-availability-harness.js";
@@ -142,6 +142,18 @@ describe("adapter provider boundaries", () => {
     expect(failure).toBeInstanceOf(ProviderAttemptFailure);
     if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
     expect(failure.cause).toBeInstanceOf(ContentFilteredError);
+  });
+
+  it.each([
+    { name: "a JSON body", body: JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded", details: { region: "us" } } }), status: 529, answer: "HTTP 529, Overloaded." },
+    { name: "a text body", body: "upstream down", status: 503, answer: "HTTP 503, upstream down." },
+    { name: "no body", body: "", status: 504, answer: "HTTP 504." },
+  ])("answers an Anthropic outage with $name in the service's own words, without what the SDK adds to them", async ({ body, status, answer }) => {
+    const sdk = new Anthropic({ apiKey: "test-key", maxRetries: 0, fetch: async () => new Response(body, { status, headers: { "request-id": "req_1" } }) });
+    const failure = await failureOf(await createAnthropicAdapter(Redacted.make("test-key"), "claude-opus-4-8", OPUS, { operations: operationsFromAnthropicClient(sdk) }));
+    if (!(failure instanceof ProviderAttemptFailure)) throw new TypeError("Missing provider outcome");
+    expect(failure.failure._tag).toBe("OverloadedFailure");
+    expect(providerAnswer(failure.failure)).toBe(answer);
   });
 
   it("fails an Anthropic body that closes without message_start as a dropped connection", async () => {

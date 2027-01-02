@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import type { SDKAssistantMessageError, SDKMessage, SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { BetaRawMessageStreamEvent } from "@anthropic-ai/sdk/resources/beta/messages/messages.js";
 import { Effect } from "effect";
+import { withServiceBody } from "../../../agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.js";
 import { ContextLengthExceededError, extendedContextRefusal, LlmStreamError, ModelAccessRefusedError, QuotaExhaustedError, StreamIdleTimeoutError } from "../../../agent-runtime/llm/errors.js";
 import type { QuotaExhaustionObservation } from "../../../agent-runtime/llm/routing/provider-availability-types.js";
 import { getRetryAfterMs, ProviderAuthenticationError, RETRY_AFTER_MAX_MS } from "../../../agent-runtime/llm/stream/provider-failure.js";
@@ -226,7 +227,7 @@ export function cliFailure(report: CliErrorReport | undefined, turnResult: CliTu
   // rejected the request, so that text states spent usage only beside a rejected window of the whole account
   // (`reportsSpentUsage`, above). The cause keeps the status, the provider's own word, without the text.
   if (status === 429) return new LlmStreamError(text, "rate_limit", undefined, { cause: Object.assign(new Error("429 rate limited"), { status }) });
-  if (status !== null) return Anthropic.APIError.generate(status, { type: "error", error: { type: errorType(report?.error), message: text } }, text, new Headers());
+  if (status !== null) return withServiceBody(Anthropic.APIError.generate(status, { type: "error", error: { type: errorType(report?.error), message: text } }, text, new Headers()));
   return transportTimeout(text) ?? new LlmStreamError(text, "transient");
 }
 
@@ -287,7 +288,7 @@ export function cliResendFailure(signal: StderrSignal): Error {
 }
 
 function badRequest(message: string): Error {
-  return Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message } }, message, new Headers());
+  return withServiceBody(Anthropic.APIError.generate(400, { type: "error", error: { type: "invalid_request_error", message } }, message, new Headers()));
 }
 
 function errorType(error: SDKAssistantMessageError | undefined): string {

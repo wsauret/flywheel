@@ -468,7 +468,7 @@ describe("the bridge request machine", () => {
 
   test("a model refusal ends the request at the service's refusal stop reason, as on native, and the CLI's error report of it is no failure", () => withBridge(async ({ ops, queries }) => {
     const first = await send(ops, request([U1]));
-    const stopDetails: BetaRefusalStopDetails = { type: "refusal", category: "cyber", explanation: "This request was flagged.", fallback_credit_token: null, fallback_has_prefill_claim: null, recommended_model: null };
+    const stopDetails: BetaRefusalStopDetails = { type: "refusal", category: "cyber", explanation: "This request was flagged.", fallback_credit_token: null, fallback_has_prefill_claim: null, recommended_model: null, resumption: null };
     // CLI 2.1.295 announces the refusal and reports it as an API error before it forwards the stream's stop reason.
     queries[0]?.emit(init, ...admittedStart(), ...text(0, "I can"), { type: "system", subtype: "model_refusal_no_fallback", original_model: "claude-haiku-5-5", request_id: null, content: "", ...ENVELOPE },
       assistantError("invalid_request", "API Error: Haiku 5.5's safeguards flagged this message."),

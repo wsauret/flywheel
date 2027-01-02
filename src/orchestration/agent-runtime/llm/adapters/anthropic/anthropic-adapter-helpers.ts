@@ -15,7 +15,9 @@ import type { ProviderHistoryTarget } from "../../history/provider-history.js";
 interface PayloadRecord {
   [key: string]: unknown;
 }
-/** The SDK only bounds response headers. Keep it behind Flywheel's owned TTFT deadline so timeout classification is deterministic. */
+/** The SDK's bound on response headers. Keep it behind Flywheel's owned TTFT deadline so timeout classification is
+ *  deterministic. Its bound on a silent stream is off on every client (`streamIdleTimeout: null`), because
+ *  `armLiveness` owns that deadline and the two would expire together. */
 export const ANTHROPIC_SDK_HEADER_TIMEOUT_MS = STREAM_TTFT_TIMEOUT_MS + 30_000;
 
 const CACHE_CONTROL = { type: "ephemeral" } as const satisfies Anthropic.CacheControlEphemeral;
@@ -27,6 +29,30 @@ export function cacheControlFor(retention: StreamOptions["cacheRetention"]) {
   return retention === "1h" ? CACHE_CONTROL_1H : CACHE_CONTROL;
 }
 
+/** The details that the SDK adds to the message of an error whose body is not JSON. */
+const SDK_MESSAGE_DETAILS = / \((?:request_id|path): [^()]*\)$/;
+
+/**
+ * Sets the message of an SDK error to what the service answered: the HTTP status, when there is one, and the response
+ * body. Every error that the SDK raises or builds passes here before anything reads its message, because the
+ * classification, the error copy, and the failure text that a person reads all take the service's type and words
+ * from that body. The SDK's own message holds only the service's words, and adds the request id and path to them.
+ * Returns the same error; any other value is unchanged.
+ */
+export function withServiceBody<Thrown>(thrown: Thrown): Thrown {
+  if (!(thrown instanceof Anthropic.APIError)) return thrown;
+  const body: unknown = thrown.error;
+  if (!body) {
+    thrown.message = thrown.message.replace(SDK_MESSAGE_DETAILS, "");
+    return thrown;
+  }
+  const stated = asPayloadRecord(body)?.message;
+  const text = typeof stated === "string" && stated !== "" ? stated : JSON.stringify(stated || body);
+  thrown.message = thrown.status === undefined ? text : `${thrown.status} ${text}`;
+  return thrown;
+}
+
+/** Classifies what an Anthropic request failed with. An SDK error has passed `withServiceBody`. */
 export function classifyAnthropicError(cause: unknown): Error {
   if (cause instanceof Anthropic.APIConnectionError) return new LlmStreamError(cause.message, "transient", undefined, { cause });
   if (cause instanceof Anthropic.APIError) {

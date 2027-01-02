@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { withServiceBody } from "../../../agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.js";
 import { DebugLog } from "../../../../infra/diagnostics/debug-log.js";
 import type { DebugLine, EngineDrift } from "./stderr-signals.js";
 
@@ -20,8 +21,9 @@ export interface WireFailure {
  *  retry delay. */
 export function wireFailure({ status, body, headers }: WireFailure): Error {
   const parsed = parsedBody(body);
-  if (status !== undefined) return Anthropic.APIError.generate(status, parsed, parsed === undefined ? body : undefined, headers);
-  return new Anthropic.APIError(undefined, parsed ?? body, undefined, headers, eventErrorType(parsed));
+  return withServiceBody(status === undefined
+    ? new Anthropic.APIError(undefined, parsed ?? body, undefined, headers, eventErrorType(parsed))
+    : Anthropic.APIError.generate(status, parsed, parsed === undefined ? body : undefined, headers));
 }
 
 export function wireKind(wire: WireFailure): "http" | "stream" {
