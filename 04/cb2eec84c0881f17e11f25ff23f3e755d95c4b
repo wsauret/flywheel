@@ -1,0 +1,36 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 219,463-467
+src/orchestration/agent-runtime/loop/agent-loop-input.ts
+  h_4b47e9e4a8b456 9,20,57-58,71
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 33,144,206,287-288,293-294,296
+src/orchestration/agent-runtime/loop/reply-nudge.ts
+  h_4b47e9e4a8b456 4-5,8-11,15-17,25-26,39-42,46,55,57,61,89-93
+src/orchestration/agent-runtime/loop/turn/agent-loop-history.ts
+  h_4b47e9e4a8b456 13-15,46,174,181,191,199-221
+src/orchestration/agent-runtime/loop/turn/assistant-output.ts
+  h_4b47e9e4a8b456 1,4-9
+src/orchestration/agent-runtime/request/prompt/model-chat-body.ts
+  h_4b47e9e4a8b456 504
+src/orchestration/session/control/background-work/background-work-notifications.ts
+  h_4b47e9e4a8b456 110-115,137-138,140-141
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 2023
+tests/unit/orchestration/agent-runtime/context/loop-finite-wait.test.ts
+  h_4b47e9e4a8b456 12,336,349-352,384,391,397,452-458,460-462,464-526,528,530
+tests/unit/orchestration/agent-runtime/loop/agent-loop-reply-nudge.test.ts
+  h_4b47e9e4a8b456 8,80-81,207,238
+tests/unit/orchestration/agent-runtime/runtime-assembly-tree-host.test.ts
+  h_4b47e9e4a8b456 147,149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "04cb2eec84c0881f17e11f25ff23f3e755d95c4b",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
