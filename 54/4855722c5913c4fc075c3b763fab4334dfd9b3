@@ -1,0 +1,18 @@
+src/infra/platform/files/descriptor-directory/descriptor-directory-win32-native.ts
+  h_4b47e9e4a8b456 10-12,23,130-131,289-291,453-461,540-547,581-583
+src/infra/platform/files/windows/windows-file-replacement.ts
+  h_4b47e9e4a8b456 7-8,142-144
+tests/unit/infra/platform/files/descriptor-directory/descriptor-directory-win32-native.test.ts
+  h_4b47e9e4a8b456 114,289-290,319-321,425,587,597-615
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "544855722c5913c4fc075c3b763fab4334dfd9b3",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
