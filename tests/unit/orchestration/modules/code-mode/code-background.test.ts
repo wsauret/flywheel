@@ -96,10 +96,16 @@ const WAITING_TITLE = WAITING.split("\n")[1]!;
 describe("background scripts", () => {
   it("leave their call when the hold ends, and report once", async () => {
     using info = spyOn(Log.create({ service: "code-mode" }), "info");
-    const scripts = backgroundScripts({ holdMs: 100 });
-    // The first script loads the guest, which on a busy machine can take longer than the hold.
-    await backgroundScripts().run("return 1");
-    const receipt = await scripts.run(WAITING);
+    using timers = spyOn(globalThis, "setTimeout");
+    const holdMs = 3_600_000;
+    const scripts = backgroundScripts({ holdMs });
+    const running = scripts.run(WAITING);
+    await scripts.slowStarted;
+    // The line was logged before the call of `slow`, so its flush after 1 ms was due before this longer wait, stall or not.
+    await Bun.sleep(5);
+    // The hold ends now: the test runs the callback of its timer.
+    for (const [onTime, delay] of timers.mock.calls) if (delay === holdMs) onTime();
+    const receipt = await running;
     const id = processIdOf(receipt);
     expect(receipt.outcome).toBe("ok");
     expect(receipt.details).toMatchObject({ background: true, releaseReason: "runtime_cap" });

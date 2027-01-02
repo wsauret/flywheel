@@ -351,7 +351,14 @@ describe("the time of a request", () => {
 
   it("ends by AbortSignal.timeout, and an aborted signal makes no request", async () => {
     const [scripts, server] = [await agent(), serve()]
-    expect(returned(await scripts.run(`return await ${caught(`await fetch("${server.url("/hold")}", { signal: AbortSignal.timeout(20) })`)}`))).toEqual(["TimeoutError", true, expect.any(String), 23])
+    {
+      // The engine ends the time by this clock, which stands still until the request is at the server.
+      using clock = spyOn(Date, "now").mockReturnValue(Date.now())
+      const running = scripts.run(`return await ${caught(`await fetch("${server.url("/hold")}", { signal: AbortSignal.timeout(20) })`)}`)
+      await server.arrived("/hold")
+      clock.mockRestore()
+      expect(returned(await running)).toEqual(["TimeoutError", true, expect.any(String), 23])
+    }
     await server.closed("/hold")
     expect(returned(await scripts.run(`return await ${caught(`await fetch("${server.url("/hold")}", { signal: AbortSignal.abort() })`)}`))).toEqual(["AbortError", true, expect.any(String), 20])
     expect(server.hits("/hold")).toBe(1)

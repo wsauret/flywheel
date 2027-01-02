@@ -189,8 +189,7 @@ describe("runtime protocol socket server", () => {
       // backlog stays bounded by the queue, not by the link.
       const beforeAcks = lane.chunks("1").length
       let acknowledged = 0
-      const deadline = Date.now() + 2_000
-      while (!lane.exit("1") && Date.now() < deadline) {
+      while (!lane.exit("1")) {
         const sent = lane.chunks("1").length
         for (; acknowledged < sent; acknowledged++) await lane.send({ _tag: "Ack", requestId: "1" })
         await new Promise((resolve) => setTimeout(resolve, 1))

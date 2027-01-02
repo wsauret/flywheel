@@ -430,20 +430,24 @@ describe("chat session whose model route is refused before the run reads its que
       overrides: { createAgent: (options) => newTestRunner(options, createClient), updateEntry: view.updateEntry },
     })
     const count = (text: string, reason: string): number => text.split(reason).length - 1
+    const stated = (reason: string) => ({
+      shown: count(JSON.stringify(view.blocks()), reason),
+      stored: count(JSON.stringify(store.read({})), reason),
+    })
     return {
       chat, parked, requests,
       refused: () => refused,
       repair: () => { repaired = true },
-      /** Resolves once the chat rests, or after enough time for a chat that starts again at once to start many times. */
-      rested: async () => {
+      /** Resolves once the chat rests after this many refusals and stored why, and then enough time passed for a chat that
+       *  starts again at once to start many times. */
+      rested: async (refusals: number) => {
+        const atRest = () => refused >= refusals && !chat.holdsRunningTurn() && stated(REASON).stored > 0
+        while (!atRest()) await Bun.sleep(1)
         await chat.awaitLogicalTurnDurability().catch(() => {})
         await Bun.sleep(100)
       },
       owesContinuation: () => readOwesContinuation(asAsyncEventReadSurface(store), "conversation-refused"),
-      stated: (reason: string) => ({
-        shown: count(JSON.stringify(view.blocks()), reason),
-        stored: count(JSON.stringify(store.read({})), reason),
-      }),
+      stated,
       async [Symbol.asyncDispose]() {
         await chat.dispose()
         store.close()
@@ -462,7 +466,7 @@ describe("chat session whose model route is refused before the run reads its que
     const { chat, requests } = fixture
 
     expect(chat.resume({ announce: false, recovery: true })).toBe(true)
-    await fixture.rested()
+    await fixture.rested(1)
     expect(fixture.refused()).toBe(1)
     expect(fixture.stated(REASON)).toEqual({ shown: 1, stored: 1 })
     expect(chat.holdsRunningTurn()).toBe(false)
@@ -470,10 +474,10 @@ describe("chat session whose model route is refused before the run reads its que
 
     // Each act of the person asks the route once more.
     await chat.send("second message")
-    await fixture.rested()
+    await fixture.rested(2)
     expect(fixture.refused()).toBe(2)
     expect(chat.resume({ announce: false })).toBe(true)
-    await fixture.rested()
+    await fixture.rested(3)
     expect(fixture.refused()).toBe(3)
 
     fixture.repair()
@@ -509,7 +513,7 @@ describe("chat session whose model route is refused before the run reads its que
     } finally {
       refusal.resolve(new ApiError({ message: REASON, recovery: { kind: "retry" } }))
     }
-    await fixture.rested()
+    await fixture.rested(1)
     expect(fixture.refused()).toBe(1)
     expect(fixture.stated(REASON)).toEqual({ shown: 1, stored: 1 })
     expect(chat.holdsRunningTurn()).toBe(false)
@@ -553,7 +557,7 @@ describe("chat session whose model route is refused before the run reads its que
       release.resolve()
     }
     await refused.promise
-    await fixture.rested()
+    await fixture.rested(1)
     expect(requests).toHaveLength(prior + 1)
     expect(fixture.stated("No account can serve.")).toEqual({ shown: 1, stored: 1 })
     expect(fixture.refused()).toBe(1)
@@ -580,7 +584,7 @@ describe("chat session whose model route is refused before the run reads its que
     expect(await chat.compact()).toBe(true)
     await chat.send("queued")
     refusal.resolve(new ModelUnavailable({ message: REASON, missing: "login" }))
-    await fixture.rested()
+    await fixture.rested(1)
     fixture.repair()
     try {
       await chat.send("after repair")
@@ -598,7 +602,7 @@ describe("chat session whose model route is refused before the run reads its que
   it("answers a hold whose start was refused", async () => {
     await using fixture = await refusedChat(() => new ApiError({ message: REASON, recovery: { kind: "retry" } }), crashed)
     await expect(fixture.chat.hold()).rejects.toThrow("could not prepare its tools")
-    await fixture.rested()
+    await fixture.rested(1)
     expect(fixture.refused()).toBe(1)
   })
 })

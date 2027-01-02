@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { Effect } from "effect";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -259,7 +259,7 @@ describe("bash automatic yield", () => {
         return settled;
       },
     }));
-    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 50 });
+    const def = createBashDefinition({ ...bashExecution(registry, foregroundBashHold), operations: makeMockOps(), totalYieldMs: 60_000 });
 
     const execution = def.execute({ command: "bun slow-task.ts", timeout: 0.2 }, backgroundContext({
       toolUseId: "toolu_detach_deadline",
@@ -271,7 +271,7 @@ describe("bash automatic yield", () => {
     const result = await execution;
     expect(result.details).toMatchObject({ background: true, releaseReason: "user_detach" });
     expect(registry.activeTaskCount()).toBe(1);
-    await waitUntil(() => notifications.length === 1, 500);
+    await waitUntil(() => notifications.length === 1);
     expect(spawn.terminated).toEqual([8085]);
     expect(notifications[0]).toContain("exited with code 143");
     expect(registry.activeTaskCount()).toBe(0);
@@ -381,14 +381,19 @@ describe("bash automatic yield", () => {
     }));
     const def = createBashDefinition({ ...bashExecution(registry, createForegroundBashHoldController(() => {})), operations: makeMockOps(), totalYieldMs: 5 });
 
-    const result = await def.execute({ command: "bun slow-task.ts", timeout: 0.02 }, backgroundContext({
+    using timers = spyOn(globalThis, "setTimeout");
+    const result = await def.execute({ command: "bun slow-task.ts", timeout: 3_600 }, backgroundContext({
       toolUseId: "toolu_deadline",
       spawnOwned: spawn.spawnOwned,
     }));
 
     expect(result.content).toContain("reached the runtime cap");
     expect(registry.activeTaskCount()).toBe(1);
-    await waitUntil(() => notifications.length === 1, 100);
+    // The deadline arrives now: the clock passes it, and the test runs the callback of its timer.
+    const late = Date.now() + 3_600_000;
+    using _clock = spyOn(Date, "now").mockReturnValue(late);
+    for (const [onTime, delay = 0] of timers.mock.calls) if (delay > 3_000_000) onTime();
+    await waitUntil(() => notifications.length === 1);
     expect(spawn.terminated).toEqual([8081]);
     expect(notifications[0]).toContain("exited with code 143");
     expect(registry.activeTaskCount()).toBe(0);

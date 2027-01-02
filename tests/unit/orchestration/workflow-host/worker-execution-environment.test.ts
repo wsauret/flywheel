@@ -132,7 +132,7 @@ describe("a step's execution environment", () => {
     const outcome = run.then(() => "ended", () => "stopped")
     await opening.promise
     step.agentInputs.interrupt(WHOLE_WORKFLOW, "exit")
-    expect(await Promise.race([step.parked.then(() => "parked"), outcome, Bun.sleep(25).then(() => "still opening")])).toBe("parked")
+    expect(await Promise.race([step.parked.then(() => "parked"), outcome])).toBe("parked")
     expect(cut).toBe(true)
     expect(step.agentInputs.awaitsPark()).toBe(false)
     stop.abort(new Error("the runtime leaves"))

@@ -67,17 +67,13 @@ describe("coding task", () => {
       }),
     };
     const path = join(directory, "model.patch");
-    const naturalExit = setTimeout(() => completion.resolve(exit), 25);
-    try {
-      await expect(captureCodingPatch({
-        launcher, artifactDir: directory, projectRoot: directory, env: {}, wrapCommand: command => command,
-      }, "a".repeat(40), path, 1)).rejects.toThrow("Committed patch capture timed out");
-      expect(terminated).toBe(true);
-      expect(closed).toBe(true);
-      await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      clearTimeout(naturalExit);
-    }
+    // Git never exits by itself here, so only the deadline can end the capture.
+    await expect(captureCodingPatch({
+      launcher, artifactDir: directory, projectRoot: directory, env: {}, wrapCommand: command => command,
+    }, "a".repeat(40), path, 1)).rejects.toThrow("Committed patch capture timed out");
+    expect(terminated).toBe(true);
+    expect(closed).toBe(true);
+    await expect(readFile(path)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   test("states the bug, the constraints, and the workflow shape", () => {

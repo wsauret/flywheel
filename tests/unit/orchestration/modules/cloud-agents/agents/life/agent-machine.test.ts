@@ -313,6 +313,7 @@ describe("a lost machine", () => {
     const [silent = ""] = home.running()
     home.machineAt(silent).sockets.reach(false)
     home.machineAt(silent).sockets.cut()
+    home.silence.endsMs = 100
     await lossOf(hangs(agent, runtime))
     await agent.read()
     const actions = home.cloud.calls.map(({ action }) => action)
@@ -570,7 +571,10 @@ describe("an identity that AWS refuses", () => {
   })
 
   test("fails an agent at the replacement of its machine, whose hold stays to be ended, and holds neither its landing nor its release", async () => {
-    const { home, runtime, agent } = await freshAgent()
+    const home = project()
+    // A question about the silent machine would meet the refusal before the replacement does.
+    const runtime = runtimeOf(home, { askMs: 60_000 })
+    const agent = await agentOf(runtime)
     await agent.write("half")
     await captureOf(runtime, "half")
     home.identity.refused = true
@@ -591,6 +595,7 @@ describe("an identity that AWS refuses", () => {
     home.cloud.denied.add("lambda:TerminateMicrovm")
     home.machineAt(machine).sockets.reach(false)
     home.machineAt(machine).sockets.cut()
+    home.silence.endsMs = 100
     await expect(hangs(agent, runtime)).rejects.toThrow("AWS did not permit lambda:TerminateMicrovm")
     expect(agent.failure).toBeDefined()
   })

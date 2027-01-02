@@ -65,7 +65,8 @@ describe("a script at a planned replacement", () => {
     expect([second.notices.length, second.delivered]).toEqual([1, []]);
     expect(chat.facts.filter((fact) => fact.includes(" input ")).map((fact) => fact.split(" ")[0])).toEqual(Array.from({ length: 8 }, (_, index) => `outer#${index + 1}`));
     expect(chat.rows()).toEqual([]);
-    expect(chat.files()).toEqual([]);
+    // No part of a script that goes on waits for the removal of its file.
+    await reached(() => chat.files().length === 0);
   });
 
   it("starts a call that still waited for its message on the next build only", async () => {

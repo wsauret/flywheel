@@ -89,12 +89,16 @@ describe("persona benchmark service", () => {
   });
 
   it("runs at most the requested number of cells at once", async () => {
-    const peakInFlight = async (concurrency?: number): Promise<number> => {
+    // Each cell runs until `expected` cells ran at once, and then long enough for one cell too many to start.
+    const peakInFlight = async (expected: number, concurrency?: number): Promise<number> => {
       const root = await syntheticProject();
       let inFlight = 0;
       let peak = 0;
+      const reached = Promise.withResolvers<void>();
       const runtime = fakeRuntime(async () => {
         peak = Math.max(peak, ++inFlight);
+        if (peak >= expected) reached.resolve();
+        await reached.promise;
         await Bun.sleep(5);
         inFlight--;
         return { terminal: { kind: "completed" } };
@@ -103,8 +107,8 @@ describe("persona benchmark service", () => {
       await runPersonaBenchmark(plan, { ...deps(runtime, root, []), concurrency });
       return peak;
     };
-    expect(await peakInFlight()).toBe(VARIANTS.length);
-    expect(await peakInFlight(1)).toBe(1);
+    expect(await peakInFlight(VARIANTS.length)).toBe(VARIANTS.length);
+    expect(await peakInFlight(1, 1)).toBe(1);
   });
 
   it("retains completed candidates with inherited provider options", async () => {

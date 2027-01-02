@@ -161,7 +161,8 @@ function guardianProbe(containers: ContainerIdentities, ledger: GuardianLedger =
     send: (...requests) => { for (const request of requests) enqueue(encodeGuardianFrame(request)) },
     sendRaw: (line) => enqueue(line),
     async answer(id) {
-      for (let attempt = 0; attempt < 100; attempt += 1) {
+      // A close takes some hundreds of the guardian's waits, so its answer is bounded by time and not by a count of polls.
+      for (const deadline = performance.now() + 10_000; performance.now() < deadline;) {
         const found = replies.find((reply) => reply.id === id)
         if (found) return found
         await realSleep(1)
@@ -173,8 +174,9 @@ function guardianProbe(containers: ContainerIdentities, ledger: GuardianLedger =
   return probe
 }
 
-/** The guardian whose records the ledger probe leaves behind. */
-const DEAD_GUARDIAN = 77
+/** The guardian whose records the ledger probe leaves behind, which is never
+ *  this process: in a container, a test process can have any low pid. */
+const DEAD_GUARDIAN = process.pid + 1
 
 /** One record as its writer names it: the token and the writing guardian. */
 function record(token: string, guardianPid: number): string {

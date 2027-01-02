@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
@@ -81,10 +81,14 @@ describe("gate hook client", () => {
 
   test("prints terminate at its deadline when the gate does not answer", async () => {
     const gate = await listenGate(undefined)
+    const deadlineMs = 3_600_000
+    using timers = spyOn(globalThis, "setTimeout")
     try {
-      const started = performance.now()
-      expect(await hook({ stdin: PAYLOAD, address: gate.address, deadlineMs: 25 })).toBe(TERMINATE)
-      expect(performance.now() - started).toBeLessThan(1_000)
+      const answer = hook({ stdin: PAYLOAD, address: gate.address, deadlineMs })
+      while (gate.queries.length === 0) await Bun.sleep(1)
+      // The deadline arrives now: the test runs the callback of its timer.
+      for (const [onTime, delay] of timers.mock.calls) if (delay === deadlineMs) onTime()
+      expect(await answer).toBe(TERMINATE)
       expect(gate.queries).toHaveLength(1)
     } finally {
       await gate.server.dispose()

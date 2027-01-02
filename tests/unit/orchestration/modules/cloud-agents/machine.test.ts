@@ -253,15 +253,18 @@ describe("the commands of a cloud machine", () => {
   })
 
   it("end as they ended there, when a stop reaches the machine after the end", async () => {
-    const { home, exit, probe, sockets } = setup()
+    const { home, exit, probe, sockets, useHost } = setup()
+    let samples = 0
+    useHost({ readProc: () => { samples += 1; return "" } })
     const { bash, registry, stored, machine } = home()
     await bash({ command: "make", background: true })
     const [command] = registry.activeBackgroundCommands()
     sockets.reach(false)
     sockets.cut()
     await eventually("the drop", () => !machine.connected())
+    const beforeEnd = samples
     exit(0)
-    await new Promise((resolve) => { setTimeout(resolve, 10) })
+    await eventually("the tool host samples memory for the end of the command", () => samples > beforeEnd)
     expect(registry.terminateProcess(command?.id ?? "", "user")).toBe("requested")
     sockets.reach(true)
     await eventually("the end", () => stored.notices.size === 1)

@@ -255,9 +255,9 @@ describe("runtime connection health", () => {
       }
       assert.equal(ended.length, 1)
       assert.deepEqual(seen, [])
-      clock += 120
+      // The clock goes on while nothing reports, because the connection can read the last report after the clock moved.
       // The end of the silent attempt takes a second by itself, so a limit of two would fail after a stall of less than one.
-      await waitFor(() => connection.health.kind === "faulted", 10_000)
+      await waitFor(() => { clock += 20; return connection.health.kind === "faulted" }, 10_000)
       assert.deepEqual(ended.slice(1), [{ kind: "silent" }])
     } finally {
       await connection.close()

@@ -65,6 +65,9 @@ export function agentProject(root: string) {
     ? `oom_kill ${memory.kills}\n`
     : `MemTotal: 8388608 kB\nMemAvailable: ${(8192 - memory.usedMiB) * 1024} kB\n`
   const captured = { count: 0 }
+  /** How long a machine that AWS says runs can say nothing before it ends. The machines here say nothing by themselves,
+   *  so only a test about a silent machine makes this short, once its machine is silent. */
+  const silence = { endsMs: 60_000 }
   /** What the start of a machine's files, a capture, and AWS's answer to a termination wait for. */
   const answers = { start: async (): Promise<void> => {}, capture: async (): Promise<void> => {}, termination: async (): Promise<void> => {} }
 
@@ -134,7 +137,7 @@ export function agentProject(root: string) {
   }
 
   /** One runtime of Flywheel, which a crash ends without a word. `askMs` is how long a machine can be silent before AWS
-   *  is asked whether it lives. The machines here say nothing by themselves, so real time counts as silence. */
+   *  is asked whether it lives, which is how a runtime finds a machine that `kill` ended. */
   const runtime = ({ askMs = 60, stateDir = projectFolders(root).stateDir, lane = "installed" }: {
     readonly askMs?: number
     readonly stateDir?: ProjectStateDir
@@ -155,7 +158,7 @@ export function agentProject(root: string) {
       groups: createStartGroups({ landings: work, share, gatherMs: 1, now }),
       access: async () => undefined,
       awsOf: () => guarded, imageOf: () => image, bundle: async () => ({ digest: "0123456789abcdef", sha256: "0".repeat(64), bytes: 1, runtime: "1", path: "/bundle" }), sharedToolHost: async () => { throw new Error("the image has this build") },
-      silentMs: 100, skillPackages: () => [], nameOf: async (id) => id, conversationOf: async () => "conversation", judge: () => {}, imageGone: () => {},
+      get silentMs() { return silence.endsMs }, skillPackages: () => [], nameOf: async (id) => id, conversationOf: async () => "conversation", judge: () => {}, imageGone: () => {},
       addressOf: (client, { microvmId }) => async () => {
         await createMachineToken(client, microvmId, 60)
         return { url: microvmId, headers: Redacted.make({}) }
@@ -187,7 +190,7 @@ export function agentProject(root: string) {
   const running = (): string[] => cloud.machines.filter(({ state }) => state === "RUNNING").map(({ microvmId }) => microvmId)
 
   return {
-    cloud, clock, memory, directory, landed, landings, captured, answers, identity, live, runtime, running, machineAt, requests,
+    cloud, clock, memory, directory, landed, landings, captured, silence, answers, identity, live, runtime, running, machineAt, requests,
     /** AWS ends a machine by itself, and its socket drops. */
     kill(id: string): void {
       Object.assign(cloud.machines.find(({ microvmId }) => microvmId === id)!, { state: "TERMINATED" })

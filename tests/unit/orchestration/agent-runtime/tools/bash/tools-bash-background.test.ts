@@ -510,7 +510,7 @@ describe("bash tool: background commands under capability policy", () => {
 
     expect(result.content).toContain("Running in background");
     expect(registry.activeTaskCount()).toBe(1);
-    await waitUntil(() => notifications.length === 1, 100);
+    await waitUntil(() => notifications.length === 1);
     expect(spawn.terminated).toEqual([5151]);
     expect(notifications[0]).toContain("hard deadline");
     expect(registry.activeTaskCount()).toBe(0);
@@ -528,7 +528,7 @@ describe("bash tool: background commands under capability policy", () => {
     }));
 
     expect(result.content).toContain("Running in background");
-    await waitUntil(() => notifications.length === 1, 100);
+    await waitUntil(() => notifications.length === 1);
     await Bun.sleep(25);
     expect(spawn.terminated).toEqual([]);
     expect(notifications[0]).not.toContain("hard deadline");

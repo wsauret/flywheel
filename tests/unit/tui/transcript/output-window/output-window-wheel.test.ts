@@ -1,5 +1,5 @@
 import { BoxRenderable } from "@opentui/core"
-import { createTestRenderer } from "@opentui/core/testing"
+import { createTestRenderer, ManualClock } from "@opentui/core/testing"
 import { describe, expect, it } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { wheelProfileFor } from "../../../../../src/tui/transcript/output-window/output-window-wheel.js"
@@ -250,7 +250,8 @@ describe("notch wheel reports (Windows Terminal)", () => {
    *  parser decodes the bytes, and forwards every scroll it reports to
    *  `box`. Returns how many scroll reports arrived. */
   async function feedTerminal(box: FakeScrollBox, chunks: readonly Uint8Array[]): Promise<number> {
-    const render = await createTestRenderer({ width: 20, height: 10 })
+    // The parser gives up on a report whose bytes stop coming, by this clock, which stands still.
+    const render = await createTestRenderer({ width: 20, height: 10, clock: new ManualClock() })
     let reports = 0
     try {
       render.renderer.root.add(new BoxRenderable(render.renderer, {

@@ -41,6 +41,15 @@ const CHAT = { kind: "role", roleId: "chat" } as const
 /** Keeps a failure on the screen: a live reading reads again by itself within a second, which a busy machine takes to
  *  draw the failure. */
 const withoutRereads = () => spyOn(liveness, "reconnectBackoffMs").mockReturnValue(3_600_000)
+/** How often the Stats and Usage surfaces ask again while they are open. */
+const POLL_MS = 2_000
+/** Opens a surface whose poll never comes due. On a slow host the answer of a poll would otherwise take the place of what
+ *  a test failed or held. */
+async function withoutPolls(open: () => Promise<void>): Promise<void> {
+  const every = globalThis.setInterval
+  using _polls = spyOn(globalThis, "setInterval").mockImplementation(Object.assign((handler: () => void, ms?: number, ...args: []) => every(handler, ms === POLL_MS ? 3_600_000 : ms, ...args), every))
+  await open()
+}
 /** Chats `a` and `b` share a profile, and `work` has another. */
 const profileOf = (scope: string | undefined) => scope === "work" ? "Work" : "Home"
 const PROFILES = ["Home", "Work"].map((id) => ({ id, displayName: id }))
@@ -183,7 +192,7 @@ for (const { surface, open, read, what, says, line, leaves, act, besideFigures, 
   const content = (t: Mounted) => t.texts(besideFigures ?? says("a"))
   const shared = (name: string, run: (t: Mounted, places: () => readonly number[]) => Promise<void>) => test(`${surface}: ${name}`, async () => {
     const t = await mount()
-    await open(t)
+    await withoutPolls(() => open(t))
     await waitUntil(t, says("a"))
     // The rows of the frame's edges and of a line that every scope has.
     const places = () => { const lines = t.screen().split("\n"); return ["╭", "╰", line].map((mark) => lines.findIndex((text) => text.includes(mark))) }
@@ -233,12 +242,12 @@ for (const { surface, open, read, what, says, line, leaves, act, besideFigures, 
     t.late.held.add(read)
     await t.asks(read, () => change(t, "work"))
     await t.fail(read)
-    expect(t.screen()).toContain(what === undefined ? "offline" : `${read === "projectFiles" ? "Could not list" : "Could not read"} ${what}: offline`)
+    await waitUntil(t, what === undefined ? "offline" : `${read === "projectFiles" ? "Could not list" : "Could not read"} ${what}: offline`)
     expect(t.screen()).not.toContain(says("a"))
     if (leaves === undefined) expect(places()).toEqual(before)
     else if (leaves === "line") expect(places().slice(0, 2)).toEqual(before.slice(0, 2))
     await t.keys(retry)
-    expect(t.screen()).toContain(says("work"))
+    await waitUntil(t, says("work"))
     expect(t.screen()).not.toContain("offline")
   })
 

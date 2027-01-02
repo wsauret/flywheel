@@ -13,7 +13,7 @@ describe("a chat machine", () => {
     await first.release("handed_over")
     const runtime = runtimeOf(home)
     const { projectRoot } = runtime.project
-    await createChatEnvironment({
+    const chat = await createChatEnvironment({
       projectRoot, userDataRoot: "/account", sessionId: AGENT, workTree: projectRoot, registry: runtime.registry, signal: undefined, continued: true,
       onFailure: message => { throw new Error(message) },
       claim: async () => {
@@ -23,6 +23,9 @@ describe("a chat machine", () => {
     })
     await eventually("the idle machine to end", () => !home.running().includes(id))
     expect(home.directory.files).toBe("last")
+    // The machine ends before the chat let go of it, and both still write to the store that the cleanup closes.
+    expect(await chat.leased?.()).toBe(false)
+    await runtime.ends.settled()
   })
 
   test.each(["clean", "kept", "disconnected"])("a %s chat handoff settles once and preserves uncaptured files", async scenario => {
