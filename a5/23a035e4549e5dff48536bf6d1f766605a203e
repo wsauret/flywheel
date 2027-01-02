@@ -1,0 +1,28 @@
+AGENTS.md
+  h_4b47e9e4a8b456 169
+src/orchestration/modules/github-status/service.ts
+  h_4b47e9e4a8b456 54-55,69,113,139,152,173
+tests/unit/infra/async/debounced-writer.test.ts
+  h_4b47e9e4a8b456 105
+tests/unit/orchestration/app-service/held-profile-revisions.test.ts
+  h_4b47e9e4a8b456 144-145,150,158-164,167
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 474
+tests/unit/orchestration/modules/github-status/service.test.ts
+  h_4b47e9e4a8b456 1,6,32,65,234,236,245,247-248,250
+tests/unit/protocol/client/chat/transcript/transcript-store-history.test.ts
+  h_4b47e9e4a8b456 374
+tests/unit/tui/hooks/create-output-transcript-cache-failed-reads.test.ts
+  h_4b47e9e4a8b456 170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "a523a035e4549e5dff48536bf6d1f766605a203e",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
