@@ -499,8 +499,10 @@
  *  runtime requires the list of files, and a newer one rejects it.
  *  Version 150: the background row of a completed subagent carries `result`, the first line of
  *  what it handed over. An older runtime never sends it.
+ *  Version 151: the background index lists only the pull requests that the chat or its delegated
+ *  work opened, so a pull request carries no `source`. An older client requires the field.
  */
-export const RUNTIME_PROTOCOL_VERSION = 150
+export const RUNTIME_PROTOCOL_VERSION = 151
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

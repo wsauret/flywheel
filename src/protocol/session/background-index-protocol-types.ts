@@ -77,10 +77,10 @@ export const BackgroundWorkRowSchema = Schema.Struct({
 })
 export type BackgroundWorkRow = typeof BackgroundWorkRowSchema.Type
 
+/** A pull request that the chat or its delegated work opened. */
 const BackgroundPullRequestSchema = Schema.Struct({
   label: Schema.NonEmptyString,
   url: Schema.NonEmptyString,
-  source: Schema.Literals(["Mentioned", "Reported by agent"]),
 })
 export type BackgroundPullRequest = typeof BackgroundPullRequestSchema.Type
 

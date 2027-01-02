@@ -35,7 +35,7 @@ export function createBackgroundLinks(reader: AsyncEventStateReadSurface, curren
 
   // Windows close in store order. Successful tool results arrive in the
   // same order, but either read can finish first. Keep both cursors at the
-  // unmatched tails so a later mention does not rejoin old assignments.
+  // unmatched tails so a later link does not rejoin old assignments.
   function matchReports(member: Member) {
     const reports = member.history?.reports
     if (!reports) return
@@ -81,15 +81,12 @@ export function createBackgroundLinks(reader: AsyncEventStateReadSurface, curren
 
   function collect(): BackgroundLinks {
     const entries = [...linked].flatMap(({ history, accepted }) => history ? [
-      ...HashMap.values(history.mentions),
+      ...HashMap.values(history.opened),
+      ...history.openedInStored.flat(),
       ...accepted.values(),
     ] : []).sort((a, b) => b.position - a.position || b.entry - a.entry || a.part - b.part || a.ordinal - b.ordinal)
     const rows = new Map<string, (typeof entries)[number]["row"]>()
-    for (const { row } of entries) {
-      const key = row.url
-      const seen = rows.get(key)
-      if (!seen || (seen.source === "Mentioned" && row.source === "Reported by agent")) rows.set(key, row)
-    }
+    for (const { row } of entries) if (!rows.has(row.url)) rows.set(row.url, row)
     return { pullRequests: [...rows.values()] }
   }
 
@@ -190,7 +187,8 @@ export function createBackgroundLinks(reader: AsyncEventStateReadSurface, curren
           }
           failed.delete(id)
           const next = result.value
-          if (HashMap.size(next.mentions) && member.history?.mentions !== next.mentions) {
+          const { history } = member
+          if (history ? history.opened !== next.opened || history.openedInStored !== next.openedInStored : HashMap.size(next.opened) + next.openedInStored.length) {
             linked.add(member)
             changed = true
           }

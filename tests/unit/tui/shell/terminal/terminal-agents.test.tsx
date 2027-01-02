@@ -222,7 +222,7 @@ describe("the count of working agents", () => {
     await click(t, "○ Agents")
     await waitUntil(t, "Retry")
     t.alpha.queries.sessionBackgroundWork = async () => ({
-      snapshotPosition: 1, rows: [], pullRequests: [{ label: "acme/mobile#482", url: "https://github.com/acme/mobile/pull/482", source: "Mentioned" as const }],
+      snapshotPosition: 1, rows: [], pullRequests: [{ label: "acme/mobile#482", url: "https://github.com/acme/mobile/pull/482" }],
     })
     await click(t, "Retry")
     await waitUntil(t, "acme/mobile#482")

@@ -2,8 +2,11 @@ import { createBackgroundLinks } from "../../../../../src/orchestration/app-serv
 import { readConversationLinks } from "../../../../../src/orchestration/app-service/projections/catalog/pull-requests.js"
 import { chatEntriesFacts } from "../../../../../src/orchestration/session/conversation/conversation-facts.js"
 import type { MessageEntry } from "../../../../../src/orchestration/session/conversation/conversation-entry-types.js"
+import { extractTreeFactStorage } from "../../../../../src/orchestration/session/conversation/tree/conversation-tree-content-extraction.js"
+import { commandCompletionText } from "../../../../../src/orchestration/session/control/background-work/background-work-notifications.js"
+import { HashMap } from "effect"
 import { describe, expect, spyOn, test } from "bun:test"
-import { asAsyncEventReadSurface, asAsyncEventWriter, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types"
+import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface, type LocalSqliteEventStore, type StoredFact } from "../../../../../src/infra/substrate/store/event-store-types"
 import type { ActiveBackgroundCommandDescriptor } from "../../../../../src/orchestration/session/control/background-work/background-work"
 import type { SessionStore } from "../../../../../src/orchestration/session-store/types"
 import { markCommandKept, writeCommandHandover } from "../../../../../src/orchestration/session/command-handover"
@@ -28,31 +31,38 @@ function batch(...facts: Array<Pick<StoredFact, "type" | "sessionId" | "aggregat
   return facts.map((fact, index) => ({ version: 1, ...fact, id: `delivered-${index}`, position: index, seq: index, timestamp: 0, actor: "flywheel" }))
 }
 
+type Message = MessageEntry["message"]
+
+/** Stores one batch of messages as the conversation writer does, so a long tool result becomes a content reference. */
+function appendMessages(store: LocalSqliteEventStore, sessionId: string, conversationId: string, ...messages: Message[]): StoredFact {
+  const [inline] = chatEntriesFacts(conversationId, messages.map((message) => ({ kind: "message", id: crypto.randomUUID(), parentId: null, timestamp: new Date().toISOString(), message })))
+  const { fact, contentRows } = extractTreeFactStorage(inline)
+  return store.append({ ...fact, contentRows, aggregateId: `conversation:${conversationId}`, sessionId, timestamp: Date.now() })
+}
+
+const call = (id: string, command = "gh pr create --fill", name: "bash" | "code" = "bash"): Message =>
+  ({ kind: "assistant", content: [{ type: "tool_use", id, name, input: name === "bash" ? { command } : { input: command } }] })
+const result = (toolUseId: string, output: string, isError = false): Message =>
+  ({ kind: "toolResult", toolUseId, isError, content: [{ type: "text", text: output }] })
+
 describe("the background index owner", () => {
-  test("a chat follows its own links and accepted publications across assignments and restart", async () => {
+  test("a chat follows accepted publications and its own creations across assignments and restart, and no mention", async () => {
     const fixture = closedProject()
     fixture.sessions.set("chat", { kind: "chat", label: "Chat", branch: "feature", children: ["worker"], createdAtMs: 0 })
     fixture.sessions.set("worker", { kind: "subagent", label: "Publish", parent: { sessionId: "chat", toolUseId: "worker" }, createdAtMs: 1 })
     fixture.sessions.set("other", { kind: "chat", label: "Other", branch: "feature", createdAtMs: 0 })
-    const parents = new Map<string, string>()
-    let next = 0
-    function append(sessionId: string, message: MessageEntry["message"]) {
-      const conversationId = `conversation-${sessionId}`
-      const id = String(++next)
-      const [fact] = chatEntriesFacts(conversationId, [{ kind: "message", id, parentId: parents.get(sessionId) ?? null, timestamp: new Date().toISOString(), message }])
-      parents.set(sessionId, id)
-      fixture.store.append({ ...fact, aggregateId: `conversation:${conversationId}`, sessionId, timestamp: Date.now() })
-    }
+    const append = (sessionId: string, message: Message) => appendMessages(fixture.store, sessionId, `conversation-${sessionId}`, message)
     const url = "https://github.com/acme/app/pull/"
     append("other", { kind: "user", content: url + "99" })
     append("chat", { kind: "user", origin: "system", content: url + "88" })
-    append("chat", { kind: "user", content: `[${url}0](${url}1#notes) ${url}2bad https://github.com.example/acme/app/pull/3 ${url}4.5` })
+    append("chat", { kind: "user", content: `Review\n${url}1\n${url}2` })
+    append("chat", { kind: "assistant", content: `Run gh pr create.\n${url}3` })
     async function publish(id: string, status: "completed" | "partial" | "failed" = "completed") {
       await fixture.subagentRun("worker", undefined, id)
       append("worker", { kind: "assistant", content: [{ type: "tool_use", id, name: "handoff", input: {
         summary: "Done", files_modified: ["a"], publications: [{ repository: ".", remote: "origin", branch: "feature", commit: "a".repeat(40), pull_request: url + id }],
       } }] })
-      append("worker", { kind: "toolResult", toolUseId: id, isError: status === "failed", content: [{ type: "text", text: url + "77" }] })
+      append("worker", result(id, url + "77", status === "failed"))
       await fixture.endRun("worker", status, id)
     }
     await publish("1")
@@ -64,63 +74,115 @@ describe("the background index owner", () => {
       await owned.settled()
       return (await owned.owner.snapshot("chat")).pullRequests
     }
-    const first = { label: "acme/app#1", source: "Reported by agent", url: url + "1" } as const
-    expect(await links()).toEqual([first])
+    const row = (number: number) => ({ label: `acme/app#${number}`, url: url + number })
+    expect(await links()).toEqual([row(1)])
     await client.owner.snapshot("other")
     await client.settled("other")
-    expect((await client.owner.snapshot("other")).pullRequests?.map((row) => row.label)).toEqual(["acme/app#99"])
+    expect((await client.owner.snapshot("other")).pullRequests).toEqual([])
     for (let i = 0; i < 16; i++) append("worker", { kind: "assistant", content: "No link" })
     await publish("7", "partial")
-    await links()
+    expect(await links()).toEqual([row(7), row(1)])
     counter.take()
-    append("worker", { kind: "assistant", content: [{ type: "text", text: `See ${url}8.` }] })
-    const expected = [{ label: "acme/app#8", source: "Mentioned", url: url + "8" }, { ...first, label: "acme/app#7", url: url + "7" }, first] as const
-    expect(await links()).toEqual(expected)
-    const requests = counter.take()
-    expect(requests).toHaveLength(1)
-    expect(factsRead(requests)).toBe(1)
-    append("chat", { kind: "user", content: "https://github.com/ACME/App/pull/1" })
-    await links()
+    for (const [message, expected] of [
+      [{ kind: "assistant", content: [{ type: "text", text: `See ${url}8.` }] }, [row(7), row(1)]],
+      [call("create"), [row(7), row(1)]],
+      [result("create", url + "8"), [row(8), row(7), row(1)]],
+      // The publication reported this one too, and the newest evidence orders it.
+      [result("create", "https://github.com/ACME/App/pull/1"), [{ ...row(1), label: "ACME/App#1" }, row(8), row(7)]],
+    ] as const satisfies readonly (readonly [Message, unknown])[]) {
+      append("worker", message)
+      expect(await links()).toEqual([...expected])
+      const requests = counter.take()
+      expect(requests).toHaveLength(1)
+      expect(factsRead(requests)).toBe(1)
+    }
     const restarted = ownedIndex(fixture, { reader: asAsyncEventReadSurface(fixture.reopen()) })
-    const restored = await links(restarted)
-    expect(restored).toHaveLength(3)
-    expect(restored).toContainEqual(first)
+    expect(await links(restarted)).toEqual(await links())
     expect(client.patches.at(-1)?.payload.kind).toBe("background.links.updated")
   })
 
-  test("a fork batch orders the newest messages first and keeps links in reading order within each message", async () => {
+  const PR = "https://github.com/acme/app/pull/"
+  const notice = (toolUseId: string, content: string, type = "background_command", description = "gh pr create") =>
+    ({ kind: "user", origin: "system", content: commandCompletionText({ type, description, toolUseId }, { status: "completed", content }) }) satisfies Message
+  const long = `${"checking the branch\n".repeat(200)}${PR}5\n`
+  const evidence: readonly (readonly [name: string, messages: readonly Message[], opened: readonly number[]])[] = [
+    ["one command", [call("a"), result("a", `Creating pull request for feature into main\n\n${PR}5\n`)], [5]],
+    ["the alias, a repository and a continued line", [call("a", "gh pr \\\n  --repo acme/app new --fill"), result("a", `${PR}5\r\n`)], [5]],
+    ["several in one command, in reading order", [call("a", "for b in x y z; do gh pr create --head $b; done"), result("a", `${PR}5\n${PR}6\n${PR}7`)], [5, 6, 7]],
+    ["an address inside a JSON body", [call("a", "gh pr create --fill && gh pr view --json body"), result("a", `${PR}5\n{"body":"Follows ${PR}3\\n${PR}4"}`)], [5]],
+    ["an address that the command itself holds", [call("a", `gh pr create --body-file - <<'E'\nFollows\n${PR}3\nE`), result("a", `Follows\n${PR}3\n${PR}5`)], [5]],
+    ["a branch that already has a pull request", [call("a"), result("a", `a pull request for branch "x" into branch "main" already exists:\n${PR}3`, true)], []],
+    ["a search for the words", [call("a", "rg 'gh pr create' docs"), result("a", `docs/a.md:gh pr create prints ${PR}3\ndocs/a.md:${PR}4`)], []],
+    ["another command", [call("a", "gh pr view --json url -q .url"), result("a", `${PR}3`)], []],
+    ["a later step that failed", [call("a", "gh pr create --fill && bun test"), result("a", `${PR}5\n1 fail`, true)], [5]],
+    ["a background command", [
+      call("a", `gh pr create --body "\n${PR}3\n"`), result("a", "Running in background as managed process bash-1."), { kind: "user", content: "And then?" },
+      notice("other", `${PR}4`), notice("a", `Background command exited with code 0 after 2s: gh pr create --body "\n${PR}3\n"\nLog tail (full log: log):\n${PR}5`),
+    ], [5]],
+    ["output past the preview of its reference", [call("a"), result("a", long)], [5]],
+    ["a script's value, line and raw output", [
+      call("a", "const r = await tools.bash({ command: 'gh pr create' })\nreturn r", "code"), result("a", `==> text 1/2 <==\n${PR}6\n{\n  "output": "Creating\\n${PR}5\\n",\n  "exit_code": 0\n}`),
+    ], [6, 5]],
+    ["a script's argument list, in the background", [call("a", `run("gh", ["pr", "create"])`, "code"), result("a", "The script runs in the background."), notice("a", `"${PR}5\\n"`, "script", "Open it")], [5]],
+    ["a script that holds the words and prints quoted addresses", [call("a", "await edit('a.test.ts', 'gh pr create')", "code"), result("a", `{"diff":"+ url: \\"${PR}3\\","}\n'${PR}4'`)], []],
+    ["a script whose branch already has a pull request", [call("a", "gh pr create", "code"), result("a", `{"output":"already exists:\\n${PR}3\\n"}`)], []],
+  ]
+  test.each(evidence)("opened pull requests: %s", async (_name, messages, opened) => {
+    const { store, reopen } = closedProject()
+    for (const message of messages) appendMessages(store, "chat", "chat", message)
+    const read = async (reader: AsyncEventStateReadSurface) => {
+      let shown: readonly string[] | undefined
+      const links = createBackgroundLinks(reader, () => true, ({ pullRequests }) => { shown = pullRequests?.map((row) => row.url) }, (error) => { throw error })
+      links.add("chat", "chat")
+      links.flush()
+      await Bun.sleep(2)
+      links.dispose()
+      return shown
+    }
+    const expected = opened.map((number) => PR + number)
+    expect(await read(asAsyncEventReadSurface(store))).toEqual(expected)
+    expect(await read(asAsyncEventReadSurface(reopen()))).toEqual(expected)
+  })
+
+  test("a long output is read once, and a failed read of it fails only its own conversation until the next read", async () => {
+    const { store } = closedProject()
+    appendMessages(store, "a", "a", call("a"), result("a", long))
+    appendMessages(store, "b", "b", call("b"), result("b", PR + "6"))
+    const reader = asAsyncEventReadSurface(store)
+    const counter = countStateRequests(reader)
+    const read = async () => (await readConversationLinks(counter.reader, ["a", "b"])).map((outcome) => outcome.status === "fulfilled"
+      ? [...HashMap.keys(outcome.value.opened), ...outcome.value.openedInStored.flat().map(({ row }) => row.url)] : outcome.reason)
+    const error = new Error("offline")
+    {
+      using _slice = spyOn(reader, "readSlice").mockRejectedValue(error)
+      expect(await read()).toEqual([error, [PR + "6"]])
+    }
+    counter.take()
+    expect(await read()).toEqual([[PR + "5"], [PR + "6"]])
+    expect(factsRead(counter.take())).toBe(1)
+    appendMessages(store, "a", "a", { kind: "assistant", content: "Done" })
+    expect(await read()).toEqual([[PR + "5"], [PR + "6"]])
+    expect(factsRead(counter.take())).toBe(1)
+  })
+
+  test("a fork batch orders the newest outputs first and keeps links in reading order within each output", async () => {
     const fixture = closedProject()
     fixture.sessions.set("chat", { kind: "chat", label: "Chat", createdAtMs: 0 })
     const url = "https://github.com/ACME/App/pull/"
-    const contents = [
-      [`**${url}1** PR:${url}2 (see ${url}3.)`],
-      [`${url}4/changes ${url}12/, ${url}13/files#diff ${url}14/commits ${url}15/checks.`],
-      [`|${url}5| _${url}6_ ~~${url}7~~`],
-      [`Longer prefix ${url}8`, `${url}9`, `word${url}10 https://example.org/?next=${url}11`],
-      [`https://example.org/?next=PR:${url}16 ${url}17/files-invalid ${url}18/files.bad`],
-    ]
-    const conversationId = "conversation-chat"
-    const [fact] = chatEntriesFacts(conversationId, contents.map((parts, index) => ({
-      kind: "message", id: String(index), parentId: index ? String(index - 1) : null, timestamp: new Date().toISOString(),
-      message: { kind: "assistant", content: parts.map((text) => ({ type: "text", text })) },
-    })))
-    fixture.store.append({ ...fact, aggregateId: `conversation:${conversationId}`, sessionId: "chat", timestamp: Date.now() })
+    const outputs = [[1, 2], [3], [6, 4, 5]]
+    appendMessages(fixture.store, "chat", "conversation-chat", ...outputs.flatMap((numbers, index) => [call(String(index)), result(String(index), numbers.map((n) => url + n).join("\n"))]))
     const client = ownedIndex(fixture)
     await client.owner.snapshot("chat")
     await client.settled()
     const links = (await client.owner.snapshot("chat")).pullRequests
-    expect(links?.map((row) => row.label)).toEqual([8, 9, 5, 6, 7, 4, 12, 13, 14, 15, 1, 2, 3].map((n) => `ACME/App#${n}`))
-    expect(links?.[0]?.url).toBe("https://github.com/acme/app/pull/8")
+    expect(links?.map((row) => row.label)).toEqual([6, 4, 5, 3, 1, 2].map((n) => `ACME/App#${n}`))
+    expect(links?.[0]?.url).toBe("https://github.com/acme/app/pull/6")
   })
 
   test.each([70, 257])("a chat with %d members reuses the oldest conversation cursor on append and on a new follow", async (count) => {
     const fixture = closedProject()
     const ids = Array.from({ length: count }, (_, i) => `member-${i}`)
-    function append(id: string, key: string) {
-      const [fact] = chatEntriesFacts(id, [{ kind: "message", id: key, parentId: null, timestamp: new Date().toISOString(), message: { kind: "user", content: key } }])
-      return fixture.store.append({ ...fact, aggregateId: `conversation:${id}`, sessionId: id, timestamp: Date.now() })
-    }
-    for (const id of ids) append(id, "old")
+    for (const id of ids) appendMessages(fixture.store, id, id, call("create"))
     const counter = countStateRequests(asAsyncEventReadSurface(fixture.store))
     const ready = Promise.withResolvers<void>()
     const updated = Promise.withResolvers<void>()
@@ -132,7 +194,7 @@ describe("the background index owner", () => {
     links.flush()
     await ready.promise
     counter.take()
-    links.stored(append("member-0", "https://github.com/acme/app/pull/1"), false)
+    links.stored(appendMessages(fixture.store, "member-0", "member-0", result("create", "https://github.com/acme/app/pull/1")), false)
     await updated.promise
     expect(factsRead(counter.take())).toBe(1)
     await readConversationLinks(counter.reader, ids)
@@ -166,21 +228,18 @@ describe("the background index owner", () => {
     expect(failures).toEqual([[error, { conversationId: "conversation-worker" }]])
   })
 
-  test.each([4, 32])("one mention never rejoins %d settled publications", async (count) => {
+  test.each([4, 32])("one created pull request never rejoins %d settled publications", async (count) => {
     const fixture = closedProject()
     const url = "https://github.com/acme/app/pull/"
-    function append(id: string, message: MessageEntry["message"]) {
-      const [fact] = chatEntriesFacts("worker", [{ kind: "message", id, parentId: null, timestamp: new Date().toISOString(), message }])
-      return fixture.store.append({ ...fact, aggregateId: "conversation:worker", sessionId: "worker", timestamp: Date.now() })
-    }
+    const append = (...messages: Message[]) => appendMessages(fixture.store, "worker", "worker", ...messages)
     let visits = 0
     const windows = Array.from({ length: count }, (_, index) => {
       const id = String(index + 1)
-      const call = append(id, { kind: "assistant", content: [{ type: "tool_use", id, name: "handoff", input: {
+      const handoff = append({ kind: "assistant", content: [{ type: "tool_use", id, name: "handoff", input: {
         summary: "Done", files_modified: ["a"], publications: [{ repository: ".", remote: "origin", branch: "feature", commit: "a".repeat(40), pull_request: url + id }],
       } }] })
-      const result = append("result" + id, { kind: "toolResult", toolUseId: id, isError: false, content: [{ type: "text", text: "accepted" }] })
-      return { get start() { visits++; return call.position - 1 }, end: result.position + 1 }
+      const accepted = append(result(id, "accepted"))
+      return { get start() { visits++; return handoff.position - 1 }, end: accepted.position + 1 }
     })
     const links = createBackgroundLinks(asAsyncEventReadSurface(fixture.store), () => true, () => {}, (error) => { throw error })
     links.add("worker", "worker", windows)
@@ -188,7 +247,7 @@ describe("the background index owner", () => {
     await Bun.sleep(1)
     expect(links.snapshot().pullRequests).toHaveLength(count)
     visits = 0
-    links.stored(append("mention", { kind: "assistant", content: url + "100" }), false)
+    links.stored(append(call("create"), result("create", url + "100")), false)
     await Bun.sleep(1)
     expect(links.snapshot().pullRequests).toHaveLength(count + 1)
     expect(visits).toBe(0)
@@ -201,8 +260,7 @@ describe("the background index owner", () => {
     if (!sessionId) throw new Error("expected an agent")
     const conversationId = "agent-conversation"
     const url = "https://github.com/acme/app/pull/10"
-    const [fact] = chatEntriesFacts(conversationId, [{ kind: "message", id: "link", parentId: null, timestamp: new Date().toISOString(), message: { kind: "assistant", content: url } }])
-    fixture.store.append({ ...fact, aggregateId: `conversation:${conversationId}`, sessionId, timestamp: Date.now() })
+    appendMessages(fixture.store, sessionId, conversationId, call("create"), result("create", url))
     const reader = asAsyncEventReadSurface(fixture.store)
     const read = reader.readPage.bind(reader)
     let fail = true
@@ -220,12 +278,11 @@ describe("the background index owner", () => {
     await client.settled()
     const recovered = await client.owner.snapshot("chat")
     expect(recovered.pullRequestsFailed).toBeUndefined()
-    expect(recovered.pullRequests).toEqual([{ label: "acme/app#10", url, source: "Mentioned" }])
+    expect(recovered.pullRequests).toEqual([{ label: "acme/app#10", url }])
     expect(recovered.rows[0]).toBe(initial.rows[0])
 
     await publishTestSubagent(fixture.manager, fixture.dir, "nested", sessionId, conversationId)
-    const [nested] = chatEntriesFacts("nested-conversation", [{ kind: "message", id: "nested-link", parentId: null, timestamp: new Date().toISOString(), message: { kind: "assistant", content: url + "1" } }])
-    fixture.store.append({ ...nested, aggregateId: "conversation:nested-conversation", sessionId: "nested", timestamp: Date.now() })
+    appendMessages(fixture.store, "nested", "nested-conversation", call("create"), result("create", url + "1"))
     await client.settled()
     const withNested = await client.owner.snapshot("chat")
     expect(withNested.pullRequests?.map((link) => link.label)).toEqual(["acme/app#101", "acme/app#10"])

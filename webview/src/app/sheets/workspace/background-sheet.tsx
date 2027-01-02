@@ -5,6 +5,7 @@ import { keyedRows } from "../../controls/keyed-rows.js"
 import { Icon, ICONS } from "../../controls/icons.js"
 import {
   agentsList,
+  aroundPullRequests,
   BACKGROUND_TABS,
   commandsList,
   stopBackgroundRow,
@@ -41,8 +42,11 @@ type GroupLine<Entry> =
   | { readonly key: string; readonly kind: "heading"; readonly group: WorkGroup<Entry> }
   | { readonly key: string; readonly kind: "entry"; readonly entry: Entry }
   | { readonly key: string; readonly kind: "more"; readonly more: NonNullable<WorkGroup<Entry>["more"]> }
+  | { readonly key: string; readonly kind: "links" }
 
-const groupLines = <Entry,>(list: WorkList<Entry>, idOf: (entry: Entry) => string): readonly GroupLine<Entry>[] => list.groups.flatMap((group): GroupLine<Entry>[] => [
+const LINKS_LINE = { key: "links", kind: "links" } as const
+
+const groupLines = <Entry,>(groups: readonly WorkGroup<Entry>[], idOf: (entry: Entry) => string): readonly GroupLine<Entry>[] => groups.flatMap((group): GroupLine<Entry>[] => [
   { key: `heading:${group.kind}`, kind: "heading", group },
   ...group.entries.map((entry): GroupLine<Entry> => ({ key: `entry:${idOf(entry)}`, kind: "entry", entry })),
   ...(group.more === undefined ? [] : [{ key: `more:${group.kind}`, kind: "more", more: group.more } as const]),
@@ -65,13 +69,32 @@ interface DrawnGroup extends GroupChoice {
 
 const LINK_PREVIEW = 3
 
-/** Only the links depend on the index. The question can open while work is still loading. */
-function AgentsOverview(props: {
-  readonly sections: readonly Component[]
-  readonly question: string | undefined
-  readonly index: Held<HeldBackgroundIndex>
-  readonly scope: string | undefined
-}) {
+/** What stands above the agents. The question can open while work is still loading. */
+function AgentsOverview(props: { readonly sections: readonly Component[]; readonly question: string | undefined }) {
+  const client = useClient()
+  const attend = () => {
+    const { sessionId } = client.state()
+    if (sessionId !== undefined && props.question !== undefined) client.attendQuestion(sessionId)
+  }
+  return (
+    <div class="agents-overview">
+      <Show when={props.question}>
+        <h3 class="agents-heading">Needs you</h3>
+        <button type="button" class="agent-row-head agents-overview-action" onClick={attend}>
+          <span class="agent-row-title">{props.question}</span><Icon path={ICONS.chevronRight} />
+        </button>
+      </Show>
+      <For each={props.sections}>{Section => (
+        <ErrorBoundary fallback={<div class="sheet-problem" role="alert">Could not show this section.</div>}>
+          <Section />
+        </ErrorBoundary>
+      )}</For>
+    </div>
+  )
+}
+
+/** What the chat and its delegated work opened. It stands between the working agents and the other groups. */
+function PullRequests(props: { readonly index: Held<HeldBackgroundIndex>; readonly scope: string | undefined }) {
   const client = useClient()
   const links = createMemo(() => shownOf(props.index)?.pullRequests ?? [])
   const failed = () => shownOf(props.index)?.pullRequestsFailed
@@ -89,42 +112,25 @@ function AgentsOverview(props: {
     return { ...now, whole: last.whole || displaced }
   })
   const preview = createMemo(() => drawn().whole ? links() : links().slice(0, LINK_PREVIEW))
-  const attend = () => {
-    const { sessionId } = client.state()
-    if (sessionId !== undefined && props.question !== undefined) client.attendQuestion(sessionId)
-  }
   return (
-    <div class="agents-overview">
-      <Show when={props.question}>
-        <h3 class="agents-heading">Needs you</h3>
-        <button type="button" class="agent-row-head agents-overview-action" onClick={attend}>
-          <span class="agent-row-title">{props.question}</span><Icon path={ICONS.chevronRight} />
+    <div class="agents-links">
+      <h3 class="agents-heading">Pull requests</h3>
+      <div ref={parent => keyedRows(parent, preview, link => link.url, link =>
+        <button type="button" class="agent-row-head agents-overview-action" title={link().url} aria-disabled={standsIn(props.index) || undefined}
+          onFocus={event => { focused = { button: event.currentTarget, url: link().url } }}
+          onClick={() => { if (currentOf(props.index)) client.actions.openExternal(link().url) }}>
+          <span class="agent-row-title">{link().label}</span><Icon path={ICONS.arrowUpRight} />
+        </button>
+      )} />
+      <Show when={links().length > LINK_PREVIEW}>
+        <button type="button" class="ghost-text agents-more" aria-expanded={drawn().whole} disabled={standsIn(props.index)}
+          onClick={() => setChoice({ scope: props.scope, whole: !drawn().whole })}>
+          {drawn().whole ? "Show fewer" : `Show all ${links().length}`}
         </button>
       </Show>
-      <Show when={links().length > 0 || failed()}>
-        <h3 class="agents-heading">Pull requests</h3>
-        <div ref={parent => keyedRows(parent, preview, link => link.url, link =>
-          <button type="button" class="agent-row-head agents-overview-action" title={link().url} aria-disabled={standsIn(props.index) || undefined}
-            onFocus={event => { focused = { button: event.currentTarget, url: link().url } }}
-            onClick={() => { if (currentOf(props.index)) client.actions.openExternal(link().url) }}>
-            <span class="agent-row-title">{link().label} <small>{link().source}</small></span><Icon path={ICONS.arrowUpRight} />
-          </button>
-        )} />
-        <Show when={links().length > LINK_PREVIEW}>
-          <button type="button" class="ghost-text agents-more" aria-expanded={drawn().whole} disabled={standsIn(props.index)}
-            onClick={() => setChoice({ scope: props.scope, whole: !drawn().whole })}>
-            {drawn().whole ? "Show fewer" : `Show all ${links().length}`}
-          </button>
-        </Show>
-        <Show when={failed() && !offersRetry(props.index)}>
-          <div class="sheet-problem" role="status">Could not read pull requests. <button type="button" class="ghost-text" disabled={isReading(props.index)} onClick={client.actions.rereadBackground}>Retry</button></div>
-        </Show>
+      <Show when={failed() && !offersRetry(props.index)}>
+        <div class="sheet-problem" role="status">Could not read pull requests. <button type="button" class="ghost-text" disabled={isReading(props.index)} onClick={client.actions.rereadBackground}>Retry</button></div>
       </Show>
-      <For each={props.sections}>{Section => (
-        <ErrorBoundary fallback={<div class="sheet-problem" role="alert">Could not show this section.</div>}>
-          <Section />
-        </ErrorBoundary>
-      )}</For>
     </div>
   )
 }
@@ -148,10 +154,11 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
     return pending && (markdownPreview(pending.questions[0]?.question ?? "") || QUESTION_WITHOUT_TEXT)
   })
   const sections = createMemo(() => agentsOverviewSections(client.modules, client.state))
-  const overview = () => {
+  const overview = () => question() !== undefined || sections().length > 0
+  const links = createMemo(() => {
     const index = shownOf(held())
-    return question() !== undefined || (index?.pullRequests?.length ?? 0) > 0 || index?.pullRequestsFailed || sections().length > 0
-  }
+    return (index?.pullRequests?.length ?? 0) > 0 || index?.pullRequestsFailed === true
+  })
   const waiting = () => standsIn(held())
   const scope = createMemo(() => { const shown = held(); return shown.kind === "idle" ? undefined : shown.scope })
   const [choice, setChoice] = createSignal<GroupChoice>()
@@ -170,11 +177,15 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
     return { ...now, list: whole ? agentsList(all, true) : list, whole }
   })
   const agents = () => drawnAgents().list
-  const agentLines = createMemo(() => groupLines(agents(), (entry) => entry.row.id))
+  const agentLines = createMemo(() => {
+    const { above, below } = aroundPullRequests(agents().groups)
+    const lines = (groups: readonly WorkGroup<AgentEntry>[]) => groupLines(groups, (entry) => entry.row.id)
+    return [...lines(above), ...(links() ? [LINKS_LINE] : []), ...lines(below)]
+  })
   const commands = createMemo(() => commandsList(rows() ?? []))
   // A chat can hold hundreds of commands, so their rows wait for the first look at them.
   const commandsSeen = createMemo<boolean>((seen) => seen || tab() === "commands", false)
-  const commandLines = createMemo(() => commandsSeen() ? groupLines(commands(), (row) => row.id) : [])
+  const commandLines = createMemo(() => commandsSeen() ? groupLines(commands().groups, (row) => row.id) : [])
   const counts = { agents: () => agents().count, commands: () => commands().count }
 
   const act = (action: (index: Current<HeldBackgroundIndex>) => void) => {
@@ -218,6 +229,8 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
     // A key names one kind of line for as long as it stands, so the line is drawn once.
     const first = untrack(line)
     switch (first.kind) {
+      case "links":
+        return <PullRequests index={held()} scope={scope()} />
       case "entry":
         return drawEntry(createMemo<Entry>((last) => { const now = line(); return now.kind === "entry" ? now.entry : last }, first.entry))
       case "heading": {
@@ -252,10 +265,10 @@ export function BackgroundSheet(props: { readonly place?: WorkspacePlace } = {})
       </div>
     }>
       <ReadingView of={held()} what="the agents and commands" idle={<SheetEmpty>Select a session to see its agents and commands.</SheetEmpty>} onRetry={client.actions.rereadBackground}>
-        {() => <Show when={counts[tab()]() === 0 && (tab() === "commands" || !overview())}><SheetEmpty>{empty()}</SheetEmpty></Show>}
+        {() => <Show when={counts[tab()]() === 0 && (tab() === "commands" || !(overview() || links()))}><SheetEmpty>{empty()}</SheetEmpty></Show>}
       </ReadingView>
       <div class="agents-panel" role="tabpanel" id={`${id}-agents`} aria-labelledby={`${id}-agents-tab`} hidden={tab() !== "agents"}>
-        <Show when={overview()}><AgentsOverview question={question()} index={held()} scope={scope()} sections={sections()} /></Show>
+        <Show when={overview()}><AgentsOverview question={question()} sections={sections()} /></Show>
         <div class="agents-groups" ref={(parent) => keyedRows(parent, agentLines, line => line.key, line => groupLine(line, agentRow))} />
       </div>
       <div class="agents-panel" role="tabpanel" id={`${id}-commands`} aria-labelledby={`${id}-commands-tab`} hidden={tab() !== "commands"}

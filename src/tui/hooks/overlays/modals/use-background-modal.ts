@@ -7,13 +7,15 @@ import type { BackgroundWorkRow, BackgroundWorkTarget } from "../../../../protoc
 import {
   agentsList,
   agentRowWords,
+  aroundPullRequests,
   backgroundRows,
   commandRowWords,
   commandsList,
   stopBackgroundRow as dispatchStop,
   type BackgroundIndexState,
   type BackgroundTab,
-  type WorkList,
+  type AgentEntry,
+  type WorkGroup,
 } from "../../../../protocol/client/work/background-index.js"
 import { markdownPreview } from "../../../../protocol/client/work/markdown-preview.js"
 import { createListModalKeys } from "../../../components/modal/select/modal-list-keys.js"
@@ -87,8 +89,8 @@ function isRunningCommand(row: BackgroundWorkRow): boolean {
 const selectable = (row: BackgroundListRow): boolean => row.kind !== "heading"
 const keysOf = (rows: readonly BackgroundListRow[]) => rows.map((row) => selectable(row) ? row.id : undefined)
 
-/** The groups of a tab as rows: each heading, the rows under it, and the control of a long group. */
-const groupedRows = <Entry>(list: WorkList<Entry>, rowOf: (entry: Entry) => BackgroundListRow): readonly BackgroundListRow[] => list.groups.flatMap((group) => [
+/** Groups of a tab as rows: each heading, the rows under it, and the control of a long group. */
+const groupedRows = <Entry>(groups: readonly WorkGroup<Entry>[], rowOf: (entry: Entry) => BackgroundListRow): readonly BackgroundListRow[] => groups.flatMap((group) => [
   { kind: "heading", id: `heading:${group.kind}`, label: group.label, count: group.count },
   ...group.entries.map(rowOf),
   ...(group.more === undefined ? [] : [{ kind: "more" as const, id: "more", label: group.more.label }]),
@@ -116,11 +118,15 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
   })
 
   const agents = createMemo(() => agentsList(allRows(), allFinished()))
-  const agentGroups = createMemo(() => groupedRows(agents(), (entry) => {
+  const agentRow = (entry: AgentEntry): BackgroundListRow => {
     const { roleSessionId } = entry.row
     const words = agentRowWords(entry.row, roleSessionId === undefined ? undefined : deps.signals.roleView(roleSessionId))
     return { kind: "agent", id: entry.row.id, entry, words }
-  }))
+  }
+  const agentGroups = createMemo(() => {
+    const { above, below } = aroundPullRequests(agents().groups)
+    return { above: groupedRows(above, agentRow), below: groupedRows(below, agentRow) }
+  })
   const questionRows = createMemo((): BackgroundListRow[] => {
     const sessionId = target()?.sessionId
     if (sessionId === undefined || sessionId !== deps.signals.foregroundId()) return []
@@ -155,7 +161,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     const { all } = linkPreview()
     for (const link of all ? links : links.slice(0, PULL_REQUEST_PREVIEW)) {
       rows.push({
-        kind: "action", id: link.url, label: link.label, detail: `${link.source} ↗`,
+        kind: "action", id: link.url, label: link.label, detail: "↗",
         hint: "open in browser", press: () => deps.openLink(link.url),
       })
     }
@@ -173,7 +179,8 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     return id === undefined ? [] : deps.moduleAgentRows?.(id) ?? []
   })
   const agentRows = createMemo(() => {
-    const rows = [...questionRows(), ...linkRows(), ...moduleRows(), ...agentGroups()]
+    const { above, below } = agentGroups()
+    const rows = [...questionRows(), ...moduleRows(), ...above, ...linkRows(), ...below]
     untrack(() => agentSelection.reconcile(keysOf(rows)))
     return rows
   })
@@ -185,7 +192,7 @@ export function useBackgroundModal(deps: BackgroundModalDeps): BackgroundModalHo
     return commandsList(allRows(), { limit: DRAWN_COMMANDS, showAll: allCommands(), keeps: (rowId) => open.has(rowId) || rowId === highlighted })
   })
   const commandRows = createMemo(() => {
-    const rows = groupedRows(commands(), (row) => ({ kind: "command", id: row.id, row, ...commandRowWords(row) }))
+    const rows = groupedRows(commands().groups, (row) => ({ kind: "command", id: row.id, row, ...commandRowWords(row) }))
     untrack(() => commandSelection.reconcile(keysOf(rows)))
     return rows
   })

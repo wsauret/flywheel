@@ -530,7 +530,7 @@ test("the header counts the working agents of its session on every layout, and o
       assert.notEqual(drawn(), ring, "without a number the control draws a list, not the ring of a working agent")
       mounted.setFrame(index())
       assert.equal(mounted.agents(), undefined)
-      mounted.setFrame({ backgroundIndex: { status: "ready", rows: [], pullRequests: [{ label: "acme/mobile#482", url: "https://github.com/acme/mobile/pull/482", source: "Mentioned" }] } })
+      mounted.setFrame({ backgroundIndex: { status: "ready", rows: [], pullRequests: [{ label: "acme/mobile#482", url: "https://github.com/acme/mobile/pull/482" }] } })
       assert.equal(mounted.agents()?.textContent, "Agents")
       let reads = 0
       const triggers = Array.from({ length: 20 }, (_, i) => ({

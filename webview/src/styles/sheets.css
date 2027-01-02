@@ -477,15 +477,15 @@
 .agents-heading-count { margin-inline-start: var(--fw-s1); color: var(--fw-fg); font-variant-numeric: tabular-nums; }
 .agents-more { margin-inline-start: calc(var(--fw-s4) + var(--fw-s2)); }
 .agents-overview { border-bottom: 1px solid var(--fw-hairline); padding-bottom: var(--fw-s2); }
-.agents-overview .agents-more { margin-inline-start: 0; }
+.agents-links .agents-more { margin-inline-start: 0; }
+.agents-links:not(:first-child) > .agents-heading { padding-top: var(--fw-s4); }
 .agents-overview-action { width: 100%; gap: var(--fw-s2); background: transparent; padding: var(--fw-s2); color: var(--fw-fg-muted); text-align: start; }
 .agents-overview-action > span { flex: 1; }
 .agents-overview-action[aria-disabled="true"] { cursor: default; opacity: 0.4; }
-.agents-overview-action small { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); font-weight: 400; }
 
 /* One row of either tab: its mark, its words, and what ends it. Rows touch, so the line from a parent reaches its
    child. A step of the line is as wide as the mark and its gap, and turns at the middle of the first text line. */
-.agent-row, .command-row, .agents-overview {
+.agent-row, .command-row, .agents-overview, .agents-links {
   --agent-step: calc(var(--fw-s4) + var(--fw-s3));
   --agent-rail-x: var(--fw-s2);
   --agent-title: var(--fw-text);
@@ -518,7 +518,7 @@
   .command-row-action:hover:not([aria-disabled="true"]) { background: var(--fw-secondary-hover); }
 }
 @media (pointer: coarse) {
-  .agent-row, .command-row, .agents-overview { --agent-title: var(--fw-text-lg); }
+  .agent-row, .command-row, .agents-overview, .agents-links { --agent-title: var(--fw-text-lg); }
   .agents-tab, .agents-more, .agent-row-head, .command-row-action { min-height: 44px; }
   .agents-tab { font-size: var(--fw-text-lg); }
   .agent-row-end, .sheet-header:has(.agents-tabs) > .ghost { width: 44px; height: 44px; }
