@@ -2,7 +2,8 @@
   "name": "flywheel",
   "displayName": "Flywheel",
   "description": "Run a team of coding agents on your subscriptions, without leaving the editor. Ask for a change and Flywheel edits the files, runs the commands, and checks the result.",
-  "version": "0.0.5",
+  "//version": "The root package.json of the repository states the version, and scripts/package.ts stamps it into every package. The 0.0.0 in the repository is never released.",
+  "version": "0.0.0",
   "publisher": "flywheel-core-team",
   "author": "Wesley Sauret",
   "license": "Apache-2.0",
@@ -321,8 +322,6 @@
     "e2e": "bun run scripts/e2e-live.ts",
     "e2e:bootstrap": "bun run scripts/e2e-bootstrap.ts",
     "package": "bun run scripts/package.ts",
-    "notes:draft": "bun run ../scripts/release-notes.ts --surface vscode",
-    "publish:marketplace": "bun run scripts/publish.ts",
     "install:local": "bun run scripts/install-local.ts"
   },
   "devDependencies": {

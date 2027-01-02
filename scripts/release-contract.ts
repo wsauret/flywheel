@@ -36,9 +36,13 @@ export const CLAUDE_PLUGIN_ARCHIVE = "flywheel-claude-plugin.zip";
  *  marketplace. */
 export const CLAUDE_MARKETPLACE_FILE = ".claude-plugin/marketplace.json";
 
+/** The VS Code extension of the release (vscode/scripts/package.ts). The Marketplace upload takes exactly these bytes
+ *  (vscode/scripts/marketplace.ts). */
+export const VSCODE_EXTENSION_PACKAGE = "flywheel-vscode.vsix";
+
 /** The assets that SHASUMS256.txt states. Only the archives enter release.json, the update contract of the
- *  installed clients; the plugin has its own consumer, which the marketplace pins to its digest. */
-export const CHECKSUMMED_ASSETS = [...RELEASE_ARCHIVES, CLAUDE_PLUGIN_ARCHIVE] as const;
+ *  installed clients; the plugin and the extension have their own consumers, which check them against their digest. */
+export const CHECKSUMMED_ASSETS = [...RELEASE_ARCHIVES, CLAUDE_PLUGIN_ARCHIVE, VSCODE_EXTENSION_PACKAGE] as const;
 
 export const RELEASE_ASSETS = [
   "SHASUMS256.txt",

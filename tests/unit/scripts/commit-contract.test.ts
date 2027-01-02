@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  classifyReleaseSurface,
   composeReleaseEvidence,
   composeReleaseNotes,
   parseCommitMessage,
-  releaseCommitsForSurface,
   validateCommitMessage,
 } from "../../../scripts/commit-contract.js";
 
@@ -56,7 +54,7 @@ describe("parseCommitMessage", () => {
   });
 });
 
-describe("surface-specific release evidence", () => {
+describe("release evidence", () => {
   const commits = [
     {
       hash: "terminal",
@@ -75,38 +73,13 @@ describe("surface-specific release evidence", () => {
     },
   ] as const;
 
-  test("keeps product-scoped outcomes on their interface despite support paths", () => {
-    expect(
-      classifyReleaseSurface({
-        hash: "mixed-terminal",
-        message: "fix(tui): explain editor connections in the terminal",
-        files: ["src/tui/modals/model-modal.tsx", "src/orchestration/config/model-settings.ts"],
-      }),
-    ).toBe("terminal");
-    expect(
-      classifyReleaseSurface({
-        hash: "mixed-extension",
-        message: "fix(vscode): preserve role defaults across clients",
-        files: ["vscode/webview/src/model-browser.tsx", "src/orchestration/config/model-settings.ts"],
-      }),
-    ).toBe("vscode");
-    expect(
-      classifyReleaseSurface({
-        hash: "shared-editor-word",
-        message: "feat(protocol): expose editor model roles",
-        files: ["src/protocol/model-assignment.ts"],
-      }),
-    ).toBe("shared");
-  });
-
-  test("keeps each interface out of the other interface's changelog", () => {
-    expect(releaseCommitsForSurface(commits, "terminal").map((commit) => commit.hash)).toEqual(["terminal", "shared"]);
-    expect(releaseCommitsForSurface(commits, "vscode").map((commit) => commit.hash)).toEqual(["extension", "shared"]);
+  test("covers the terminal, the extension, and the shared runtime in one release", () => {
+    const evidence = composeReleaseEvidence(commits);
+    expect([...evidence.matchAll(/^Commit: (.+)$/gm)].map(([, hash]) => hash)).toEqual(["terminal", "extension", "shared"]);
   });
 
   test("includes scope, rationale and paths but not Git attribution in model evidence", () => {
     const evidence = composeReleaseEvidence([commits[2]]);
-    expect(evidence).toContain("Surface: shared");
     expect(evidence).toContain("Scope: runtime");
     expect(evidence).toContain("The model-visible Bash guidance now reserves deadlines");
     expect(evidence).toContain("src/orchestration/agent-runtime/tools/bash/bash-guidance.ts");

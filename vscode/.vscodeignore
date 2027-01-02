@@ -9,9 +9,6 @@ out/webview.*
 docs/**
 .vscode/**
 node_modules/**
-# The release notes and their manifest that `notes:draft` writes for the
-# Marketplace upload. The upload passes them separately, and the manifest names
-# the source commit, so they are not part of the package.
 dist/**
 
 **/*.ts

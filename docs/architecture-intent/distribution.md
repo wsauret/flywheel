@@ -11,7 +11,7 @@ Not: Replacing the executable, or a version directory, in place.
 
 ## ARCH-DISTRIBUTION-002: A release becomes public only as one complete verified set
 
-A release becomes public only after every required asset of the full supported target matrix is built, verified, uploaded to a draft, and checked as one set, and a failed publication leaves no public release. The release command on the operator machine is the sole publication authority, and it publishes exactly the clean tree that it gated. Every normal release is strictly newer than the current latest release, so publication never moves the latest release backward.
+A release becomes public only after every required asset of the full supported target matrix is built, verified, uploaded to a draft, and checked as one set, and a failed publication leaves no public release. The release command on the operator machine is the sole publication authority, and it publishes exactly the clean tree that it gated. Every normal release is strictly newer than the current latest release, so publication never moves the latest release backward. The release command then starts the upload of the editor extension and succeeds only when the Marketplace serves it.
 
 Because: The operator machine runs the full gate, including the release performance suite against the exact host archive that it publishes.
 Not: Publishing releases from CI such as GitHub Actions.
@@ -156,7 +156,7 @@ Because: A build that predates the contract must still start, so the state trave
 
 ## ARCH-DISTRIBUTION-032: The editor extension carries no runtime
 
-The editor extension carries no runtime. It installs only on a machine with no Flywheel, and only by running the platform's bootstrap installer, unpinned. It finds the result by the installer's placement rule, not by PATH. Verification, placement, activation, and registration stay with the installer and the install engine. One universal extension package serves every platform and publishes only after the release whose protocol it speaks is public.
+The editor extension carries no runtime. It installs only on a machine with no Flywheel, and only by running the platform's bootstrap installer, unpinned. It finds the result by the installer's placement rule, not by PATH. Verification, placement, activation, and registration stay with the installer and the install engine. One universal extension package serves every platform. Each release builds it from the release commit under the release's own version, and publishes it once that release is public.
 Because: Installing over an older installation from the extension would bypass the auto-install policy.
 Not: Bundling a runtime in the extension.
 

@@ -10,10 +10,6 @@ import {
   type AcpConnection,
   type AcpRequest,
 } from "../../../scripts/release-notes.js"
-import {
-  createReleaseNotesManifest,
-  releaseNotesManifestViolation,
-} from "../../../scripts/release-notes-manifest.js"
 
 const NOTES = "This release improves chat recovery. It keeps your work available.\n\n## Fixed\n\n- Recover chats"
 const temporaryRoots: string[] = []
@@ -129,14 +125,11 @@ function fixture(script: ChatScript = {}) {
   }
   const input = {
     sourceRoot,
-    surface: "terminal" as const,
-    version: "1.2.3",
     outFile,
     collected: { evidence: "release evidence", head: "abc123", baseTag: "v1.2.2" },
-    prompt: "surface prompt",
-    methodPrompt: "method prompt",
+    prompt: "notes prompt",
   }
-  return { root, outFile, chat, worktrees, opened, boundaries, input }
+  return { outFile, chat, worktrees, opened, boundaries, input }
 }
 
 describe("release-notes extraction", () => {
@@ -182,24 +175,19 @@ describe("release-notes chat", () => {
       { sessionId: "s1", configId: "effort", value: "high" },
     ])
     const task = promptText(requests[4]) ?? ""
-    // Surface scope, then method, then the evidence pointer, then the result contract.
-    const order = ["surface prompt", "method prompt", join(worktree.path, RELEASE_EVIDENCE_FILE), "v1.2.2", "abc123", '{"status":"success"']
+    // The prompt, then the evidence pointer, then the result contract.
+    const order = ["notes prompt", join(worktree.path, RELEASE_EVIDENCE_FILE), "v1.2.2", "abc123", '{"status":"success"']
     const positions = order.map((part) => task.indexOf(part))
     expect(positions.every((position, index) => position > (positions[index - 1] ?? -1))).toBe(true)
     // The evidence is a file in the checkout, never part of the prompt.
     expect(task).not.toContain("release evidence")
   })
 
-  test("names the missing previous release and writes a null boundary in the first VS Code manifest", async () => {
+  test("names the missing previous release", async () => {
     const state = fixture()
     const collected = { ...state.input.collected, baseTag: undefined }
-    await runReleaseNotes({ ...state.input, surface: "vscode", collected }, state.boundaries)
+    await runReleaseNotes({ ...state.input, collected }, state.boundaries)
     expect(promptText(state.chat.requests[4])).toContain("There is no previous release")
-    const manifest = JSON.parse(readFileSync(join(state.root, "published", "release-notes.json"), "utf8"))
-    expect(manifest.baseTag).toBeNull()
-    expect(manifest.notesSha256).toBe(new Bun.CryptoHasher("sha256").update(`${NOTES}\n`).digest("hex"))
-    const identity = { surface: "vscode", releaseVersion: state.input.version, head: collected.head, baseTag: undefined } as const
-    expect(releaseNotesManifestViolation(manifest, identity, `${NOTES}\n`)).toBeUndefined()
   })
 
   for (const failure of [
@@ -214,30 +202,14 @@ describe("release-notes chat", () => {
     { name: "a refusal result", script: { updates: [chunk(JSON.stringify({ status: "refused", reason: "too large" }))] }, error: "the model refused to generate release notes" },
     { name: "a success result that is not notes", script: { updates: [chunk(success("I cannot write these release notes."))] }, error: "expected a summary and nonempty release-note sections" },
   ] satisfies ReadonlyArray<{ name: string; script: ChatScript; error: string }>) {
-    test(`${failure.name} fails, removes the checkout, and writes neither notes nor a manifest`, async () => {
+    test(`${failure.name} fails, removes the checkout, and writes no notes`, async () => {
       const state = fixture(failure.script)
 
-      await expect(runReleaseNotes({ ...state.input, surface: "vscode" }, state.boundaries)).rejects.toThrow(failure.error)
+      await expect(runReleaseNotes(state.input, state.boundaries)).rejects.toThrow(failure.error)
 
       expect(state.worktrees.map(({ removed }) => removed)).toEqual([true])
       expect(state.chat.state.closed).toBe(true)
       expect(existsSync(state.outFile)).toBe(false)
-      expect(existsSync(join(state.root, "published", "release-notes.json"))).toBe(false)
     })
   }
-})
-
-describe("release-notes manifest", () => {
-  const identity = { surface: "vscode", releaseVersion: "0.0.2", head: "abc123", baseTag: "vscode-v0.0.1" } as const
-  const notes = "## Fixed\n\n- One fix\n"
-
-  test("binds notes to every identity field and its exact content", () => {
-    const manifest = createReleaseNotesManifest(identity, notes)
-    expect(releaseNotesManifestViolation(manifest, identity, notes)).toBeUndefined()
-    expect(releaseNotesManifestViolation(manifest, { ...identity, surface: "terminal" }, notes)).toContain("not terminal")
-    expect(releaseNotesManifestViolation(manifest, { ...identity, releaseVersion: "0.0.3" }, notes)).toContain("not 0.0.3")
-    expect(releaseNotesManifestViolation(manifest, { ...identity, head: "other" }, notes)).toContain("another source commit")
-    expect(releaseNotesManifestViolation(manifest, { ...identity, baseTag: "vscode-v0.0.0" }, notes)).toContain("another release boundary")
-    expect(releaseNotesManifestViolation(manifest, identity, `${notes}changed`)).toContain("does not match")
-  })
 })

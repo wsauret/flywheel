@@ -1,3 +1,11 @@
+You are writing the public release notes of Flywheel. One release ships its terminal, browser, and phone clients, its VS Code extension, and the agent runtime that they share. The evidence contains every user-facing commit since the previous release.
+
+Scope:
+
+- Describe only behavior that users receive through one of these clients or the shared runtime
+- When a change affects only one client, name that client. Do not present a change of only the VS Code extension as a change to Flywheel everywhere
+- The client, extension, and runtime work that make one capability operate are parts of the same feature family
+
 Method:
 
 You are the only author of these release notes. No person reads them before they are published. Thus every statement in the notes must be true for the code at the head commit, and you must verify each statement yourself. Work read-only: do not change files in the checkout, and do not commit or push.

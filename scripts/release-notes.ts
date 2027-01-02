@@ -2,11 +2,10 @@
  *  mechanical changelog from commit history, verifies every claim against the
  *  code of the release, and writes the notes in product voice. The chat runs in
  *  a disposable checkout of the release head, so it reads the source that ships
- *  and runs git against the previous release tag. Binary and Marketplace
- *  publication use the same script with independent release tags and surface
- *  prompts; both share one method prompt.
+ *  and runs git against the previous release tag. One release ships every
+ *  client and the VS Code extension, so one set of notes covers them all.
  *
- *  Usage: bun run scripts/release-notes.ts --surface terminal|vscode [--version <x.y.z>] [--out <path>]
+ *  Usage: bun run scripts/release-notes.ts [--version <x.y.z>] [--out <path>]
  */
 
 // A standalone process: it loads both module registries before anything reads the catalog.
@@ -17,8 +16,7 @@ import { dirname, join } from "node:path";
 
 import { Schema } from "effect";
 
-import { collectReleaseEvidence, type ReleaseSurface } from "./commit-contract.js";
-import { createReleaseNotesManifest } from "./release-notes-manifest.js";
+import { collectReleaseEvidence } from "./commit-contract.js";
 import { latestReleaseTag } from "./release-repo.js";
 import { parseSemanticVersion } from "./release-version.js";
 import { AuthProfileManager } from "../src/orchestration/auth/auth-profile-manager.js";
@@ -35,7 +33,7 @@ The notes must start with one summary paragraph, followed by nonempty sections h
 If you cannot produce release notes, return {"status":"refused","reason":"<reason>"} instead. Never put a refusal or other commentary in a success result.`;
 
 const ROOT = join(import.meta.dir, "..");
-const VALUE_FLAGS = new Set(["--surface", "--version", "--out"]);
+const VALUE_FLAGS = new Set(["--version", "--out"]);
 
 function fail(reason: string): never {
   console.error(`release-notes: ${reason}`);
@@ -49,36 +47,22 @@ function readArguments(argv: readonly string[]) {
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index];
     if (flag === undefined) continue;
-    if (!VALUE_FLAGS.has(flag)) fail(`unknown argument ${JSON.stringify(flag)}; state --surface terminal|vscode, --version <x.y.z>, or --out <path>`);
+    if (!VALUE_FLAGS.has(flag)) fail(`unknown argument ${JSON.stringify(flag)}; state --version <x.y.z> or --out <path>`);
     if (values.has(flag)) fail(`${flag} may be given once`);
     const value = argv[index + 1];
     if (value === undefined || value.startsWith("--")) fail(`${flag} requires a value`);
     values.set(flag, value);
     index += 1;
   }
-  const surface = values.get("--surface");
   const version = values.get("--version");
   const out = values.get("--out");
-  return { surface, ...(version === undefined ? {} : { version }), ...(out === undefined ? {} : { out }) };
+  return { ...(version === undefined ? {} : { version }), ...(out === undefined ? {} : { out }) };
 }
 
-function parseSurface(value: string | undefined): ReleaseSurface {
-  if (value === "terminal" || value === "vscode") return value;
-  fail("state --surface terminal or --surface vscode");
-}
-
-async function resolveVersion(explicit: string | undefined, surface: ReleaseSurface): Promise<string> {
+async function resolveVersion(explicit: string | undefined): Promise<string> {
   if (explicit !== undefined) {
     if (parseSemanticVersion(explicit) === undefined) fail(`${explicit} is not a strict MAJOR.MINOR.PATCH version`);
     return explicit;
-  }
-  if (surface === "vscode") {
-    const manifest: unknown = await Bun.file(join(ROOT, "vscode", "package.json")).json();
-    if (typeof manifest !== "object" || manifest === null || !("version" in manifest) || typeof manifest.version !== "string") {
-      fail("vscode/package.json has no version");
-    }
-    if (parseSemanticVersion(manifest.version) === undefined) fail(`the extension version ${manifest.version} is not strict MAJOR.MINOR.PATCH`);
-    return manifest.version;
   }
   const latest = await latestReleaseTag();
   if (latest === undefined) return "0.0.1";
@@ -161,8 +145,6 @@ export interface AcpConnection {
 
 interface ReleaseNotesInput {
   readonly sourceRoot: string;
-  readonly surface: ReleaseSurface;
-  readonly version: string;
   readonly outFile: string;
   readonly collected: {
     readonly evidence: string;
@@ -170,7 +152,6 @@ interface ReleaseNotesInput {
     readonly baseTag: string | undefined;
   };
   readonly prompt: string;
-  readonly methodPrompt: string;
 }
 
 interface ReleaseNotesBoundaries {
@@ -243,7 +224,7 @@ function releaseNotesTask(input: ReleaseNotesInput, evidenceFile: string): strin
     ? `There is no previous release: the release covers every commit up to the head commit ${head}.`
     : `The base tag is ${baseTag}, the previous release. The head commit is ${head}.`;
   const evidence = `Release evidence: the file ${evidenceFile} holds every commit that this release covers, newest first. Read it in full. ${range}`;
-  return [input.prompt.trim(), input.methodPrompt.trim(), evidence, NOTES_RESULT_CONTRACT].join("\n\n");
+  return [input.prompt.trim(), evidence, NOTES_RESULT_CONTRACT].join("\n\n");
 }
 
 /** Write the release notes from one unattended chat in a disposable checkout
@@ -270,21 +251,8 @@ export async function runReleaseNotes(input: ReleaseNotesInput, boundaries: Rele
   const extracted = extractNotes(finalMessage);
   if ("error" in extracted) throw new Error(extracted.error);
 
-  const notes = `${extracted.notes}\n`;
   mkdirSync(dirname(input.outFile), { recursive: true });
-  await Bun.write(input.outFile, notes);
-  if (input.surface === "vscode") {
-    const manifest = createReleaseNotesManifest(
-      {
-        surface: input.surface,
-        releaseVersion: input.version,
-        head: input.collected.head,
-        baseTag: input.collected.baseTag,
-      },
-      notes,
-    );
-    await Bun.write(join(dirname(input.outFile), "release-notes.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  }
+  await Bun.write(input.outFile, `${extracted.notes}\n`);
   return extracted.notes;
 }
 
@@ -306,23 +274,19 @@ function git(args: readonly string[]): void {
 
 if (import.meta.main) {
   const options = readArguments(process.argv.slice(2));
-  const surface = parseSurface(options.surface);
-  const version = await resolveVersion(options.version, surface);
-  const outFile = options.out ?? (surface === "terminal" ? join(ROOT, "dist", "release-notes.md") : join(ROOT, "vscode", "dist", "release-notes.md"));
+  const version = await resolveVersion(options.version);
+  const outFile = options.out ?? join(ROOT, "dist", "release-notes.md");
 
-  const collected = collectReleaseEvidence(version, surface);
-  const changelog = collected.evidence;
-  if (changelog === "") fail(`the mechanical changelog is empty: no user-facing ${surface} commits since the last ${surface} release`);
+  const collected = collectReleaseEvidence(version);
+  if (collected.evidence === "") fail("the mechanical changelog is empty: no user-facing commits since the last release");
 
-  const promptFile = surface === "terminal" ? "release-notes-terminal-prompt.md" : "release-notes-vscode-prompt.md";
-  const prompt = await Bun.file(join(ROOT, "scripts", promptFile)).text();
-  const methodPrompt = await Bun.file(join(ROOT, "scripts", "release-notes-method-prompt.md")).text();
+  const prompt = await Bun.file(join(ROOT, "scripts", "release-notes-prompt.md")).text();
 
-  console.error(`release-notes: writing and verifying the ${surface} v${version} notes with ${NOTES_MODEL} (${NOTES_EFFORT})...`);
+  console.error(`release-notes: writing and verifying the v${version} notes with ${NOTES_MODEL} (${NOTES_EFFORT})...`);
   let notes: string;
   try {
     notes = await runReleaseNotes(
-      { sourceRoot: ROOT, surface, version, outFile, collected, prompt, methodPrompt },
+      { sourceRoot: ROOT, outFile, collected, prompt },
       {
         resolveAuthProfileId: (sourceRoot) =>
           new AuthProfileManager({ userDataRoot: join(homedir(), ".flywheel"), projectRoot: sourceRoot }).inspect().id,

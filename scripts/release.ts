@@ -1,7 +1,7 @@
 /** Cut and publish the next release from this machine.
  *
- *  GitHub Actions builds the public ARM cloud base, not the release. This
- *  script is the release authority (ARCH-DISTRIBUTION-002): it gates the tree,
+ *  GitHub Actions builds the public ARM cloud base and uploads the VS Code
+ *  extension to the Marketplace, not the release. This script is the release authority (ARCH-DISTRIBUTION-002): it gates the tree,
  *  builds every archive, composes the manifest and notes, and publishes to
  *  the public distribution repository through `gh`. The release the public
  *  repository serves as `latest` is the single authority for what "next"
@@ -13,7 +13,10 @@
  *  builds run, so the archives that pass the gates are byte-identical to the
  *  archives that publish, and the tag names exactly the gated tree. The
  *  worktree must be clean including untracked files, because an untracked
- *  file can pass a local gate while being absent from the tag.
+ *  file can pass a local gate while being absent from the tag. The workflow
+ *  that uploads the extension proves its credential before anything is
+ *  committed, and uploads only once the release is public, because the
+ *  extension installs and attaches to the public release.
  *
  * Usage:
  *   bun run release                    # patch bump: 0.0.4 -> 0.0.5
@@ -28,13 +31,15 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 
 import { compareSemanticVersions, parseSemanticVersion } from "./release-version.js";
-import { CHECKSUMMED_ASSETS, CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN_ARCHIVE, OFFICIAL_RELEASE_REPOSITORY, officialReleaseRefusal, RELEASE_ARCHIVES, RELEASE_ASSETS, RELEASE_BUILD_COMMANDS, RELEASE_TARGETS } from "./release-contract.js";
+import { CHECKSUMMED_ASSETS, CLAUDE_MARKETPLACE_FILE, CLAUDE_PLUGIN_ARCHIVE, OFFICIAL_RELEASE_REPOSITORY, officialReleaseRefusal, RELEASE_ARCHIVES, RELEASE_ASSETS, RELEASE_BUILD_COMMANDS, RELEASE_TARGETS, VSCODE_EXTENSION_PACKAGE } from "./release-contract.js";
 import { PIN_FILE as CLOUD_BASE_PIN, publishCloudBase } from "./cloud-base/publish.js";
+import { checkMarketplaceCredential, publishExtension, rollbackExtensionWarning } from "./vscode-marketplace.js";
 import { publishReleaseToMain } from "./release-main.js";
 import { publishRelease, rollbackToRelease } from "./release-publish.js";
 import { PUBLIC_REPO, latestReleaseTag } from "./release-repo.js";
 import { hostBinaryPath } from "./binary-native-assets.js";
 import { verifyPackagedTokenizer } from "./readiness-package-smoke.js";
+import { errorMessage } from "../src/infra/diagnostics/error-message.js";
 import { engineBump } from "./claude-engine-release.js";
 import { antigravityEngineBump } from "./antigravity-engine-release.js";
 import { PIN_FILE as ANTIGRAVITY_PIN_FILE } from "./antigravity-engine-asset.js";
@@ -81,10 +86,13 @@ if (rollbackIndex !== -1) {
   const refused = rollbackToRelease(target);
   if (refused !== undefined) fail(refused);
   console.log(`release: ${PUBLIC_REPO} serves ${target} as latest again`);
+  if (PUBLIC_REPO === OFFICIAL_RELEASE_REPOSITORY) console.warn(`release: ${rollbackExtensionWarning(target)}`);
   process.exit(0);
 }
 
 const dryRun = process.argv.includes("--dry-run");
+// The workflows publish to the official package registry and the official Marketplace extension, never for a fork.
+const runsWorkflows = !dryRun && PUBLIC_REPO === OFFICIAL_RELEASE_REPOSITORY;
 
 // The worktree must be clean, untracked files included: the tag names one
 // commit, and everything the gates saw must be inside it.
@@ -111,9 +119,15 @@ step("probing the hosted relay's protocol version (bun run --cwd relay probe:wor
 step("checking the Claude engine pin (bun run check:claude-engine)", ["bun", "run", "check:claude-engine"]);
 step("checking the Antigravity CLI pin (bun run check:antigravity-engine)", ["bun", "run", "check:antigravity-engine"]);
 
-// A release that changes the protocol owes a new editor extension, which publishes after it
-// (scripts/vscode-extension-release.ts).
-step("checking the VS Code extension that follows (bun run check:vscode-extension)", ["bun", "run", "check:vscode-extension"]);
+// The extension uploads only after the release is public, when a missing credential is too late to stop it.
+if (runsWorkflows) {
+  console.log("release: proving the VS Code Marketplace credential (bun run publish:extension)");
+  try {
+    checkMarketplaceCredential();
+  } catch (error) {
+    fail(`the VS Code Marketplace credential could not be obtained, so nothing was released: ${errorMessage(error)}`);
+  }
+}
 
 // Ship the freshest bundled models.dev snapshot the network can give us. The
 // snapshot only serves when the live fetch and the disk archive are both
@@ -127,8 +141,7 @@ if (refresh.exitCode !== 0) {
   captureCommandOutput(["git", "commit", "-m", "chore: refresh bundled models.dev snapshot"]);
 }
 
-// The workflow publishes to the official package registry, never on behalf of a fork.
-if (!dryRun && PUBLIC_REPO === OFFICIAL_RELEASE_REPOSITORY) {
+if (runsWorkflows) {
   try {
     publishCloudBase(ROOT);
   } catch (error) {
@@ -232,7 +245,10 @@ for (const [index, command] of RELEASE_BUILD_COMMANDS.entries()) {
 }
 step("verifying production composition", ["bun", "run", "scripts/verify-production-composition.ts", "--binary", hostBinaryPath(ROOT)]);
 
-// The digest file, the manifest (which verifies every archive and the plugin
+step("packaging the VS Code extension", ["bun", "run", "vscode/scripts/package.ts", "--out", join(DIST, VSCODE_EXTENSION_PACKAGE)]);
+archiveBytes.set(VSCODE_EXTENSION_PACKAGE, await Bun.file(join(DIST, VSCODE_EXTENSION_PACKAGE)).arrayBuffer());
+
+// The digest file, the manifest (which verifies every checksummed asset
 // against its stated digest), the installers, and the model-written notes.
 archiveBytes.set(CLAUDE_PLUGIN_ARCHIVE, pluginBytes);
 const digestLines = await Promise.all(
@@ -253,7 +269,7 @@ copyFileSync(join(ROOT, "install.ps1"), join(DIST, "install.ps1"));
 // release must keep the release contracts and be one that every served client
 // accepts, by that client's own code (ARCH-DISTRIBUTION-009).
 step("proving every served client accepts the release (scripts/release-acceptance.ts)", ["bun", "run", "scripts/release-acceptance.ts", "--dist", DIST, "--repo", PUBLIC_REPO]);
-step("composing the terminal release notes (verified agent run)", ["bun", "run", "scripts/release-notes.ts", "--surface", "terminal", "--version", next, "--out", join(DIST, "release-notes.md")]);
+step("composing the release notes (verified agent run)", ["bun", "run", "scripts/release-notes.ts", "--version", next, "--out", join(DIST, "release-notes.md")]);
 
 // The full performance set runs on the exact host archive this release publishes.
 step("gating release performance (bun run test:perf:release)", ["bun", "run", "test:perf:release", "--archive", join(DIST, `flywheel-${process.platform}-${process.arch}.tar.gz`)]);
@@ -281,7 +297,14 @@ if (refused !== undefined) fail(`${refused}\nthe draft was deleted; fix, delete 
 console.log(`${latestTag === undefined ? "first release" : `previous latest was ${latestTag}`}; published ${tag}`);
 console.log(`lands: https://github.com/${PUBLIC_REPO}/releases/tag/${tag}`);
 console.log(`then: review the published notes; iterate the prompt with bun run notes:draft`);
-// The release is public, so a failed check here is the maintainer's next task and not a failed release.
-console.log("then: publish the VS Code extension if this check names one that is not published");
-Bun.spawnSync(["bun", "run", "check:vscode-extension"], { cwd: ROOT, stdout: "inherit", stderr: "inherit", windowsHide: true });
-if (unsynced.length > 0) fail(`${tag} is published, but these checkouts of main lag origin; bring each one forward with git -C <checkout> merge --ff-only origin/main:\n${unsynced.join("\n")}`);
+
+// The release is public, so a failure from here on is the maintainer's next task and undoes nothing.
+const unfinished: string[] = [];
+if (runsWorkflows) {
+  console.log("release: uploading the VS Code extension and waiting until the Marketplace serves it");
+  const failure = publishExtension(tag);
+  if (failure === undefined) console.log(`release: the VS Code Marketplace serves the extension of ${tag}`);
+  else unfinished.push(failure);
+}
+if (unsynced.length > 0) unfinished.push(`${tag} is published, but these checkouts of main lag origin; bring each one forward with git -C <checkout> merge --ff-only origin/main:\n${unsynced.join("\n")}`);
+if (unfinished.length > 0) fail(unfinished.join("\n"));

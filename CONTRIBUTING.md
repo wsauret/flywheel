@@ -68,7 +68,7 @@ A build runs this step itself. Flywheel itself never downloads these programs. I
 The repository has four workspaces next to the terminal application in `src/`:
 
 - `webview/`: the web client for desktop browsers, the phone, and the VS Code panel ([webview/README.md](webview/README.md)). Check it with `bun run lint:webview`. Its tests run in `bun run test`.
-- `vscode/`: the VS Code extension. Check it with `bun run lint:vscode`. Its tests run in `bun run test`.
+- `vscode/`: the VS Code extension. Check it with `bun run lint:vscode`. Its tests run in `bun run test`. Each Flywheel release also publishes the extension, under the version of the root `package.json` ([vscode/docs/releasing.md](vscode/docs/releasing.md)).
 - `relay/`: the relay Worker and the hosted phone page ([relay/README.md](relay/README.md)). Check it with `bun run lint:relay` and `bun run --cwd relay test`.
 - `website/`: the flywl.sh site ([website/README.md](website/README.md)). Check it with `bun run --cwd website test`, which builds the site and tests the output.
 

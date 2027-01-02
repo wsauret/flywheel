@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { PIN_FILE, publishCloudBase } from "../../../scripts/cloud-base/publish.js";
 import { OFFICIAL_RELEASE_REPOSITORY, officialReleaseRefusal, RELEASE_ASSETS, releaseBuildInputs, releaseReportEndpoint } from "../../../scripts/release-contract.js";
 import { assetSetViolation, movesLatestForward } from "../../../scripts/release-publish.js";
+import { checkMarketplaceCredential, publishExtension } from "../../../scripts/vscode-marketplace.js";
 import { temporaryDirectories } from "../../helpers/directories.js";
 
 describe("the cloud base of a release", () => {
@@ -57,6 +58,40 @@ describe("the cloud base of a release", () => {
       return log;
     })).toThrow(reason);
     expect(readFileSync(pin, "utf8")).toBe("previous");
+  });
+});
+
+describe("the extension upload of a release", () => {
+  const url = "https://github.com/wsauret/flywheel/actions/runs/123";
+  const github = (calls: string[], watch = "") => (args: readonly string[]) => {
+    calls.push(args.join(" "));
+    if (args[0] === "workflow") return `${url}\n`;
+    if (watch !== "") throw new Error(watch);
+    return "";
+  };
+
+  test("the credential check names no release, so the workflow uploads nothing", () => {
+    const calls: string[] = [];
+    checkMarketplaceCredential(github(calls));
+    expect(calls).toEqual(["workflow run vscode-marketplace.yml --ref main --repo wsauret/flywheel", "run watch 123 --exit-status --repo wsauret/flywheel"]);
+    expect(() => checkMarketplaceCredential(github([], "no policy"))).toThrow(`${url} did not succeed: no policy`);
+  });
+
+  test("the upload names the public release and ends with its run", () => {
+    const calls: string[] = [];
+    expect(publishExtension("v1.2.3", github(calls))).toBeUndefined();
+    expect(calls).toEqual(["workflow run vscode-marketplace.yml --ref main -f tag=v1.2.3 --repo wsauret/flywheel", "run watch 123 --exit-status --repo wsauret/flywheel"]);
+  });
+
+  test("a failed upload says what is public, names the run, and gives one command that retries", () => {
+    const failure = publishExtension("v1.2.3", github([], "workflow failed")) ?? "";
+    expect(failure).toContain("Flywheel v1.2.3 is public, but the Marketplace is not confirmed to serve its VS Code extension");
+    expect(failure).toContain(url);
+    expect(failure.split("\n").at(-1)).toEndWith(": bun run publish:extension v1.2.3");
+  });
+
+  test("an upload whose workflow never started gives the same retry", () => {
+    expect(publishExtension("v1.2.3", () => { throw new Error("no network"); })).toEndWith("bun run publish:extension v1.2.3");
   });
 });
 

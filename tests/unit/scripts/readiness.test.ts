@@ -157,7 +157,7 @@ describe("readiness orchestration", () => {
       ["git", "status", "--porcelain=v1", "--untracked-files=all"],
       [BUN, "run", "check:commits", "--upstream", "--head", "HEAD"],
       ...ENGINE_BUMP_READS, ...ANTIGRAVITY_BUMP_READS,
-      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:compatibility"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "check:role-models"], [BUN, "run", "check:vscode-extension"], [BUN, "run", "lint", "--all", "--here"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test", "--here"], [BUN, "run", "test:integration:no-api"],
+      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:compatibility"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "check:role-models"], [BUN, "run", "lint", "--all", "--here"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test", "--here"], [BUN, "run", "test:integration:no-api"],
       [BUN, "run", "build:tokenizer"],
       ["git", "show", "HEAD:crates/tokenizer/tokenizer-prebuilt.json"],
       ["git", "checkout", "--", "crates/tokenizer"],
@@ -192,7 +192,7 @@ describe("readiness orchestration", () => {
     expect(commands).toEqual([
       ["git", "status", "--porcelain=v1", "--untracked-files=all"], [BUN, "run", "check:commits", "--upstream", "--head", "HEAD"],
       ...ENGINE_BUMP_READS, ...ANTIGRAVITY_BUMP_READS,
-      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:compatibility"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "check:role-models"], [BUN, "run", "check:vscode-extension"], [BUN, "run", "lint", "--all", "--here"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test", "--here"], [BUN, "run", "test:integration:no-api"],
+      [BUN, "install", "--frozen-lockfile", "--dry-run"], [BUN, "run", "check:compatibility"], [BUN, "run", "check:claude-engine"], [BUN, "run", "check:antigravity-engine"], [BUN, "run", "check:role-models"], [BUN, "run", "lint", "--all", "--here"], [BUN, "run", "check:boundaries"], [BUN, "run", "scripts/build-native-addon.ts", "--crate=ripgrep", "--verify"], [BUN, "run", "test", "--here"], [BUN, "run", "test:integration:no-api"],
       [BUN, "run", "build:tokenizer"],
       ["git", "show", "HEAD:crates/tokenizer/tokenizer-prebuilt.json"],
       ["git", "checkout", "--", "crates/tokenizer"],
@@ -307,17 +307,6 @@ describe("readiness orchestration", () => {
     } });
     expect(permission.outcome.checks.some(({ status, detail }) => status === "blocked" && detail.includes("permission denied while trying to connect"))).toBe(true);
     expect(permission.outcome.checks.at(-2)?.detail).not.toContain("start Docker Desktop");
-  });
-
-  test("reports the extension that follows the release with the check's verdict and remedy", () => {
-    for (const [exitCode, status] of [[0, "pass"], [1, "fail"], [3, "blocked"]] as const) {
-      const { outcome } = orchestrate("win32", "x64", {
-        run: (command) => command.includes("check:vscode-extension")
-          ? { exitCode, stdout: "vscode extension: first\nvscode extension: second\n", stderr: "" }
-          : { exitCode: 0, stdout: "", stderr: "" },
-      }, { quick: true });
-      expect(check(outcome, "VS Code extension")).toEqual({ name: "VS Code extension", status, detail: "first; second" });
-    }
   });
 
   test("quick readiness preserves the role model verdict and update instructions", () => {

@@ -12,7 +12,7 @@
  * Usage:
  *   bun run scripts/commit-contract.ts check --base <sha> --head <sha>
  *   printf "%s\n" "<header>" "" "<body>" | bun run scripts/commit-contract.ts check-message
- *   bun run scripts/commit-contract.ts notes --surface terminal|vscode --version 1.4.2 [--out <file>]
+ *   bun run scripts/commit-contract.ts notes --version 1.4.2 [--out <file>]
  */
 
 import { compareSemanticVersions, parseSemanticVersion } from "./release-version.js";
@@ -31,8 +31,6 @@ export const COMMIT_TYPES = {
 } as const;
 
 export type CommitType = keyof typeof COMMIT_TYPES;
-export type ReleaseSurface = "terminal" | "vscode";
-export type CommitSurface = ReleaseSurface | "shared";
 
 export interface ReleaseCommit {
   readonly hash: string;
@@ -80,32 +78,6 @@ export function parseCommitMessage(message: string): ParsedCommit | undefined {
     changelog: CHANGELOG_TRAILER.exec(message)?.[1]?.trim(),
     breakingNote: BREAKING_PARAGRAPH.exec(message)?.[1]?.trim().replace(/\s+/g, " "),
   };
-}
-
-const VSCODE_ONLY_SCOPES = new Set(["vscode", "ide"]);
-const TERMINAL_ONLY_SCOPES = new Set(["tui", "cli"]);
-
-/** Classify where a user can observe one commit. Product scopes are the
- * user-facing authority. Paths fill in unscoped work. */
-export function classifyReleaseSurface(commit: ReleaseCommit): CommitSurface {
-  const parsed = parseCommitMessage(commit.message);
-  if (parsed?.scope !== undefined && VSCODE_ONLY_SCOPES.has(parsed.scope)) return "vscode";
-  if (parsed?.scope !== undefined && TERMINAL_ONLY_SCOPES.has(parsed.scope)) return "terminal";
-  if (commit.files.length > 0 && commit.files.every((file) => file.startsWith("vscode/"))) return "vscode";
-  if (
-    commit.files.length > 0 &&
-    commit.files.every((file) => file.startsWith("src/tui/") || /^tests\/(?:unit|integration)\/tui\//.test(file))
-  ) {
-    return "terminal";
-  }
-  return "shared";
-}
-
-export function releaseCommitsForSurface<T extends ReleaseCommit>(commits: readonly T[], surface: ReleaseSurface): T[] {
-  return commits.filter((commit) => {
-    const owner = classifyReleaseSurface(commit);
-    return owner === "shared" || owner === surface;
-  });
 }
 
 /** Every way one message violates the contract; an empty list is a pass. */
@@ -166,7 +138,7 @@ function changedPathEvidence(files: readonly string[]): string {
 }
 
 /** Compose evidence for the rewrite model. Unlike the terse public changelog,
- * this preserves surface, scope, rationale, and paths so the model can explain
+ * this preserves scope, rationale, and paths so the model can explain
  * how a behavior changed without inventing implementation details. */
 export function composeReleaseEvidence(commits: readonly ReleaseCommit[]): string {
   return commits
@@ -179,7 +151,6 @@ export function composeReleaseEvidence(commits: readonly ReleaseCommit[]): strin
       return [
         `## ${section}`,
         `Commit: ${commit.hash}`,
-        `Surface: ${classifyReleaseSurface(commit)}`,
         `Scope: ${parsed.scope ?? "unscoped"}`,
         `Change: ${presentEntry(change)}`,
         "Rationale and mechanism:",
@@ -272,18 +243,17 @@ function runCheck(): void {
   console.log(`${commits.length} commit message(s) satisfy the changelog contract.`);
 }
 
-export function previousReleaseTag(version: string, surface: ReleaseSurface): string | undefined {
+function previousReleaseTag(version: string): string | undefined {
   const current = parseSemanticVersion(version);
   if (current === undefined) throw new Error(`--version ${version} is not a strict major.minor.patch release`);
-  const prefix = surface === "terminal" ? "v" : "vscode-v";
-  const tags = Bun.spawnSync(["git", "tag", "--list", `${prefix}*`], { windowsHide: true }).stdout.toString().split("\n");
+  const tags = Bun.spawnSync(["git", "tag", "--list", "v*"], { windowsHide: true }).stdout.toString().split("\n");
   const older = tags
-    .map((tag) => parseSemanticVersion(tag.trim().slice(prefix.length)))
+    .map((tag) => parseSemanticVersion(tag.trim()))
     .filter((candidate): candidate is NonNullable<typeof candidate> => candidate !== undefined)
     .filter((candidate) => compareSemanticVersions(candidate, current) < 0)
     .sort(compareSemanticVersions);
   const previous = older.at(-1);
-  return previous === undefined ? undefined : `${prefix}${previous.canonical}`;
+  return previous === undefined ? undefined : `v${previous.canonical}`;
 }
 
 export interface CollectedReleaseEvidence {
@@ -292,8 +262,8 @@ export interface CollectedReleaseEvidence {
   readonly evidence: string;
 }
 
-export function collectReleaseEvidence(version: string, surface: ReleaseSurface): CollectedReleaseEvidence {
-  const baseTag = previousReleaseTag(version, surface);
+export function collectReleaseEvidence(version: string): CollectedReleaseEvidence {
+  const baseTag = previousReleaseTag(version);
   const headResult = Bun.spawnSync(["git", "rev-parse", "HEAD"], { stdout: "pipe", stderr: "pipe", windowsHide: true });
   if (headResult.exitCode !== 0) throw new Error(`git rev-parse HEAD failed: ${headResult.stderr.toString().trim()}`);
   const head = headResult.stdout.toString().trim();
@@ -301,19 +271,13 @@ export function collectReleaseEvidence(version: string, surface: ReleaseSurface)
   const unparsable = commits.filter((commit) => parseCommitMessage(commit.message) === undefined);
   if (unparsable.length > 0) console.error(`${unparsable.length} commit(s) predate or violate the contract and are excluded from the notes.`);
   const withFiles = commits.map((commit): ReleaseCommit => ({ ...commit, files: changedFiles(commit.hash) }));
-  return { baseTag, head, evidence: composeReleaseEvidence(releaseCommitsForSurface(withFiles, surface)) };
-}
-
-function releaseSurface(value: string | undefined): ReleaseSurface {
-  if (value === "terminal" || value === "vscode") return value;
-  throw new Error("no valid --surface was stated; use terminal or vscode");
+  return { baseTag, head, evidence: composeReleaseEvidence(withFiles) };
 }
 
 async function runNotes(): Promise<void> {
   const version = argument("--version");
   if (version === undefined) throw new Error("no --version was stated");
-  const surface = releaseSurface(argument("--surface"));
-  const collected = collectReleaseEvidence(version, surface);
+  const collected = collectReleaseEvidence(version);
   const out = argument("--out");
   if (out === undefined) console.log(collected.evidence);
   else await Bun.write(out, `${collected.evidence}\n`);

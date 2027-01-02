@@ -57,8 +57,8 @@ export type HostMessage =
   /** `attention` is present when the host bridges it, which the chat view's
    *  host does; then an `attention` message follows each change. An older
    *  host leaves it out, and the client then counts the person at no chat,
-   *  because its document cannot tell that the view is hidden. Only a VS Code
-   *  extension release starts the month for this optional field.
+   *  because its document cannot tell that the view is hidden. Extension
+   *  0.0.4 was the first release to write it, so the month starts there.
    *  Compatibility: last written by vscode-v0.0.3. */
   | { readonly type: "hostCommands"; readonly ids: readonly string[]; readonly attention?: EditorAttention }
   | { readonly type: "attention"; readonly attention: EditorAttention }

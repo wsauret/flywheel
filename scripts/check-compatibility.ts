@@ -3,8 +3,9 @@
  *
  *  Code that reads an old shape carries the comment `Compatibility: last written by v0.1.7.`, which names the last
  *  release that wrote that shape. The first release after it is the first that no longer writes the shape, and the
- *  code is removed one calendar month after that release. Extension markers name the extension tag instead, such
- *  as `Compatibility: last written by vscode-v0.0.3.`. Each product starts its own month.
+ *  code is removed one calendar month after that release. The extension had its own tags up to `vscode-v0.0.4`, which
+ *  was built from the v0.1.7 source, and its releases are Flywheel releases since. A marker that names `vscode-v0.0.3`
+ *  therefore starts its month at `vscode-v0.0.4`. Every later marker names a `v` tag, also for an extension shape.
  *
  *  `bun run release` and `bun run readiness` check the months. `bun run lint` runs only `--removal-dates`, which reads
  *  the words and never the day, because the passing of a day must never break ordinary work. */

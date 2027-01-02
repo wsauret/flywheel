@@ -19,14 +19,10 @@ import { isVersionAtLeast } from "./supervisor.js"
  *  reported rather than replaced: installing over it would bypass the
  *  account's own update setting (PI-UPDATES-016). */
 
-/** The oldest Flywheel this build serves an editor from. It names a public
- *  release, never an unreleased one: a checkout reports the last public
- *  version, so a minimum above it would refuse the checkout itself. It moves
- *  to the first release that answers the `client` attach in this build's
- *  protocol when the package carrying this build is published, which happens
- *  only after that release is public (`bun run check:vscode-extension` at the
- *  repository root and `scripts/e2e-bootstrap.ts` prove it before
- *  publication). */
+/** The oldest Flywheel whose `serve ensure` this extension can ask at all. It
+ *  is a fixed floor, and no release moves it. A Flywheel above it can still
+ *  speak another protocol: the supervisor compares the protocol that the
+ *  running service states and says which of the two is older. */
 export const MINIMUM_RUNTIME_VERSION = "0.0.11"
 
 type RuntimeSource = "setting" | "launcher" | "path"

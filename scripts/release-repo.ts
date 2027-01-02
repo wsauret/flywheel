@@ -77,29 +77,6 @@ export async function publishedReleaseTags(repository: string = PUBLIC_REPO, fet
   }
 }
 
-/** Every tag of the public repository that starts with `prefix`. A read that
- *  failed throws. */
-export async function repositoryTags(prefix: string, fetchImpl: typeof globalThis.fetch = globalThis.fetch): Promise<readonly string[]> {
-  const response = await fetchImpl(`https://api.github.com/repos/${PUBLIC_REPO}/git/matching-refs/tags/${prefix}`, {
-    headers: headers("application/vnd.github+json"),
-  });
-  if (!response.ok) throw new Error(`the ${prefix}* tags of ${PUBLIC_REPO} could not be listed: HTTP ${response.status} ${response.statusText}`);
-  const listed: unknown = await response.json();
-  if (!Array.isArray(listed)) throw new TypeError(`the ${prefix}* tags of ${PUBLIC_REPO} are not listed as an array`);
-  return listed.map((entry: unknown) => {
-    if (typeof entry !== "object" || entry === null || !("ref" in entry) || typeof entry.ref !== "string") throw new Error(`the ${prefix}* tags of ${PUBLIC_REPO} list an entry with no ref`);
-    return entry.ref.replace(/^refs\/tags\//u, "");
-  });
-}
-
-/** The text of the file at `path` in the source that `tag` of the public
- *  repository names. A read that failed throws. */
-export async function taggedSource(tag: string, path: string, fetchImpl: typeof globalThis.fetch = globalThis.fetch): Promise<string> {
-  const response = await fetchImpl(`https://raw.githubusercontent.com/${PUBLIC_REPO}/${tag}/${path}`, { headers: headers() });
-  if (!response.ok) throw new Error(`${path} at ${tag} of ${PUBLIC_REPO} could not be read: HTTP ${response.status} ${response.statusText}`);
-  return await response.text();
-}
-
 /** Downloads one published asset of `tag` to `destination`, through the
  *  immutable per-version URL the release manifest also uses. */
 export async function downloadReleaseAsset(tag: string, asset: string, destination: string, fetchImpl: typeof globalThis.fetch = globalThis.fetch): Promise<void> {

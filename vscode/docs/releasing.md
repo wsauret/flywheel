@@ -1,5 +1,9 @@
 # Releasing
 
+Flywheel and the extension have one version and one release. `bun run release` at the repository root builds the package from the release commit, publishes it as the asset `flywheel-vscode.vsix` of the GitHub release, and then uploads those bytes to the Marketplace. There is no release of only the extension. A change to the extension ships with the next Flywheel release and appears in its release notes.
+
+The root `package.json` states the version. `scripts/package.ts` stamps it into every package. The version in this directory's `package.json` is a placeholder that the manifest format requires, and it is never released.
+
 ## Sending it to one person, today
 
 Build the one package and hand them the file:
@@ -18,63 +22,39 @@ code --remote ssh-remote+myhost --install-extension flywheel-<version>.vsix
 
 This needs no publisher account and no marketplace. It is the right way to get it in front of a handful of people.
 
-## Publishing to the Marketplace
+## How a release uploads it
 
-Two one-time steps, then it is a command.
+The Marketplace accepts the upload only from the workflow `.github/workflows/vscode-marketplace.yml` of `wsauret/flywheel`. The Trusted Publishing policy of the publisher `flywheel-core-team` names that owner, repository, and file name, so a renamed workflow needs a changed policy. Each run gets a credential for some minutes, and no token is stored.
 
-1. **Use the permanent publisher.** The extension identity is `flywheel-core-team.flywheel`. Publication requires Owner or Contributor access to `flywheel-core-team`; changing `publisher` or `name` creates a different Marketplace extension.
+`bun run release` starts the workflow two times and waits for each run:
 
-2. **Create a short-lived Personal Access Token.** In Azure DevOps (<https://dev.azure.com>), open User settings → Personal access tokens. Set organization to **All accessible organizations** and scope to **Marketplace → Manage**. Then run `bunx @vscode/vsce login flywheel-core-team`. Revoke the token after the release is verified.
+1. Before it commits anything, without a tag. The run only obtains the credential. When it cannot, the release stops and nothing is public.
+2. After the release is public, with its tag. The run downloads `flywheel-vscode.vsix` from the release and checks it against `SHASUMS256.txt`. It installs the public release on a clean Linux machine and attaches with this extension. Only then does it upload the package. It ends when the Marketplace serves the version, which took about 7 minutes on 2027-01-01, and it fails after 30 minutes.
 
-Set the next version in `package.json` and commit the source that will ship. Then generate and review the extension-only release notes before packaging. The command compares against the previous `vscode-v<version>` tag, includes shared runtime changes newly shipped by the extension, and excludes terminal-only interface work:
+`scripts/marketplace.ts` holds these steps. A dry run and a release of a fork start no workflow. A fork's release still contains the package, which installs Flywheel from the fork.
 
-```bash
-cd vscode
-bun run notes:draft
-bun run package
-bun run publish:marketplace --dry-run
-bun run publish:marketplace
-```
+## When the upload fails
 
-The notes command writes `dist/release-notes.md` and a sidecar that binds those exact bytes to the extension version, source commit, and previous extension tag. The publication script requires that binding and the universal package, runs `bun run e2e:bootstrap` (below), then passes the notes to `vsce` as the Marketplace changelog. A real publication requires a clean committed tree. It stages `vscode-v<version>` locally before the Marketplace upload, removes that tag if the upload fails, and pushes it only after the Marketplace accepts the release. Binary tags remain `v<version>` and never act as extension release boundaries.
-
-If Marketplace publication succeeds but the final tag push fails, do not publish the extension again. Stay on the same source commit and run:
+Flywheel is public at that point and the extension is not. `bun run release` says so, exits with an error, and prints the retry:
 
 ```bash
-bun run publish:marketplace --recover-tag
+bun run publish:extension v<version>
 ```
 
-Recovery verifies that the local tag names `HEAD` and that the Marketplace already serves the package version before it pushes the tag.
+The command starts the workflow for that release and waits for it. It never uploads one version twice, so it is also safe after an upload that succeeded late. It works only while that release is the latest one. After a newer release, the newer extension is the one to upload.
 
-## The runtime release comes first
+Without a tag, `bun run publish:extension` runs the credential check alone.
 
-The package installs whatever release is public as `latest`, so it must speak that release's protocol. Publish the runtime release this build needs first, then move `MINIMUM_RUNTIME_VERSION` in `src/runtime/runtime-resolver.ts` to it. The minimum never names an unreleased version, because a checkout reports the last public one.
+A rollback of Flywheel does not roll back the extension, because the Marketplace has no way back to an earlier version. Publish a new release to bring both together again.
 
-`bun run check:vscode-extension` at the repository root holds this order. It compares the tree with the last `vscode-v<version>` tag and the public releases. `bun run readiness` and `bun run release` run it, and they stop when the protocol changed and the extension version did not. Before the release is public, the minimum stays on an earlier public release and the check passes. After it is public, the check fails until the minimum names the first release that speaks this protocol. The release command prints the check as its closing output, and the publication script refuses to publish while it fails.
+## The bootstrap check
 
-`bun run e2e:bootstrap` proves the order. It installs the latest public release into a bare account home under the system temporary directory, exactly as the extension does on a new machine, starts its account service, and attaches once. It needs the network, downloads about 50 MB, and never touches the account it runs in. The publication script runs it in both modes and stops when it does not attach.
+`bun run e2e:bootstrap` installs the latest public release into a bare account home under the system temporary directory, exactly as the extension does on a new machine, starts its account service, and attaches once. It needs the network, downloads about 50 MB, and never touches the account it runs in. In a checkout whose protocol is newer than the public release, it fails at the attach.
 
-## In CI
-
-There is deliberately no workflow file in this directory. GitHub reads workflows
-only from `.github/workflows/` at the repository root, so wiring this into CI is
-a change to the repository's own workflows and belongs to whoever owns them.
-
-What such a job needs is small, because the runtime source is in this
-repository rather than somewhere it has to be fetched from:
-
-- Bun.
-- `bun install --frozen-lockfile` at the root; the workspace covers `vscode/`.
-- The root gates (`bun run lint`, `bun run test`, `bun run check:boundaries`),
-  then `bun run package` in `vscode/`.
-- `VSCE_PAT` as a secret, and only on a tag.
+`MINIMUM_RUNTIME_VERSION` in `src/runtime/runtime-resolver.ts` is a fixed floor, and a release does not move it. The extension compares the protocol of the running Flywheel with its own and tells the person which of the two to update.
 
 ## What a reader of the listing gets
 
 The Marketplace page renders `README.md` and `package.json`'s `description`, `categories`, `keywords`, icon, and gallery banner. The homepage points to the Flywheel website. Privacy and support are public sections of the listing README, and the manifest sends issue reports to the public Flywheel issue tracker.
 
-## Before the first publish
-
-- The Marketplace never accepts one version twice, so `version` moves before
-  every publish.
-- `package.json` names the public source repository, with `directory` set to `vscode`. `vsce` uses it to resolve relative links and images in `README.md`, so the listing shows them from the public repository.
+The extension identity is `flywheel-core-team.flywheel`. Changing `publisher` or `name` creates a different Marketplace extension. `package.json` names the public source repository, with `directory` set to `vscode`. `vsce` uses it to resolve relative links and images in `README.md`, so the listing shows them from the public repository.

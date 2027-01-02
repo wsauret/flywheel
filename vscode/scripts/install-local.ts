@@ -12,30 +12,13 @@
  *   bun run install:extension        # from the repository root
  */
 
-import { existsSync } from "node:fs"
-import { join, resolve } from "node:path"
+import { packageExtension } from "./package.js"
 
-const ROOT = resolve(import.meta.dir, "..")
-
-function runOrExit(cmd: string[]): void {
-  const result = Bun.spawnSync(cmd, { cwd: ROOT, stdout: "inherit", stderr: "inherit", windowsHide: true })
-  if (result.exitCode !== 0) process.exit(result.exitCode ?? 1)
-}
-
-runOrExit(["bun", "run", "scripts/package.ts"])
-
-const manifest: unknown = await Bun.file(join(ROOT, "package.json")).json()
-if (typeof manifest !== "object" || manifest === null || !("name" in manifest) || typeof manifest.name !== "string" || !("version" in manifest) || typeof manifest.version !== "string") {
-  throw new Error("package.json must define string name and version fields")
-}
-const vsix = `${manifest.name}-${manifest.version}.vsix`
-if (!existsSync(join(ROOT, vsix))) {
-  console.error(`Packaging reported success but did not create ${vsix} in ${ROOT}.`)
-  process.exit(1)
-}
+const vsix = await packageExtension()
 
 // `code` from PATH is the user's own VS Code; --force replaces an installed
 // copy of the same version, which a local build always is.
-runOrExit(["code", "--install-extension", join(ROOT, vsix), "--force"])
+const installed = Bun.spawnSync(["code", "--install-extension", vsix, "--force"], { stdout: "inherit", stderr: "inherit", windowsHide: true })
+if (installed.exitCode !== 0) process.exit(installed.exitCode)
 
 console.log(`\ninstalled ${vsix}. Reload VS Code windows to pick it up.`)

@@ -46,9 +46,9 @@ const keybindings = (project: string) => [
 
 async function packageExtension(repository: string): Promise<string> {
   const root = join(repository, "vscode")
-  await runToEnd(["bun", "run", "package"], { cwd: root })
-  const { name, version }: { name: string; version: string } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"))
-  return join(root, `${name}-${version}.vsix`)
+  const extension = join(root, "flywheel-scene.vsix")
+  await runToEnd(["bun", "run", "package", "--out", extension], { cwd: root })
+  return extension
 }
 
 /** Starts an editor that shares nothing with the VS Code of the person who records. */

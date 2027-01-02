@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { composeReleaseManifest } from "../../../scripts/build-release-manifest.js";
-import { CLAUDE_PLUGIN_ARCHIVE, RELEASE_TARGETS } from "../../../scripts/release-contract.js";
+import { CLAUDE_PLUGIN_ARCHIVE, RELEASE_TARGETS, VSCODE_EXTENSION_PACKAGE } from "../../../scripts/release-contract.js";
 import { platformAssetName, selectReleaseAsset } from "../../../src/infra/update/release-manifest.js";
 
 const VERSION = "1.4.2";
@@ -23,9 +23,9 @@ interface Archive {
 function archives(): readonly Archive[] {
   return RELEASE_TARGETS.map((target) => ({ name: `flywheel-${target}.tar.gz`, bytes: `payload of ${target}` }));
 }
-/** Every checksummed asset: the archives and the Claude plugin, which release.json leaves out. */
+/** Every checksummed asset: the archives, and the Claude plugin and the VS Code extension, which release.json leaves out. */
 function checksummed(): readonly Archive[] {
-  return [...archives(), { name: CLAUDE_PLUGIN_ARCHIVE, bytes: "plugin payload" }];
+  return [...archives(), { name: CLAUDE_PLUGIN_ARCHIVE, bytes: "plugin payload" }, { name: VSCODE_EXTENSION_PACKAGE, bytes: "extension payload" }];
 }
 
 function digest(bytes: string): string {

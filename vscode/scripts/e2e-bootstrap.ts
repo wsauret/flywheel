@@ -24,9 +24,13 @@
  * running account service keeps its port.
  *
  * Network: it downloads the installer and the latest release, about 50 MB.
- * It exits 0 only when the attach succeeds, which makes it the extension's
- * publication gate: a package whose runtime release is not public yet fails
- * at the attach. On failure the home is kept for its logs and named.
+ * It exits 0 only when the attach succeeds, which makes it the gate of the
+ * Marketplace upload (scripts/marketplace.ts). `--expect <version>` also
+ * refuses a public release of another version than the one that is uploaded.
+ * On failure the home is kept for its logs and named.
+ *
+ * Usage:
+ *   bun run e2e:bootstrap [--expect <version>]
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs"
@@ -42,6 +46,9 @@ import { nodeSocketLayer } from "../src/runtime/connection/node-socket.js"
 import { probeVersion } from "../src/runtime/probe-version.js"
 import { MINIMUM_RUNTIME_VERSION, resolveRuntime } from "../src/runtime/runtime-resolver.js"
 import { prepareAccountRuntime } from "../src/runtime/supervisor.js"
+
+const [flag, expected, ...extra] = process.argv.slice(2)
+if ((flag !== undefined && (flag !== "--expect" || expected === undefined)) || extra.length > 0) throw new Error("state only --expect <version>")
 
 const windows = process.platform === "win32"
 const say = (line: string) => writeSync(1, `${line}\n`)
@@ -127,6 +134,7 @@ try {
   })
   if (!installed.ok) throw new Error(describeInstallFailure(installed.failure))
   step("install", `${launcher} answers ${installed.version} (${elapsed()})`)
+  if (expected !== undefined && installed.version !== expected) throw new Error(`the latest public Flywheel is ${installed.version}, not ${expected}`)
 
   const account = await prepareAccountRuntime({
     executable: launcher,
