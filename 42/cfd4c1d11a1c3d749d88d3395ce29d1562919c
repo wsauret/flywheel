@@ -1,0 +1,132 @@
+docs/architecture-intent/context.md
+  h_4b47e9e4a8b456 184
+docs/architecture.md
+  h_4b47e9e4a8b456 300,348
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 223,243-247
+scripts/prompt-assembly.ts
+  h_4b47e9e4a8b456 119
+src/infra/definitions/agent-assets/session-notes.ts
+  h_4b47e9e4a8b456 16,29,32,47-55,76-82
+src/infra/substrate/output/tools/displays/checkpoint.ts
+  h_4b47e9e4a8b456 1,30-39,79
+src/orchestration/agent-runtime/agent-loop-types.ts
+  h_4b47e9e4a8b456 106-109
+src/orchestration/agent-runtime/compaction/compaction-policy.ts
+  h_4b47e9e4a8b456 20-25,27,33-35
+src/orchestration/agent-runtime/compaction/triggers.ts
+  h_4b47e9e4a8b456 14-16
+src/orchestration/agent-runtime/llm/routing/runtime-errors.ts
+  h_4b47e9e4a8b456 87-93
+src/orchestration/agent-runtime/loop/agent-loop-compaction-state.ts
+  h_4b47e9e4a8b456 9-10,24,28-31,33,35-36,40,43-50,110,124-127,129-133,136,138-155,157-163,166,198,200,215,235,237-240,243-247,249,251,255,257,259,267,269,272,275,279,297,299-300,305-315,317-319,324,326,328-336,339-340,343-345,349,352-377
+src/orchestration/agent-runtime/loop/agent-loop.ts
+  h_4b47e9e4a8b456 134,151,372-373,384-386,462,502,528-529,597-599,605,614-615,627,640,666-667,669,674,695-697,706,725-732
+src/orchestration/agent-runtime/loop/closure/agent-loop-handoff.ts
+  h_4b47e9e4a8b456 50-52,127,137
+src/orchestration/agent-runtime/request/runtime-conversation.ts
+  h_4b47e9e4a8b456 56
+src/orchestration/agent-runtime/request/runtime-session-notes.ts
+  h_4b47e9e4a8b456 17
+src/orchestration/agent-runtime/tools/dispatch/tool-registry.ts
+  h_4b47e9e4a8b456 61
+src/orchestration/agent-runtime/tools/sessions/session-checkpoint.ts
+  h_4b47e9e4a8b456 4-5,11,28-48,55,61,66,68,76,110-112,121-122,124
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 140
+src/orchestration/chat/lifecycle/chat-request-options.ts
+  h_4b47e9e4a8b456 107
+src/orchestration/chat/tree-writer.ts
+  h_4b47e9e4a8b456 168-171,623-630,665
+src/orchestration/modules/experiments/definitions/skills/experiment-charter/SKILL.md
+  h_4b47e9e4a8b456 26
+src/orchestration/modules/experiments/definitions/skills/experiment-charter/references/loop-rules.md
+  h_4b47e9e4a8b456 20
+src/orchestration/modules/subagents/execution/child-execution.ts
+  h_4b47e9e4a8b456 293
+src/orchestration/session/conversation-records/conversation-checkpoint.ts
+  h_4b47e9e4a8b456 2,19-24,27-33,218,222,238,244,246,251-253,255,258,265-272,277,279-281,285
+src/orchestration/session/conversation/turn-end-record.ts
+  h_4b47e9e4a8b456 604,820,984-1007,1010
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 668-705,724
+tests/helpers/checkpoint-save.ts
+  h_4b47e9e4a8b456 2,4-11,13
+tests/unit/bench/persona-run-accounting.test.ts
+  h_4b47e9e4a8b456 104
+tests/unit/infra/substrate/output/parser-tools.test.ts
+  h_4b47e9e4a8b456 37-38
+tests/unit/infra/substrate/output/tools/tool-contracts-registry.test.ts
+  h_4b47e9e4a8b456 109
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 228
+tests/unit/orchestration/agent-runtime/context/_loop-fixtures.ts
+  h_4b47e9e4a8b456 22,27,31-44,242
+tests/unit/orchestration/agent-runtime/context/loop-planned-compaction.test.ts
+  h_4b47e9e4a8b456 16,27-28,40-41,50,74,76,81,101-102,218,229,234,259,263,266-268,272-274,279-290,296-298,301,333,338,341,365-366
+tests/unit/orchestration/agent-runtime/context/loop-save-failure.test.ts
+  h_4b47e9e4a8b456 1-219
+tests/unit/orchestration/agent-runtime/context/notes-capability.test.ts
+  h_4b47e9e4a8b456 19,168,173,203-225
+tests/unit/orchestration/agent-runtime/context/notes-only-compaction.test.ts
+  h_4b47e9e4a8b456 20,45-49,91,97,104,115,186,188-192,198
+tests/unit/orchestration/agent-runtime/context/turn-budget.test.ts
+  h_4b47e9e4a8b456 26-28
+tests/unit/orchestration/agent-runtime/loop/overflow-recovery-guard.test.ts
+  h_4b47e9e4a8b456 91
+tests/unit/orchestration/agent-runtime/persona-tool-grants.test.ts
+  h_4b47e9e4a8b456 50
+tests/unit/orchestration/agent-runtime/request/prompt/system-prompt-assembler.test.ts
+  h_4b47e9e4a8b456 113
+tests/unit/orchestration/agent-runtime/runner/runtime-assembly-development-tools.test.ts
+  h_4b47e9e4a8b456 1,289,311,313
+tests/unit/orchestration/agent-runtime/session-notes-prompts.test.ts
+  h_4b47e9e4a8b456 44-45,66-67,91,109-118,125,129,154-156,172,184,187
+tests/unit/orchestration/agent-runtime/subagent/_fixtures.ts
+  h_4b47e9e4a8b456 458
+tests/unit/orchestration/agent-runtime/subagent/child-execution.test.ts
+  h_4b47e9e4a8b456 11,488-507
+tests/unit/orchestration/agent-runtime/subagent/execute-construction.test.ts
+  h_4b47e9e4a8b456 86
+tests/unit/orchestration/agent-runtime/subagent/execute-general.test.ts
+  h_4b47e9e4a8b456 83,209
+tests/unit/orchestration/agent-runtime/subagent/scope.test.ts
+  h_4b47e9e4a8b456 85
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 71,101,229,282,325
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-tree-hosted.test.ts
+  h_4b47e9e4a8b456 31,39
+tests/unit/orchestration/agent-runtime/tools/sessions/session-note-tools.test.ts
+  h_4b47e9e4a8b456 8-9,38,41,47,64,82-119,124-126,131,137-138,142-143,157,163,166,210,272,274,315-316,318
+tests/unit/orchestration/agent-runtime/tree-host-key.test.ts
+  h_4b47e9e4a8b456 147-148
+tests/unit/orchestration/app-service/chat-turn-stop.test.ts
+  h_4b47e9e4a8b456 8,10-11,235-266
+tests/unit/orchestration/chat/_chat-session-agent-runtime-fixtures.ts
+  h_4b47e9e4a8b456 129
+tests/unit/orchestration/chat/chat-controls.test.ts
+  h_4b47e9e4a8b456 127
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 465
+tests/unit/orchestration/modules/experiments/experiment-skills.test.ts
+  h_4b47e9e4a8b456 78
+tests/unit/orchestration/modules/subagents/subagent-prompt-inspectability.test.ts
+  h_4b47e9e4a8b456 1,113
+tests/unit/orchestration/session/session-manager-fork.test.ts
+  h_4b47e9e4a8b456 1,308
+tests/unit/orchestration/session/turn-end-record.test.ts
+  h_4b47e9e4a8b456 2,359-362
+tests/unit/orchestration/workflow-host/workflow-controller-launch-origins.test.ts
+  h_4b47e9e4a8b456 1,80
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "42cfd4c1d11a1c3d749d88d3395ce29d1562919c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
