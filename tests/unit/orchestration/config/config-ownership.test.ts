@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as filePromises from "node:fs/promises";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { heldDirectoryPrototype } from "../../../helpers/contained-directory-spies.js";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { watchConfigFile, withConfigOwnership, withConfigOwnershipBlocking, type ConfigReadResult } from "../../../../src/orchestration/config/config-file.js";
 import { createRuntimeConfigOwner } from "../../../../src/orchestration/config/runtime-config-owner.js";
 import { temporaryDirectories } from "../../../helpers/directories.js";
@@ -179,7 +179,7 @@ test("the config watch's periodic revalidation reports a replacement that no wat
       return watchConfigFile({ configPath }, () => { changes += 1; }, { watchDirectory: () => ({ close: () => {} }) });
     } finally { intervals.restore(); }
   })();
-  const calls = synchronousFileCalls();
+  const calls = synchronousFileCalls(dirname(configPath));
   try {
     await intervals.revalidate();
     expect(changes).toBe(0);

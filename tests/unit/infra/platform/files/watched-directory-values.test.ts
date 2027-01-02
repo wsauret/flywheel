@@ -49,7 +49,7 @@ describe("a directory watch lease", () => {
       expect([kept().computed, kept().computed]).toEqual([1, 2])
       await lease.revalidate(true)
       expect([kept().computed, edited().computed, absent().computed]).toEqual([3, 1, 1])
-      const calls = synchronousFileCalls()
+      const calls = synchronousFileCalls(directory)
       try {
         await lease.revalidate(true)
         expect([kept().computed, edited().computed, absent().computed]).toEqual([3, 1, 1])

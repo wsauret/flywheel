@@ -28,11 +28,13 @@ export function capturedIntervals() {
 /** The `node:fs` calls that examine or read an entry on the calling thread. */
 const SYNCHRONOUS_FILE_CALLS = ["lstatSync", "statSync", "fstatSync", "existsSync", "accessSync", "readdirSync", "readlinkSync", "openSync", "readSync", "readFileSync"] as const
 
-/** Counts the synchronous `node:fs` examinations and reads that this thread makes until `restore`. */
-export function synchronousFileCalls() {
+/** Counts the synchronous `node:fs` examinations and reads that this thread makes until `restore`. A test that awaits
+ *  between the calls names the directory `within` which they count, because the work that other tests left behind runs
+ *  then too. A read through a descriptor has no path, and the open before it counts. */
+export function synchronousFileCalls(within?: string) {
   const spies = SYNCHRONOUS_FILE_CALLS.map((name) => spyOn(fs, name))
   return {
-    count: () => spies.reduce((total, spy) => total + spy.mock.calls.length, 0),
+    count: () => spies.reduce((total, spy) => total + spy.mock.calls.filter(([path]) => within === undefined || (typeof path === "string" && path.startsWith(within))).length, 0),
     restore: () => { for (const spy of spies) spy.mockRestore() },
   }
 }

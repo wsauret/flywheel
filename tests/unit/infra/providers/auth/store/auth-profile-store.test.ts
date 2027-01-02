@@ -481,7 +481,7 @@ describe("AuthProfileStore", () => {
     await intervals.revalidate();
     const held = store.inspect();
     const reads = spyOn(heldDirectoryPrototype(), "readFile");
-    const calls = synchronousFileCalls();
+    const calls = synchronousFileCalls(root);
     try {
       for (let period = 0; period < 3; period += 1) await intervals.revalidate();
       expect(calls.count()).toBe(0);
