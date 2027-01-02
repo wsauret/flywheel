@@ -1,0 +1,22 @@
+src/orchestration/modules/cloud-agents/agents/life/machine-launch.ts
+  h_4b47e9e4a8b456 220-221,259,296-297
+tests/unit/orchestration/modules/cloud-agents/_in-memory-machine.ts
+  h_4b47e9e4a8b456 32,48,60-61
+tests/unit/orchestration/modules/cloud-agents/agents/life/interrupted-launch.test.ts
+  h_4b47e9e4a8b456 95-96
+tests/unit/orchestration/modules/reclaim-storage/service.test.ts
+  h_4b47e9e4a8b456 147-148
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 268-269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "85e9e198fad8b099314fe4ce72026d5b24a606f1",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
