@@ -1,0 +1,50 @@
+tests/unit/tui/shell/terminal/surfaces-in-place.test.tsx
+  h_4b47e9e4a8b456 44-52,195,245,250
+tests/unit/orchestration/workflow-host/worker-execution-environment.test.ts
+  h_4b47e9e4a8b456 135
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-auto-yield.test.ts
+  h_4b47e9e4a8b456 1,262,274,384-385,392-396
+tests/unit/orchestration/modules/code-mode/code-fetch.test.ts
+  h_4b47e9e4a8b456 354-361
+tests/unit/orchestration/modules/cloud-agents/agents/life/chat-machine.test.ts
+  h_4b47e9e4a8b456 16,26-28
+tests/unit/protocol/client/runtime/connection-reattach.test.ts
+  h_4b47e9e4a8b456 258,260
+tests/unit/orchestration/modules/cloud-agents/agents/life/agent-machine.test.ts
+  h_4b47e9e4a8b456 316,574-577,598
+tests/unit/orchestration/chat/chat-session-agent-runtime-queue.test.ts
+  h_4b47e9e4a8b456 433-436,441-445,450,469,477,480,516,560,587,605
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-background.test.ts
+  h_4b47e9e4a8b456 513,531
+tests/unit/bench/chat-ab-coding.test.ts
+  h_4b47e9e4a8b456 70-76
+tests/unit/bench/persona-benchmark.test.ts
+  h_4b47e9e4a8b456 92-93,97,100-101,110-111
+tests/unit/orchestration/modules/code-mode/code-background.test.ts
+  h_4b47e9e4a8b456 99-108
+tests/unit/orchestration/modules/cloud-agents/agents/life/_agent-project.ts
+  h_4b47e9e4a8b456 68-70,140,161,193
+tests/unit/orchestration/modules/provider-google-antigravity/gate-hook-client.test.ts
+  h_4b47e9e4a8b456 1,84-85,87-91
+tests/unit/orchestration/modules/code-mode/code-replacement.test.ts
+  h_4b47e9e4a8b456 68-69
+tests/unit/orchestration/app-service/account/connections/runtime-protocol-socket-server.test.ts
+  h_4b47e9e4a8b456 192
+tests/unit/orchestration/modules/cloud-agents/machine.test.ts
+  h_4b47e9e4a8b456 256-258,265,267
+tests/unit/tui/transcript/output-window/output-window-wheel.test.ts
+  h_4b47e9e4a8b456 2,253-254
+tests/unit/infra/supervision/guardian/process-guardian.test.ts
+  h_4b47e9e4a8b456 164-165,177-179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "8ce9dadea0768da7ebb53eb63c7bc90ac3591d32",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
