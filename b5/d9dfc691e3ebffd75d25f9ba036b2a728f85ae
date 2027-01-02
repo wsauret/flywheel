@@ -1,0 +1,44 @@
+scripts/test-parallel.ts
+  h_4b47e9e4a8b456 200-223,225-230,514-516
+tests/helpers/tui-render.tsx
+  h_4b47e9e4a8b456 11-34,39,41-42
+tests/unit/orchestration/app-service/account/connections/account-feed.test.ts
+  h_4b47e9e4a8b456 46-47
+tests/unit/orchestration/app-service/auth/publication/auth-attention-publisher.test.ts
+  h_4b47e9e4a8b456 1,145-147,151,161-162,164
+tests/unit/orchestration/app-service/projections/catalog/wait-activity.test.ts
+  h_4b47e9e4a8b456 200-203
+tests/unit/orchestration/app-service/runtime/command-keeper.test.ts
+  h_4b47e9e4a8b456 40-42,44-45
+tests/unit/orchestration/modules/cloud-agents/connection/machine-session.test.ts
+  h_4b47e9e4a8b456 81,84-86,91-92
+tests/unit/orchestration/modules/code-mode/code-interruption.test.ts
+  h_4b47e9e4a8b456 279-284,287,296,298-300,302,305
+tests/unit/orchestration/modules/provider-claude-agent-sdk/agent-host/host.test.ts
+  h_4b47e9e4a8b456 342-344,358
+tests/unit/orchestration/modules/remote/machine-channel.test.ts
+  h_4b47e9e4a8b456 16,356,373-374
+tests/unit/orchestration/modules/subscription-usage/session-stats.test.ts
+  h_4b47e9e4a8b456 448-449
+tests/unit/protocol/client/runtime/connection-reattach.test.ts
+  h_4b47e9e4a8b456 147-149,165-168,259-260
+tests/unit/scripts/test-parallel.test.ts
+  h_4b47e9e4a8b456 5,171-179
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 2,232-233,245
+tests/unit/tui/transcript/output-window/output-window-virtualization.test.tsx
+  h_4b47e9e4a8b456 603-605
+webview/src/client/session/residents/resident-connection-fixture.ts
+  h_4b47e9e4a8b456 13,99,101-102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b5d9dfc691e3ebffd75d25f9ba036b2a728f85ae",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
