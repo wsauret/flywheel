@@ -133,9 +133,12 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && matrix.lint }}
         run: bun run check:architecture
       # Real-time scanning on the hosted Windows image slows each file that
-      # the unit suite reads and each process that it starts.
+      # the unit suite reads and each process that it starts. Defender does not
+      # always answer ("Provider load failure"). The tests then run slower, so
+      # the failure stays on the step as an error and does not fail the job.
       - name: Stop real-time scanning
         if: ${{ !cancelled() && steps.install.outcome == 'success' && runner.os == 'Windows' }}
+        continue-on-error: true
         shell: pwsh
         run: Set-MpPreference -DisableRealtimeMonitoring $true
       # The hosted Windows image keeps the user profile, and TEMP inside it,
