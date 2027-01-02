@@ -92611,8 +92611,8 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-xstate@6.0.0-beta.6
-License source: published package xstate@6.0.0-beta.6
+xstate@6.0.0-beta.16
+License source: published package xstate@6.0.0-beta.16
 ================================================================================
 
 --- LICENSE ---
