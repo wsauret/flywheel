@@ -14,7 +14,7 @@
         "@solid-primitives/keyed": "^1.5.3",
         "@vscode/tree-sitter-wasm": "0.3.1",
         "diff": "10.0.1",
-        "effect": "4.1.7",
+        "effect": "4.2.3",
         "fuzzysort": "^4.1.0",
         "highlight.js": "^11.13.0",
         "js-yaml": "^5.6.2",
@@ -52,7 +52,7 @@
       "devDependencies": {
         "@cloudflare/workers-types": "^5.20261227.1",
         "@types/bun": "^1.4.4",
-        "effect": "4.1.7",
+        "effect": "4.2.3",
         "miniflare": "5.20261217.1",
         "sharp": "^0.35.6",
         "wrangler": "^4.176.0",
@@ -62,7 +62,7 @@
       "name": "flywheel",
       "version": "0.0.0",
       "dependencies": {
-        "effect": "4.1.7",
+        "effect": "4.2.3",
       },
       "devDependencies": {
         "@types/bun": "^1.4.4",
@@ -85,7 +85,7 @@
       "dependencies": {
         "@solid-primitives/keyed": "^1.5.3",
         "diff": "10.0.1",
-        "effect": "4.1.7",
+        "effect": "4.2.3",
         "entities": "9.0.0",
         "highlight.js": "^11.13.0",
         "jsqr": "^1.4.0",
@@ -1062,7 +1062,7 @@
 
     "ee-first": ["ee-first@1.1.1", "", {}, "sha512-WMwm9LhRUo+WUaRN+vRuETqG89IgZphVSNkdFgeb6sS/E4OrDIN7t48CAewSHXc6C8lefD8KKfr5vY61brQlow=="],
 
-    "effect": ["effect@4.1.7", "", {}, "sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing=="],
+    "effect": ["effect@4.2.3", "", {}, "sha512-2PnV/2Esh4NoB315HaDO9XCQDoSOkIXjfcUXbdLfM+or8GG0qfKZD34Kk15t10nbotUvYfj1dbz2RgvWFs/XiA=="],
 
     "electron-to-chromium": ["electron-to-chromium@1.5.468", "", {}, "sha512-8XdEp3sIqO+PzmVPxhzqHq/3+yCxp44m27cm2WY1sRn3ZhwKyKmqSi2hx6gEhmnOXmh8NUuYE00z6Onzn5m6DA=="],
 

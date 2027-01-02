@@ -87057,8 +87057,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-effect@4.1.7
-License source: published package effect@4.1.7
+effect@4.2.3
+License source: published package effect@4.2.3
 ================================================================================
 
 --- LICENSE ---
