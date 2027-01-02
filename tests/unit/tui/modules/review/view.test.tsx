@@ -255,7 +255,6 @@ test("x marks a file viewed, closes it, and goes to the next one, and a new patc
   await review.press("x")
   expect(review.text()).toContain("2/2 viewed")
   await review.press("r")
-  expect(review.model.finishable().length).toBe(2)
   await review.press("x")
   expect(review.text()).toContain("▸ src/width.ts")
   expect(review.model.currentPath()).toBe("src/z.ts")
@@ -418,7 +417,7 @@ test("a turn-end refresh holds the patch until a new comparison arrives", async 
   await review.press("j")
   expect(review.text()).toContain("other base")
 })
-test("Finish submits only displayed versions once, and Viewed follows versions across scopes", async () => {
+test("Finish submits the snapshot once, also with a closed file, and nothing when nothing is left, and Viewed follows versions across scopes", async () => {
   const pending = Promise.withResolvers<ReviewResult<ReviewViewState>>()
   const submitted: unknown[] = []
   const shown = [EDITED, added("z.ts", 2001)]
@@ -430,10 +429,13 @@ test("Finish submits only displayed versions once, and Viewed follows versions a
   expect(review.text()).toContain("Since last review")
   expect(review.text()).toContain("Finish review")
   await review.press("x", "r", "F", "F")
-  expect(submitted).toEqual([{ sessionId: "chat", snapshot: "shown", checkpoint: 1, files: [{ repositoryId: "repo", fileId: EDITED.id, version: EDITED.version }] }])
+  expect(submitted).toEqual([{ sessionId: "chat", snapshot: "shown", checkpoint: 1 }])
   pending.resolve({ ok: true, value: { revision: 1, comments: [], checkpoint: 2 } })
   await review.press("j")
   expect(review.text()).toContain("No changes since last review")
+  await review.press("F")
+  expect(submitted).toHaveLength(1)
+  expect(review.text()).toContain("There is nothing to finish")
   await review.press("1")
   expect(review.text()).toContain("1/2 viewed")
   updated = true

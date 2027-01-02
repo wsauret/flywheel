@@ -16,7 +16,6 @@ export interface FileActions extends CommentActions {
   readonly snapshot: string
   readonly repositoryId: string
   readonly openFile?: ((file: ReviewFile) => void) | undefined
-  readonly displayed: (file: ReviewFile) => void
   readonly load: (file: ReviewFile, whole: boolean, accept: (result: ReviewResult<ReviewPatch>) => void) => () => void
 }
 
@@ -210,16 +209,11 @@ export function FileDiff(props: {
     }
     return Math.min(display().ids.length, start + Math.max(0, Math.floor(rest / props.rowHeight)))
   }
-  let displayed: string | undefined
   const measure = () => untrack(() => {
     if (props.hidden || props.missing || folded()) { setVisible(false); return }
     const { top, height } = reading.view
     const box = section.getBoundingClientRect()
     setVisible(height > 0 && box.bottom >= top - height && box.top <= top + 2 * height)
-    if (box.top < top + height && box.bottom > top && fresh() && !shown()?.patch.cut && displayed !== props.actions.snapshot) {
-      displayed = props.actions.snapshot
-      props.actions.displayed(file())
-    }
     const start = top - body.getBoundingClientRect().top
     const from = Math.floor(rowAt(start - height) / BLOCK_ROWS) * BLOCK_ROWS
     const end = start + 2 * height

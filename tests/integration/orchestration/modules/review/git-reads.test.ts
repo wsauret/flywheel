@@ -83,20 +83,20 @@ describe("immutable session frames", () => {
     const frame = await review.open()
     expect(frame.file("a.txt").status).toBe("deleted")
     expect((await frame.patch("a.txt")).text).not.toContain("private")
-    expect(await frame.finish(["a.txt"])).toMatchObject({ ok: true, value: { files: [{ version: "deleted" }] } })
+    expect(await frame.finish()).toMatchObject({ ok: true, value: { files: [{ path: ".gitignore" }, { path: "a.txt", version: "deleted" }] } })
     rmSync(join(root, ".gitignore"))
     expect((await (await review.open()).patch("a.txt")).text).toContain("+private")
   })
 
-  test("Finish requires both sides of a file and directory collision", async () => {
+  test("Finish marks both sides of a file and directory collision", async () => {
     const root = repository()
     using review = live(root)
     rmSync(join(root, "a.txt"))
     write(root, { "a.txt/new": "new\n" })
     const frame = await review.open()
-    expect(await frame.finish(["a.txt/new"])).toMatchObject({ ok: false, error: expect.stringContaining("a.txt") })
-    expect(await frame.finish(["a.txt"])).toMatchObject({ ok: false, error: expect.stringContaining("a.txt/new") })
-    expect(await frame.finish()).toMatchObject({ ok: true, value: { files: [{ path: "a.txt" }, { path: "a.txt/new" }] } })
+    const answer = await frame.finish()
+    expect(answer).toMatchObject({ ok: true, value: { files: [{ path: "a.txt" }, { path: "a.txt/new" }] } })
+    expect((await review.open(undefined, finished(empty, answer))).files).toEqual([])
   })
 
   test.skipIf(process.platform === "win32")("a type change has both sides in one patch and accepts a new-side comment", async () => {
@@ -175,7 +175,7 @@ describe("immutable session frames", () => {
     rmSync(resolveSessionDir(sessionId, review.stateDir), { recursive: true })
     expect((await review.open(sources)).files).toEqual(frame.files)
   })
-  test("finish records only admitted dirty versions, including both sides of a rename, across refresh and cleanup", async () => {
+  test("finish records the versions of its snapshot only, including both sides of a rename and an unopened folder, across refresh and cleanup", async () => {
     const root = repository({ "first.txt": "from\n", "a.txt": "one\n", ".gitignore": "ignored\n" })
     const base = git(root, ["rev-parse", "HEAD"])
     const checkout = join(realpathSync(temporaryDirectory("review-link-")), "checkout")
@@ -212,9 +212,9 @@ describe("immutable session frames", () => {
     expect(git(checkout, ["write-tree"])).toBe(staged)
     const request = { sessionId, snapshot, repositoryId, requestId: "read" }
     const patchRequest = { ...request, fileId: listing.files[0]!.id }
-    const displayed = listing.files.map(file => ({ repositoryId, fileId: file.id, version: file.version }))
-    const finish = { sessionId, snapshot, checkpoint: null, files: displayed }
-    expect((await frames.finish({ ...finish, files: [{ ...displayed[0]!, version: "wrong" }] }, signal)).ok).toBe(false)
+    const finish = { sessionId, snapshot, checkpoint: null }
+    expect((await frames.finish({ ...finish, sessionId: "other" }, signal)).ok).toBe(false)
+    expect((await frames.finish({ ...finish, snapshot: "other" }, signal)).ok).toBe(false)
     expect((await frames.finish({ ...finish, checkpoint: 1 }, signal)).ok).toBe(false)
     expect((await frames.patch({ ...patchRequest, sessionId: "other" }, signal)).ok).toBe(false)
     expect((await frames.patch({ ...patchRequest, repositoryId: "other" }, signal)).ok).toBe(false)
@@ -240,7 +240,7 @@ describe("immutable session frames", () => {
     git(root, ["worktree", "remove", checkout])
     const reopened = await createReviewFrames(options).open(sessionId, [{ ...source, head, published: true, commits: [head] }],
       checkpoint, undefined, signal)
-    expect(reopened).toMatchObject({ ok: true, value: { scope: "since", repositories: [{ files: [], folders: [{ path: "generated" }] }] } })
+    expect(reopened).toMatchObject({ ok: true, value: { scope: "since", repositories: [{ files: [], folders: [] }] } })
   })
 })
 

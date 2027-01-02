@@ -23,7 +23,7 @@ export const reviewKeys = () => [
   ["f", "Cycle through change types"],
   ["u", "Show only unviewed files or all files"],
   ["1 2", "All changes or since last review"],
-  ["F", "Finish review of the displayed files"],
+  ["F", "Finish review: mark every change as reviewed"],
   ["z", "Resolve or reopen a comment"],
   ["r", "Read the changes again"],
   ["esc", "Go back one step"],

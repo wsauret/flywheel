@@ -198,10 +198,11 @@ export function createReviewClient(transport: ReviewTransport, changed: () => vo
       if (action.kind === "add" && action.snapshot !== readyFrame()?.snapshot) return stale
       return mutate(sessionId => transport.comment({ sessionId, action }))
     },
-    async finish(files: ReviewFinishRequest["files"]): Reply<ReviewViewState> {
+    /** Marks the whole shown frame as reviewed, not only what the client displayed. */
+    async finish(): Reply<ReviewViewState> {
       const frame = readyFrame()
       if (!frame) return stale
-      return mutate(sessionId => transport.finish({ sessionId, snapshot: frame.snapshot, checkpoint: frame.checkpoint, files }))
+      return mutate(sessionId => transport.finish({ sessionId, snapshot: frame.snapshot, checkpoint: frame.checkpoint }))
     },
     async send(): Reply<ReviewViewState> {
       if (!view) return stale

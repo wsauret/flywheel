@@ -309,45 +309,39 @@ test("saved comments do not say Outdated while loading or after Finish to empty"
     assert.doesNotMatch(page.text(), /Outdated/)
   } finally { page.dispose(); jest.useRealTimers() }
 })
-test("Finish retains displayed versions across a turn, not changed or unlisted files", async () => {
-  jest.useFakeTimers()
-  const files = ["folded", "offscreen", "changed", "removed"].map(id => ({
-    id, path: id, version: "v1", status: "added" as const, additions: 1, deletions: 0, binary: false,
-  }))
+test("one press of Finish names the whole review that is open, and needs no file on the screen", async () => {
+  const file = { id: "offscreen", path: "src/a.ts", version: "v1", status: "added" as const, additions: 1, deletions: 0, binary: false }
   const writes: FrontendMutation[] = []
-  let refreshed = false
+  let snapshot = "first"
   const page = mountWorkspace({
     onDispatch: command => { writes.push(command) },
     queries: {
-      reviewFiles: () => ({ ok: true, value: {
-        snapshot: refreshed ? "next" : "first", scope: "all", checkpoint: null, warnings: [],
-        repositories: [{ id: "repo", label: "Repo", cut: false, folders: [], files: refreshed
-          ? [...files.slice(0, 2), { ...files[2]!, version: "v2" }] : files }],
+      reviewFiles: ({ scope = "all" }) => ({ ok: true, value: {
+        snapshot, scope, checkpoint: scope === "since" ? 1 : null, warnings: [],
+        repositories: scope === "since" ? [] : [
+          { id: "repo", label: "Repo", cut: true, folders: [], files: [file] },
+          { id: "other", label: "Other", cut: false, folders: [{ id: "folder", path: "generated", files: 40 }], files: [] },
+        ],
       } }),
-      reviewPatch: () => ({ ok: true, value: { text: added(["hello"]), cut: false } }),
+      reviewPatch: () => { throw new Error("No file is on the screen") },
     },
     mutations: { "review.finish": () => ({ ok: true, value: { revision: 1, checkpoint: 1, comments: [] } }) },
   }, { revision: 0, checkpoint: null, comments: [] })
   try {
     await page.settle()
-    page.scroll()
-    jest.advanceTimersByTime(160)
-    await page.settle()
-    page.press("Viewed")
-    for (const file of page.files()) file.properties.rectTop = 2000
-    page.scroll()
+    snapshot = "next"
     page.busy(true)
-    refreshed = true
     page.busy(false)
     await page.settle()
     page.press("Finish review")
     await page.settle()
-    assert.deepEqual(writes[0], { type: "review.finish", snapshot: "next", sessionId: "chat", checkpoint: null,
-      files: ["folded", "offscreen"].map(fileId => ({ repositoryId: "repo", fileId, version: "v1" })) })
-  } finally { page.dispose(); jest.useRealTimers() }
+    assert.deepEqual(writes, [{ type: "review.finish", snapshot: "next", sessionId: "chat", checkpoint: null }])
+    assert.match(page.text(), /No changes since your last review/)
+    assert.throws(() => page.press("Finish review"), /Unavailable/, "nothing is left to finish")
+  } finally { page.dispose() }
 })
 
-test("live Review sends the displayed version, keeps drafts on refusal, and follows changes from other clients", async () => {
+test("live Review keeps drafts on refusal, and follows changes from other clients", async () => {
   jest.useFakeTimers()
   const file = { id: "one", version: "v1", editorDirectory: "/nested/project", path: "src/a.ts", status: "modified" as const, additions: 1, deletions: 1, binary: false }
   const frame = { outdated: ["gone"], snapshot: "first", scope: "all" as const, checkpoint: null, warnings: ["Uncertain changes excluded."],
@@ -420,8 +414,7 @@ test("live Review sends the displayed version, keeps drafts on refusal, and foll
     assert.deepEqual(writes.at(-1), { type: "review.send", sessionId: "chat", revision: 2 })
     page.press("Finish review")
     await page.settle()
-    assert.deepEqual(writes.at(-1), { type: "review.finish", snapshot: "first", sessionId: "chat", checkpoint: null,
-      files: [{ repositoryId: "project", fileId: "one", version: "v1" }] })
+    assert.deepEqual(writes.at(-1), { type: "review.finish", snapshot: "first", sessionId: "chat", checkpoint: null })
     assert.match(page.text(), /No changes since your last review/)
     const count = reads.length
     page.busy(true)

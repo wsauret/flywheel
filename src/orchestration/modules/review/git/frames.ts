@@ -149,36 +149,15 @@ export function createReviewFrames(options: FrameOptions) {
     return stale
   }
 
+  /** Marks all that the snapshot holds, also what no client opened or listed. */
   async function finish(request: ReviewFinishRequest, signal: AbortSignal): Promise<ReviewResult<Required<FinishedReview>>> {
     const frame = frames.get(request.snapshot)
-    if (!frame || frame.sessionId !== request.sessionId || frame.checkpoint !== request.checkpoint || !request.files.length) return stale
-    const reviewed: { repositoryId: string; path: string; version: string }[] = []
-    for (const { repositoryId, fileId, version } of request.files) {
-      const repository = frame.repositories.get(repositoryId)
-      const file = repository?.files.get(fileId)
-      if (!repository || !file || version !== file.version) return stale
-      reviewed.push({ repositoryId, path: file.path, version })
-      if (file.status === "renamed" && file.previous) reviewed.push({ repositoryId, path: file.previous, version: "deleted" })
-    }
+    if (!frame || frame.sessionId !== request.sessionId || frame.checkpoint !== request.checkpoint) return stale
     const finished: Required<FinishedReview>[] = []
-    for (const [id, files] of Map.groupBy(reviewed, file => file.repositoryId)) {
-      // SAFETY: each selected file was looked up in this same immutable frame above.
-      const repository = frame.repositories.get(id)!
-      // update-index silently removes a conflicting file or directory. It must
-      // not turn that implicit removal into a checkpoint for an unseen version.
-      const selected = new Set(files.map(file => file.path))
-      for (const path of repository.versions.keys()) {
-        for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) {
-          const parent = path.slice(0, i)
-          if (repository.versions.has(parent) && selected.has(parent) !== selected.has(path)) {
-            const missing = selected.has(parent) ? path : parent
-            return { ok: false, kind: "failed", error: `Open ${missing} and review both sides of this file and folder change together.` }
-          }
-        }
-      }
-      const saved = await repository.finish(files.map(({ path, version }) => ({ path, version })), signal)
-      if (!saved) return { ok: false, kind: "failed", error: "The reviewed files are too large to save together. Review fewer files at a time." }
-      finished.push({ ...saved, files: saved.files.map(file => ({ ...file, repositoryId: id })) })
+    for (const [repositoryId, repository] of frame.repositories) {
+      const saved = await repository.finish(signal)
+      if (!saved) return { ok: false, kind: "failed", error: "This review changes too many files to save." }
+      finished.push({ ...saved, files: saved.files.map(file => ({ ...file, repositoryId })) })
     }
     return { ok: true, value: { files: finished.flatMap(({ files }) => files), packs: finished.flatMap(({ packs }) => packs), points: finished.flatMap(({ points }) => points) } }
   }

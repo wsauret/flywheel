@@ -138,7 +138,7 @@ test("switching sessions cancels folders and ignores mutation replies from a pre
   client.close()
 })
 
-test("Finish uses only displayed versions and checkpoint; an older mutation reply cannot replace a newer push", async () => {
+test("Finish names only the shown snapshot and its checkpoint; an older mutation reply cannot replace a newer push", async () => {
   const sent: number[] = []
   const finished: Parameters<ReviewTransport["finish"]>[0][] = []
   const client = make({
@@ -146,17 +146,16 @@ test("Finish uses only displayed versions and checkpoint; an older mutation repl
     send: async ({ revision }) => { sent.push(revision); return ok(view(7)) },
   })
   await client.open("a")
-  const files = [{ repositoryId: "repo", fileId: "f", version: "seen" }]
   const refreshing = client.refresh()
   expect(client.state().frame?.snapshot).toBe("first")
-  expect((await client.finish(files)).ok).toBe(false)
+  expect((await client.finish()).ok).toBe(false)
   await refreshing
-  const finishing = client.finish(files)
+  const finishing = client.finish()
   client.receive(view(6))
   await finishing
   client.receive(view(4))
   await client.send()
-  expect(finished).toEqual([{ sessionId: "a", snapshot: "first", checkpoint: 3, files }])
+  expect(finished).toEqual([{ sessionId: "a", snapshot: "first", checkpoint: 3 }])
   expect(sent).toEqual([6])
   expect(client.state().view?.revision).toBe(7)
   client.close()

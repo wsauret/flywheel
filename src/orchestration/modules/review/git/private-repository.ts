@@ -146,5 +146,7 @@ export function environmentsOf(home: string, root: string, index: string, common
     all: { ...own, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates },
     /** Writes the objects of finished reviews. */
     reviewed: { ...own, GIT_OBJECT_DIRECTORY: reviewedObjects(home) },
+    /** Where Git names a pack of the objects of finished reviews, without its hash. */
+    reviewedPacks: join(reviewedObjects(home), "pack", "pack"),
   }
 }

@@ -164,7 +164,7 @@ export function createReviewModel(host: ReviewHost) {
     selecting: () => place.place().anchor !== undefined, inSpan: place.inSpan, markedPart: marked.partOf,
     comments: review.comments, drafts, outdated: review.outdated,
     target, text: review.text, overLimit: review.overLimit, attach: review.attach, save,
-    list, scope, hasReview: review.hasReview, busy: review.busy, finishable: review.finishable, viewed: column.viewedFile,
+    list, scope, hasReview: review.hasReview, busy: review.busy, canFinish: review.canFinish, viewed: column.viewedFile,
     sheet, send, openSend, showDraft,
     closeSheet: () => { setSheet(undefined) }, showKeys: () => { setSheet({ kind: "keys" }) },
     attachSheetScroll: (scroll: (by: number) => void) => { scrollSheet = scroll },

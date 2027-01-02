@@ -491,8 +491,10 @@
  *  what Review shows. An older runtime rejects the query.
  *  Version 147: the background row of a subagent that works carries `activeTime`, its active
  *  time so far. An older runtime sends only its start, which counts waits too.
+ *  Version 148: `review.finish` names only a snapshot and marks all that it holds. An older
+ *  runtime requires the list of files, and a newer one rejects it.
  */
-export const RUNTIME_PROTOCOL_VERSION = 147
+export const RUNTIME_PROTOCOL_VERSION = 148
 
 const RUNTIME_EVENT_HEARTBEAT_INTERVAL_MS = 5_000
 

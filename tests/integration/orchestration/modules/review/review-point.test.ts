@@ -1,9 +1,11 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { rmSync } from "node:fs"
+import { rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { resolveSessionDir } from "../../../../../src/infra/platform/files/paths.js"
 import type { Checkpoint } from "../../../../../src/orchestration/modules/review/git/checkpoint.js"
+import { NEW_FOLDER_FILES } from "../../../../../src/orchestration/modules/review/git/new-folders.js"
 import type { ReviewSource } from "../../../../../src/orchestration/modules/review/ownership.js"
+import type { ReviewScope } from "../../../../../src/protocol/modules/review/index.js"
 import { temporaryDirectories } from "../../../../helpers/directories.js"
 import { commit, empty, finished, git, reviewRepositories, sessionId, write } from "./_review-repository.js"
 
@@ -24,8 +26,8 @@ async function shows(review: Live, sources: readonly ReviewSource[], checkpoint:
   return frame.files.map(file => file.path)
 }
 
-async function finish(review: Live, sources: readonly ReviewSource[], checkpoint: Checkpoint, paths?: string[]): Promise<Checkpoint> {
-  const next = finished(checkpoint, await (await review.open(sources, checkpoint)).finish(paths))
+async function finish(review: Live, sources: readonly ReviewSource[], checkpoint: Checkpoint, scope?: ReviewScope): Promise<Checkpoint> {
+  const next = finished(checkpoint, await (await review.open(sources, checkpoint, scope)).finish())
   expect(next.points.size).toBe(1)
   return next
 }
@@ -53,24 +55,6 @@ describe("the changes since a finished review", () => {
     git(root, ["merge", "-q", "--ff-only", "mine"])
     const next = { ...mine, id: "mine:next", upstream: head, head }
     expect(await shows(review, [{ ...committed(mine, head), published: true }, next], checkpoint)).toEqual([])
-  })
-
-  test("still hold what was not shown or not selected, and what changed before Finish, also from an old publication", async () => {
-    const root = repository()
-    using review = live(root)
-    const head = commit(root, "Mine", { "old.txt": "mine\n", "seen.txt": "mine\n" })
-    const settled = { ...committed(review.source, head), published: true }
-    const sources = [settled, { ...review.source, id: "main:live", upstream: head, head }]
-    write(root, { "a.txt": "shown\n" })
-    const frame = await review.open(sources)
-    write(root, { "a.txt": "later\n", "late.txt": "mine\n" })
-    let checkpoint = finished(empty, await frame.finish(["a.txt", "seen.txt"]))
-    expect(await shows(review, sources, checkpoint)).toEqual(["a.txt", "late.txt", "old.txt"])
-    expect((await (await review.open(sources, checkpoint)).patch("a.txt")).text).toContain("-shown\n+later")
-    checkpoint = await finish(review, sources, checkpoint, ["late.txt"])
-    expect(await shows(review, sources, checkpoint)).toEqual(["a.txt", "old.txt"])
-    checkpoint = await finish(review, sources, checkpoint)
-    expect(await shows(review, sources, checkpoint)).toEqual([])
   })
 
   test("never hold the commits of others, also in a file that the session reviewed", async () => {
@@ -180,6 +164,86 @@ describe("the changes since a finished review", () => {
     expect((await next.patch("a.txt")).text).toContain("-theirs\n+mine again")
   })
 
+  test("hold nothing after Finish, also of folders, binary files and renames that no client opened, and then only a later edit", async () => {
+    const root = repository({ "a.txt": "one\n", "old.txt": "same\ncontent\nhere\n", "gone.txt": "one\n", "swap": "a file\n" })
+    using review = live(root)
+    const head = commit(root, "Mine", { "done.txt": "mine\n" })
+    const sources = [{ ...committed(review.source, head), published: true }, { ...review.source, id: "main:live", upstream: head, head }]
+    git(root, ["mv", "old.txt", "new.txt"])
+    for (const path of ["gone.txt", "swap"]) rmSync(join(root, path))
+    write(root, { "a.txt": "mine\n", "image.bin": "\0\x01", "swap/inside.txt": "now a folder\n" })
+    for (let i = 0; i < NEW_FOLDER_FILES; i++) write(root, { [`generated/${i}`]: `${i}\n` })
+    const frame = await review.open(sources)
+    expect(frame.folders).toMatchObject([{ path: "generated" }])
+    write(root, { "a.txt": "later\n" })
+    const checkpoint = finished(empty, await frame.finish())
+    expect(await shows(review, sources, checkpoint)).toEqual(["a.txt"])
+    expect((await (await review.open(sources, checkpoint)).patch("a.txt")).text).toContain("-mine\n+later")
+    expect(await shows(review, sources, await finish(review, sources, checkpoint))).toEqual([])
+  })
+
+  test("hold no edit that was there at Finish in a file that could not be separated", async () => {
+    const root = repository()
+    using review = live(root)
+    const mine = commit(root, "Mine", { "a.txt": "mine\n", "b.txt": "mine\n" })
+    const upstream = commit(root, "Theirs", { "a.txt": "theirs\n" })
+    const sources = [{ ...committed(review.source, mine), published: true }, { ...review.source, id: "main:live", upstream, head: upstream }]
+    write(root, { "a.txt": "mine again\n" })
+    expect(await shows(review, sources, empty)).toEqual(["b.txt"])
+    const checkpoint = await finish(review, sources, empty)
+    expect(await shows(review, sources, checkpoint)).toEqual([])
+    write(root, { "a.txt": "and again\n" })
+    expect(await shows(review, sources, checkpoint)).toEqual(["a.txt"])
+    expect((await (await review.open(sources, checkpoint)).patch("a.txt")).text).toContain("-mine again\n+and again")
+  })
+
+  test("hold nothing after Finish on all changes, also of an edit that was taken back since its review, with and without a usable point", async () => {
+    for (const divergent of [false, true]) {
+      const root = repository()
+      using review = live(root)
+      const sources = [review.source]
+      if (divergent) {
+        git(root, ["switch", "-q", "--orphan", "other"])
+        const head = commit(root, "Apart", { "apart.txt": "mine\n" })
+        git(root, ["switch", "-q", "main"])
+        sources.push({ ...review.source, id: "other", branch: "other", start: head, upstream: head, head, published: true })
+      }
+      write(root, { "a.txt": "mine\n", "b.txt": "mine\n" })
+      const first = await finish(review, sources, empty)
+      git(root, ["checkout", "-q", "--", "a.txt"])
+      write(root, { "b.txt": "more\n" })
+      expect(await shows(review, sources, first)).toEqual(["a.txt", "b.txt"])
+      const checkpoint = await finish(review, sources, first, "all")
+      expect(await shows(review, sources, checkpoint)).toEqual([])
+      expect((await review.open(sources, checkpoint, "all")).files.map(file => file.path)).toEqual(["b.txt"])
+    }
+  })
+
+  test("hold nothing after Finish of more than the store takes, and show a later change also after scratch eviction", async () => {
+    const root = repository()
+    using review = live(root)
+    write(root, { "a.txt": "mine\n" })
+    const large = crypto.getRandomValues(new Uint8Array(65_536))
+    writeFileSync(join(root, "large.bin"), Buffer.concat(Array.from({ length: 160 }, (_, i) => crypto.getRandomValues(large).with(0, i))))
+    const checkpoint = await finish(review, [review.source], empty)
+    const stored = [...checkpoint.points.values()].map(({ pack }) => pack?.content.bytes ?? Infinity)
+    expect(stored[0]).toBeLessThan(100_000)
+    const edit = async () => {
+      writeFileSync(join(root, "large.bin"), Buffer.concat([await Bun.file(join(root, "large.bin")).bytes(), Buffer.from("more")]))
+      const frame = await review.open([review.source], checkpoint)
+      return frame.files.map(({ path, status }) => [path, status])
+    }
+    expect(await shows(review, [review.source], checkpoint)).toEqual([])
+    await review.frames.dispose()
+    for (const head of new Bun.Glob("**/HEAD").scanSync({ cwd: review.stateDir, absolute: true })) rmSync(join(head, ".."), { recursive: true })
+    expect(await shows(review, [review.source], checkpoint)).toEqual([])
+    expect(await edit()).toEqual([["large.bin", "modified"]])
+    rmSync(resolveSessionDir(sessionId, review.stateDir), { recursive: true })
+    expect(await edit()).toEqual([["large.bin", "added"]])
+    write(root, { "a.txt": "more\n" })
+    expect((await (await review.open([review.source], checkpoint)).patch("a.txt")).text).toContain("-mine\n+more")
+  })
+
   test("never hold the files of others in a folder that took the place of a file that could not be separated", async () => {
     const root = repository({ d: "one\n", "a.txt": "one\n" })
     using review = live(root)
@@ -189,20 +253,6 @@ describe("the changes since a finished review", () => {
     const sources = [{ ...committed(review.source, mine), published: true }, { ...review.source, id: "main:live", upstream, head: upstream }]
     const checkpoint = await finish(review, sources, empty)
     expect(await shows(review, sources, checkpoint)).toEqual([])
-  })
-
-  test("still hold a change that was not selected, when others later take back the work that the session did on it since", async () => {
-    const root = repository()
-    using review = live(root)
-    const first = commit(root, "Mine", { "a.txt": "mine\n", "seen.txt": "mine\n" })
-    const settled = { ...committed(review.source, first), published: true }
-    const checkpoint = await finish(review, [settled, { ...review.source, id: "main:live", upstream: first, head: first }], empty, ["seen.txt"])
-    const second = commit(root, "Mine again", { "a.txt": "later\n" })
-    const upstream = commit(root, "Theirs", { "a.txt": "mine\n" })
-    const sources = [settled, { ...review.source, id: "main:second", upstream: first, head: second, commits: [second], published: true },
-      { ...review.source, id: "main:live", upstream, head: upstream }]
-    expect(await shows(review, sources, checkpoint)).toEqual(["a.txt"])
-    expect((await (await review.open(sources, checkpoint)).patch("a.txt")).text).toContain("-one\n-two\n-three\n+mine\n")
   })
 
   test("hold no reviewed work that the session did again after others reverted it, while the first branch is still open", async () => {

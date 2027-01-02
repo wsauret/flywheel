@@ -9,7 +9,7 @@ import { createReviewFrames } from "../../../../../src/orchestration/modules/rev
 import { createGitTotals } from "../../../../../src/orchestration/modules/review/git/totals.js"
 import type { FrameOptions } from "../../../../../src/orchestration/modules/review/git/trees.js"
 import type { ReviewSource } from "../../../../../src/orchestration/modules/review/ownership.js"
-import type { ReviewResult } from "../../../../../src/protocol/modules/review/index.js"
+import type { ReviewResult, ReviewScope } from "../../../../../src/protocol/modules/review/index.js"
 import { unguardedSpawnOwned } from "../../../../helpers/real-process-fixture.js"
 
 const { signal } = new AbortController()
@@ -91,9 +91,9 @@ export function reviewRepositories(temporaryDirectory: (prefix: string) => strin
       id: "main", repositoryId, checkout: root, commonDir: join(root, ".git"), branch: "main",
       ownerSessionId: sessionId, actorSessionId: sessionId, label: "Files", start: base, upstream: base, head: base, commits: [], published: false,
     }
-    async function open(sources: readonly ReviewSource[] = [source], checkpoint: Parameters<typeof frames.open>[2] = empty) {
+    async function open(sources: readonly ReviewSource[] = [source], checkpoint: Parameters<typeof frames.open>[2] = empty, scope?: ReviewScope) {
       calls = 0
-      const result = await frames.open(sessionId, sources, checkpoint, undefined, signal)
+      const result = await frames.open(sessionId, sources, checkpoint, scope, signal)
       if (!result.ok) throw new Error(result.error)
       const { snapshot, repositories, warnings, outdated } = result.value
       const listing = repositories[0]!
@@ -110,10 +110,7 @@ export function reviewRepositories(temporaryDirectory: (prefix: string) => strin
           if (!answer.ok) throw new Error(answer.error)
           return answer.value
         },
-        finish(paths = listing.files.map(item => item.path)) {
-          const selected = paths.map(path => ({ repositoryId, fileId: file(path).id, version: file(path).version }))
-          return frames.finish({ sessionId, snapshot, checkpoint: checkpoint.checkpoint, files: selected }, signal)
-        },
+        finish: () => frames.finish({ sessionId, snapshot, checkpoint: checkpoint.checkpoint }, signal),
       }
     }
     /** The Git subcommands that started since the last call. */

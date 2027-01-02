@@ -111,6 +111,8 @@ export type ReviewRepository = typeof repository.Type
 
 const frame = Schema.Struct({ snapshot: id, outdated: Schema.optionalKey(Schema.Array(id)), scope, checkpoint, repositories: Schema.Array(repository), warnings: Schema.Array(Schema.String) })
 export type ReviewFrame = typeof frame.Type
+/** Whether Finish has something to mark. */
+export const hasChanges = ({ repositories }: ReviewFrame) => repositories.some(({ files, folders }) => files.length > 0 || folders.length > 0)
 const patch = Schema.Struct({ text: Schema.String, cut: Schema.Boolean })
 export type ReviewPatch = typeof patch.Type
 
@@ -131,10 +133,7 @@ const target = { ...location, fileId: id }
 const filesInput = { ...read, scope: Schema.optionalKey(scope) }
 const folderInput = { ...read, ...location, folderId: id }
 const patchInput = { ...read, ...target, whole: Schema.optionalKey(Schema.Boolean) }
-const finishInput = {
-  ...session, snapshot: id, checkpoint,
-  files: Schema.Array(exactStruct(Schema.Struct({ repositoryId: id, fileId: id, version: id }))),
-}
+const finishInput = { ...session, snapshot: id, checkpoint }
 export type ReviewFilesRequest = Schema.Struct.Type<typeof filesInput>
 export type ReviewFolderRequest = Schema.Struct.Type<typeof folderInput>
 export type ReviewPatchRequest = Schema.Struct.Type<typeof patchInput>
@@ -157,7 +156,7 @@ const change = {
 }
 const cancelled = Schema.Union([Schema.Struct({ ok: Schema.Literal(true) }), Schema.Struct({ ok: Schema.Literal(false), error: Schema.String })])
 
-/** Git reads use opaque frame handles. Only Finish advances the checkpoint, for the supplied versions. */
+/** Git reads use opaque frame handles. Only Finish advances the checkpoint, for all that the named snapshot holds. */
 export const reviewProtocol = defineProtocolModule({
   id: "review",
   domains: [reviewDomain, reviewTotalsDomain],

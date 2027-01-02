@@ -41,7 +41,6 @@ export function mountReview(patch: string, pointer: "fine" | "coarse" = "fine") 
         actions: {
           snapshot: "shown", repositoryId: "repo", writing: false, locked: false,
           outdated: () => false,
-          displayed() {},
           load(file, _whole, accept) {
             accept({ ok: true, value: { text: files().find(f => f.path === file.path)!.patch, cut: false } })
             return () => {}
