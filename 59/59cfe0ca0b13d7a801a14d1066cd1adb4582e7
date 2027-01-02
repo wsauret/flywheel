@@ -1,0 +1,50 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 545-548
+src/infra/substrate/output/projector/structured-event-tool-results.ts
+  h_4b47e9e4a8b456 133-149,153-155
+src/orchestration/app-service/background/background-index.ts
+  h_4b47e9e4a8b456 26,41,71-73,387,399,629-633
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 246-247,292
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 500-501,503
+src/protocol/session/background-index-protocol-types.ts
+  h_4b47e9e4a8b456 59-61
+src/protocol/settings/color-contrast.ts
+  h_4b47e9e4a8b456 33-50
+src/tui/context/theme/readable-theme.ts
+  h_4b47e9e4a8b456 2,38-41,43,143-149
+src/tui/modals/background-modal.tsx
+  h_4b47e9e4a8b456 4,13,94,118,123-128,131-132,135,145-146
+tests/unit/orchestration/app-service/background/background-index.test.ts
+  h_4b47e9e4a8b456 167-211
+tests/unit/tui/context/theme/theme-contrast.test.ts
+  h_4b47e9e4a8b456 10,116-124,208-210
+tests/unit/tui/modals/background-modal.test.tsx
+  h_4b47e9e4a8b456 8,176-213
+webview/local/theme.test.ts
+  h_4b47e9e4a8b456 3,23-43
+webview/src/app/sheets/settings/appearance.test.ts
+  h_4b47e9e4a8b456 167-172
+webview/src/app/sheets/settings/theme-style.ts
+  h_4b47e9e4a8b456 4,70-71,78-79
+webview/src/app/sheets/workspace/agent-row.tsx
+  h_4b47e9e4a8b456 89
+webview/src/app/sheets/workspace/background-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 317-330
+webview/src/styles/sheets.css
+  h_4b47e9e4a8b456 502,504
+webview/src/styles/tokens.css
+  h_4b47e9e4a8b456 125-127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5959cfe0ca0b13d7a801a14d1066cd1adb4582e7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
