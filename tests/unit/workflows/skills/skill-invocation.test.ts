@@ -34,8 +34,6 @@ describe("assembleSkillInvocation", () => {
 
     expect(prompt).toContain("Reviewer Protocol");
     expect(prompt).toContain("Never union reviewer fixes or count reviewer agreement");
-    expect(prompt).toContain("## Remedy arbitration");
-    expect(prompt).toContain("Do not union reviewer fixes or count votes");
     expect(prompt).not.toContain("{{ref:");
     expect(prompt).toContain("Default: dispatch every chosen reviewer in parallel");
     expect(prompt).toContain("If the runtime continuation says the previous response stalled");

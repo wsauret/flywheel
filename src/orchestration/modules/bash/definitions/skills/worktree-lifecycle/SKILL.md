@@ -29,7 +29,7 @@ A check-only worktree is detached at one commit and exists only to run gates, fo
 
 ## Method
 
-1. Create or adopt the worktree and keep its ownership record current. Create a new worktree from a freshly fetched destination tip. In a new worktree, install dependencies from the lockfile before the first gate.
+1. Create or adopt the worktree and keep its ownership record current. Create a new worktree, or a plain branch, from a freshly fetched destination tip: name `<remote>/<branch>` as the start point, never the current checkout or a local branch. Then `git rev-list --count HEAD..<remote>/<branch>` must print 0. In a new worktree, install dependencies from the lockfile before the first gate.
 2. Keep work durable through commits or an explicit handoff before the owner exits.
 3. After a rebase with conflicts, compare the old and new commits with `git range-diff` and confirm that each change from the destination side in the conflicted files survives.
 4. Before final verification, fetch the destination and rebase onto its tip. When the base changed, run the gates again, because verification on the old base does not cover the rebased tree.

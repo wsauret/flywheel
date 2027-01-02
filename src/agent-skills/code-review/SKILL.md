@@ -1,6 +1,6 @@
 ---
 name: Code Review
-description: Review completed code over 1,500 changed lines, or a plan, with right-sized specialist agents.
+description: Review a PR the person asks about, a plan, or your own code over 1,500 changed lines, with right-sized agents.
 dependencies:
   - elegance-review-principles
 agents:
@@ -24,7 +24,7 @@ agents:
 
 Review a completed code change, or an implementation plan before code exists, against the request or settled design with a reviewer set sized to the actual target. This is the canonical review method after every implementation route, and for a plan that descends from a settled design.
 
-Each reviewer's read-only evidence and findings contract comes from the individual method it composes: `code-review-method` for `reviewer-code-*`, `plan-review` for `reviewer-plan-*`. This parent skill owns dispatch and synthesis. During review, do not edit target implementation files or dispatch agents to change them. Complete and synthesize the review first.
+Each reviewer's read-only evidence and findings contract comes from the individual method it composes: `code-review-method` for `reviewer-code-*`, `plan-review` for `reviewer-plan-*`. During review, do not edit target implementation files or dispatch agents to change them.
 
 Reviewer dispatch is mandatory for every target above the no-reviewer tier, and the one review of a diff above 1,500 changed lines is never skipped.
 
@@ -33,8 +33,18 @@ Reviewer dispatch is mandatory for every target above the no-reviewer tier, and 
 1. Read the request or settled design. Record required behavior, non-goals, constraints, acceptance criteria, and applicable project context paths. Find the authorities that bind the change: read the root instructions file and the instructions file or README nearest to each changed path, and follow each authority they name for the changed area. Skip a document marked superseded or draft. Record the binding authorities as project context paths. When the repository names none, the request or settled design is the only intent source; search no further. If no intent source exists, report that blocker instead of inventing intent. The target is a first draft: the implementation recorded where it deviated from the plan or assignment, and the dispatching agent revises it into the design after this review. Reviewers report; the dispatching agent decides acceptance.
 2. Get the actual diff. A directory listing, file list, or implementation report is not a diff. When branch diff data is unavailable or includes changes outside the target, use the current task's tracked changed files and tool write evidence, and state that limitation. For a plan target, read the complete plan instead.
 3. Read changed files where hunks hide context. Trace changed public surfaces through callers, imports, registrations, and tests. Inspect deletions for live paths whose logic disappeared rather than moved.
-4. Apply `elegance-review-principles` first and throughout. Additional specialist reviewers add constraints; they do not replace this method, severity model, or result contract.
+4. Apply `elegance-review-principles` first and throughout.
 5. List the target's material factual claims verbatim with their locations: version pins, artifact-content assertions, registry or feed availability, live-route statements, tool and file existence, and runtime-behavior premises the target depends on. Assign each claim to a selected reviewer; in the no-reviewer tier, verify each one yourself. Every claim ends with one verdict from the reviewer protocol's vocabulary, and the result states exactly what the evidence supports.
+
+{{if:bash}}
+### A pull request as the target
+
+- Record the head commit, and review a clean copy of the code at that commit. Read the head again before you report. When it moved, read the new changes and check each finding again.
+- Read the description, the reviews, the conversation, and every inline thread with its replies. Judge an old comment against the current head: a resolved thread does not prove a fix, and an outdated one can still be right. Do not repeat a point that someone already made.
+- A claim in the description or a comment is not proof, and neither is a check that did not run.
+- Return the findings as drafts with the file and line for each. Post only when the person asks. Then post one review, as comments only unless the person chose to approve or to request changes.
+- When the pull request changes only a few files and matches no reviewer trigger below, `reviewer-code-quality` alone replaces the standard tier.
+{{end}}
 
 ## Select the reviewer set
 
@@ -92,15 +102,13 @@ Failure must state a recognized principle, intended behavior, observed discrepan
 
 For `reviewer-uat`, provide changed paths without source content, acceptance criteria, and runnable verification commands. Do not ask it to write evidence into your scratchpad: it can write only in its own, and it returns evidence in its handoff.
 
-Investigate ambiguous runtime evidence within the review budget. If an acceptance criterion still cannot be verified, report the missing evidence and the narrowest command or probe attempted. Do not defer an unverified acceptance claim to the repair.
+If an acceptance criterion still cannot be verified, report the missing evidence and the narrowest command or probe attempted. Do not defer an unverified acceptance claim to the repair.
 
 {{ref:reviewer-protocol}}
 
 ## Synthesize
 
-Extract and validate every finding, then deduplicate by failure meaning rather than wording. Preserve the strongest concrete evidence and one complete failure statement.
-
-A reviewer hunts; it does not judge. Treat each finding as a lead, and give no weight to the severity, priority, or urgency that the reviewer assigned or to the size of its proposed fix. Rank each finding yourself: how a person or an external producer reaches the case, how often, what breaks, and what the fix costs against the intent. A real finding about a rare or unreachable case ranks low or is dropped, whatever the reviewer called it. Check a finding against the code only as far as your decision needs; one that would drive a large or risky change gets a focused look first.
+Treat each finding as a lead, and give no weight to the severity, priority, or urgency that the reviewer assigned or to the size of its proposed fix. Rank each finding yourself: how a person or an external producer reaches the case, how often, what breaks, and what the fix costs against the intent. A real finding about a rare or unreachable case ranks low or is dropped, whatever the reviewer called it. Check a finding against the code only as far as your decision needs; one that would drive a large or risky change gets a focused look first.
 
 Your ranking uses these severities:
 
@@ -108,11 +116,7 @@ Your ranking uses these severities:
 - **P2:** a concrete defect or structural debt that must be corrected now, including missing tests for changed behavior or an unsafe assumption with a real trigger.
 - **P3:** a bounded correctness or elegance improvement with concrete evidence.
 
-## Remedy arbitration
-
-Explicit requirements and verified correctness, security, data-integrity, performance, and runtime constraints are hard gates. Among remedies that satisfy those gates, choose the simplest feature-complete correction with the fewest owners, states, layers, abstractions, and failure branches.
-
-Do not union reviewer fixes or count votes. A reviewer's proposal that adds scope or a larger design earns no scope by itself: it needs a causal link to an approved outcome, in the smallest sufficient form.
+A reviewer's proposal that adds scope or a larger design earns no scope by itself: it needs a causal link to an approved outcome, in the smallest sufficient form.
 
 ## Drift arbitration
 
@@ -133,6 +137,6 @@ After the result, list under `Set aside:` each finding that a reviewer rated P1 
 
 P1 findings block acceptance. For a review-only request, report and stop without editing. When the original request authorizes implementation, resume that task after the review result is complete: fix the findings that your ranking keeps and verify each correction with the smallest complete check. A change gets one review. Verify the fixes instead of reviewing the change again. A correction that replaces the reviewed design, such as a reshape in the `design` skill, is a new change with its own review under the same size rule. A fix for a review finding is never such a correction.
 
-Group actionable findings by shared structural cause, not by file. Fix the structure once, then re-evaluate the remaining findings, which often dissolve. Do not apply reviewer fixes as isolated patches.
+Group actionable findings by shared structural cause, not by file. Fix the structure once, then re-evaluate the remaining findings, which often dissolve.
 
 {{ref:plan-review-orchestration}}
