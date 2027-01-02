@@ -532,7 +532,7 @@ Each session has one list of its subagents, workflows and commands, including th
 
 ## PI-INTERACTION-316: The Agents tab shows what needs attention
 
-The Agents tab is a chat overview even when only a question or pull request is present. It opens the next pending question and distinguishes pull requests reported by agents from links mentioned in the chat or its delegated work. A shared branch alone never adds a link.
+The Agents tab is a chat overview even when only a question or pull request is present. It opens the next pending question. It lists the pull requests that the chat or its delegated work opened, directly below the working agents. A pull request that is only mentioned, or that only shares the branch, is never listed.
 
 ## PI-INTERACTION-317: Watching shows what a chat will do later
 

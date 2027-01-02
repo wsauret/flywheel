@@ -95,6 +95,12 @@ function workGroups<Item>(items: readonly Item[], groupOf: (item: Item) => WorkG
   })
 }
 
+/** The Agents tab shows the pull requests directly below the working agents, so between these two parts (PI-INTERACTION-316). */
+export function aroundPullRequests(groups: WorkList<AgentEntry>["groups"]) {
+  const { above = [], below = [] } = Object.groupBy(groups, ({ kind }) => kind === "working" ? "above" : "below")
+  return { above, below }
+}
+
 export const isAgent = (row: BackgroundWorkRow): boolean => row.kind !== "command"
 
 const byStart = (a: BackgroundWorkRow, b: BackgroundWorkRow): number => a.startedAtMs - b.startedAtMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)

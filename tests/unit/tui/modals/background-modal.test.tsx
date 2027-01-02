@@ -86,16 +86,15 @@ async function mount(initial: readonly BackgroundWorkRow[], options: { width?: n
 
 describe("BackgroundModal", () => {
   it("keeps the selected agent when links arrive, previews three, and opens an older link", async () => {
-    using list = await mount([WORK[0]!], { width: 48, height: 40 })
+    using list = await mount([WORK[0]!, WORK[3]!, WORK[4]!], { width: 48, height: 40 })
     const pullRequests = [4, 3, 2, 1].map(n => ({
-      label: `acme/mobile#${n}`, url: `https://github.com/acme/mobile/pull/${n}`, source: n === 4 ? "Reported by agent" as const : "Mentioned" as const,
+      label: `acme/mobile#${n}`, url: `https://github.com/acme/mobile/pull/${n}`,
     }))
     list.setLinks({ pullRequests })
     await list.rendered.flush()
-    expect(list.screen()).toContain("Pull requests")
+    const order = () => list.body().filter((line) => /^(?:Working|Pull requests|Failed|Finished)|acme/.test(line.trim())).map((line) => line.trim())
+    expect(order()).toEqual(["Working 1", "Pull requests", "acme/mobile#4  ↗", "acme/mobile#3  ↗", "acme/mobile#2  ↗", "Failed 1", "Finished 1"])
     expect(list.screen()).toContain("> ● Build the new list")
-    expect(list.screen()).toContain("Reported by agent")
-    expect(list.screen()).toContain("Mentioned")
     expect(list.screen()).toContain("acme/mobile#2")
     expect(list.screen()).not.toContain("acme/mobile#1")
     await list.click("Show all 4")
@@ -107,7 +106,7 @@ describe("BackgroundModal", () => {
     await list.click("Show fewer")
     await list.press("up")
     expect(list.screen()).toContain("> acme/mobile#2")
-    list.setLinks({ pullRequests: [{ label: "acme/mobile#5", url: "https://github.com/acme/mobile/pull/5", source: "Mentioned" }, ...pullRequests] })
+    list.setLinks({ pullRequests: [{ label: "acme/mobile#5", url: "https://github.com/acme/mobile/pull/5" }, ...pullRequests] })
     await list.rendered.flush()
     expect(list.screen()).toContain("> acme/mobile#2")
     expect(list.screen()).toContain("Show fewer")
@@ -115,6 +114,11 @@ describe("BackgroundModal", () => {
     expect(list.urls.at(-1)).toBe("https://github.com/acme/mobile/pull/2")
     await list.click("Show fewer")
     expect(list.screen()).not.toContain("acme/mobile#2")
+    list.setRows([WORK[3]!, WORK[4]!])
+    await list.rendered.flush()
+    expect(order()).toEqual(["Pull requests", "acme/mobile#5  ↗", "acme/mobile#4  ↗", "acme/mobile#3  ↗", "Failed 1", "Finished 1"])
+    list.setRows([WORK[0]!])
+    await list.rendered.flush()
     await list.click("Build the new list")
     expect(list.opened).toEqual([{ kind: "session", sessionId: "build" }])
   })

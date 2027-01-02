@@ -82,7 +82,7 @@ describe("background index rows", () => {
     expect(header([ROWS[3]!])).toBeUndefined()
     expect(agentsHeader({ status: "ready", rows: [] }, undefined, true)?.label).toBe("Agents")
     const overview = Schema.decodeUnknownSync(SessionBackgroundWorkResultSchema, { onExcessProperty: "error" })({
-      snapshotPosition: 3, rows: [], pullRequests: [{ label: "acme/app#5", url: "https://github.com/acme/app/pull/5", source: "Mentioned" }],
+      snapshotPosition: 3, rows: [], pullRequests: [{ label: "acme/app#5", url: "https://github.com/acme/app/pull/5" }],
     })
     expect(agentsHeader({ status: "ready", ...overview })?.label).toBe("Agents")
     // The count of the session before stays, marked, until the index of the next one is read.
@@ -262,7 +262,7 @@ describe("background index readings", () => {
     server.counter.take()
 
     const finished = { ...ROWS[3]!, status: "completed" as const, durationMs: 2_000 }
-    const pullRequests = [{ label: "acme/app#1", source: "Mentioned", url: "https://github.com/acme/app/pull/1" }] as const
+    const pullRequests = [{ label: "acme/app#1", url: "https://github.com/acme/app/pull/1" }] as const
     await server.links({ kind: "background.links.updated", pullRequests })
     await server.updated("chat", finished)
     expect(server.state("chat")).toEqual({ status: "ready", rows: [finished], pullRequests })
@@ -355,7 +355,7 @@ describe("background index readings", () => {
     server.counter.take()
 
     server.setRows(ROWS)
-    const pullRequests = [{ label: "acme/app#1", source: "Mentioned", url: "https://github.com/acme/app/pull/1" }] as const
+    const pullRequests = [{ label: "acme/app#1", url: "https://github.com/acme/app/pull/1" }] as const
     await server.links({ kind: "background.links.updated", pullRequests })
     await server.overflowed("chat")
     expect(server.state("chat")).toMatchObject({ pullRequests })

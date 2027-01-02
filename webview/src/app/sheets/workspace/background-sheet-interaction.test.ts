@@ -97,10 +97,10 @@ test("a question alone opens the chat's dock and advances as questions settle", 
 
 test("Agents opens the newest three pull requests or all, keeping focus and the chat boundary", () => withSheet([], (mounted) => {
   const pullRequests = [4, 3, 2, 1].map(number => ({
-    label: `acme/mobile#${number}`, url: `https://github.com/acme/mobile/pull/${number}`, source: "Mentioned" as const,
+    label: `acme/mobile#${number}`, url: `https://github.com/acme/mobile/pull/${number}`,
   }))
   mounted.patch({ kind: "background.links.updated", pullRequests })
-  assert.match(mounted.text(), /Pull requests.*#4.*Mentioned.*#3.*#2/)
+  assert.match(mounted.text(), /Pull requests.*#4.*#3.*#2/)
   assert.doesNotMatch(mounted.text(), /#1|No agents/)
   assert.equal(mounted.listed(), true)
   mounted.click("Show all 4")
@@ -108,15 +108,14 @@ test("Agents opens the newest three pull requests or all, keeping focus and the 
   assert.deepEqual(mounted.links, ["https://github.com/acme/mobile/pull/1"])
   const link = mounted.button("acme/mobile#2")
   link.focus()
-  mounted.patch({ kind: "background.links.updated", pullRequests: pullRequests.map(row => ({ ...row, source: "Reported by agent" })) })
-  assert.equal(mounted.button("acme/mobile#2"), link)
+  mounted.patch({ kind: "background.links.updated", pullRequests: pullRequests.map(row => ({ ...row, label: row.label.replace("mobile", "phone") })) })
+  assert.equal(mounted.button("acme/phone#2"), link)
   assert.equal(link.ownerDocument.activeElement, link)
-  assert.match(link.textContent, /Reported by agent/)
   mounted.click("Show fewer")
   assert.doesNotMatch(mounted.text(), /#1/)
   link.focus()
   mounted.patch({ kind: "background.links.updated", pullRequests: [
-    { label: "acme/mobile#5", url: "https://github.com/acme/mobile/pull/5", source: "Mentioned" }, ...pullRequests,
+    { label: "acme/mobile#5", url: "https://github.com/acme/mobile/pull/5" }, ...pullRequests,
   ] })
   assert.equal(link.ownerDocument.activeElement === link, true, "a new link does not displace the focused third row")
   assert.match(mounted.text(), /#5.*Show fewer/)
@@ -125,6 +124,26 @@ test("Agents opens the newest three pull requests or all, keeping focus and the 
   assert.equal(mounted.links.length, 1)
   mounted.answer("next", [])
   assert.doesNotMatch(mounted.text(), /Pull requests/)
+}))
+
+test("pull requests stand directly below the working agents, and keep their nodes and the focus while agents change groups", () => withSheet([
+  REVIEWER, agent("Check", 230, "failed"), agent("Old", 10, "completed"),
+], async (mounted) => {
+  mounted.ask("Which layout?")
+  mounted.patch({ kind: "background.links.updated", pullRequests: [{ label: "acme/mobile#4", url: "https://github.com/acme/mobile/pull/4" }] })
+  assert.match(mounted.text(), /Needs you.*Working.*Pull requests/)
+  assert.deepEqual(mounted.outline(), ["[Working 1]", "Reviewer", "[Pull requestsacme/mobile#4]", "[Failed 1]", "Check", "[Finished 1]", "Old"])
+  const [link, reviewer] = [mounted.button("acme/mobile#4"), mounted.row("Reviewer")]
+  const same = (when: string) => assert.ok(mounted.button("acme/mobile#4") === link && mounted.row("Reviewer") === reviewer && link.ownerDocument.activeElement === link, when)
+  link.focus()
+  mounted.patch({ kind: "background.row.updated", row: { ...REVIEWER, status: "completed" } })
+  await mounted.ready()
+  assert.deepEqual(mounted.outline(), ["[Pull requestsacme/mobile#4]", "[Failed 1]", "Check", "[Finished 2]", "Reviewer", "Old"])
+  same("the last working agent finished")
+  mounted.patch({ kind: "background.row.updated", row: REVIEWER })
+  await mounted.ready()
+  assert.deepEqual(mounted.outline().slice(0, 3), ["[Working 1]", "Reviewer", "[Pull requestsacme/mobile#4]"])
+  same("the agent works again")
 }))
 
 test("a watch alone opens Agents for its owner and target, with live controls but no agent count", () => withSheet([], async (mounted) => {
