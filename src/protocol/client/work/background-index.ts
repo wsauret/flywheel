@@ -243,6 +243,8 @@ export interface AgentRowWords {
   readonly mark: BackgroundMark
   readonly kind: "Subagent" | "Workflow"
   readonly persona?: string
+  /** The first line of a completed subagent's result (PI-INTERACTION-336). */
+  readonly result?: string
   /** How far a workflow is, how long a finished subagent worked, or the state in words. */
   readonly state: string
   /** Whether the mark of the row already says all that `state` says. */
@@ -287,6 +289,7 @@ export function agentRowWords(row: BackgroundWorkRow, roles?: RoleAssignmentView
   return {
     mark, kind: "Subagent", plain,
     ...(row.persona === undefined ? {} : { persona: row.persona }),
+    ...(row.result === undefined ? {} : { result: row.result }),
     state: row.status === "completed" && ran !== undefined ? ran : [word, ...(ran === undefined ? [] : [ran])].join(" · "),
     ...(model === undefined ? {} : { model: modelSeatLabel({ model, effort, ...(runsFast ? { runsFast } : {}) }) }),
   }

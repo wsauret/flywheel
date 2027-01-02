@@ -30,6 +30,24 @@ export function rgbContrastRatio(first: RgbColor, second: RgbColor): number {
   return ratio(luminance(first, 255, 0.04045), luminance(second, 255, 0.04045))
 }
 
+/** `a` moved toward `b` by `amount` (0..1), in whole sRGB channels. */
+export function mixRgb(a: RgbColor, b: RgbColor, amount: number): RgbColor {
+  const channel = (x: number, y: number) => Math.round(x + (y - x) * amount)
+  return { r: channel(a.r, b.r), g: channel(a.g, b.g), b: channel(a.b, b.b) }
+}
+
+/** How far two steps of text brightness stand apart, as a contrast ratio. */
+const TEXT_STEP = 1.15
+
+/** The text step between `bright` and `dim`: `color`, moved only when it stands too close to one of them to read as a
+ *  step of its own. Both ends must be readable on the surface, and then the step is too. Ends with no room for a step
+ *  between them keep the distance to `bright`. */
+export function middleTextStep(color: RgbColor, bright: RgbColor, dim: RgbColor): RgbColor {
+  const apart = (end: RgbColor) => (candidate: RgbColor) => rgbContrastRatio(candidate, end) >= TEXT_STEP
+  const raised = correctContrast(color, apart(dim), amount => mixRgb(color, bright, amount), 0, 1)
+  return correctContrast(raised, apart(bright), amount => mixRgb(raised, dim, amount), 0, 1)
+}
+
 /**
  * Preserve a color that meets the caller's contrast policy; otherwise bisect its paint path 20 times.
  * The path must move monotonically from `start` toward a readable `end`. The caller owns gamut and hue constraints.

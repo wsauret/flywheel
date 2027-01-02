@@ -164,6 +164,12 @@ test("published themes keep readable controls, respect host colors and leave Wri
             assert.ok(rgbContrastRatio(read(fg), read(bg)) >= 4.5, `${name}: ${fg} on ${bg}`)
           }
         }
+        // An agent's row in the list: its name, its result, and its type, time and model, also under the pointer.
+        for (const bg of ["bg", "menu-bg", "list-hover"]) {
+          const on = (fg: string) => rgbContrastRatio(read(fg), read(bg))
+          const [title, result, facts] = [on("fg-strong"), on("fg-result"), on("fg-muted")]
+          assert.ok(title / result >= 1.14 && result / facts >= 1.14 && facts >= 4.5, `${name}: agent row on ${bg}: ${title} ${result} ${facts}`)
+        }
         // The phone's list: a ground darker than the page, a card lighter than that ground, and text that reads on both.
         const depth = (role: string) => rgbContrastRatio(read(role), { r: 0, g: 0, b: 0 })
         assert.ok(depth("list-ground") <= depth("bg") && depth("list-card") > depth("list-ground"), `${name}: list grounds`)

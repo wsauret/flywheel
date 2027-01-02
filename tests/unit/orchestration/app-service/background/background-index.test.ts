@@ -164,6 +164,51 @@ describe("the background index of a chat", () => {
     expect(await reviewer()).toMatchObject({ status: "completed", durationMs: 132_400 })
   })
 
+  test("a completed subagent states the first line of its result, and no other state or a new run states one", async () => {
+    const fixture = await chatWithWork()
+    const client = await follow(fixture)
+    const reviewer = async () => (await client.rows()).find((row) => row.id === "reviewer")!
+    const facts = createSessionFactWriter({ sessionId: "reviewer", writer: asAsyncEventWriter(fixture.store) })
+    const end = async (status: "completed" | "partial" | "failed", content: string, childRunId = "reviewer-run") => {
+      await facts.record(buildSubagentCompleted({ childRunId, status, isError: status === "failed", content, durationMs: 10 }))
+      return await reviewer()
+    }
+    const again = async (childRunId: string) => {
+      await fixture.subagentRun("reviewer", undefined, childRunId)
+      return await reviewer()
+    }
+    expect(await reviewer()).not.toHaveProperty("result")
+    // An interrupt and a resume come before the first end.
+    await facts.record(buildSubagentPaused({ childRunId: "reviewer-run", pausedBy: "person" }))
+    expect(await reviewer()).not.toHaveProperty("result")
+    await facts.record(buildSubagentResumed({ childRunId: "reviewer-run", authorizationId: "resume", continuation: 1 }))
+    const handoff = JSON.stringify({ summary: "## Result\n\nFixed **both** defects in `list.ts`. Changes are uncommitted.\n\n- more", files_modified: [] }, null, 2)
+    const line = "Fixed both defects in list.ts. Changes are uncommitted."
+    expect(await end("completed", handoff)).toMatchObject({ status: "completed", result: line })
+    const resumed = await again("run-2")
+    expect(resumed.status).toBe("running")
+    expect(resumed).not.toHaveProperty("result")
+    const failed = await end("failed", "It broke", "run-2")
+    expect(failed.status).toBe("failed")
+    expect(failed).not.toHaveProperty("result")
+    await again("run-3")
+    expect(await end("partial", handoff, "run-3")).not.toHaveProperty("result")
+    for (const [index, [content, result]] of ([
+      ["Plain text.\nSecond line", "Plain text."],
+      ["", undefined],
+      [JSON.stringify({ verdict: "pass" }, null, 2), undefined],
+      // The notice of messages that the agent never read follows its handoff, and a note on its contract leads it.
+      [`${handoff}\n\nMessages came back unread.`, line],
+      [`This handoff did not pass its contract.\n\n${handoff}`, line],
+      [JSON.stringify({ summary: "word ".repeat(9_000) }, null, 2), expect.stringMatching(/^word .{294}…$/)],
+    ] as const).entries()) {
+      await again(`run-next-${index}`)
+      const row = await end("completed", content, `run-next-${index}`)
+      expect([row.status, row.result]).toEqual(["completed", result])
+    }
+    facts.dispose()
+  })
+
   test("reads a child that waits on its parent as waiting on the parent, an interrupted child with a wait as interrupted, and a partial run as partial", async () => {
     const fixture = await chatWithWork()
     fixture.sessions.set("chat", { ...fixture.sessions.get("chat")!, children: ["reviewer", "finished", "paused", "budget"] })

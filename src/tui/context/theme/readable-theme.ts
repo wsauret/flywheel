@@ -1,5 +1,5 @@
 import { RGBA } from "@opentui/core"
-import { contrastRatio, correctContrast, TEXT_MINIMUM_CONTRAST } from "../../../protocol/settings/color-contrast.js"
+import { contrastRatio, correctContrast, middleTextStep, TEXT_MINIMUM_CONTRAST, type RgbColor } from "../../../protocol/settings/color-contrast.js"
 import { oklchToRgb, rgbToOklch } from "../../../protocol/settings/oklch.js"
 import type { TuiTheme } from "./tui-theme.js"
 
@@ -35,8 +35,12 @@ interface ReadabilityOptions {
   preserveReportedBody?: boolean
 }
 
+function channels(color: RGBA): RgbColor {
+  return { r: color.r * 255, g: color.g * 255, b: color.b * 255 }
+}
+
 function perceptual(color: RGBA) {
-  return rgbToOklch({ r: color.r * 255, g: color.g * 255, b: color.b * 255 })
+  return rgbToOklch(channels(color))
 }
 
 function paint(source: ReturnType<typeof perceptual>, l: number): RGBA {
@@ -134,6 +138,13 @@ export function readableTheme(original: TuiTheme, { hueSources = original, prese
     }
   }
   return theme
+}
+
+/** The color of a finished agent's result in the agents list: between its name in `textBright` and its facts in
+ *  `textMuted`. It is `text`, except in a theme whose `text` is almost as bright as `textBright`. */
+export function agentResultColor(theme: TuiTheme): RGBA {
+  const { r, g, b } = middleTextStep(channels(theme.text), channels(theme.textBright), channels(theme.textMuted))
+  return RGBA.fromInts(Math.round(r), Math.round(g), Math.round(b))
 }
 
 /** An opaque, readable subdued view. Fills and non-text decoration remain unchanged. */

@@ -86,6 +86,7 @@ export function AgentRow(props: { readonly entry: AgentEntry; readonly waiting: 
         <WorkMark mark={mark()} label={MARK_LABELS[mark()]} />
         <span class="agent-row-text">
           <span class="agent-row-title">{row().title}</span>
+          <Show when={words().result}>{result => <span class="agent-row-result">{result()}</span>}</Show>
           <span class="agent-row-detail">{detail()}</span>
           <Show when={words().parts}>{parts =>
             <span class="agent-row-bar" aria-hidden="true"><Index each={parts()}>{part => <span data-part={part()} />}</Index></span>

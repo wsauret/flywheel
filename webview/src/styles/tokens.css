@@ -122,6 +122,9 @@
   /* The strongest text: a title that the person must act on, and a screen's
      own title. */
   --fw-fg-strong: color-mix(in srgb, var(--fw-fg) 18%, white);
+  /* What a finished agent handed over, in the agents list: between its name in
+     the strongest text and its facts in the muted one. */
+  --fw-fg-result: color-mix(in srgb, var(--fw-fg) 80%, var(--fw-fg-muted));
   /* The phone's session list: a ground one step below the chat that slides
      over it, and the card that lifts rows from that ground. */
   --fw-list-ground: color-mix(in srgb, var(--fw-bg) 84%, black);

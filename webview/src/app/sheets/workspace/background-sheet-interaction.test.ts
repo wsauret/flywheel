@@ -314,6 +314,20 @@ test("a workflow's module names what the runtime admits on its row", () => {
   })
 })
 
+test("a finished agent's row shows its result between its name and its facts, and loses it when the agent works again", () => withSheet([
+  agent("Done", 200, "completed", { persona: "Ship", durationMs: 194_000, model: "opus", effort: "low", result: "Published one commit." }), agent("Silent", 190, "completed"),
+], (mounted) => {
+  const text = mounted.part("Done", "agent-row-text")
+  const parts = () => text.children.flatMap((part) => part.properties.class ?? [])
+  assert.deepEqual(parts(), ["agent-row-title", "agent-row-result", "agent-row-detail"])
+  assert.equal(mounted.part("Done", "agent-row-result").children.length, 1)
+  assert.match(mounted.text(), /DonePublished one commit\.Subagent · Ship · 3m 14s · opus low/)
+  assert.throws(() => mounted.part("Silent", "agent-row-result"))
+  mounted.patch({ kind: "background.row.updated", row: agent("Done", 200, "running", { persona: "Ship" }) })
+  assert.equal(mounted.part("Done", "agent-row-text"), text)
+  assert.deepEqual(parts(), ["agent-row-title", "agent-row-detail"])
+}))
+
 test("a running child's row follows the model that serves it, fast included, in the same row", () => withSheet([{ ...REVIEWER, roleSessionId: "Reviewer" }], (mounted) => {
   const detail = mounted.part("Reviewer", "agent-row-detail")
   mounted.serve("Reviewer", { model: "gpt-7", effort: "high", speed: "fast", runsFast: true })

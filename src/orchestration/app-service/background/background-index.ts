@@ -23,6 +23,7 @@
 import { MAX_STATE_PAGE_ROWS, CorruptEventRowError, type AsyncEventStateReadSurface } from "../../../infra/substrate/store/event-store-types.js"
 import { Log } from "../../../infra/diagnostics/log.js"
 import { loggedOperation } from "../../../infra/diagnostics/operation-log.js"
+import { agentResultText } from "../../../infra/substrate/output/projector/structured-event-tool-results.js"
 import { subagentDisplayLabel } from "../../../infra/substrate/output/tools/detail-helpers.js"
 import { containSessionReads } from "../../../infra/substrate/session-read-containment.js"
 import { endWasSeen, type BackgroundCommandRecord } from "../../../infra/substrate/runtime-facts/runtime-fact-types.js"
@@ -37,6 +38,7 @@ import { loadQueueSnapshotFromReader } from "../../../workflows/vm/recovery/work
 import { readWorkflowStatees } from "../../../workflows/view/view-store.js"
 import { isBackgroundScript } from "../../session/control/background-work/background-scripts.js"
 import { readBackgroundCommands, readBackgroundCommandsOfEach } from "../../session/runtime-facts/background-index-projection.js"
+import { finalMessageFirstLine } from "../../session/control/chat-turn-stops.js"
 import { childCallOf } from "../../session/control/chat-session-run-evidence.js"
 import { awaitsContinuation, startsNextAgent } from "../../session/control/owed-work.js"
 import { subagentSessionActions } from "../../session/control/messaging/child-session-run-evidence.js"
@@ -66,6 +68,9 @@ const CHILDREN_PER_READ = 32
 const WORKFLOWS_AT_ONCE = 8
 /** The agents of one workflow whose conversations are read at once, for the same reason. */
 const AGENTS_AT_ONCE = 8
+/** How much of a result is read for its first line. A result can hold 100 KB and a list hundreds of them, and the
+ *  Markdown of a text is read whole. */
+const RESULT_HEAD_CHARACTERS = 1_000
 
 export interface BackgroundIndexDeps {
   /** The project store, which holds the facts every row comes from. */
@@ -379,6 +384,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
       const run = work.status === "fulfilled" ? work.value.runs.at(-1) : undefined
       const persona = run && subagentDisplayLabel({ persona: run.agentType, fork: run.fork })
       const served = live?.model !== undefined ? live : run
+      const result = status === "completed" && run?.result !== undefined ? resultLine(run.result) : ""
       return {
         id: childId,
         kind: child.kind,
@@ -390,6 +396,7 @@ export function createBackgroundIndex(deps: BackgroundIndexDeps): BackgroundInde
         status,
         ...(durationMs === undefined ? {} : { durationMs }),
         ...(activeTime === undefined ? {} : { activeTime }),
+        ...(result === "" ? {} : { result }),
         ...(persona ? { persona } : {}),
         ...(served?.model === undefined ? {} : { model: served.model, ...(served.effort === undefined ? {} : { effort: served.effort }) }),
         ...(live?.roleSessionId === undefined ? {} : { roleSessionId: live.roleSessionId }),
@@ -617,6 +624,11 @@ function commandRow(sessionId: string, record: BackgroundCommandRecord, held: bo
     durationMs: Math.max(0, record.settledAtMs - record.startedAtMs),
     ...(record.exitCode === undefined ? {} : { exitCode: record.exitCode }),
   }
+}
+
+/** The first line of a completed run's result (PI-INTERACTION-336), empty when it says nothing to a person. */
+function resultLine(result: string): string {
+  return finalMessageFirstLine((agentResultText(result) ?? "").slice(0, RESULT_HEAD_CHARACTERS))
 }
 
 /** What a child reads as while its run history does not read. */

@@ -542,6 +542,10 @@ Watching in Agents shows each watch, its owner, status, instructions and stoppin
 
 The Agents tab groups its rows under Working, Failed, Unfinished and Finished, and hides an empty group. Working holds agents that run or wait on their parent. Unfinished holds interrupted and partial agents, which can resume. Finished holds completed and canceled agents, newest first, and a long Finished group shows its newest agents with a control that shows the rest. A child stays under its parent, and both stand in the first of these groups that either one belongs to.
 
+## PI-INTERACTION-336: A finished agent's row shows its result
+
+In the agents list, the row of a finished subagent shows the first line of its result under its name, in at most two lines. The name is the brightest text of the row, the result is dimmer, and the type, time and model are the dimmest. All three stay readable in every theme.
+
 ## PI-INTERACTION-327: The Commands tab shows running commands first
 
 The Commands tab groups its rows under Working and Finished, with the headings and counts of the Agents tab, and hides an empty group. Working holds the running commands in start order. Finished holds every command that ended, in any way, newest first, and each row states its own outcome. A command that ends moves to Finished with its open output, and the highlight or the focus stays on it. In the terminal, a long list ends with a control that shows the older commands.

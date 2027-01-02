@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { useTheme } from "@tui/context/theme"
+import { agentResultColor } from "@tui/context/theme/readable-theme"
 import { useModalDimensions } from "@tui/components/modal/use-modal-dimensions"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Match, Show, Switch, type Accessor } from "solid-js"
@@ -9,7 +10,7 @@ import { useListSelectionReveal } from "../components/modal/scroll/use-list-sele
 import { BACKGROUND_TABS, type BackgroundTab } from "../../protocol/client/work/background-index.js"
 import type { BackgroundWorkRow } from "../../protocol/session/background-index-protocol-types.js"
 import { MODAL_FRAME_HORIZONTAL_INSET, ModalFrame } from "../components/modal/modal-frame.js"
-import { displayWidth, useWrappedLineCount } from "../terminal/text.js"
+import { displayWidth, truncateToWidth, useWrappedLineCount, wrapToWidth } from "../terminal/text.js"
 import { agentsFooter, commandsFooter, MODAL_CONTROL_COPY, MODAL_FRAME_WIDTHS } from "../components/modal/modal-copy.js"
 import { ModalFooter } from "../components/modal/modal-footer.js"
 import { useHoverHighlight } from "../components/controls/use-hover-highlight.js"
@@ -90,6 +91,7 @@ export function BackgroundModal(props: BackgroundModalProps) {
     reservedRows: RESERVED_ROWS, footerVariants: () => MODAL_CONTROL_COPY.background.map((row) => [row]),
   })
   const contentWidth = () => modalWidth() - MODAL_FRAME_HORIZONTAL_INSET
+  const resultColor = createMemo(() => agentResultColor(theme))
   const footer = createMemo(() => {
     const view = props.view(props.tab)
     const item = view.rows[view.cursor]
@@ -113,17 +115,24 @@ export function BackgroundModal(props: BackgroundModalProps) {
     return Math.max(1, listMaxHeight() - (questionLines - footerLines()))
   }
 
-  /** An agent: its title and its facts beside the line that joins it to its parent. */
+  /** An agent: its title, its result and its facts beside the line that joins it to its parent. */
   function Agent(row: { readonly item: Extract<BackgroundListRow, { kind: "agent" }>; readonly selected: boolean }) {
     const wide = () => contentWidth() >= WIDE_CONTENT
     const stateWidth = () => wide() ? Math.floor(contentWidth() * STATE_COLUMN_SHARE) : 0
     const titleWidth = () => Math.max(1, contentWidth() - stateWidth() - RAIL_WIDTH * row.item.entry.rails.length - 2 * MARK_WIDTH - 1)
+    const result = createMemo((): readonly string[] => {
+      const text = row.item.words.result
+      if (text === undefined) return []
+      const [first = "", ...rest] = wrapToWidth(text, titleWidth())
+      return rest.length === 0 ? [first] : [first, truncateToWidth(rest.join(" "), titleWidth(), "…")]
+    })
     const facts = createMemo((): readonly string[] => {
       const { kind, persona, state, failed, active, model } = row.item.words
-      const lines = wide() ? [[kind, persona, failed, active, model]] : [[kind, persona, state, failed], [active, model]]
+      // The result takes the room that the model had on a line of its own.
+      const lines = wide() ? [[kind, persona, failed, active, model]] : result().length > 0 ? [[kind, persona, state, model]] : [[kind, persona, state, failed], [active, model]]
       return lines.map((parts) => parts.filter((part) => part !== undefined).join(" · ")).filter(Boolean)
     })
-    const height = createMemo(() => [row.item.entry.row.title, ...facts()].reduce((lines, text) => lines + wrappedLineCount(text, titleWidth()), 0))
+    const height = createMemo(() => [row.item.entry.row.title, ...facts()].reduce((lines, text) => lines + wrappedLineCount(text, titleWidth()), result().length))
     const rails = () => Array.from({ length: height() }, (_, line) => row.item.entry.rails.map((rail) => RAILS[rail][line === 0 ? 0 : 1]).join("")).join("\n")
     const mark = () => row.item.words.mark
     return <>
@@ -133,7 +142,8 @@ export function BackgroundModal(props: BackgroundModalProps) {
         <Show when={row.item.entry.opens}><text selectable={false} fg={theme.textMuted}>{Array.from({ length: height() - 1 }, () => "│").join("\n")}</text></Show>
       </box>
       <box flexDirection="column" flexShrink={0} width={titleWidth()}>
-        <text selectable={false} fg={theme.text} attributes={row.selected ? BOLD : undefined} wrapMode="word">{row.item.entry.row.title}</text>
+        <text selectable={false} fg={result().length > 0 ? theme.textBright : theme.text} attributes={row.selected ? BOLD : undefined} wrapMode="word">{row.item.entry.row.title}</text>
+        <Show when={result().length > 0}><text selectable={false} fg={resultColor()} wrapMode="none">{result().join("\n")}</text></Show>
         <For each={facts()}>{(line) => <text selectable={false} fg={theme.textMuted} wrapMode="word">{line}</text>}</For>
       </box>
       <Show when={wide()}><text selectable={false} fg={theme.textMuted} width={stateWidth()} flexShrink={0} wrapMode="word">{row.item.words.state}</text></Show>

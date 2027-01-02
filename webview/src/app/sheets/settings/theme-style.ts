@@ -1,7 +1,7 @@
 import { createMemo, createSignal, onCleanup, type Accessor } from "solid-js"
 import { projectColors } from "../../../../../src/protocol/settings/project-colors.js"
 import { namedTheme, THEMES } from "../../../../../src/protocol/settings/themes.js"
-import { correctContrast, rgbContrastRatio, TEXT_MINIMUM_CONTRAST, type RgbColor } from "../../../../../src/protocol/settings/color-contrast.js"
+import { correctContrast, middleTextStep, mixRgb as mix, rgbContrastRatio, TEXT_MINIMUM_CONTRAST, type RgbColor } from "../../../../../src/protocol/settings/color-contrast.js"
 
 type Palette = Exclude<(typeof THEMES)[keyof typeof THEMES], "system">
 type Mode = "light" | "dark"
@@ -14,11 +14,6 @@ interface RoleColors {
 }
 const black = { r: 0, g: 0, b: 0 }
 const white = { r: 255, g: 255, b: 255 }
-
-function mix(a: RgbColor, b: RgbColor, amount: number): RgbColor {
-  const channel = (x: number, y: number) => Math.round(x + (y - x) * amount)
-  return { r: channel(a.r, b.r), g: channel(a.g, b.g), b: channel(a.b, b.b) }
-}
 
 function hex({ r, g, b }: RgbColor): string {
   return `#${[r, g, b].map(n => n.toString(16).padStart(2, "0")).join("")}`
@@ -72,13 +67,16 @@ function palette(source: Palette, mode: Mode) {
   }
   const accent = text("primary")
   const fg = text("text")
+  const muted = text("textMuted")
+  const strong = mix(fg, ink, 0.82)
   // The steps that tokens.css and each host's light set take from their own ground.
   const listGround = mix(bg, black, ink === white ? 0.16 : 0.06)
   const number = text("chatCodeNumber")
   const warning = text("warning")
   const error = text("error")
   return {
-    bg, fg, "fg-muted": text("textMuted"), "fg-prose": mix(fg, ink, 0.35), "fg-strong": mix(fg, ink, 0.82),
+    bg, fg, "fg-muted": muted, "fg-prose": mix(fg, ink, 0.35), "fg-strong": strong,
+    "fg-result": middleTextStep(mix(fg, muted, 0.2), strong, muted),
     "list-ground": listGround, "list-card": ink === white ? mix(listGround, fg, 0.10) : mix(listGround, white, 0.72),
     accent, "accent-fg": pole(accent), "accent-hover": mix(accent, ink, 0.15),
     secondary: raised, "secondary-hover": hover, "list-hover": hover,

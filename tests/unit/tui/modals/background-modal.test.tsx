@@ -5,6 +5,7 @@ import { createSignal } from "solid-js"
 import type { BackgroundLinks, BackgroundWorkRow } from "../../../../src/protocol/session/background-index-protocol-types.js"
 import type { BackgroundTab } from "../../../../src/protocol/client/work/background-index.js"
 import { useBackgroundModal, type BackgroundModalHook } from "../../../../src/tui/hooks/overlays/modals/use-background-modal.js"
+import { contrastRatio } from "../../../../src/protocol/settings/color-contrast.js"
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
 import { runtimeDispatch } from "../../../helpers/runtime-dispatch.js"
 
@@ -169,6 +170,44 @@ describe("BackgroundModal", () => {
       expect(list.span("Verify on Windows")!.attributes & BOLD).toBe(0)
       expect(list.span("Build the new list")!.bg.equals(list.span("Verify on Windows")!.bg)).toBe(false)
       expect(list.span(">")?.fg.equals(theme.primary)).toBe(true)
+    }
+  })
+
+  it("a finished agent's row shows its result under its name in at most two lines, with its model on the line of its type and time", async () => {
+    const rows = [
+      agent("parent", "Ship the list", "completed", 3, { persona: "Ship", model: "opus", effort: "low", durationMs: 194_000, result: "Published one commit to the main branch. No newer remote work was present, and every one of the checks passed again." }),
+      agent("nested", "Check", "completed", 2, { parentRowId: "parent", model: "opus", effort: "low", durationMs: 5_000, result: "All passed." }),
+      agent("none", "No result", "completed", 1, { persona: "General", model: "opus", effort: "low", durationMs: 5_000 }),
+    ]
+    using narrow = await mount(rows, { width: 48, height: 40 })
+    expect(narrow.body().slice(1, 12)).toEqual([
+      "Finished 3",
+      "> ✓ Ship the list",
+      "  │ Published one commit to the main",
+      "  │ branch. No newer remote work was pre…",
+      "  │ Subagent · Ship · 3m 14s · opus low",
+      "  └─ ✓ Check",
+      "       All passed.",
+      "       Subagent · 5s · opus low",
+      "  ✓ No result",
+      "    Subagent · General · 5s",
+      "    opus low",
+    ])
+    using wide = await mount(rows)
+    expect(wide.body().slice(2, 6)).toEqual([
+      "> ✓ Ship the list                                  3m 14s",
+      "  │ Published one commit to the main branch. No",
+      "  │ newer remote work was present, and every one o…",
+      "  │ Subagent · Ship · opus low",
+    ])
+    for (const mode of ["dark", "light"] as const) {
+      using list = await mount(rows, { mode })
+      const on = (text: string) => { const span = list.span(text)!; return contrastRatio(span.fg, span.bg) }
+      const steps = [on("Ship the list"), on("Published one"), on("Subagent · Ship")]
+      expect(steps).toEqual(steps.toSorted((a, b) => b - a))
+      expect(steps.at(-1)).toBeGreaterThanOrEqual(4.5)
+      expect(list.span("Ship the list")?.fg.equals(list.theme().textBright)).toBe(true)
+      expect(list.span("No result")?.fg.equals(list.theme().text)).toBe(true)
     }
   })
 

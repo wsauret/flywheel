@@ -130,16 +130,29 @@ function agentPartial(details: unknown): boolean {
   return asRecord(details)?.partial === true;
 }
 
+/** A handoff as `boundHandoff` prints it. A note on its contract can stand before it, and the notice of messages that
+ *  the agent never read after it. */
+const PRINTED_HANDOFF = /^\{\n[\s\S]*?\n\}$/m;
+
+function handoffRecord(content: string | undefined): ReturnType<typeof asRecord> {
+  if (content === undefined) return undefined;
+  try { return asRecord(JSON.parse(content)); } catch { return undefined; }
+}
+
+/** What an agent's result says to a person: the summary of its handoff, or its text when it ended without one.
+ *  Undefined for a handoff without a summary, such as an answer that a script reads. */
+export function agentResultText(content: string): string | undefined {
+  const handoff = handoffRecord(content) ?? handoffRecord(PRINTED_HANDOFF.exec(content)?.[0]);
+  if (handoff === undefined) return redactSecrets(sanitizeExternalText(content));
+  return typeof handoff.summary === "string" ? sanitizeExternalText(handoff.summary) : undefined;
+}
+
 /** A dispatch can return a handoff object or plain assistant text. A partial
  *  run without a handoff states the first sentence of its own text. */
 export function agentResultSummary(content: string | undefined, partial = false): string | undefined {
-  if (content === undefined) return undefined;
-  let value: unknown;
-  try { value = JSON.parse(content); } catch {
-    return partial ? summaryLine(redactSecrets(sanitizeExternalText(content))) : undefined;
-  }
-  const summary = asRecord(value)?.summary;
-  return typeof summary === "string" ? summaryLine(sanitizeExternalText(summary)) : undefined;
+  if (content === undefined || (!partial && handoffRecord(content) === undefined)) return undefined;
+  const text = agentResultText(content);
+  return text === undefined ? undefined : summaryLine(text);
 }
 
 function extractResultText(content: LlmToolOutputPart[] | undefined): string | undefined {

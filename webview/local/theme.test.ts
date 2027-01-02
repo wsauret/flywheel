@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { mixRgb, rgbContrastRatio } from "../../src/protocol/settings/color-contrast.js"
 
 // Comments go first: an assignment quoted or commented out in prose sets nothing.
 const declarations = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "")
@@ -18,6 +19,27 @@ function literalPaletteNames(css: string): Set<string> {
   }
   return names
 }
+
+test("an agent's row reads in three steps on the host's own colors, also under the pointer", () => {
+  const light = theme.match(/@media \(prefers-color-scheme: light\) \{([\s\S]*)\n\}/)?.[1] ?? ""
+  for (const [scheme, css, ink] of [["dark", tokens, 255], ["light", light, 0]] as const) {
+    const read = (name: string) => {
+      const hex = css.match(new RegExp(`--fw-${name}: #([0-9a-f]{6});`))?.[1]
+      assert.ok(hex, `${scheme} --fw-${name}`)
+      const value = Number.parseInt(hex, 16)
+      return { r: value >> 16, g: (value >> 8) & 255, b: value & 255 }
+    }
+    const share = (name: string, source: string) => Number(source.match(new RegExp(`--fw-${name}: color-mix\\(in srgb, var\\(--fw-fg\\) (\\d+)%`))?.[1]) / 100
+    const [fg, muted] = [read("fg"), read("fg-muted")]
+    const strong = mixRgb({ r: ink, g: ink, b: ink }, fg, share("fg-strong", css))
+    const result = mixRgb(muted, fg, share("fg-result", tokens))
+    for (const ground of ["host-bg", "menu-bg", "list-hover"]) {
+      const on = (color: typeof fg) => rgbContrastRatio(color, read(ground))
+      const [title, middle, facts] = [on(strong), on(result), on(muted)]
+      assert.ok(title / middle >= 1.15 && middle / facts >= 1.15 && facts >= 4.5, `${scheme} on ${ground}: ${title} ${middle} ${facts}`)
+    }
+  }
+})
 
 test("the light set restates every literal colour of the dark default, so no dark value reaches a light ground", () => {
   assert.deepEqual([...literalPaletteNames(`

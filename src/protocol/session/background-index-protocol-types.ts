@@ -56,6 +56,9 @@ export const BackgroundWorkRowSchema = Schema.Struct({
   /** The typed place Open displays. A workflow aggregate is never a session. */
   target: Schema.optionalKey(BackgroundWorkTargetSchema),
   status: Schema.Literals(BACKGROUND_WORK_STATUSES),
+  /** The first line of what a completed subagent handed over, as plain text. Absent in every other state, and when its
+   *  result says nothing to a person. */
+  result: Schema.optionalKey(Schema.NonEmptyString),
   /** The persona of a subagent's newest run, as a client shows it. */
   persona: Schema.optionalKey(Schema.String),
   /** The model of a subagent: the one its newest run started with, or the

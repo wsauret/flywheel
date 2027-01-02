@@ -7,7 +7,7 @@ import { generateSystemTheme } from "../../../../../src/tui/context/theme/system
 import { rgbToOklab, type RgbColor } from "../../../../../src/protocol/settings/oklab.js"
 import { RGBA } from "@opentui/core"
 import { rgbToOklch } from "../../../../../src/protocol/settings/oklch.js"
-import { subduedTheme } from "../../../../../src/tui/context/theme/readable-theme.js"
+import { agentResultColor, subduedTheme } from "../../../../../src/tui/context/theme/readable-theme.js"
 import flywheelTheme from "../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }
 import githubTheme from "../../../../../src/protocol/settings/themes/github.json" with { type: "json" }
 import { THEMES } from "../../../../../src/protocol/settings/themes.js"
@@ -113,6 +113,15 @@ describe("built-in theme contrast", () => {
             expect(contrastRatio(theme.textSubtle, theme[surface]), `${themeName}/${mode}/${view} muted hierarchy`)
               .toBeGreaterThanOrEqual(contrastRatio(theme.textMuted, theme[surface]))
           }
+          // An agent's row: its name, its result, and its type, time and model, plain and selected (PI-INTERACTION-336).
+          // The list is never subdued.
+          const result = agentResultColor(theme)
+          for (const surface of view === "normal" ? ["background", "backgroundElement"] as const : []) {
+            const on = (color: RGBA) => contrastRatio(color, theme[surface])
+            const [name, middle, facts] = [on(theme.textBright), on(result), on(theme.textMuted)]
+            expect(Math.min(name / middle, middle / facts), `${themeName}/${mode}/${view} agent row steps on ${surface}`).toBeGreaterThanOrEqual(1.14)
+            expect(facts, `${themeName}/${mode}/${view} agent row facts on ${surface}`).toBeGreaterThanOrEqual(4.5)
+          }
           for (const pair of RENDERED_PAIRS) {
             const foreground = theme[pair.foreground]
             const background = theme[pair.background]
@@ -196,6 +205,9 @@ describe("system theme contrast", () => {
       expect(lightnessStep(theme, "backgroundDrawer", "backgroundDrawerSelected"), "list to selected row").toBeGreaterThanOrEqual(0.03)
       for (const view of [theme, subduedTheme(theme)]) {
         checkProjectColors(view)
+        for (const surface of ["background", "backgroundElement"] as const) {
+          expect(contrastRatio(agentResultColor(view), view[surface]), `agent result on ${surface}`).toBeGreaterThanOrEqual(4.5)
+        }
         for (const pair of RENDERED_PAIRS) {
           const foregroundColor = view[pair.foreground]
           const backgroundColor = view[pair.background]

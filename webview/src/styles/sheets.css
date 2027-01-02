@@ -499,7 +499,9 @@
 .agent-row-text { flex: 1 1 auto; min-width: 0; padding-block: var(--fw-s2); }
 .agent-row-title, .agent-row-detail { display: block; line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }
 .agent-row-title { color: var(--fw-fg-strong); font-size: var(--agent-title); font-weight: 500; }
+.agent-row-title:has(+ .agent-row-result) { font-weight: 600; }
 .agent-row-detail { color: var(--fw-fg-muted); font-size: var(--fw-text-sm); }
+.agent-row-result { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-block: 1px; color: var(--fw-fg-result); font-size: var(--fw-text-sm); line-height: var(--fw-leading-tight); overflow-wrap: anywhere; }
 .agent-row-bar { display: flex; gap: 3px; margin-top: var(--fw-s1); }
 .agent-row-bar > span { flex: 0 1 26px; min-width: 0; height: 4px; border-radius: var(--fw-radius-pill); background: color-mix(in srgb, var(--fw-fg) 18%, transparent); }
 .agent-row-bar > [data-part="done"] { background: var(--fw-success); }
