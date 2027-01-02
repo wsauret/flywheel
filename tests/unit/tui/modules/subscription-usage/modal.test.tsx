@@ -153,7 +153,7 @@ describe("Usage account browser", () => {
       expect(result.captureCharFrame()).toContain("long.account.name@...")
     } finally { result.renderer.destroy() }
   })
-  it("colors only the full window, and keeps a stale rail reading a warning", async () => {
+  it("shows a full window in the rail without coloring a partial one, and keeps a stale rail reading a warning", async () => {
     const source = fixtures.usageAccounts.sources[0]
     if (source?.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
     const observation = { ...source.observation, metrics: [fixtures.usageMetric("primary_window", "5-hour limit", 1)] }
@@ -171,12 +171,27 @@ describe("Usage account browser", () => {
         ] },
       }] })
       await result.renderOnce()
-      expect(span("21% used")?.fg.equals(theme.textMuted)).toBe(true)
+      expect(span("100% used")?.fg.equals(theme.error)).toBe(true)
+      expect(span("5-hour limit  21% used")?.fg.equals(theme.success)).toBe(true)
       expect(span("Weekly limit  100% used")?.fg.equals(theme.error)).toBe(true)
       setProps("accounts", { ...accounts, sources: [{ ...source, observation: { ...observation, providerStatus: "exhausted", state: "stale", message: "Provider data is stale" } }] })
       await result.renderOnce()
       expect(span("100% used")?.fg.equals(theme.warning)).toBe(true)
       expect(result.captureCharFrame()).toContain("Provider data is stale")
+    } finally { result.renderer.destroy() }
+  })
+  it("shows a warned weekly window in the rail without coloring the 5-hour window", async () => {
+    const source = fixtures.usageAccounts.sources[0]
+    if (source?.kind !== "subscription" || source.observation.state !== "supported") throw new Error("Expected a supported subscription")
+    const { result } = await renderUsage({ accounts: { ...fixtures.usageAccounts, sources: [{ ...source, observation: { ...source.observation, providerStatus: "warning", metrics: [
+      { ...fixtures.usageMetric("rolling5h", "5-hour limit", 0.0001), providerStatus: "ok" },
+      { ...fixtures.usageMetric("weekly7d", "Weekly limit", 0.8423, 1), providerStatus: "warning" },
+    ] } }] } })
+    const theme = resolveTheme(flywheelTheme, "dark")
+    const span = (text: string) => result.captureSpans().lines.flatMap((line) => line.spans).find((part) => part.text.trim() === text)
+    try {
+      expect(span("84% used")?.fg.equals(theme.warning)).toBe(true)
+      expect(span("5-hour limit  0% used")?.fg.equals(theme.success)).toBe(true)
     } finally { result.renderer.destroy() }
   })
   it("colors the full Flywheel count cap without changing the provider status", async () => {

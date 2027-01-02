@@ -7,7 +7,8 @@ import { displayWidth, shareWidth, truncateToWidth } from "@tui/terminal/text"
 import { BOLD } from "@tui/terminal/text-attributes"
 import { createEffect, createMemo, For, Index, type JSX, on, onCleanup, Show, untrack } from "solid-js"
 import type { SubscriptionUsageMetric } from "../../../infra/providers/llm/usage/subscription-usage.js"
-import { INCOMPLETE_USAGE, capFor, capNote, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, formatUsageValue, formatUsagePercent, historySeries, PAY_PER_USE, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, spendAmounts, usageCountTotal, usageFraction, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageHeldFrom, usageResetWaits, usageStatusLine, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, activityLines, consentStatus, shortDate, spendDetail, spendRows, windowActivity, type SpendRow, USAGE_HISTORY_RANGES, accountLogins, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageSpendResult, type UsageSubscriptionObservation, spendAmounts, USAGE_COMMAND_NAME, type UsageReadFailure, type UsageStatusLine, usageHeldFrom, usageResetWaits, usageStatusLine } from "../../../protocol/modules/subscription-usage.js"
+import { capFor, capNote, formatUsageValue, formatUsagePercent, headlineWindow, historySeries, PAY_PER_USE, prepaidBalances, spendSeries, type HistorySeries, isDetailWindow, usageCountTotal, usageFraction, usageResetText, usageWindowTone } from "../../../protocol/modules/subscription-usage/windows.js"
 
 import { progressBar } from "../../components/charts/progress-bar.js"
 import { sparkline } from "../../components/charts/sparkline.js"
@@ -270,13 +271,12 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "showDe
       element.scrollTo(preceding.reduce((rows, source) => rows + RAIL_ITEM_ROWS + Number(accounts.has(source.sourceId)), 0))
     })
   }
-  // The first window is the headline, even if a different window has exhausted included quota.
   const RailItem = (item: { source: UsageAccountSource }) => {
     const current = () => item.source.sourceId === selected()?.sourceId
     const reading = createMemo(() => {
       const source = item.source
       const observation = accountObservation(source)
-      const metric = observation?.metrics.toSorted((left, right) => left.rank - right.rank)[0]
+      const metric = headlineWindow(source, now())
       if (observation === undefined || metric === undefined) {
         return {
           text: source.kind === "metered" ? meteredStatus(source.observation) : observationStatus(source.observation),
@@ -285,7 +285,7 @@ function AccountsView(props: Pick<UsageModalProps, "accounts" | "auth" | "showDe
       }
       const cap = capFor(source, metric)
       const fraction = usageFraction(metric, cap)
-      const tone = usageWindowTone(metric, fraction, observation.providerStatus)
+      const tone = usageWindowTone(metric, fraction)
       return {
         text: fraction === undefined ? metricText(metric, cap) : `${formatUsagePercent(fraction)} used`,
         color: observation.state !== "supported" ? observationColor(theme, observation) : tone === "error" ? theme.error : tone === "warn" ? theme.warning : theme.textMuted,

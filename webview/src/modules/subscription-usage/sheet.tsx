@@ -6,7 +6,8 @@ import { Key } from "@solid-primitives/keyed"
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
 import { explainedByConnection } from "../../../../src/protocol/client/runtime/connection-failures.js"
 import { createReading, type HeldReading } from "../../client/reading/create-reading.js"
-import { INCOMPLETE_USAGE, PAY_PER_USE, activityLines, shortDate, spendDetail, spendRows, windowActivity, USAGE_HISTORY_RANGES, accountLogins, spendAmounts, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageMutationResult, type UsageReadFailure, type UsageSpendResult, historySeries, spendSeries, type HistorySeries, USAGE_COMMAND_NAME, createUsageLedgerWatch, usageAuthOf, usageHeldFrom, usageResetWaits, usageStatusLine } from "../../../../src/protocol/modules/subscription-usage.js"
+import { INCOMPLETE_USAGE, activityLines, shortDate, spendDetail, spendRows, windowActivity, USAGE_HISTORY_RANGES, accountLogins, spendAmounts, type UsageAccountSource, type UsageAccountsResult, type UsageHistoryRange, type UsageHistoryResult, type UsageMutationResult, type UsageReadFailure, type UsageSpendResult, USAGE_COMMAND_NAME, createUsageLedgerWatch, usageAuthOf, usageHeldFrom, usageResetWaits, usageStatusLine } from "../../../../src/protocol/modules/subscription-usage.js"
+import { PAY_PER_USE, historySeries, spendSeries, type HistorySeries } from "../../../../src/protocol/modules/subscription-usage/windows.js"
 import { actionKey } from "../../client/action-key.js"
 import { describeFailure } from "../../client/format/failure-message.js"
 
@@ -205,7 +206,7 @@ export function UsageSheet(props: { readonly initialView?: "accounts" | "spend" 
             <Key each={sources()} by="sourceId">
               {(source) => {
                 const open = () => openSource()?.sourceId === source().sourceId
-                const reading = () => accountStatus(source())
+                const reading = () => accountStatus(source(), now())
                 return (
                   <div class="usage-account" classList={{ open: open() }}>
                     <SheetRow label={source().label} expanded={open()} detail={accountSubtitle(source(), auth(), logins().has(source().sourceId))} value={<span classList={{ [`tone-${reading().tone ?? "plain"}`]: true }}>{reading().text}</span>} onClick={() => toggle(source().sourceId)} />

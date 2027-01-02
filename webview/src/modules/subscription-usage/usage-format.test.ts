@@ -14,7 +14,7 @@ type Value = NonNullable<Metric["used"]>
 const exact = { provenance: "provider", precision: "exact" } as const
 const count = (value: number, unit: string): Value => ({ kind: "count", value, unit, ...exact })
 const money = (value: number, currency: string): Value => ({ kind: "money", value, currency, ...exact })
-const metric = (label: string, values: Partial<Pick<Metric, "used" | "limit" | "remaining" | "usedFraction">> = {}): Metric =>
+const metric = (label: string, values: Partial<Pick<Metric, "used" | "limit" | "remaining" | "usedFraction" | "rank" | "providerStatus">> = {}): Metric =>
   ({ metricKey: label.toLowerCase(), label, scope: { kind: "account" }, rank: 0, timing: { kind: "unavailable" }, ...values })
 
 describe("describeMetric", () => {
@@ -46,36 +46,36 @@ const subscription = (observation: Subscription["observation"]): Subscription =>
 })
 
 describe("accountStatus", () => {
-  test("a banked reset does not displace the first window's use or provider warning", () => {
+  test("a banked reset does not displace the fullest window's use or its warning", () => {
     const source = {
       ...subscription({ state: "supported", providerStatus: "warning", observedAtMs: 0, metrics: [
-        { ...metric("Monthly", { usedFraction: 0.1 }), rank: 1 },
-        metric("Weekly", { usedFraction: 0.9 }),
+        metric("Monthly", { usedFraction: 0.1, rank: 1, providerStatus: "ok" }),
+        metric("Weekly", { usedFraction: 0.9, providerStatus: "warning" }),
       ], spendSources: [] }),
       bankedResets: { availableCount: 1, credits: [{ expiresAtMs: 3 * 86_400_000 }] },
     }
-    assert.deepEqual(accountStatus(source), { text: "90% used", tone: "warn" })
+    assert.deepEqual(accountStatus(source, 0), { text: "90% used", tone: "warn" })
     assert.equal(providerNotice(source), undefined)
   })
 
   test("sign-out warns, but a failed reading reports the provider's error", () => {
-    assert.deepEqual(accountStatus(subscription({ state: "expired-auth" })), { text: "Expired", tone: "warn" })
+    assert.deepEqual(accountStatus(subscription({ state: "expired-auth" }), 0), { text: "Expired", tone: "warn" })
     const failed = subscription({ state: "failure", message: "request failed" })
-    assert.deepEqual(accountStatus(failed), { text: "Reading failed", tone: "error" })
+    assert.deepEqual(accountStatus(failed, 0), { text: "Reading failed", tone: "error" })
     assert.deepEqual(providerNotice(failed), { label: "Reading failed", detail: "request failed", tone: "error" })
   })
 
   test("a metered account is metered, with its route beneath and never its id", () => {
     const source: UsageAccountSource = { kind: "metered", sourceId: "3a091b88", providerId: "anthropic", label: "Anthropic", active: true, activity: { state: "ledger-unavailable" }, spendMode: "direct_api" }
-    assert.deepEqual(accountStatus(source), { text: "Pay per use" })
+    assert.deepEqual(accountStatus(source, 0), { text: "Pay per use" })
     assert.equal(accountSubtitle(source, undefined), "Direct API")
   })
 
   test("a metered key whose provider reports a balance reads as what is left, or that none is left", () => {
     const keyed = (observation: NonNullable<Extract<UsageAccountSource, { kind: "metered" }>["observation"]>): UsageAccountSource => ({ kind: "metered", sourceId: "4b1a", providerId: "deepseek", label: "DeepSeek", active: true, activity: { state: "ledger-unavailable" }, spendMode: "direct_api", observation })
-    assert.deepEqual(accountStatus(keyed({ state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [], spendSources: [{ kind: "prepaid", availability: "funded", remaining: money(20, "USD") }] })), { text: `${(20).toLocaleString(undefined, { style: "currency", currency: "USD" })} left` })
-    assert.deepEqual(accountStatus(keyed({ state: "supported", providerStatus: "exhausted", observedAtMs: 0, metrics: [], spendSources: [{ kind: "prepaid", availability: "empty" }] })), { text: "No balance left", tone: "error" })
-    assert.deepEqual(accountStatus(keyed({ state: "failure", message: "boom" })), { text: "Reading failed", tone: "error" })
+    assert.deepEqual(accountStatus(keyed({ state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [], spendSources: [{ kind: "prepaid", availability: "funded", remaining: money(20, "USD") }] }), 0), { text: `${(20).toLocaleString(undefined, { style: "currency", currency: "USD" })} left` })
+    assert.deepEqual(accountStatus(keyed({ state: "supported", providerStatus: "exhausted", observedAtMs: 0, metrics: [], spendSources: [{ kind: "prepaid", availability: "empty" }] }), 0), { text: "No balance left", tone: "error" })
+    assert.deepEqual(accountStatus(keyed({ state: "failure", message: "boom" }), 0), { text: "Reading failed", tone: "error" })
   })
 
   test("a metered key with several balances reads as the first in its row and lists every one in its detail, under the provider's notice", () => {
@@ -84,7 +84,7 @@ describe("accountStatus", () => {
       { kind: "prepaid", availability: "funded", remaining: money(1234.5, "CNY") },
       { kind: "prepaid", availability: "funded", remaining: money(20, "USD") },
     ] } }
-    assert.deepEqual(accountStatus(source), { text: left(1234.5, "CNY"), tone: "warn" })
+    assert.deepEqual(accountStatus(source, 0), { text: left(1234.5, "CNY"), tone: "warn" })
     assert.deepEqual(prepaidBalanceLines(source), [{ label: left(1234.5, "CNY"), tone: "warn" }, { label: left(20, "USD"), tone: "warn" }])
     assert.deepEqual(providerNotice(source), { label: "Stale reading", detail: "older reading", tone: "warn" })
   })
@@ -97,29 +97,39 @@ describe("metricBars", () => {
       { ...metric("Spark primary", { usedFraction: 0 }), detail: true },
       { ...metric("Spark secondary", { usedFraction: 0 }), detail: true },
     ], spendSources: [] })
-    assert.deepEqual(accountStatus(source), { text: "100% used", tone: "error" })
+    assert.deepEqual(accountStatus(source, 0), { text: "100% used", tone: "error" })
     assert.deepEqual(metricBars(source, 0, false), [{ metricKey: "weekly", label: "Weekly", reading: "100% used", fraction: 1, note: "Resets in 5 hours", tone: "error" }])
     assert.equal(detailMetricCount(source), 2)
     assert.deepEqual(metricBars(source, 0, true).map(bar => bar.label), ["Weekly", "Spark primary", "Spark secondary"])
   })
 
-  test("a full secondary window does not color a partial primary window", () => {
-    const source = subscription({ state: "supported", providerStatus: "exhausted", observedAtMs: 0, metrics: [
-      metric("Primary", { usedFraction: 0.21 }),
-      metric("Secondary", { usedFraction: 1 }),
+  test("a warned weekly window sets the row's reading and color without coloring the 5-hour window", () => {
+    const warned = subscription({ state: "supported", providerStatus: "warning", observedAtMs: 0, metrics: [
+      metric("5-hour", { usedFraction: 0.0001, providerStatus: "ok" }),
+      metric("Weekly", { usedFraction: 0.8423, rank: 1, providerStatus: "warning" }),
     ], spendSources: [] })
-    assert.deepEqual(accountStatus(source), { text: "21% used" })
-    assert.deepEqual(metricBars(source, 0, false).map(({ reading, tone }) => [reading, tone]), [["21% used", undefined], ["100% used", "error"]])
+    assert.deepEqual(accountStatus(warned, 0), { text: "84% used", tone: "warn" })
+    assert.deepEqual(metricBars(warned, 0, false).map(({ reading, tone }) => [reading, tone]), [["0% used", undefined], ["84% used", "warn"]])
+  })
+
+  test("a full monthly window sets the row's reading and color without coloring the windows before it", () => {
+    const full = subscription({ state: "supported", providerStatus: "exhausted", observedAtMs: 0, metrics: [
+      metric("Rolling", { usedFraction: 0, providerStatus: "ok" }),
+      metric("Weekly", { usedFraction: 0.94, rank: 1, providerStatus: "ok" }),
+      metric("Monthly", { usedFraction: 1, rank: 2, providerStatus: "exhausted" }),
+    ], spendSources: [] })
+    assert.deepEqual(accountStatus(full, 0), { text: "100% used", tone: "error" })
+    assert.deepEqual(metricBars(full, 0, false).map(({ reading, tone }) => [reading, tone]), [["0% used", undefined], ["94% used", undefined], ["100% used", "error"]])
   })
 
   test("a Flywheel cap colors the count reading only when it is full and current", () => {
     const observation = { state: "supported", providerStatus: "ok", observedAtMs: 0, metrics: [metric("Credits", { used: count(1000, "credits") })], spendSources: [] } as const
-    assert.deepEqual(accountStatus(subscription(observation)), { text: `${(1000).toLocaleString()} credits used` })
+    assert.deepEqual(accountStatus(subscription(observation), 0), { text: `${(1000).toLocaleString()} credits used` })
     const source = { ...subscription(observation), allowanceCap: { metricKey: "credits", value: 1000 } }
-    assert.deepEqual(accountStatus(source), { text: "100% used", tone: "error" })
+    assert.deepEqual(accountStatus(source, 0), { text: "100% used", tone: "error" })
     assert.deepEqual(metricBars(source, 0, false).map(({ reading, tone, note }) => [reading, tone, note]), [["100% used", "error", "Flywheel cap"]])
     const retained = { ...source, observation: { ...observation, state: "stale" as const, providerStatus: "exhausted" as const } }
-    assert.deepEqual(accountStatus(retained), { text: "100% used", tone: "warn" })
+    assert.deepEqual(accountStatus(retained, 0), { text: "100% used", tone: "warn" })
   })
 })
 

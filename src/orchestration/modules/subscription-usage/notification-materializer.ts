@@ -4,7 +4,7 @@ import type { HostedMethods } from "../../../infra/process/workers/worker-method
 import type { SubscriptionUsageAccountRef } from "../../../infra/providers/llm/usage/usage-authority.js";
 import type { ServedUsageAuthority } from "../../../infra/providers/llm/usage/usage-authority-host.js";
 import type { NotificationEpisodeInput } from "../../../infra/substrate/events/notification-episode.js";
-import { usageResetSpan } from "../../../protocol/modules/subscription-usage.js";
+import { usageResetSpan } from "../../../protocol/modules/subscription-usage/windows.js";
 import { createBackgroundLane } from "../../../infra/diagnostics/operation-log.js";
 import type { OperationLogger } from "../../../infra/diagnostics/operation-log.js";
 

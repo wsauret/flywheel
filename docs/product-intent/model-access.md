@@ -168,7 +168,11 @@ Usage is one view with Accounts, Spend, and History a tap apart. A line beside t
 
 ## PI-MODEL-052: Usage account rows fit each account's provider
 
-An Anthropic subscription account's headline shows its weekly all-models usage window, and its details show the five-hour window and each weekly per-model window under the model's name. ChatGPT per-model windows stay hidden until the person asks for them. A Claude usage-only enterprise account reads as a metered account, with no provider allowance or usage windows, only what Flywheel tracked and billed. No account row shows an internal account id.
+An Anthropic subscription account's details show its weekly all-models usage window, its five-hour window, and each weekly per-model window under the model's name. ChatGPT per-model windows stay hidden until the person asks for them. A Claude usage-only enterprise account reads as a metered account, with no provider allowance or usage windows, only what Flywheel tracked and billed. No account row shows an internal account id.
+
+## PI-MODEL-124: A closed account row shows its fullest window
+
+In Usage, a subscription account's headline shows the highest used share among its usage windows that cover the whole account, in that window's own color. A window whose reset time has passed does not count while another one runs. A limit for one model or feature does not set the headline of an account that reports an account-wide window.
 
 ## PI-MODEL-104: A full allowance shows as exhausted
 

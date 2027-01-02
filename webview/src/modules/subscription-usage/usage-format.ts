@@ -1,6 +1,7 @@
 import { AUTH_READINGS } from "../../../../src/protocol/client/auth/auth-status-state.js"
 import type { RuntimeAuthView } from "../../../../src/protocol/auth/auth-status-protocol-types.js"
-import { capFor, capNote, consentStatus, formatUsageValue, formatUsagePercent, isDetailWindow, prepaidBalances, usageCountTotal, usageFraction, usageResetText, usageWindowTone, type UsageAccountSource, type UsageHistorySource } from "../../../../src/protocol/modules/subscription-usage.js"
+import { consentStatus, type UsageAccountSource, type UsageHistorySource } from "../../../../src/protocol/modules/subscription-usage.js"
+import { capFor, capNote, formatUsageValue, formatUsagePercent, headlineWindow, isDetailWindow, prepaidBalances, usageCountTotal, usageFraction, usageResetText, usageWindowTone } from "../../../../src/protocol/modules/subscription-usage/windows.js"
 import { firstReadWords } from "../../../../src/protocol/runtime/reading.js"
 
 /** Usage, in words a sheet can show.
@@ -92,11 +93,12 @@ function observedTone(observation: Extract<Subscription["observation"], { metric
   return observation.providerStatus === "exhausted" ? "error" : observation.providerStatus === "warning" || observation.state !== "supported" ? "warn" : undefined
 }
 
-/** The one reading a list row carries: how much of the first window is
- *  used, else why there is no reading. A banked reset is the open account's
- *  business, so every subscription row reads the same way. A metered key has
- *  no allowance: its reading is the balance its provider reports, if any. */
-export function accountStatus(source: UsageAccountSource): AccountStatus {
+/** The one reading a list row carries: how much of its
+ *  headline window is used, in that window's color, else why there is no
+ *  reading. A banked reset is the open account's business, so every
+ *  subscription row reads the same way. A metered key has no allowance: its
+ *  reading is the balance its provider reports, if any. */
+export function accountStatus(source: UsageAccountSource, now: number): AccountStatus {
   if (source.kind === "metered") {
     const observation = source.observation
     if (observation === undefined) return { text: "Pay per use" }
@@ -105,12 +107,12 @@ export function accountStatus(source: UsageAccountSource): AccountStatus {
     return { text: prepaidBalances(observation)[0] ?? "Pay per use", ...(tone === undefined ? {} : { tone }) }
   }
   const observation = source.observation
-  const [first] = observedMetrics(source)
-  if (!("metrics" in observation) || first === undefined) return stateStatus(observation)
-  const cap = capFor(source, first)
-  const fraction = usageFraction(first, cap)
-  const tone = observation.state === "supported" ? usageWindowTone(first, fraction, observation.providerStatus) : stateStatus(observation).tone
-  return { text: metricReading(first, cap, fraction), ...(tone === undefined ? {} : { tone }) }
+  const headline = headlineWindow(source, now)
+  if (!("metrics" in observation) || headline === undefined) return stateStatus(observation)
+  const cap = capFor(source, headline)
+  const fraction = usageFraction(headline, cap)
+  const tone = observation.state === "supported" ? usageWindowTone(headline, fraction) : stateStatus(observation).tone
+  return { text: metricReading(headline, cap, fraction), ...(tone === undefined ? {} : { tone }) }
 }
 
 /** What sits under an account's name: its plan, who it is signed in as, and
@@ -152,12 +154,10 @@ export interface MetricBar {
   readonly tone?: UsageTone
 }
 
-type ProviderStatus = UsageHistorySource["providerStatus"]
-
-function barFor(metric: UsageMetric, cap: number | undefined, now: number, status: ProviderStatus): MetricBar {
+function barFor(metric: UsageMetric, cap: number | undefined, now: number): MetricBar {
   const fraction = usageFraction(metric, cap)
   const note = joined([usageResetText(metric, now), capNote(metric, cap)])
-  const tone = usageWindowTone(metric, fraction, status)
+  const tone = usageWindowTone(metric, fraction)
   return {
     metricKey: metric.metricKey,
     label: metric.label,
@@ -169,9 +169,7 @@ function barFor(metric: UsageMetric, cap: number | undefined, now: number, statu
 }
 
 export function metricBars(source: UsageAccountSource, now: number, showDetail: boolean): readonly MetricBar[] {
-  if (source.kind !== "subscription" || !("metrics" in source.observation)) return []
-  const status = source.observation.providerStatus
   return observedMetrics(source)
     .filter((metric) => showDetail || !isDetailWindow(metric))
-    .map((metric) => barFor(metric, capFor(source, metric), now, status))
+    .map((metric) => barFor(metric, capFor(source, metric), now))
 }

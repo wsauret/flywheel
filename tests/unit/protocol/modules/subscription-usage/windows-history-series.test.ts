@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 
-import { type UsageHistorySource, historySeries, spendSeries } from "../../../../src/protocol/modules/subscription-usage.js"
+import type { UsageHistorySource } from "../../../../../src/protocol/modules/subscription-usage.js"
+import { historySeries, spendSeries } from "../../../../../src/protocol/modules/subscription-usage/windows.js"
 
 
 /** The one rule both clients draw history from: the windows the provider
@@ -31,7 +32,7 @@ describe("historySeries", () => {
     expect(series?.peak).toBe("90% peak")
   })
 
-  test("keeps a partial window below 100% and neutral beside a full window", () => {
+  test("keeps a partial window below 100% and neutral beside a full or a warned one", () => {
     const primary = metric("Primary", "primary", 0.999)
     const secondary = metric("Secondary", "secondary", 1, 1)
     const metrics = [primary, secondary]
@@ -40,6 +41,8 @@ describe("historySeries", () => {
       ["<100% used", "<100% peak", undefined],
       ["100% used", "100% peak", "error"],
     ])
+    const warned = [{ ...primary, providerStatus: "ok" as const }, { ...metric("Secondary", "secondary", 0.84, 1), providerStatus: "warning" as const }]
+    expect(historySeries(source({ latest: warned, peak: warned, providerStatus: "warning" }), false).map(({ tone }) => tone)).toEqual([undefined, "warn"])
   })
 
   test("drops a key the provider no longer reports and a window that saw no use, keeping the first window", () => {
