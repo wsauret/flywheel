@@ -251,6 +251,13 @@ export type FrontendActivity = "absent" | "idle" | "awaiting_user" | "waiting" |
 export function isActiveActivity(activity: FrontendActivity | undefined): boolean {
   return activity === "waiting" || activity === "thinking" || activity === "generating" || activity === "executing_tools"
 }
+
+/** True from the first delta of a response until it ends or its tools run. An agent's status then names this activity,
+ *  over its newest call and over what its environment waits for. */
+export function isRespondingActivity(activity: FrontendActivity | undefined): activity is "thinking" | "generating" {
+  return activity === "thinking" || activity === "generating"
+}
+
 /** Whether a session's turn is at rest, so its runner can end without
  *  cutting work: no turn runs and none waits on background work. A turn
  *  parked on a question is at rest, because a stop keeps the question for

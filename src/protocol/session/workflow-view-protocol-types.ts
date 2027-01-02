@@ -272,7 +272,7 @@ export interface WorkflowAgentLive extends AgentEnvironmentReading {
   readonly operations?: number
   /** The agent's newest call, its detail cut to what a line can show. */
   readonly activity?: ToolPresentation
-  /** The session owner's current activity, including before the first call. */
+  /** The session owner's current activity, present while a runner holds the agent. */
   readonly runtimeActivity?: FrontendActivity
   readonly interruptedAt?: number
   /** The active time of the agent's session before its open episode, as the

@@ -4,6 +4,7 @@ import { Log } from "../../../infra/diagnostics/log.js"
 import type { ConnectionState, StreamPhase } from "../../../infra/substrate/events/output-blocks.js"
 import type { SessionNotice } from "../../../infra/substrate/events/session-notice.js"
 import type { StatusView } from "../../../protocol/session/status-protocol-types.js"
+import { isRespondingActivity } from "../../../protocol/runtime/app-service-types.js"
 import { replyWaitLabel } from "../../../protocol/client/work/session-controls.js"
 import type { AnimationState } from "./spinner-status-model.js"
 import {
@@ -58,7 +59,12 @@ export function createSpinnerStatus(deps: SpinnerStatusDeps) {
   // A dropped runtime connection is not this line's business: recovery is
   // invisible, and a fault renders as its own notice in the shell.
   const liveConnection = (): ConnectionState => liveStatus()?.connectionState ?? "connected"
-  const liveNotice = source.notice
+  // The first delta of a response shows that the environment holds the agent
+  // up no more, so its wait gives way. Every other notice keeps the line.
+  const liveNotice = (): SessionNotice | null => {
+    const notice = source.notice()
+    return notice?.presentation === "session.environment_wait" && isRespondingActivity(liveStatus()?.activity) ? null : notice
+  }
   // Parked-only, straight from the runner projection: it is already true when a
   // park has live subagents (session-event-adapter). A live subagent count on its
   // own is parallel work, not a park - the foreground runner keeps owning the

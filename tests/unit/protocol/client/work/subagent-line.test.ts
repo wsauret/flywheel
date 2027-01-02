@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test"
 import { INITIALIZING_DESCRIPTION, type AgentGroupBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { subagentHeader, subagentLine } from "../../../../../src/protocol/client/work/subagent-line.js"
+import type { StatusView } from "../../../../../src/protocol/session/status-protocol-types.js"
 import { childCardStatus, subagentCardControls } from "../../../../../src/protocol/client/work/session-controls.js"
 
 const base: Omit<AgentGroupBlock, "status"> = {
@@ -19,7 +20,7 @@ describe("subagent line", () => {
     ["stopped", "ended", { kind: "state", text: "Canceled" }, undefined],
     ["cancelled", "ended", { kind: "state", text: "Canceled by the parent" }, undefined],
   ] as const)("gives %s one mark and one fact, and a quiet line only when it has more to say", (status, mark, fact, quiet) => {
-    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "**Fixed** [the](https://example.org) `issue`" }, { activity: "thinking", waitingOn: undefined })
+    const line = subagentLine({ ...base, status, activity: { name: "Read", detail: "a.ts" }, summary: "**Fixed** [the](https://example.org) `issue`" }, { activity: "executing_tools", waitingOn: undefined })
     expect(line).toEqual({ mark, goal: "Trace the issue", fact, ...(quiet === undefined ? {} : { quiet: { text: quiet } }) })
   })
 
@@ -92,13 +93,24 @@ describe("subagent line", () => {
 
   it("shows what the environment of a new agent waits for, and leads a running agent's line with the environment's word", () => {
     const starting: AgentGroupBlock = { ...base, status: "active", duration: 0, linkUri: "flywheel://session/child" }
-    const status = { activity: "thinking", waitingOnBackgroundWork: false, replyWaits: [] } as const
+    const status = { activity: "waiting", waitingOnBackgroundWork: false, replyWaits: [] } as const
     expect(subagentLine(starting, childCardStatus({ ...status, environmentWait: "Starting machine" }, "parent")).fact).toEqual({ kind: "state", text: "Starting machine" })
     const onMachine = childCardStatus({ ...status, environmentLabel: "cloud" }, "parent")
     expect(subagentLine(starting, onMachine).fact).toEqual({ kind: "state", text: "Starting", environment: "cloud" })
     const running = { ...base, status: "active" as const, activity: { name: "Read", detail: "a.ts" } }
     expect(subagentLine(running, onMachine).fact).toEqual({ kind: "activity", tool: "Read", text: "a.ts", environment: "cloud" })
     expect(subagentLine(running, childCardStatus({ ...status, environmentLabel: "cloud", environmentWait: "Connecting again" }, "parent")).fact).toEqual({ kind: "state", text: "Connecting again", environment: "cloud" })
+  })
+
+  it.each([["thinking", "Thinking"], ["generating", "Generating"]] as const)("reads %s from the first delta of a response over a finished call and a held environment wait, then the next running call", (activity, text) => {
+    const block: AgentGroupBlock = { ...base, status: "active", activity: { name: "Read", detail: "a.ts" } }
+    const child = (now: StatusView["activity"], wait?: string) => childCardStatus({ activity: now, waitingOnBackgroundWork: false, replyWaits: [], environmentLabel: "cloud", ...(wait === undefined ? {} : { environmentWait: wait }) }, "parent")
+    const streaming = { mark: "running", goal: "Trace the issue", fact: { kind: "state", text, environment: "cloud" } } as const
+    expect(subagentLine(block, child("waiting", "Connecting to machine")).fact).toMatchObject({ text: "Connecting to machine" })
+    expect(subagentLine(block, child(activity, "Connecting to machine"))).toEqual(streaming)
+    expect(subagentLine(block, child(activity))).toEqual(streaming)
+    expect(subagentLine({ ...base, status: "active", duration: 0, linkUri: "flywheel://session/child" }, child(activity, "Connecting to machine"))).toEqual(streaming)
+    expect(subagentLine({ ...block, activity: { name: "Bash", detail: "bun test" } }, child("executing_tools")).fact).toEqual({ kind: "activity", tool: "Bash", text: "bun test", environment: "cloud" })
   })
 
   it("offers only the admitted primary control, including a person's Resume", () => {

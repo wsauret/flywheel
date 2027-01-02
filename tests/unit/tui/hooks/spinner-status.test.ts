@@ -26,6 +26,8 @@ function statusView(overrides: Partial<StatusView> = {}): StatusView {
   }
 }
 
+const statusActivity = (phase: StreamPhase | "idle"): StatusView["activity"] => phase === "tool_executing" ? "executing_tools" : phase
+
 function createDeps(overrides: {
   activity?: StreamPhase | null
   streamingChars?: number
@@ -44,12 +46,13 @@ function createDeps(overrides: {
   const [unreadWatchLines, setUnreadWatchLines] = createSignal(overrides.unreadWatchLines ?? 0)
   const [waitingOnBackgroundWork, setWaitingOnBackgroundWork] = createSignal(overrides.waitingOnBackgroundWork ?? false)
   const [compactionStartedAt, setCompactionStartedAt] = createSignal<number | null>(overrides.compactionStartedAt ?? null)
+  const [activity, setActivity] = createSignal<StreamPhase | "idle">(overrides.activity ?? "idle")
   const [notice, setNotice] = createSignal<SessionNotice | null>(null)
   const [connectionState, setConnectionState] = createSignal<ConnectionState>(overrides.connectionState ?? "connected")
 
   const source: SpinnerStatusSource = {
     status: () => statusView({
-      activity: overrides.activity == null ? "idle" : overrides.activity === "tool_executing" ? "executing_tools" : overrides.activity,
+      activity: statusActivity(activity()),
       connectionState: connectionState(),
       replyWaits: overrides.replyWaits ?? [],
     }),
@@ -63,7 +66,7 @@ function createDeps(overrides: {
     notice,
   }
 
-  return { source, terminalWidth, setTerminalWidth, tick, setTick, setUnreadWatchLines, setWaitingOnBackgroundWork, setCompactionStartedAt, setNotice, setConnectionState }
+  return { source, terminalWidth, setTerminalWidth, tick, setTick, setUnreadWatchLines, setWaitingOnBackgroundWork, setCompactionStartedAt, setActivity, setNotice, setConnectionState }
 }
 
 function segmentTexts(s: { segments: { text: string }[] }): string[] {
@@ -134,6 +137,58 @@ describe("spinner status", () => {
       }
     },
   )
+
+  it("gives way to the first delta of a response while an environment wait is held, and keeps every other notice", async () => {
+    const clock = spyOn(Date, "now").mockReturnValue(0)
+    const deps = createDeps({ activity: "waiting", agentState: "active" })
+    const { spinner, dispose } = createRoot((innerDispose) => ({ spinner: createSpinnerStatus(deps), dispose: innerDispose }))
+    const notice: SessionNotice = { id: "wait", scope: "environment-wait", presentation: "session.environment_wait", severity: "info", title: "Connecting to machine", message: "", startedAt: 0, updatedAt: 0 }
+    const at = async (now: number) => { clock.mockReturnValue(now); deps.setTick(now); await flush() }
+    try {
+      deps.setNotice(notice)
+      await at(1_000)
+      expect(segmentTexts(spinner.status()!)).toEqual(["Connecting to machine"])
+      // The clock stands still: the delta itself changes the line, not a later tick.
+      deps.setActivity("thinking")
+      await flush()
+      expect(spinner.status()!.verb).toContain("Thinking")
+      expect(segmentTexts(spinner.status()!)).not.toContain("Connecting to machine")
+      deps.setActivity("tool_executing")
+      await at(3_000)
+      expect(segmentTexts(spinner.status()!)).toEqual(["Connecting to machine"])
+      deps.setActivity("thinking")
+      deps.setNotice({ ...notice, scope: "provider", presentation: "provider.reconnect_progress", severity: "warning", title: "Recovering", retry: { count: 1 } })
+      await at(4_000)
+      expect(spinner.status()!.verb).toBe("Retrying")
+    } finally {
+      dispose()
+      clock.mockRestore()
+    }
+  })
+
+  it.each([
+    ["waiting", "thinking", "Thinking"], ["waiting", "generating", "Generating"],
+    ["tool_executing", "thinking", "Thinking"], ["tool_executing", "generating", "Generating"],
+  ] as const)("reads the first delta of a response at once from %s to %s, then keeps its label through a brief tool phase", async (before, responding, verb) => {
+    const clock = spyOn(Date, "now").mockReturnValue(0)
+    const deps = createDeps({ activity: before, agentState: "active" })
+    const { spinner, dispose } = createRoot((innerDispose) => ({ spinner: createSpinnerStatus(deps), dispose: innerDispose }))
+    const at = async (now: number) => { clock.mockReturnValue(now); deps.setTick(now); await flush() }
+    try {
+      await at(100)
+      deps.setActivity(responding)
+      await flush()
+      expect(spinner.status()!.verb).toContain(verb)
+      deps.setActivity("tool_executing")
+      await at(200)
+      expect(spinner.status()!.verb).toContain(verb)
+      await at(700)
+      expect(spinner.status()!.verb).toContain("Executing")
+    } finally {
+      dispose()
+      clock.mockRestore()
+    }
+  })
 
   it("labels a parked runner's reply wait without another session's title", () => {
     createRoot((dispose) => {

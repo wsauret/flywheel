@@ -5,7 +5,7 @@ import type { FrontendActivity } from "../../../../protocol/runtime/app-service-
 
 /** What one running agent of a workflow has done so far: the operations it
  *  ran, counted from its runtime events as its attempt's outcome counts them,
- *  the active time of its session's clock, and from the blocks of its own
+ *  its current activity, which moves a few times for each response, the active time of its session's clock, and from the blocks of its own
  *  transcript its newest call, its pending messages, its live-only system
  *  notices, and the revision of its conversation. */
 export function agentLive(sessionId: string, attemptId: string, operations: number | undefined, blocks: readonly AnyBlock[], runtimeActivity: FrontendActivity, time: Pick<WorkflowAgentLive, "duration" | "activeStartedAt">, interruptedAt?: number): WorkflowAgentLive {
@@ -16,7 +16,8 @@ export function agentLive(sessionId: string, attemptId: string, operations: numb
     ...(operations === undefined ? {} : { operations }),
     ...time,
     revision: conversationRevision(blocks),
-    ...(activity === undefined ? { runtimeActivity } : { activity }),
+    runtimeActivity,
+    ...(activity === undefined ? {} : { activity }),
     ...(interruptedAt === undefined ? {} : { interruptedAt }),
   }
 }

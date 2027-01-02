@@ -128,7 +128,7 @@ On every client, a script's file read, file write, file search and web request e
 
 ## PI-INTERACTION-150: A subagent shows its identity and result
 
-A subagent in the parent transcript shows its type in bold accent color, its goal, model, effort and elapsed time. An indented second line shows its state mark and newest call while running or its completion message preview when done. Failed, partial and interrupted agents show the reason, handoff or who stopped them. Its own subagents show under it (PI-INTERACTION-330). The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
+A subagent in the parent transcript shows its type in bold accent color, its goal, model, effort and elapsed time. An indented second line shows its state mark, with Thinking or Generating from the first output of a response, its newest call otherwise, or its completion message preview when done. Failed, partial and interrupted agents show the reason, handoff or who stopped them. Its own subagents show under it (PI-INTERACTION-330). The parent transcript renders none of the subagent's tool output, and the subagent's own session keeps its normal tool views.
 
 ## PI-INTERACTION-151: A subagent line fits a narrow width
 
@@ -674,7 +674,7 @@ Each phase line shows its glyph, short id, status and active time. Workflow cloc
 
 ## PI-INTERACTION-164: A workflow line says what its agent or phase did
 
-An agent's status column reads its newest call while it runs, what it waits for before it starts, and "interrupted" while an interrupt holds it. Once the agent settles, the column reads the first sentence of its handoff summary, which states its result, or the reason it failed or was skipped. When every agent of a phase settles, the phase folds to one line that says what it did and keeps each failed agent visible under it. A phase over an empty list reads zero targets and has no chits and no agent.
+A running agent's status column reads Thinking or Generating from the first output of a response, else its newest call. Before the agent starts, it reads what the agent waits for, and "interrupted" while an interrupt holds it. Once the agent settles, it reads the first sentence of its handoff summary, or why it failed or was skipped. When every agent of a phase settles, the phase folds to one line that says what it did and keeps each failed agent visible under it. A phase over an empty list reads zero targets and has no chits and no agent.
 
 ## PI-INTERACTION-165: A running call matches its agent's tool row
 

@@ -1,4 +1,5 @@
 import { INITIALIZING_DESCRIPTION, isAgentInFlight, type AgentGroupBlock, type Interruption } from "../../../infra/substrate/events/output-blocks.js"
+import { isRespondingActivity } from "../../runtime/app-service-types.js"
 import { RESUMED_LABEL, UNEXPECTED_EXIT_LABEL } from "../../../infra/substrate/output/run-labels.js"
 import { sessionServingLabel, type RoleAssignmentView } from "../../auth/role-protocol-types.js"
 import { formatElapsed } from "../format.js"
@@ -52,7 +53,8 @@ function lineState(block: AgentGroupBlock, child: ChildCardStatus | undefined): 
   switch (block.status) {
     case "pending":
     case "active":
-      if (agentGroupInitializing(block)) return { mark: "waiting", fact: startingFact(child), initializing: true }
+      // The card's own clock can arrive after the first delta that its child's status names.
+      if (agentGroupInitializing(block) && !isRespondingActivity(child?.activity)) return { mark: "waiting", fact: startingFact(child), initializing: true }
       return { mark: child?.waitingOn === undefined ? "running" : "waiting", fact: workingFact(block, child) }
     case "queued": return { mark: "waiting", fact: word("Queued") }
     case "completed": return { mark: "done", fact: word(markdownPreview(block.summary ?? "") || "Completed") }

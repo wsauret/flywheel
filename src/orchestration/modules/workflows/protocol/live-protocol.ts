@@ -80,7 +80,7 @@ function withCut(held: WorkflowAgentLive, interruptedAt: number | undefined, ent
   const cut = interruptedAt === undefined ? {} : { interruptedAt }
   if (!entry) return { ...agent, ...cut }
   const { activeStartedAt: _activeStartedAt, ...rest } = agent
-  return { ...rest, ...entryTime(entry), ...(held.runtimeActivity === undefined ? {} : { runtimeActivity: entryActivity(entry) }), ...cut }
+  return { ...rest, ...entryTime(entry), runtimeActivity: entryActivity(entry), ...cut }
 }
 
 /** Whether composing the named members reads recorded active time: only a

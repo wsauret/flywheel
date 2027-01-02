@@ -447,6 +447,24 @@ describe("session detail publisher", () => {
     expect(p.reads).toEqual(["child", "child"])
   })
 
+  test("a held child whose environment wait begins, changes and ends with no other edge is read once at each, so its row drops the wait", async () => {
+    const p = publisher()
+    const sequencer = createRuntimeUiPatchSequencer()
+    const report = (environmentWait: string | undefined, accumulatedActiveMs = 0) =>
+      p.details.apply(sequencer.publish({ cursor: statusCursor("child"), payload: { kind: "status.updated", status: { ...RESTING, activity: "generating", accumulatedActiveMs, ...(environmentWait === undefined ? {} : { environmentWait }) } } }))
+    p.titles.set("child", "Child")
+    report(undefined)
+    await p.details.snapshot(undefined, ["child"], async () => {})
+    p.reads.length = 0
+    for (const [index, wait] of ["Starting machine", "Connecting to machine", undefined].entries()) {
+      report(wait)
+      await p.settled()
+      report(wait, index + 1)
+      await p.settled()
+      expect(p.reads).toHaveLength(index + 1)
+    }
+  })
+
   test("a detail that waits beside a slower read goes out with the totals that were computed meanwhile", async () => {
     let exact = false
     const p = publisher({ withTotals: (view) => exact ? detail(view.id, view.row.title, 42) : view })

@@ -422,12 +422,13 @@ describe("workflow live protocol projection", () => {
         const afterFirstCall = published.length
         entries.get(sessionB)!.streamPhase = "thinking"
         storeChanged(new Set([sessionB]))
-        await projection.settled()
-        expect(published).toHaveLength(afterFirstCall)
+        // The first delta after a call moves the agent's status with no new call (PI-INTERACTION-164).
+        expect((await latest())?.agents.find(({ sessionId }) => sessionId === sessionB)).toMatchObject({ activity: { name: "Bash" }, runtimeActivity: "thinking" })
+        expect(published).toHaveLength(afterFirstCall + 1)
         entries.set(sessionB, { accumulatedActiveMs: 0, streamingStartedAt: 1, runnerState: "streaming", streamPhase: "generating", notices: [], outputBlocks: () => [{ kind: "tool", id: "b-1", name: "bash", action: "shell_exec", presentation: { name: "Bash", detail: "echo" }, timestamp: 1, status: "completed" }] })
         storeChanged(new Set([sessionB]))
         expect(agents(await latest()).b?.revision).toBe(live!.revision + 1)
-        expect(published).toHaveLength(afterFirstCall + 1)
+        expect(published).toHaveLength(afterFirstCall + 2)
         // A change of one member composes that member alone.
         expect(readsOfA).toBe(composedA)
         entries.delete(sessionA)

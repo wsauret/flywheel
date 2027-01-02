@@ -291,11 +291,15 @@ describe("running work reads as running", () => {
       activity: { name: "Edited", detail: "3 files" },
     }
     const processes = { activeBackgroundCommands: [{ id: "process", toolUseId: "reshape", description: "Shell", startedAtMs: 0 }], activeForegroundBashToolCallIds: [], processorHeldToolCallIds: [] }
-    const childStatus: StatusView = { ...processes, activity: "generating", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, replyWaits: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null }
+    const childStatus: StatusView = { ...processes, activity: "executing_tools", activityStartedAt: 0, settledOutputPosition: null, connectionState: "connected", workingChildCount: 0, waitingOnBackgroundWork: false, replyWaits: [], startedAt: 0, streamingStartedAt: null, accumulatedActiveMs: 0, compactionStartedAt: null }
     const live = renderBlock(card, { childStatus, now: 5_000 })
     assert.match(textOf(live), /Generate ·\sgpt-6-astra high.*Edited 3 files/)
     assert.match(textOf(renderBlock(card, { childStatus: { ...childStatus, environmentLabel: "cloud" }, now: 5_000 })), /Generate ·\sgpt-6-astra high.*cloud · Edited 3 files/)
     assert.match(textOf(renderBlock({ ...card, activeStartedAt: undefined }, { childStatus: { ...childStatus, environmentWait: "Starting machine" }, now: 5_000 })), /Generate ·\sgpt-6-astra high.*Starting machine/)
+    // The first delta of a response takes the line from the finished call and from a wait that is still held.
+    const thinking = textOf(renderBlock(card, { childStatus: { ...childStatus, activity: "thinking", environmentWait: "Connecting to machine" }, now: 5_000 }))
+    assert.match(thinking, /Thinking/)
+    assert.doesNotMatch(thinking, /Edited 3 files|Connecting to machine/)
     assert.doesNotMatch(live, /python3/)
     assert.match(live, /class="agent-line-time"/)
     for (const settled of [renderBlock(card), renderBlock(card, { processStatus: processes })]) {

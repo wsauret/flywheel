@@ -33,6 +33,10 @@ function effectiveActivity(activity: StreamPhase | null, agentActive: boolean): 
   return agentActive ? activity : null
 }
 
+function isResponding(activity: StreamPhase | null): boolean {
+  return activity === "thinking" || activity === "generating"
+}
+
 function promotedActivity(activity: StreamPhase | null, rawActivitySince: number, nowMs: number): DisplayActivityFields {
   return {
     rawActivitySince,
@@ -94,7 +98,10 @@ export function advanceDisplayActivity(prev: DisplayActivityState, input: Displa
     }
   }
 
-  if (prev.displayActivity === null || (rawActivity === "generating" && charsIncreased)) {
+  // The first delta of a response sets the label at once. The smoothing below
+  // holds only the other changes, so a brief phase after it does not flicker.
+  const responseStarted = isResponding(rawActivity) && !isResponding(prev.displayActivity)
+  if (prev.displayActivity === null || responseStarted || (rawActivity === "generating" && charsIncreased)) {
     return promotedActivity(rawActivity, rawActivitySince, input.nowMs)
   }
 

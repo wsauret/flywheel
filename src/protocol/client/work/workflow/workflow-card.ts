@@ -8,7 +8,7 @@
  */
 
 import { isAgentInFlight, type AgentGroupBlock, type ToolPresentation, type WorkflowAgentState, type WorkflowCard } from "../../../../infra/substrate/events/output-blocks.js"
-import type { FrontendActivity, WorkflowDefinitionDrift } from "../../../runtime/app-service-types.js"
+import { isRespondingActivity, type FrontendActivity, type WorkflowDefinitionDrift } from "../../../runtime/app-service-types.js"
 import type { LoadedWorkflowView, WorkflowAgentLive } from "../../../session/workflow-view-protocol-types.js"
 import { workflowDriftExplanation } from "./workflow-drift-copy.js"
 import { childCardFinal, presentedWorkflowState, runStatusLabel, workflowParked, workflowStateLabel, CONDITIONAL_PHASE_LABEL, type ControlRow, type WorkflowStateRow } from "../session-controls.js"
@@ -61,8 +61,8 @@ function workflowAgentConfigures(agent: { readonly state: WorkflowAgentState; re
   return workflowRunConfigurable(status) && notStarted(agent.state) && !workflowAgentOpens(agent)
 }
 
-/** The quiet column of an agent's line: the newest call of a running agent,
- *  what it handed off once it finished, why it failed or was skipped, or
+/** The quiet column of an agent's line: the response or the newest call of a
+ *  running agent, what it handed off once it finished, why it failed or was skipped, or
  *  the state it holds before it runs, such as `interrupted`, `waiting for
  *  its probe`, or `if needed`. */
 export type WorkflowAgentDetail = EnvironmentMark & (
@@ -78,17 +78,28 @@ export function environmentMark({ environmentLabel }: { readonly environmentLabe
   return environmentLabel === undefined ? {} : { environment: environmentLabel }
 }
 
-/** What the quiet column of an agent's line reads, including its live
- *  activity before the first call. A running agent whose environment waits,
- *  such as for its machine, reads that wait in place of its call. `cut` is
- *  the run's cut word, which a parked agent reads. A parent agent reads the
- *  same words in its address lines. */
-export function workflowAgentDetail(agent: { readonly state: WorkflowAgentState; readonly detail?: string; readonly activity?: ToolPresentation; readonly runtimeActivity?: FrontendActivity | undefined; readonly environmentWait?: string | undefined; readonly environmentLabel?: string | undefined }, cut: string | undefined): WorkflowAgentDetail | undefined {
+/** What a running agent does now, as its session and its environment state it. */
+interface RunningAgentReading {
+  readonly activity?: ToolPresentation | undefined
+  readonly runtimeActivity?: FrontendActivity | undefined
+  readonly environmentWait?: string | undefined
+}
+
+/** What a running agent's line reads: Thinking or Generating from the first
+ *  delta of a response, else what its environment waits for, such as its
+ *  machine, else its newest call, and its live activity before the first. */
+function runningDetail({ activity, runtimeActivity, environmentWait }: RunningAgentReading): Extract<WorkflowAgentDetail, { kind: "activity" | "state" }> {
+  if (isRespondingActivity(runtimeActivity)) return { kind: "state", text: formatActivity(runtimeActivity) }
+  if (environmentWait !== undefined) return { kind: "state", text: environmentWait }
+  return activity === undefined ? { kind: "state", text: formatActivity(runtimeActivity) } : { kind: "activity", tool: activity.name, text: activity.detail }
+}
+
+/** What the quiet column of an agent's line reads (`runningDetail` while it
+ *  runs). `cut` is the run's cut word, which a parked agent reads. A parent
+ *  agent reads the same words in its address lines. */
+export function workflowAgentDetail(agent: RunningAgentReading & { readonly state: WorkflowAgentState; readonly detail?: string; readonly environmentLabel?: string | undefined }, cut: string | undefined): WorkflowAgentDetail | undefined {
   switch (agent.state) {
-    case "running": return {
-      ...environmentMark(agent),
-      ...(agent.environmentWait !== undefined || agent.activity === undefined ? { kind: "state", text: agent.environmentWait ?? formatActivity(agent.runtimeActivity) } : { kind: "activity", tool: agent.activity.name, text: agent.activity.detail }),
-    }
+    case "running": return { ...environmentMark(agent), ...runningDetail(agent) }
     case "done": return agent.detail === undefined ? undefined : { kind: "summary", text: markdownPreview(agent.detail) }
     case "failed":
     case "skipped": return agent.detail === undefined ? undefined : { kind: "reason", text: agent.detail }
@@ -488,7 +499,7 @@ export type WorkflowCardLine =
     /** The agents of a phase of named agents that has not started, which
      *  its line names in place of a detail. */
     readonly agentNames?: readonly string[]
-    /** The newest call of the running agent of a phase of one agent, absent while its environment waits. */
+    /** The newest call of the running agent of a phase of one agent, absent while it responds or its environment waits. */
     readonly activity?: ToolPresentation
     /** {@link EnvironmentMark} of the running agent of a phase of one agent. */
     readonly environment?: string
@@ -571,11 +582,12 @@ function phaseLine(phase: CardPhase, input: { readonly previousSection: string |
   const agent = phase.form === "single" ? phase.agents?.[0] : undefined
   const toggles = input.copy === undefined && phase.form !== "single" && (phase.agentCount ?? 0) > 0
   const own = agent?.attemptId === undefined || state !== "running" ? undefined : input.live.get(agent.attemptId)
-  const activity = own?.environmentWait === undefined ? own?.activity : undefined
+  const running = phase.form === "single" && state === "running" ? runningDetail(own ?? {}) : undefined
+  const activity = running?.kind === "activity" ? own?.activity : undefined
   const expanded = toggles && phaseExpanded(phase.state, workflowCardSettled(input.status), input.choice)
   const agentNames = phase.agents?.length || settledState(phase.state) ? undefined : phase.agentNames
   const detail = agentNames !== undefined ? undefined : phasePreview(phase)
-    ?? (phase.form === "single" && state === "running" && activity === undefined ? { text: own?.environmentWait ?? formatActivity(own?.runtimeActivity), tone: "muted" as const } : undefined)
+    ?? (running?.kind === "state" ? { text: running.text, tone: "muted" as const } : undefined)
     ?? (phase.form === "single" && state === "parked" ? { text: workflowCardCut(input.status) ?? "interrupted", tone: "muted" as const } : undefined)
     ?? (state === "conditional" ? { text: CONDITIONAL_PHASE_LABEL, tone: "muted" as const } : undefined)
   // Stored card details are one string. Split only the generated join suffix,

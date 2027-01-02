@@ -24,7 +24,8 @@ export interface ReplyWaitView {
 
 export interface AgentEnvironmentReading {
   /** What the agent's execution environment makes it wait for now, such as
-   *  `Starting machine`. A running agent's line shows it in place of a call. */
+   *  `Starting machine`. A running agent's line shows it in place of a call,
+   *  until the first delta of a response. */
   readonly environmentWait?: string
   /** One word for where the agent's tools run, absent on the project's computer. */
   readonly environmentLabel?: string

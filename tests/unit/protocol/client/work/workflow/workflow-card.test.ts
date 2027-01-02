@@ -119,6 +119,19 @@ describe("the workflow card", () => {
     expect(single).not.toHaveProperty("activity")
   })
 
+  it.each([["thinking", "Thinking"], ["generating", "Generating"]] as const)("reads %s from the first delta of a response over a finished call and a held environment wait, on an agent and on a phase of one agent", (runtimeActivity, text) => {
+    const live = (attemptId: string, patch: Partial<WorkflowAgentLive>): WorkflowAgentLive => ({ attemptId, sessionId: "probe-session", duration: 0, revision: 1, activity: { name: "Read", detail: "parser.ts" }, environmentWait: "Connecting to machine", ...patch })
+    const agent = (patch: Partial<WorkflowAgentLive>) => workflowCardLines(fanout(FANOUT.lanes), { status: "active", live: [live("lanes:1:probe-1", patch)] }).find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")
+    const single = (patch: Partial<WorkflowAgentLive>) => workflowCardLines(fanout(FANOUT.scout), { status: "active", live: [live("scout-1", patch)] }).find((line) => line.kind === "phase")
+    expect(agent({ runtimeActivity: "waiting" })).toMatchObject({ detail: { text: "Connecting to machine" } })
+    expect(agent({ runtimeActivity })).toMatchObject({ detail: { kind: "state", text } })
+    expect(single({ runtimeActivity })).toMatchObject({ detail: { text, tone: "muted" } })
+    expect(single({ runtimeActivity })).not.toHaveProperty("activity")
+    const call = { name: "Bash", detail: "bun test" }
+    expect(agent({ runtimeActivity: "executing_tools", environmentWait: undefined, activity: call })).toMatchObject({ detail: { kind: "activity", tool: "Bash", text: "bun test" } })
+    expect(single({ runtimeActivity: "executing_tools", environmentWait: undefined, activity: call })).toMatchObject({ activity: call })
+  })
+
   it("marks an agent whose tools run elsewhere with one word while it runs, on an agent and on a phase of one agent", () => {
     const elsewhere: WorkflowAgentLive = { attemptId: "lanes:1:probe-1", sessionId: "probe-session", duration: 0, revision: 1, activity: { name: "Read", detail: "parser.ts" }, environmentLabel: "cloud" }
     const agent = (status: Status, live = elsewhere) => workflowCardLines(fanout(FANOUT.lanes), { status, live: [live] }).find((line) => line.kind === "agent" && line.agentNodeId === "lanes:1:probe")

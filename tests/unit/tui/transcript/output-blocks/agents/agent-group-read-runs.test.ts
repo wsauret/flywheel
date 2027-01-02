@@ -4,6 +4,7 @@ import { workflowDetail } from "../../../../../helpers/runtime-views.js"
 import type { ToolEntry, AgentGroupBlock as AgentGroupBlockType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { getToolDisplay, resolveToolRowPresentation } from "../../../../../../src/infra/substrate/output/tools/tool-display-registry.js"
 import { createSignal } from "solid-js"
+import type { ChildCardStatus } from "../../../../../../src/protocol/client/work/session-controls.js"
 import { resolvedTheme, sameColor, spanColor } from "../../../components/composer/frame/prompt-border-fixtures.js"
 import { workflowCard as foldWorkflowCard } from "../../../../../../src/protocol/client/work/workflow/workflow-card.js"
 import { blendToward } from "../../../../../../src/tui/context/theme/color-contrast.js"
@@ -119,12 +120,14 @@ describe("AgentGroupBlock read runs", () => {
       model: "gpt-6-astra high", linkUri: "flywheel://session/child-first",
       timestamp: Date.now(), duration: 7000,
     })
+    const [childStatus, setChildStatus] = createSignal<ChildCardStatus>({ waitingOn: undefined, activity: "thinking" })
     const lines = (frame: string) => frame.split("\n").map((line) => line.trimEnd()).filter((line) => line !== "")
     const frame = await renderToolGroup(block(), {
-      block, childStatus: () => ({ waitingOn: undefined, activity: "thinking" }), width: 140,
+      block, childStatus, width: 140,
       updateAfterFirstRender(first) {
         expect(lines(first)).toEqual(["• Explorer · Trace rendering · gpt-6-astra high · 7s", "  └ ● Thinking"])
         setBlock({ ...block(), activity: { name: "Read", detail: "src/d.ts" }, children: [exec("command-1", ""), read("src/a.ts")], totalToolCount: 2 })
+        setChildStatus({ waitingOn: undefined, activity: "executing_tools" })
       },
     })
     expect(lines(frame)).toEqual(["• Explorer · Trace rendering · gpt-6-astra high · 7s", "  └ ● Read src/d.ts"])

@@ -87,8 +87,8 @@ export interface SessionDetailPublisher {
   refresh(sessionIds: Iterable<string>): void
   /** A patch of the executor, or the budget that the account computed. What a
    *  held session admits changes when what an Interrupt can cut changes, its
-   *  notices change with its provider connection, a workflow's row carries its
-   *  progress, and a row read before its exact totals lacks them, so an edge of
+   *  notices change with its provider connection and its environment wait, a
+   *  workflow's row carries its progress, and a row read before its exact totals lacks them, so an edge of
    *  any of these reads it again. */
   apply(patch: RuntimeUiPatchInput): void
   /** The session was deleted: its holders receive the null row. */
@@ -99,9 +99,9 @@ export interface SessionDetailPublisher {
 }
 
 /** Reads a held session only when an input of its row can have changed: its
- *  metadata, an edge of what an Interrupt can cut or of its provider
- *  connection, its first totals, its workflow progress, a
- *  module's admission facts, a record of how a turn ended, or the parent's
+ *  metadata, an edge of what an Interrupt can cut, of its provider
+ *  connection or of its environment wait, its first totals, its workflow
+ *  progress, a module's admission facts, a record of how a turn ended, or the parent's
  *  tool result that settles it. Ordinary conversation appends change only
  *  the transcript, which the row does not carry, so they read nothing. A
  *  read publishes its row only when the holders were given another row
@@ -147,9 +147,10 @@ export function createSessionDetailPublisher(deps: {
   const launches = new Map<string, string | null>()
   // What an Interrupt can cut in each session the executor reports.
   let interruptible = createAdmissionEdges()
-  // The provider connection of each session the executor reports. A retry
-  // or a lost connection changes the row's notices and no fact says so.
-  const connections = new Map<string, StatusView["connectionState"]>()
+  // What the notices of each session the executor reports follow: its
+  // provider connection and its environment wait. A retry, a lost connection
+  // or a wait for a machine changes the row's notices and no fact says so.
+  const noticeSources = new Map<string, { readonly connectionState: StatusView["connectionState"]; readonly environmentWait: string | undefined }>()
   // Each stored tool result version, as type@version, that a read failed to
   // decode. The first failure of a version is logged; later ones are not.
   // The record holds ids only: a decode error can quote the fact's text, and
@@ -284,13 +285,14 @@ export function createSessionDetailPublisher(deps: {
     failures = 0
   }
 
-  /** Whether the provider connection of a session changed. The first status
-   *  of a session is its baseline, as it is for what Interrupt can cut. */
-  function connectionEdge(sessionId: string, status: StatusView | undefined): boolean {
-    const prior = connections.get(sessionId)
-    if (status === undefined) connections.delete(sessionId)
-    else connections.set(sessionId, status.connectionState)
-    return prior !== undefined && status !== undefined && prior !== status.connectionState
+  /** Whether the provider connection or the environment wait of a session
+   *  changed. The first status of a session is its baseline, as it is for
+   *  what Interrupt can cut. */
+  function noticeEdge(sessionId: string, status: StatusView | undefined): boolean {
+    const prior = noticeSources.get(sessionId)
+    if (status === undefined) noticeSources.delete(sessionId)
+    else noticeSources.set(sessionId, { connectionState: status.connectionState, environmentWait: status.environmentWait })
+    return prior !== undefined && status !== undefined && (prior.connectionState !== status.connectionState || prior.environmentWait !== status.environmentWait)
   }
 
   /** The held sessions a parent's tool result can settle: each child that
@@ -364,10 +366,10 @@ export function createSessionDetailPublisher(deps: {
         // Every status is observed, so a session held later has its
         // baseline already. Thinking, generating, and running tools admit
         // the same actions, so only an edge of what Interrupt cuts, or of
-        // the provider connection that the row's notices state, reads.
+        // what the row's notices state, reads.
         const status = payload.kind === "status.updated" ? payload.status : undefined
         const edge = interruptible.observe(cursor.sessionId, status)
-        if (!connectionEdge(cursor.sessionId, status) && !edge) return
+        if (!noticeEdge(cursor.sessionId, status) && !edge) return
         if (!holders.has(cursor.sessionId)) return
       } else if (!holders.has(cursor.sessionId)) {
         return
@@ -387,7 +389,7 @@ export function createSessionDetailPublisher(deps: {
       clearTimeout(retryTimer)
       retryTimer = undefined
       interruptible = createAdmissionEdges()
-      connections.clear()
+      noticeSources.clear()
       for (const id of holders.keys()) pending.add(id)
       pump()
     },
