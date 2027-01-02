@@ -1,0 +1,50 @@
+docs/product-intent/agent-methods.md
+  h_4b47e9e4a8b456 677-680,719
+src/orchestration/agent-runtime/tools/bash/bash-guidance.ts
+  h_4b47e9e4a8b456 41-42,44-45,66
+src/orchestration/agent-runtime/tools/bash/watch-upstream-ledger.json
+  h_4b47e9e4a8b456 241-258,379-383,447
+src/orchestration/module-contract/module-requirements.ts
+  h_4b47e9e4a8b456 35-37
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 882-884
+src/orchestration/modules/triggers/definitions/skills/pr-shepherd/SKILL.md
+  h_4b47e9e4a8b456 1-96
+src/orchestration/modules/triggers/definitions/skills/pr-shepherd/references/generated-files.md
+  h_4b47e9e4a8b456 1-13
+src/orchestration/modules/triggers/definitions/skills/pr-shepherd/references/stacked-pull-requests.md
+  h_4b47e9e4a8b456 1-13
+src/orchestration/modules/triggers/module.ts
+  h_4b47e9e4a8b456 1,8,27,34-35
+src/orchestration/modules/triggers/tool.ts
+  h_4b47e9e4a8b456 2,23-28,30-32,36
+tests/unit/orchestration/agent-runtime/capability-render-matrix.test.ts
+  h_4b47e9e4a8b456 327
+tests/unit/orchestration/agent-runtime/prompt-sections.test.ts
+  h_4b47e9e4a8b456 170
+tests/unit/orchestration/agent-runtime/tools/bash/tools-bash-watch.test.ts
+  h_4b47e9e4a8b456 437
+tests/unit/orchestration/agent-runtime/tools/dispatch/tool-exposure-contract.test.ts
+  h_4b47e9e4a8b456 30,300
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 131
+tests/unit/orchestration/modules/triggers/delivery.test.ts
+  h_4b47e9e4a8b456 13,68
+tests/unit/orchestration/modules/triggers/forwarding.test.ts
+  h_4b47e9e4a8b456 5,65,68
+tests/unit/orchestration/modules/triggers/lifecycle.test.ts
+  h_4b47e9e4a8b456 6,64-65,234-240
+tests/unit/workflows/built-in-skills.test.ts
+  h_4b47e9e4a8b456 51,104-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "756f02a7c2cd50f742d6718d896d4a5a590a0b45",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
