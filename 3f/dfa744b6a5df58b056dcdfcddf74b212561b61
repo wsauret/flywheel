@@ -1,0 +1,190 @@
+docs/architecture-intent/protocol.md
+  h_4b47e9e4a8b456 202
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 896-907
+scripts/architecture-allowlist.ts
+  h_4b47e9e4a8b456 40
+src/infra/providers/llm/usage/request-purpose.ts
+  h_4b47e9e4a8b456 6
+src/infra/substrate/store/fact-retention-registry.ts
+  h_4b47e9e4a8b456 333-339
+src/orchestration/agent-runtime/request/prompt/agent-purpose.ts
+  h_4b47e9e4a8b456 21,39-40,78
+src/orchestration/agent-runtime/request/request-inputs.ts
+  h_4b47e9e4a8b456 147,763-764
+src/orchestration/agent-runtime/request/request-kernel.ts
+  h_4b47e9e4a8b456 27,60
+src/orchestration/agent-runtime/types.ts
+  h_4b47e9e4a8b456 112
+src/orchestration/app-service/account/projects/account-module-services.ts
+  h_4b47e9e4a8b456 57-65
+src/orchestration/app-service/account/projects/project-control-runtime.ts
+  h_4b47e9e4a8b456 3,478,494-499,532-561,572-577,719
+src/orchestration/app-service/auth/auth-runtime.ts
+  h_4b47e9e4a8b456 132,134,634
+src/orchestration/app-service/executor/execution/project-execution-runtime.ts
+  h_4b47e9e4a8b456 695
+src/orchestration/app-service/executor/project-tasks.ts
+  h_4b47e9e4a8b456 18,49
+src/orchestration/config/models/role-model-defaults.ts
+  h_4b47e9e4a8b456 78
+src/orchestration/config/roles.ts
+  h_4b47e9e4a8b456 15,96,105
+src/orchestration/module-contract/module-project-task.ts
+  h_4b47e9e4a8b456 5,30-35
+src/orchestration/module-contract/module-seams.ts
+  h_4b47e9e4a8b456 102-103,697-698
+src/orchestration/modules.ts
+  h_4b47e9e4a8b456 10,45
+src/orchestration/modules/catch-up/answer.ts
+  h_4b47e9e4a8b456 1-43
+src/orchestration/modules/catch-up/evidence.ts
+  h_4b47e9e4a8b456 1-210
+src/orchestration/modules/catch-up/facts.ts
+  h_4b47e9e4a8b456 1-31
+src/orchestration/modules/catch-up/module.ts
+  h_4b47e9e4a8b456 1-41
+src/orchestration/modules/catch-up/service.ts
+  h_4b47e9e4a8b456 1-520
+src/orchestration/modules/catch-up/write-request.ts
+  h_4b47e9e4a8b456 1-15
+src/orchestration/modules/catch-up/write-task.ts
+  h_4b47e9e4a8b456 1-57
+src/orchestration/modules/subagents.ts
+  h_4b47e9e4a8b456 311
+src/orchestration/modules/workflows.ts
+  h_4b47e9e4a8b456 218
+src/protocol/client/chat/transcript/transcript-model.ts
+  h_4b47e9e4a8b456 170-172,253-254,256,268,295-296,322
+src/protocol/modules.ts
+  h_4b47e9e4a8b456 7,64
+src/protocol/modules/catch-up/client.ts
+  h_4b47e9e4a8b456 1-67
+src/protocol/modules/catch-up/index.ts
+  h_4b47e9e4a8b456 1-66
+src/protocol/modules/context-view.ts
+  h_4b47e9e4a8b456 135
+src/protocol/modules/subscription-usage.ts
+  h_4b47e9e4a8b456 200
+src/protocol/runtime/module-ids.ts
+  h_4b47e9e4a8b456 31
+src/tui/hooks/overlays/create-module-slots.tsx
+  h_4b47e9e4a8b456 18,44-45,75-76,97-109,273
+src/tui/modules.ts
+  h_4b47e9e4a8b456 16,28
+src/tui/modules/catch-up/box.tsx
+  h_4b47e9e4a8b456 1-108
+src/tui/modules/catch-up/index.ts
+  h_4b47e9e4a8b456 1-4
+src/tui/modules/catch-up/inset.tsx
+  h_4b47e9e4a8b456 1-69
+src/tui/shell/create-keyboard-handler.ts
+  h_4b47e9e4a8b456 43,60-61,201
+src/tui/shell/shell-composer.tsx
+  h_4b47e9e4a8b456 84
+src/tui/shell/shell-overlays.ts
+  h_4b47e9e4a8b456 95
+src/tui/shell/terminal/project-shell.tsx
+  h_4b47e9e4a8b456 391
+src/tui/terminal/keymap/keymap.ts
+  h_4b47e9e4a8b456 42
+src/tui/transcript/output-window/output-window-projection.ts
+  h_4b47e9e4a8b456 28-42,60,62,90,93,96,109,111,117,125,133,137,142,152
+src/tui/transcript/output-window/output-window-scroll.ts
+  h_4b47e9e4a8b456 147-149,164
+src/tui/transcript/output-window/output-window-viewport.tsx
+  h_4b47e9e4a8b456 8,16,44-46,352-353,439-440,465,532,547
+src/tui/transcript/output-window/output-window.tsx
+  h_4b47e9e4a8b456 36,43,89-90,126-135,139-143,148-151,477-478
+src/tui/tui-module.ts
+  h_4b47e9e4a8b456 2,17,48-71,215-216
+src/workflows/docs/keys.md
+  h_4b47e9e4a8b456 39,147
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 1974
+tests/unit/orchestration/agent-runtime/request/request-tool-surface.test.ts
+  h_4b47e9e4a8b456 588
+tests/unit/orchestration/app-service/executor/project-tasks.test.ts
+  h_4b47e9e4a8b456 21-23,113
+tests/unit/orchestration/module-contract/module-complete-off.test.ts
+  h_4b47e9e4a8b456 81,366
+tests/unit/orchestration/modules/catch-up/_catch-up-fixture.ts
+  h_4b47e9e4a8b456 1-149
+tests/unit/orchestration/modules/catch-up/answer.test.ts
+  h_4b47e9e4a8b456 1-31
+tests/unit/orchestration/modules/catch-up/evidence.test.ts
+  h_4b47e9e4a8b456 1-37
+tests/unit/orchestration/modules/catch-up/service-end.test.ts
+  h_4b47e9e4a8b456 1-174
+tests/unit/orchestration/modules/catch-up/service.test.ts
+  h_4b47e9e4a8b456 1-548
+tests/unit/orchestration/modules/catch-up/write-task.test.ts
+  h_4b47e9e4a8b456 1-100
+tests/unit/orchestration/modules/cloud-agents/script-author.test.ts
+  h_4b47e9e4a8b456 23-25,136
+tests/unit/orchestration/modules/remote/service.test.ts
+  h_4b47e9e4a8b456 84-86
+tests/unit/protocol/client/chat/transcript/transcript-model.test.ts
+  h_4b47e9e4a8b456 44-54
+tests/unit/protocol/modules/catch-up/client.test.ts
+  h_4b47e9e4a8b456 1-47
+tests/unit/protocol/runtime-ui-patch-fixtures.ts
+  h_4b47e9e4a8b456 109-115
+tests/unit/tui/components/modal/help/modal-help.test.ts
+  h_4b47e9e4a8b456 45
+tests/unit/tui/hooks/overlays/create-module-slots.test.tsx
+  h_4b47e9e4a8b456 60,95-113
+tests/unit/tui/modules/catch-up.test.tsx
+  h_4b47e9e4a8b456 1-223
+tests/unit/tui/shell/keyboard-handler.test.ts
+  h_4b47e9e4a8b456 32,97-104
+tests/unit/tui/shell/terminal/terminal-catch-up.test.tsx
+  h_4b47e9e4a8b456 1-31
+tests/unit/tui/shell/terminal/terminal-projects.test.ts
+  h_4b47e9e4a8b456 73
+tests/unit/tui/transcript/output-window/output-window-projection.test.ts
+  h_4b47e9e4a8b456 4,70-89
+webview/src/app/child-panel/child-panel-surface.tsx
+  h_4b47e9e4a8b456 75
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 7,25,30,39-45,49,157-159,171,173-174,196-197
+webview/src/app/transcript/render-ownership-loader-fixture.ts
+  h_4b47e9e4a8b456 2,5
+webview/src/app/transcript/tests/transcript-window-ownership.test.ts
+  h_4b47e9e4a8b456 588
+webview/src/app/transcript/transcript-fixture-build.ts
+  h_4b47e9e4a8b456 1-34
+webview/src/app/transcript/transcript-insert.ts
+  h_4b47e9e4a8b456 1-47
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 9,13,18,92,105-106,119,152,478-479,674-677,685,693,696,698
+webview/src/client/session/residents/tool-runs.ts
+  h_4b47e9e4a8b456 129-140,142,195-196,199-200
+webview/src/modules.ts
+  h_4b47e9e4a8b456 2,21
+webview/src/modules/catch-up/box.css
+  h_4b47e9e4a8b456 1-40
+webview/src/modules/catch-up/box.tsx
+  h_4b47e9e4a8b456 1-55
+webview/src/modules/catch-up/catch-up-fixture.ts
+  h_4b47e9e4a8b456 1-48
+webview/src/modules/catch-up/catch-up.test.ts
+  h_4b47e9e4a8b456 1-149
+webview/src/modules/catch-up/index.tsx
+  h_4b47e9e4a8b456 1-60
+webview/src/test-support/rows/module-rows.test.tsx
+  h_4b47e9e4a8b456 36
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 54-65,92-95
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3fdfa744b6a5df58b056dcdfcddf74b212561b61",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
