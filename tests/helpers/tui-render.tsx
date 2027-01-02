@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { expect } from "bun:test"
+// oxlint-disable-next-line no-restricted-imports -- this helper wraps the renderer for every test
 import { testRender as renderOpenTui } from "@opentui/solid"
 import type { JSX } from "solid-js"
 import { SPINNER_FRAMES } from "../../src/tui/components/activity/use-spinner-frame.js"

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { ThemeProvider } from "../../../../../src/tui/context/theme.js"
 import { ModalFrame } from "../../../../../src/tui/components/modal/modal-frame.js"
 import { ModalFooter } from "../../../../../src/tui/components/modal/modal-footer.js"

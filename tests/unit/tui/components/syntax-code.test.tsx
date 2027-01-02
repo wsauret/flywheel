@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it, spyOn } from "bun:test"
 import { CodeRenderable, TextRenderable, createTextAttributes } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import hljs from "highlight.js/lib/common"
 import { batch, createSignal } from "solid-js"
 import { isServer } from "solid-js/web"

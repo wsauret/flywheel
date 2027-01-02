@@ -7,7 +7,7 @@
  *  backfill above the tail must not move a pinned viewport. */
 
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it, spyOn } from "bun:test"
 import { createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"

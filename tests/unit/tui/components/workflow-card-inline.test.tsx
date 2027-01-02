@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, it } from "bun:test"
 import { TextAttributes } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { createMemo, createSignal } from "solid-js"
 import { WorkflowCardBox, type WorkflowCardAction } from "../../../../src/tui/transcript/output-blocks/agents/workflow-card.js"
 import type { WorkflowAgentLive } from "../../../../src/protocol/session/workflow-view-protocol-types.js"

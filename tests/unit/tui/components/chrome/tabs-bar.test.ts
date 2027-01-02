@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test"
-import { spinnerPattern } from "../../../../helpers/tui-render.js"
+import { spinnerPattern, testRender } from "../../../../helpers/tui-render.js"
 import { RGBA, createTextAttributes, type CapturedFrame } from "@opentui/core"
-import { testRender } from "@opentui/solid"
 import { batch, createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import type { TabInfo } from "../../../../../src/tui/hooks/create-tabs.js"

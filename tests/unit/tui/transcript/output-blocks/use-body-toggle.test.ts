@@ -17,7 +17,7 @@ async function mountToggle(
   hits?: (event: MouseEvent) => boolean,
 ) {
   const [{ testRender }, { ThemeProvider }, toggleModule] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../helpers/tui-render.js"),
     import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/transcript/output-blocks/use-body-toggle.js"),
   ])
@@ -283,7 +283,7 @@ describe("useClickToggle body area", () => {
    *  heading "file" and its own body "ab", a blank line, and "cd". */
   async function mountNested() {
     const [{ testRender }, { ThemeProvider }, { useUnifiedToggle }] = await Promise.all([
-      import("@opentui/solid"),
+      import("../../../../helpers/tui-render.js"),
       import("../../../../../src/tui/context/theme.js"),
       import("../../../../../src/tui/transcript/output-blocks/use-body-toggle.js"),
     ])
@@ -352,7 +352,7 @@ describe("useClickToggle body area", () => {
 
 async function selectableBody(clickable = true, outcome: CopyOutcome = "clipboard") {
   const [{ testRender }, { ThemeProvider }, { ToastProvider, useToast }, { useBodyToggle }, { useCopySelection }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../helpers/tui-render.js"),
     import("../../../../../src/tui/context/theme.js"),
     import("../../../../../src/tui/context/toast.js"),
     import("../../../../../src/tui/transcript/output-blocks/use-body-toggle.js"),

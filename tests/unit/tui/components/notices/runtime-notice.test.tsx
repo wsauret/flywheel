@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import type { RuntimeClient, RuntimeHealth, RuntimeQuery } from "../../../../../src/protocol/runtime/app-service-types.js"
 import { runtimeFaultCopy } from "../../../../../src/protocol/client/runtime/copy/runtime-fault-copy.js"

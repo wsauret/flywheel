@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it, spyOn } from "bun:test"
 import { createRoot, createSignal } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"

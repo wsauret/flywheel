@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { TextRenderable, type Renderable, type RGBA } from "@opentui/core"
 import { createSignal, type Accessor } from "solid-js"
 import { createComponent } from "solid-js/web"

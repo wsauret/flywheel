@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import { createRoot } from "solid-js"
 import { createComposerHistoryPopup, type ComposerHistoryPopupHook } from "../../../../../../src/tui/components/composer/suggestions/create-composer-history-popup.js"

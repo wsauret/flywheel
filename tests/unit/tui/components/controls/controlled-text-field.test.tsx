@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from "bun:test"
 import { createTextAttributes, RGBA } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import { ControlledTextField } from "../../../../../src/tui/components/controls/controlled-text-field.js"
 

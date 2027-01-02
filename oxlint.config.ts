@@ -263,11 +263,21 @@ export default defineConfig({
         "unicorn/prefer-response-static-json": "off",
         "unicorn/prefer-structured-clone": "off",
         "flywheel/no-tmp-literal-path": "error",
+        "no-restricted-properties": ["error", {
+          object: "jest",
+          property: "runAllTimers",
+          message: "Use jest.runOnlyPendingTimers(). A repeating timer that another test file left keeps runAllTimers() running forever.",
+        }],
         // Bun registers a test file's cases when the module first evaluates.
         // An import of another test file runs that file's cases a second time
         // or takes them away from it, depending on which files share the
         // `bun test` process, so the suite total changes with the shard count.
         "no-restricted-imports": ["error", {
+          paths: [{
+            name: "@opentui/solid",
+            importNames: ["testRender"],
+            message: "Use testRender from tests/helpers/tui-render.tsx. Its mouse waits for the frame in flight, so a capture after a click never depends on how fast the machine draws.",
+          }],
           patterns: [{
             regex: "\\.test(\\.[cm]?[jt]sx?)?$",
             message: "Import a helper module, not a test file. A test file registers its cases in the process that loads it first.",

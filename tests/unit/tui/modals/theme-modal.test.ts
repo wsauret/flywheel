@@ -1,7 +1,7 @@
 import { describe, expect, it, mock, type Mock } from "bun:test"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { createSignal } from "solid-js"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import { createModalStack } from "../../../../src/tui/components/modal-stack.js"
 import { createSettingsTree } from "../../../../src/tui/hooks/overlays/modals/settings/settings-tree.js"

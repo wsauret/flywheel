@@ -2,7 +2,7 @@
 
 import type { ScrollBoxRenderable } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it } from "bun:test"
 import { createSignal, Show } from "solid-js"
 import { createComponent } from "solid-js/web"

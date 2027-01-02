@@ -3,7 +3,7 @@
 import { describe, expect, it } from "bun:test"
 import type { Component } from "solid-js"
 
-const { testRender } = await import("@opentui/solid")
+const { testRender } = await import("../../../helpers/tui-render.js")
 const { createComponent } = await import("solid-js/web")
 const { createLazyTuiView } = await import("../../../../src/tui/components/lazy-tui-view.js")
 const { ThemeProvider } = await import("../../../../src/tui/context/theme.js")

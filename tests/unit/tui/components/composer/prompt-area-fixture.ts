@@ -6,7 +6,7 @@ import type { DraftCache } from "../../../../../src/tui/components/composer/crea
 import type { PromptHistoryHook } from "../../../../../src/tui/components/composer/create-composer-history.js"
 import type { SpinnerStatusSource } from "../../../../../src/tui/components/activity/create-spinner-status.js"
 
-const { testRender } = await import("@opentui/solid")
+const { testRender } = await import("../../../../helpers/tui-render.js")
 const { createComponent } = await import("solid-js/web")
 const { Composer } = await import("../../../../../src/tui/components/composer/composer.js")
 const { QuestionInputProvider } = await import("../../../../../src/tui/shell/question/question-input.js")

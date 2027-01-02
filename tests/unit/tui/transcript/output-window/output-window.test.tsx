@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it, spyOn } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { batch, createSignal } from "solid-js"
 import { marked } from "marked"
 import { createComponent } from "solid-js/web"

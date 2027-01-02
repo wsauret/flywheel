@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { batch, createSignal } from "solid-js"
 import { createTextAttributes, ScrollBoxRenderable, type Renderable } from "@opentui/core"
 import flywheelTheme from "../../../../../../src/protocol/settings/themes/flywheel.json" with { type: "json" }

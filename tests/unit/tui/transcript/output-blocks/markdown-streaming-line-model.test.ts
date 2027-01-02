@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import { plainOf } from "../../../../../src/tui/transcript/output-blocks/markdown/format-token.js"

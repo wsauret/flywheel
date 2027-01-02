@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { BoxRenderable, TextRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { consumeSelectedText } from "../../../../src/tui/terminal/selection.js"
 
 describe("consumeSelectedText", () => {

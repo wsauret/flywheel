@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import { TickPoolProvider } from "../../../../../src/tui/context/tick-pool-context.js"
 import { Spinner } from "../../../../../src/tui/components/activity/spinner.js"

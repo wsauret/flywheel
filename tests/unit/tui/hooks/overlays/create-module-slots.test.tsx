@@ -3,8 +3,7 @@
 import { arriving } from "../../../../../src/protocol/runtime/reading.js"
 import { currentHeld } from "../../../../helpers/current-held.js"
 import { describe, expect, it, mock } from "bun:test"
-import { testRender } from "@opentui/solid"
-import { testRender as renderSized } from "../../../../helpers/tui-render.js"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { TextRenderable, type Renderable } from "@opentui/core"
 import { createRoot, createSignal, For, onCleanup } from "solid-js"
 import type { RuntimeAuthView } from "../../../../../src/protocol/auth/auth-status-protocol-types.js"
@@ -426,7 +425,7 @@ async function openStatus() {
     })
     return <For each={modal.stack}>{(entry) => typeof entry.element === "function" ? entry.element() : entry.element}</For>
   }
-  const view = await renderSized(() => <ThemeProvider mode="dark"><Host /></ThemeProvider>, { width: 100, height: 24 })
+  const view = await testRender(() => <ThemeProvider mode="dark"><Host /></ThemeProvider>, { width: 100, height: 24 })
   status.openStatusModal()
   /** Lets the answers land, and draws them. */
   const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 0)); await view.renderOnce(); return view.captureCharFrame() }

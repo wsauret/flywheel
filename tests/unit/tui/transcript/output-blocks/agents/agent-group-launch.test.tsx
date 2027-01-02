@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import type { AgentGroupBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { BlockRenderer } from "../../../../../../src/tui/transcript/output-blocks/block-renderer.js"

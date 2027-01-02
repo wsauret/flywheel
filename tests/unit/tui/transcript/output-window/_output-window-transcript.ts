@@ -5,7 +5,7 @@ import { blockIdentity } from "../../../../../src/protocol/transcript/block-iden
 import { mutationEvidenceFixture } from "../../../../fixtures/mutation-evidence-fixture.js"
 import type { ScrollBoxRenderable } from "@opentui/core"
 import type { ManualClock } from "@opentui/core/testing"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import { createBlockDisclosureChannel } from "../../../../../src/tui/context/transcript/block-disclosure.js"
 import { createComponent } from "solid-js/web"

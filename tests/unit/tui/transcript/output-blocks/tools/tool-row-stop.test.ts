@@ -8,7 +8,7 @@ import { processStatus } from "../../../../../helpers/runtime-views.js"
 
 it.each(["standalone", "grouped"] as const)("keeps %s background Stop live until its process ends", async (kind) => {
   const [{ testRender }, { createComponent }, { createSignal }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("solid-js"),
     import("../../../../../../src/tui/transcript/output-blocks/block-renderer.js"),
@@ -79,7 +79,7 @@ it.each(["standalone", "grouped"] as const)("keeps %s background Stop live until
 
 it("targets stop after an active grouped row wraps", async () => {
   const [{ testRender }, { createComponent }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
   ])
   const [{ ToolRow }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([

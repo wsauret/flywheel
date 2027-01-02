@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { expect, it, mock } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createRoot, createSignal, type Accessor } from "solid-js"
 import type { AgentGroupBlock, AnyBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import type { BackgroundIndexState } from "../../../../../src/protocol/client/work/background-index.js"

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it } from "bun:test"
 import { RGBA } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createSignal, For } from "solid-js"
 import { compileFind, type FindMatcher } from "../../../../../src/protocol/transcript/transcript-find.js"
 import { createFindHighlight, findColors, FindBlockScope, FindHighlightProvider, type FindHighlight } from "@tui/context/find/find-highlight.js"

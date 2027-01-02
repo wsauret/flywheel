@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import { BoxRenderable, RGBA, ScrollBoxRenderable, StyledText, TextRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import { TOOL_PREVIEW_LINE_LIMIT, type ProvisionalDiffFile } from "../../../../../../src/infra/substrate/events/output-blocks.js"

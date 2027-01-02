@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, beforeEach, describe, expect, it, mock } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import type { FrontendMutation, RuntimeClient } from "../../../../src/protocol/runtime/app-service-types.js"
 import { AUTOMATIC_REPORTS_OFF_STATUS, AUTOMATIC_REPORTS_QUESTION, DO_NOT_TRACK_REPORT_STATUS, type BugReportConsentResult, type BugReportResult } from "../../../../src/protocol/modules/bug-reports.js"

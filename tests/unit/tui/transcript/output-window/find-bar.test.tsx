@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it, jest } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { RowWidthProvider } from "@tui/context/transcript/row-width.js"
 import { ThemeProvider } from "@tui/context/theme.js"
 import { FindBar } from "@tui/transcript/output-window/find-bar.js"

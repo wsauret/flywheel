@@ -2,7 +2,7 @@
 
 import { sep } from "node:path"
 import { TextRenderable, type Renderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { Show } from "solid-js"
 import { SessionReadingPane } from "../../../../../src/tui/modals/session-picker/session-reading-pane.js"
 import { describe, expect, it } from "bun:test"

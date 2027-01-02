@@ -1,5 +1,5 @@
 import { RGBA, type CapturedFrame } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 
 import type { ModuleComposerStatus, ModuleRowAction } from "../../../../../../src/protocol/protocol-module.js"

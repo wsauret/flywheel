@@ -17,7 +17,7 @@ interface RenderSystemBlockOptions {
 
 async function renderSystemBlock(block: SystemBlockType, opts?: RenderSystemBlockOptions) {
   const [{ testRender }, { createComponent }, { SystemBlock }, { ThemeProvider }, { MutationEvidenceProvider }, { BlockDisclosureProvider, createBlockDisclosureChannel }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("../../../../../src/tui/transcript/output-blocks/system-block.js"),
     import("../../../../../src/tui/context/theme.js"),

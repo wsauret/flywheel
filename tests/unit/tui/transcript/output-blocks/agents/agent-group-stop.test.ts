@@ -5,7 +5,7 @@ import { workflowDetail, processStatus } from "../../../../../helpers/runtime-vi
 
 it("cancels a linked durable child through its parent's tool call", async () => {
   const [{ testRender }, { createComponent }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }, { RowWidthProvider }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("../../../../../../src/tui/transcript/output-blocks/block-renderer.js"),
     import("../../../../../../src/tui/context/theme.js"),
@@ -98,7 +98,7 @@ it("cancels a linked durable child through its parent's tool call", async () => 
 
 it("keeps an unlinked inline subagent stoppable through its parent tool", async () => {
   const [{ testRender }, { createComponent }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }, { RowWidthProvider }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("../../../../../../src/tui/transcript/output-blocks/block-renderer.js"),
     import("../../../../../../src/tui/context/theme.js"),
@@ -167,7 +167,7 @@ it("keeps an unlinked inline subagent stoppable through its parent tool", async 
 // row, not the transcript's history, decides its Cancel.
 it("keeps the Cancel of a workflow card that the chat reads from its history", async () => {
   const [{ testRender }, { createComponent }, { WorkflowActivityBlock }, { ThemeProvider }, { TickPoolProvider }, { RowWidthProvider }, { WorkflowCardsProvider }, { noWorkflowCards }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("../../../../../../src/tui/modules/workflows/activity-block.js"),
     import("../../../../../../src/tui/context/theme.js"),

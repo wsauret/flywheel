@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from "bun:test"
-import type { testRender } from "@opentui/solid"
+import type { testRender } from "../../../../helpers/tui-render.js"
 import type { QuestionBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { createDraftCache } from "../../../../../src/tui/components/composer/create-draft-cache.js"
 import { cursorAt, frameRow, headedQuestion, question, renderQuestionDock, theme, twoQuestionBlock } from "./question-dock-fixture.js"

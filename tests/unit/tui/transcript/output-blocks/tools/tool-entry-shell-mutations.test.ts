@@ -355,7 +355,7 @@ describe("shell mutation card", () => {
 
   it("keeps a grouped command row running, as plain text, while its managed process outlives the call", async () => {
     const [{ testRender }, { createComponent }, { createSignal }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }, { terminalTranscript }] = await Promise.all([
-      import("@opentui/solid"),
+      import("../../../../../helpers/tui-render.js"),
       import("solid-js/web"),
       import("solid-js"),
       import("../../../../../../src/tui/transcript/output-blocks/block-renderer.js"),

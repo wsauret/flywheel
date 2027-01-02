@@ -6,7 +6,7 @@ import { terminalTranscript } from "../../../../../../src/tui/transcript/output-
 // which session holds it up without opening the child.
 it.each(["subagent", "workflow"] as const)("a running %s card names the session its child waits on, and a settled card does not", async (containerKind) => {
   const [{ testRender }, { createComponent }, { createSignal }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("solid-js"),
     import("../../../../../../src/tui/transcript/output-blocks/block-renderer.js"),

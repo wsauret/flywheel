@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { ScrollBoxRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it } from "bun:test"
 import { createComponent } from "solid-js/web"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"

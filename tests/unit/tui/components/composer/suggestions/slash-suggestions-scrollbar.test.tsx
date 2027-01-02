@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import { createSignal } from "solid-js"
 import type { ModalSelectOption } from "../../../../../../src/tui/components/modal/select/modal-select-types.js"

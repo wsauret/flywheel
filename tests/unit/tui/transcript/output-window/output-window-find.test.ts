@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createRoot, createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import type { FrontendOutputBlock } from "../../../../../src/protocol/runtime/app-service-types.js"

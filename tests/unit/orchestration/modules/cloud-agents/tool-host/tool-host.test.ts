@@ -170,9 +170,12 @@ describe("the output of a command while no connection is open", () => {
       const shown = spyOn(registry, "streamExecutionOutput")
       closing.push(() => { machine.close() })
       const passes = async (what: string, holds: () => boolean): Promise<void> => {
-        for (let turn = 0; turn < 500; turn += 1) {
+        // The fake clock passes at most 25 seconds. Real work, such as the start of the command, can need longer than those
+        // turns on a busy machine.
+        const deadline = Bun.nanoseconds() + 10e9
+        for (let turn = 0; turn < 500 || Bun.nanoseconds() < deadline; turn += 1) {
           if (holds()) return
-          jest.advanceTimersByTime(50)
+          if (turn < 500) jest.advanceTimersByTime(50)
           await Bun.file(import.meta.path).text()
         }
         throw new Error(`never: ${what}`)

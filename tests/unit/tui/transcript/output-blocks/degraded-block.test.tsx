@@ -3,7 +3,7 @@ import type { DegradedBlock as DegradedBlockType } from "../../../../../src/infr
 
 async function renderDegradedBlock(block: DegradedBlockType) {
   const [{ testRender }, { createComponent }, { DegradedBlock }, { ThemeProvider }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("../../../../../src/tui/transcript/output-blocks/degraded-block.js"),
     import("../../../../../src/tui/context/theme.js"),

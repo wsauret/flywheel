@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import type { CapturedFrame } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createComponent } from "solid-js/web"
 import type { AgentGroupBlock as AgentGroupBlockType } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import { unlandedFailureDisplay } from "../../../../../../src/infra/substrate/file-mutations/unlanded-work.js"

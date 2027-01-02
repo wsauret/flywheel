@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
 import { NativeSession, rgbToHex, type RGBA } from "@opentui/core"
-import { testRender, useRenderer } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { Writable } from "node:stream"
 import { createRoot, createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"

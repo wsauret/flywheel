@@ -100,7 +100,7 @@ it("cancels a child only after the person confirms it, and shows a refused Cance
 // run again on every later status change, for as long as the client lives.
 it("keeps the work of a status change independent of how often the pointer crossed a row", async () => {
   const [{ testRender }, { createComponent }, { BlockRenderer }, { ThemeProvider }, { TickPoolProvider }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("../../../../../src/tui/transcript/output-blocks/block-renderer.js"),
     import("../../../../../src/tui/context/theme.js"),

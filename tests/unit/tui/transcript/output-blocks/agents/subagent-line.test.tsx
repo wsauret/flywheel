@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, it, jest, spyOn } from "bun:test"
 import { TextAttributes } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import type { AgentGroupBlock } from "../../../../../../src/infra/substrate/events/output-blocks.js"
 import type { RuntimeSessionDetailView } from "../../../../../../src/protocol/session/session-detail-protocol-types.js"

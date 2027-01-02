@@ -5,7 +5,7 @@
  *  a filter edit, or a viewport resize may sync the scroll. */
 
 import { ScrollBoxRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it, spyOn } from "bun:test"
 import { batch, createRoot, createSignal } from "solid-js"
 import { createModalStack } from "../../../../../src/tui/components/modal-stack.js"

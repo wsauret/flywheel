@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test"
 import { BoxRenderable, TextRenderable, fg } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../helpers/tui-render.js"
 import { displayWidth, fitChunks, shareWidth, truncateToWidth, useWrappedLineCount, wrapToWidth } from "../../../../src/tui/terminal/text"
 
 describe("wrappedLineCount", () => {

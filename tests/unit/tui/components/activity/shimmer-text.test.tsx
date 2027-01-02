@@ -2,7 +2,8 @@
 
 import { describe, expect, it, spyOn } from "bun:test"
 import { getTimelineEngine, Timeline } from "@opentui/core"
-import { testRender, useRenderer } from "@opentui/solid"
+import { useRenderer } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { ShimmerText } from "@tui/components/activity/shimmer-text.js"
 import { ThemeProvider, useTheme } from "@tui/context/theme.js"
 import { contrastRatio } from "../../../../../src/protocol/settings/color-contrast.js"

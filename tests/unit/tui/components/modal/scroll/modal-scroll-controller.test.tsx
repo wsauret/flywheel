@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "bun:test"
 import type { BoxRenderable, ScrollBoxRenderable } from "@opentui/core"
 import { ManualClock } from "@opentui/core/testing"
 import { createSignal, For } from "solid-js"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../../helpers/tui-render.js"
 import { createModalScrollController } from "../../../../../../src/tui/components/modal/scroll/modal-scroll-controller.js"
 
 const renders: Awaited<ReturnType<typeof testRender>>[] = []

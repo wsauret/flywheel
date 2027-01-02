@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, it } from "bun:test"
 
-const { testRender } = await import("@opentui/solid")
+const { testRender } = await import("../../../../../helpers/tui-render.js")
 const { createSignal, Show } = await import("solid-js")
 const { ThinkingBlock } = await import("../../../../../../src/tui/transcript/output-blocks/messages/thinking-block.js")
 const { ThemeProvider, useTheme } = await import("../../../../../../src/tui/context/theme.js")

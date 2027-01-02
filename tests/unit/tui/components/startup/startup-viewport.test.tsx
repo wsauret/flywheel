@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { expect, it, mock } from "bun:test"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { createSignal } from "solid-js"
 import { createComponent } from "solid-js/web"
 import type { RuntimeStartupStatus } from "../../../../../src/protocol/runtime/app-service-types.js"

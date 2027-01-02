@@ -2,7 +2,7 @@
 
 import { expect, mock } from "bun:test"
 import { createSignal } from "solid-js"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 
 import type { QuestionBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"
 import { QuestionInputProvider, type QuestionInputContext, useQuestionInput } from "../../../../../src/tui/shell/question/question-input.js"

@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import { BoxRenderable, TextRenderable, type ScrollBoxRenderable } from "@opentui/core"
-import { testRender } from "@opentui/solid"
+import { testRender } from "../../../../helpers/tui-render.js"
 import { describe, expect, it } from "bun:test"
 import { createSignal, Show } from "solid-js"
 import type { TextBlock } from "../../../../../src/infra/substrate/events/output-blocks.js"

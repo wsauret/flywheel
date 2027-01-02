@@ -24,7 +24,7 @@ interface RenderToolGroupOptions {
  *  optionally clicks one cell, and returns the frame. */
 export async function renderToolGroup(block: AgentGroupBlockType, options: RenderToolGroupOptions = {}): Promise<string> {
   const [{ testRender }, { createComponent }, { AgentGroupBlock }, { ThemeProvider }, { TickPoolProvider }, { RowWidthProvider }, { NavigationProvider }, { WorkflowCardsProvider }, { WorkflowActivityBlock }] = await Promise.all([
-    import("@opentui/solid"),
+    import("../../../../../helpers/tui-render.js"),
     import("solid-js/web"),
     import("../../../../../../src/tui/transcript/output-blocks/agents/agent-group-block.js"),
     import("../../../../../../src/tui/context/theme.js"),
