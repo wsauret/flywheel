@@ -1,0 +1,16 @@
+src/tui/shell/question/question-dock.tsx
+  h_4b47e9e4a8b456 413-416
+tests/unit/tui/shell/question/question-dock-images.test.tsx
+  h_4b47e9e4a8b456 166-196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "84deecc099b44242c84736e38c3717d2830267bd",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
