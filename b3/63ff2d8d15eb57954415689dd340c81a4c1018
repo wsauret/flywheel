@@ -1,0 +1,16 @@
+src/tui/shell/terminal/terminal-shell.tsx
+  h_4b47e9e4a8b456 241-242
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 268-275,302-303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b363ff2d8d15eb57954415689dd340c81a4c1018",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
