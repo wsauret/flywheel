@@ -1,0 +1,20 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 641
+webview/src/app/app.tsx
+  h_4b47e9e4a8b456 2,360-362,371-378,452
+webview/src/app/tests/card-cover.test.ts
+  h_4b47e9e4a8b456 73-102
+webview/src/web-module-client.ts
+  h_4b47e9e4a8b456 73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ec5f04b15da5b810abc846d213a9d09f1ff692b7",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
