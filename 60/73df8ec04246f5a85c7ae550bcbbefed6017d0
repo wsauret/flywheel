@@ -1,0 +1,48 @@
+docs/product-intent/model-access.md
+  h_4b47e9e4a8b456 103-107
+src/protocol/client/providers/provider-summary.ts
+  h_4b47e9e4a8b456 54-67,71,89-91,93-95
+src/tui/hooks/overlays/modals/auth/use-auth-modal.ts
+  h_4b47e9e4a8b456 21,200-205
+src/tui/modals/auth/auth-modal-options.ts
+  h_4b47e9e4a8b456 171,174
+src/workflows/docs/custom-providers.md
+  h_4b47e9e4a8b456 77,94
+tests/unit/tui/modals/auth/auth-modal-configuration.test.ts
+  h_4b47e9e4a8b456 45-47
+tests/unit/tui/modals/auth/auth-modal-options.test.ts
+  h_4b47e9e4a8b456 52,64-87
+tests/unit/tui/modals/auth/auth-modal-render.test.tsx
+  h_4b47e9e4a8b456 74-75,439
+tests/unit/tui/shell/terminal/surfaces-in-place.test.tsx
+  h_4b47e9e4a8b456 173
+webview/src/app/sheets/providers/provider-heading.tsx
+  h_4b47e9e4a8b456 4-5,8-10,12-20
+webview/src/app/sheets/providers/provider-view-model.test.ts
+  h_4b47e9e4a8b456 8-10,56,59,61-62,66-68,82,85-88,102,118-119,134
+webview/src/app/sheets/providers/provider-view-model.ts
+  h_4b47e9e4a8b456 52-53,64-65,115-116,147,154-155,164-166,173
+webview/src/app/sheets/providers/providers-sheet-interaction-fixture.ts
+  h_4b47e9e4a8b456 315-318
+webview/src/app/sheets/providers/providers-sheet-interaction.test.ts
+  h_4b47e9e4a8b456 79,120,151,197-247,251,254-255,261,282,301,329,356,358,400,408,431,446-451
+webview/src/app/sheets/providers/providers-sheet.tsx
+  h_4b47e9e4a8b456 452,455-477,479-487,489-497,499,501-573
+webview/src/app/sheets/providers/server-panel.test.ts
+  h_4b47e9e4a8b456 171
+webview/src/app/sheets/session-switch/session-switch.test.ts
+  h_4b47e9e4a8b456 96-97,100,104,277,308
+webview/src/styles/providers.css
+  h_4b47e9e4a8b456 1-3,7-12,28-30,33,35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "6073df8ec04246f5a85c7ae550bcbbefed6017d0",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
