@@ -26,7 +26,7 @@ import { isVersionAtLeast } from "./supervisor.js"
  *  protocol when the package carrying this build is published, which happens
  *  only after that release is public (`scripts/e2e-bootstrap.ts` proves it
  *  before publication). */
-export const MINIMUM_RUNTIME_VERSION = "0.0.11"
+export const MINIMUM_RUNTIME_VERSION = "0.1.7"
 
 type RuntimeSource = "setting" | "launcher" | "path"
 
