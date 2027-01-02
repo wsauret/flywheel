@@ -1,0 +1,78 @@
+docs/product-intent/interaction.md
+  h_4b47e9e4a8b456 131,185-188
+src/orchestration/app-service/background/background-index-publisher.ts
+  h_4b47e9e4a8b456 74-75,101,113-115,189,191,251-258,331,367
+src/orchestration/app-service/background/background-index.ts
+  h_4b47e9e4a8b456 32,53,78-79,185-186,205-207,217-220,222,375,392
+src/orchestration/modules/subagents/tool.ts
+  h_4b47e9e4a8b456 33,108,112
+src/protocol/client/work/background-index.ts
+  h_4b47e9e4a8b456 50-52,98,102-104,107,110-115,119-126,199
+src/protocol/client/work/nested-agents.ts
+  h_4b47e9e4a8b456 1-198
+src/protocol/client/work/subagent-line.ts
+  h_4b47e9e4a8b456 8,13-19,24-25,51,85-90
+src/protocol/runtime-liveness.ts
+  h_4b47e9e4a8b456 493
+src/protocol/session/background-index-protocol-types.ts
+  h_4b47e9e4a8b456 45-48
+src/tui/components/activity/background-mark.ts
+  h_4b47e9e4a8b456 12,16-20
+src/tui/context/agent-cards/nested-agents.ts
+  h_4b47e9e4a8b456 2-3,16-17,19,25
+src/tui/transcript/output-blocks/agents/agent-group-block.tsx
+  h_4b47e9e4a8b456 2,6,9-10,17,24,27-28,43,53-55,118-119,123-124,133,141,152,156,158-162
+src/tui/transcript/output-blocks/agents/nested-lines.tsx
+  h_4b47e9e4a8b456 1-97
+src/tui/transcript/output-blocks/block-frame.tsx
+  h_4b47e9e4a8b456 5-6,31,60-61
+tests/fixtures/modules/baseline.json
+  h_4b47e9e4a8b456 884
+tests/unit/orchestration/app-service/background/_background-index-fixtures.ts
+  h_4b47e9e4a8b456 63-64,101,108,144,262
+tests/unit/orchestration/app-service/background/background-index-publisher.test.ts
+  h_4b47e9e4a8b456 391-411
+tests/unit/orchestration/app-service/background/background-index.test.ts
+  h_4b47e9e4a8b456 146-166
+tests/unit/orchestration/session/transcript-projection-subagent-summary.test.ts
+  h_4b47e9e4a8b456 77
+tests/unit/orchestration/workflow-host/worker-callback.test.ts
+  h_4b47e9e4a8b456 71
+tests/unit/protocol/client/work/nested-agents.test.ts
+  h_4b47e9e4a8b456 1-180
+tests/unit/protocol/client/work/subagent-line.test.ts
+  h_4b47e9e4a8b456 55-66,73
+tests/unit/tui/transcript/output-blocks/agents/subagent-line.test.tsx
+  h_4b47e9e4a8b456 2,11,135-145,147-149,151,154-205,207-216,218-225,227-260
+tests/unit/tui/transcript/output-window/output-window-subagents.test.tsx
+  h_4b47e9e4a8b456 55
+webview/src/app/transcript/blocks/agents/agent-group-controls.test.ts
+  h_4b47e9e4a8b456 250,264,266-268,280-281,292,307-335,347,353,362-363
+webview/src/app/transcript/blocks/agents/agent-group.tsx
+  h_4b47e9e4a8b456 4-5,7,14,20,36,45-46,85,112,116-119,121-122
+webview/src/app/transcript/blocks/agents/nested-lines.tsx
+  h_4b47e9e4a8b456 1-79
+webview/src/app/transcript/blocks/blocks.tsx
+  h_4b47e9e4a8b456 26-27,100
+webview/src/app/transcript/reading/row-time.tsx
+  h_4b47e9e4a8b456 32-33,46-49,62-63
+webview/src/app/transcript/render-ownership-fixture.ts
+  h_4b47e9e4a8b456 34,313,438
+webview/src/app/transcript/transcript.tsx
+  h_4b47e9e4a8b456 15-16,646
+webview/src/styles/agent-line.css
+  h_4b47e9e4a8b456 1-2,20-21,30,36-78,86
+webview/test-support/web-blocks-render.ts
+  h_4b47e9e4a8b456 71,162
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0ea4749a30f75c6faeb8a2b03a1a2291fc7b62ff",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
