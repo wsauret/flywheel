@@ -1,0 +1,52 @@
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 56444-56445,56452-56453,56460-56461,56468-56469,56476-56477,56484-56485,56492-56493,56500-56501,56508-56509
+THIRD-PARTY-NOTICES.md
+  h_4b47e9e4a8b456 145
+bench/harbor/harbor_agent/pyproject.toml
+  h_4b47e9e4a8b456 11
+bench/harbor/harbor_agent/uv.lock
+  h_4b47e9e4a8b456 22,24,26,38
+bun.lock
+  h_4b47e9e4a8b456 8,115,117,119,121,123,125,127,129,131
+package.json
+  h_4b47e9e4a8b456 144
+src/orchestration/modules/provider-claude-agent-sdk/agent-host/host.ts
+  h_4b47e9e4a8b456 225-226,354,357-377,488,592
+src/orchestration/modules/provider-claude-agent-sdk/engine/query-launcher.ts
+  h_4b47e9e4a8b456 231-232,329-330
+src/orchestration/modules/provider-claude-agent-sdk/engine/tool-definitions-plugin/hooks/hooks.json
+  h_4b47e9e4a8b456 1
+src/orchestration/modules/provider-claude-agent-sdk/engine/tool-definitions-plugin/hooks/register.js.txt
+  h_4b47e9e4a8b456 1-62
+src/orchestration/modules/provider-claude-agent-sdk/engine/tool-definitions-plugin/plugin.json
+  h_4b47e9e4a8b456 1
+src/orchestration/modules/provider-claude-agent-sdk/engine/tool-definitions.ts
+  h_4b47e9e4a8b456 1-134
+src/orchestration/modules/provider-claude-agent-sdk/query/in-place-check.ts
+  h_4b47e9e4a8b456 23
+tests/integration/orchestration/modules/provider-claude-agent-sdk/_agent-host.ts
+  h_4b47e9e4a8b456 62-68,74
+tests/integration/orchestration/modules/provider-claude-agent-sdk/_fake-host.ts
+  h_4b47e9e4a8b456 76,78
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host-cut.test.ts
+  h_4b47e9e4a8b456 1-73
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host-recovery.test.ts
+  h_4b47e9e4a8b456 16,195-198,201,209,213
+tests/integration/orchestration/modules/provider-claude-agent-sdk/agent-host.test.ts
+  h_4b47e9e4a8b456 8
+tests/integration/orchestration/modules/provider-claude-agent-sdk/engine-conformance.test.ts
+  h_4b47e9e4a8b456 376-377
+tests/integration/orchestration/modules/provider-claude-agent-sdk/engine-wire.test.ts
+  h_4b47e9e4a8b456 136-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "d2c5b12759621138af2ffc8c48e51233a2a9ae33",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
