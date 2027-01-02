@@ -1,0 +1,17 @@
+tests/unit/tui/shell/terminal/session-drawer-layout.test.tsx
+  h_4b47e9e4a8b456 268-269
+tests/unit/orchestration/modules/reclaim-storage/service.test.ts
+  h_4b47e9e4a8b456 148-149
+  h_4b47e9e4a8b456 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "57ee32f93c59d3aa80aaa551e12acf0a2417fe1a",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
