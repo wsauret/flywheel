@@ -4,7 +4,8 @@
  *  open, even a reader that shares delete access, and it refuses to rename a
  *  file that a process holds without delete sharing. Both refusals are
  *  sharing refusals (`EPERM`, `EACCES`, `EBUSY`) that clear once the other
- *  process lets go. Two replacements answer them:
+ *  process lets go. Two replacements answer them, and `throughSharing` gives
+ *  the second one's retry to a rename that does not go through `node:fs`:
  *
  *  - `replaceFileOnWindows` publishes a regular file, such as a config or a
  *    record. It retries briefly, and when the refusal lasts it renames the
@@ -138,7 +139,9 @@ export function removeThroughSharing(path: string): void {
   throughSharing(() => { fs.rmSync(path, { recursive: true, force: true }); }, systemSharingRetry);
 }
 
-function throughSharing(step: () => void, clock: Pick<SharingRetryOperations, "nowMs" | "pause">): void {
+/** Runs `step` again while it throws a sharing refusal, until the bound. Any
+ *  other failure, and a refusal that outlasts the bound, is thrown. */
+export function throughSharing(step: () => void, clock: Pick<SharingRetryOperations, "nowMs" | "pause"> = systemSharingRetry): void {
   const deadline = clock.nowMs() + SHARING_RETRY_BOUND_MS;
   for (;;) {
     try {

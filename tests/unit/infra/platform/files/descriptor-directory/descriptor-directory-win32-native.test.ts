@@ -111,7 +111,7 @@ interface FakeFile {
   directory?: boolean;
 }
 
-function fakeLibraries(files: Map<string, FakeFile>, script: { readonly remote?: boolean; readonly filesystem?: string; readonly failRename?: boolean; readonly failFlush?: boolean; readonly failInstalledOpen?: boolean; readonly maxTransferBytes?: number; readonly installedChange?: Partial<FakeFile>; readonly directoryPages?: readonly Buffer[]; readonly enumerationError?: number; readonly beforeRead?: () => void } = {}) {
+function fakeLibraries(files: Map<string, FakeFile>, script: { readonly remote?: boolean; readonly filesystem?: string; /** Refuses each rename for which it returns a status. */ readonly refuseRename?: (attempt: number) => number | undefined; readonly failFlush?: boolean; readonly failInstalledOpen?: boolean; readonly maxTransferBytes?: number; readonly installedChange?: Partial<FakeFile>; readonly directoryPages?: readonly Buffer[]; readonly enumerationError?: number; readonly beforeRead?: () => void } = {}) {
   const calls: string[] = [];
   const opens: { root: bigint; name: string; access: number; options: number }[] = [];
   const renames: { root: bigint; handle: bigint; target: string }[] = [];
@@ -286,7 +286,8 @@ function fakeLibraries(files: Map<string, FakeFile>, script: { readonly remote?:
       const target = Buffer.from(new Uint8Array(toArrayBuffer(information, 20, nameBytes))).toString("utf16le");
       renames.push({ root: view.getBigUint64(8, true), handle, target });
       calls.push(`rename:${entry.name}->${target}`);
-      if (script.failRename) return 0xc0000043 - 0x1_0000_0000;
+      const refused = script.refuseRename?.(renames.length);
+      if (refused !== undefined) return refused - 0x1_0000_0000;
       files.delete(entry.name);
       files.set(target, entry.file);
       if (script.installedChange !== undefined) Object.assign(entry.file, script.installedChange);
@@ -315,7 +316,9 @@ function fakeLibraries(files: Map<string, FakeFile>, script: { readonly remote?:
       return 0;
     },
   };
-  return { api: createWin32NativeDirectoryApi({ kernel32, ntdll, advapi32 }), calls, ioCalls, handles, files, opens, renames, directoryQueries };
+  let now = 0;
+  const clock = { nowMs: () => now, pause: (ms: number) => { now += ms; } };
+  return { api: createWin32NativeDirectoryApi({ kernel32, ntdll, advapi32 }, clock), calls, ioCalls, handles, files, opens, renames, directoryQueries };
 }
 
 const ACL = Buffer.from([2, 0, 8, 0, 0, 0, 0, 0]);
@@ -419,7 +422,7 @@ describe("win32 native directory authority over scripted libraries", () => {
   it("closes the source entry when the native rename fails", () => {
     const { api, handles, calls } = fakeLibraries(new Map([
       ["entry", { content: Buffer.from("kept"), identity: 5, links: 1, dacl: ACL }],
-    ]), { failRename: true });
+    ]), { refuseRename: () => 0xc0000043 });
     const source = api.open("C:\\", [], false);
     expect(() => source.renameInto("entry", source, "target")).toThrow("NtSetInformationFile(rename)");
     expect(calls).toContain("CloseHandle:entry");
@@ -581,7 +584,7 @@ describe("win32 native directory authority over scripted libraries", () => {
     const flushDirectory = flushFails.api.open("C:\\", [], false);
     expect(flushDirectory.publishFileBytes(".pending", "a.txt", Buffer.from("new"), snapshotOf(target))).toEqual({ status: "not_applied", error: "FlushFileBuffers failed with Win32 error 1117" });
 
-    const renameFails = fakeLibraries(new Map([["a.txt", { ...target }]]), { failRename: true });
+    const renameFails = fakeLibraries(new Map([["a.txt", { ...target }]]), { refuseRename: () => 0xc0000043 });
     const renameDirectory = renameFails.api.open("C:\\", [], false);
     expect(renameDirectory.publishFileBytes(".pending", "a.txt", Buffer.from("new"), snapshotOf(target))).toEqual({ status: "not_applied", error: "NtSetInformationFile(rename) failed with NTSTATUS 0xc0000043" });
 
@@ -589,6 +592,25 @@ describe("win32 native directory authority over scripted libraries", () => {
     const installDirectory = installFails.api.open("C:\\", [], false);
     const result = installDirectory.publishFileBytes(".pending", "installed-fails", Buffer.from("new"));
     expect(result).toEqual({ status: "indeterminate", error: "NtCreateFile failed with NTSTATUS 0xc0000022" });
+  });
+
+  it.each([["access denied", 0xc0000022], ["sharing violation", 0xc0000043]] as const)("waits out a %s of another process that holds the target, and publishes only over the admitted file", (_refusal, status) => {
+    const target: FakeFile = { content: Buffer.from("old"), identity: 5, links: 1, dacl: ACL };
+    const held = fakeLibraries(new Map([["a.txt", { ...target }]]), { refuseRename: (attempt) => attempt <= 2 ? status : undefined });
+    expect(held.api.open("C:\\", [], false).publishFileBytes(".pending", "a.txt", Buffer.from("new"), snapshotOf(target))).toEqual({ status: "published" });
+    expect(held.files.get("a.txt")?.content.toString()).toBe("new");
+
+    const files = new Map([["a.txt", { ...target }]]);
+    const changed = fakeLibraries(files, { refuseRename: () => { files.get("a.txt")!.content = Buffer.from("odd"); return status; } });
+    expect(changed.api.open("C:\\", [], false).publishFileBytes(".pending", "a.txt", Buffer.from("new"), snapshotOf(target))).toEqual({ status: "not_applied", error: "the publication target no longer matches its admitted snapshot" });
+    expect([...files].map(([name, { content }]) => [name, content.toString()])).toEqual([["a.txt", "odd"]]);
+    expect(changed.renames).toHaveLength(1);
+  });
+
+  it("does not repeat a rename that fails for another reason", () => {
+    const { api, renames } = fakeLibraries(new Map(), { refuseRename: () => 0xc000007f });
+    expect(api.open("C:\\", [], false).publishFileBytes(".pending", "a.txt", Buffer.from("new"))).toEqual({ status: "not_applied", error: "NtSetInformationFile(rename) failed with NTSTATUS 0xc000007f" });
+    expect(renames).toHaveLength(1);
   });
 
   it("deletes only a target that still matches its admitted snapshot", () => {

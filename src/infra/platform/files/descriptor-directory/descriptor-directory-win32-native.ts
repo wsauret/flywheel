@@ -7,7 +7,9 @@
  *  contained entry. Publication stages the bytes under a pending name, compares
  *  the target against the admitted snapshot (identity, bytes, link count, and
  *  DACL), renames over it, and reads the installed file back; a failure after
- *  the rename is `indeterminate`, because the rename may have landed.
+ *  the rename is `indeterminate`, because the rename may have landed. A rename
+ *  that Windows refuses because another process holds the file is tried again
+ *  for a bounded time.
  *
  *  The kernel calls are bound through `bun:ffi` against `kernel32.dll`,
  *  `ntdll.dll`, and `advapi32.dll`, which every Windows process already runs
@@ -18,6 +20,7 @@
 import { dlopen, FFIType, ptr, type Pointer, toArrayBuffer } from "bun:ffi";
 import { ContainedFileChangedError, ContainedFileTooLargeError, ContainedPathError, type ContainedFileRange, type ContainedRangeRequest } from "./descriptor-directory-contract.js";
 import { rangeLength } from "./descriptor-file-range.js";
+import { type SharingRetryOperations, systemSharingRetry, throughSharing } from "../windows/windows-file-replacement.js";
 
 export interface NativeWindowsFileSnapshot {
   readonly content: Buffer;
@@ -124,6 +127,8 @@ const STATUS_OBJECT_NAME_NOT_FOUND = 0xc0000034 - 0x1_0000_0000;
 const STATUS_OBJECT_PATH_NOT_FOUND = 0xc000003a - 0x1_0000_0000;
 const STATUS_FILE_IS_A_DIRECTORY = 0xc00000ba - 0x1_0000_0000;
 const STATUS_NOT_A_DIRECTORY = 0xc0000103 - 0x1_0000_0000;
+const STATUS_ACCESS_DENIED = 0xc0000022 - 0x1_0000_0000;
+const STATUS_SHARING_VIOLATION = 0xc0000043 - 0x1_0000_0000;
 const DIRECTORY_ACCESS = FILE_TRAVERSE | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY;
 const READ_ACCESS = FILE_READ_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL;
 /** `UNICODE_STRING.Length` is a byte count in a u16, so one component holds at most this many UTF-16 units. */
@@ -281,8 +286,9 @@ function sameSnapshot(actual: NativeWindowsFileSnapshot | undefined, expected: N
   return actual.identity === expected.identity && actual.content.equals(expected.content) && actual.linkCount === expected.linkCount && actual.dacl.equals(expected.dacl);
 }
 
-/** Builds the authority over already-opened libraries, so the call sequence can be proven with scripted libraries off Windows. */
-export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries) {
+/** Builds the authority over already-opened libraries, so the call sequence can be proven with scripted libraries off Windows.
+ *  `clock` times the retry of a rename that Windows refuses. */
+export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries, clock: Pick<SharingRetryOperations, "nowMs" | "pause"> = systemSharingRetry) {
   const { kernel32, ntdll, advapi32 } = libraries;
   const lastError = kernel32.GetLastError;
 
@@ -444,6 +450,15 @@ export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries) {
     if (status < 0) throw ntFailure(status, "NtSetInformationFile(delete)");
   };
 
+  const renameHandle = (handle: Handle, information: Uint8Array): void => {
+    const io = new Uint8Array(WIN32_LAYOUT.ioStatusBlock.size);
+    const status = ntdll.NtSetInformationFile(handle, ptr(io), ptr(information), information.byteLength, FILE_RENAME_INFORMATION_CLASS);
+    if (status >= 0) return;
+    const refusal = ntFailure(status, "NtSetInformationFile(rename)");
+    // The codes that `node:fs` gives the two sharing refusals of a rename.
+    throw status === STATUS_ACCESS_DENIED ? Object.assign(refusal, { code: "EPERM" }) : status === STATUS_SHARING_VIOLATION ? Object.assign(refusal, { code: "EBUSY" }) : refusal;
+  };
+
   class WindowsDirectory implements NativeWindowsDirectory {
     #handle: Handle | undefined;
 
@@ -521,14 +536,15 @@ export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries) {
             if (dacl !== undefined) applyDacl(staged, dacl);
             const stagedIdentity = identityOf(fileInformation(staged));
             const stagedDacl = readDacl(staged);
-            const currentHandle = openRelativeOptional(parent, name, READ_ACCESS, false);
-            // An absent target matches only an absent admission; a present one must still be the admitted file.
-            const matches = currentHandle === undefined ? expected === undefined : withHandle(currentHandle, (handle) => expected !== undefined && stillMatches(handle, expected));
-            if (!matches) throw failure("the publication target no longer matches its admitted snapshot");
             const rename = renameInformationFor(0n, encodeComponentName(name));
-            const renameIo = new Uint8Array(WIN32_LAYOUT.ioStatusBlock.size);
-            const renameStatus = ntdll.NtSetInformationFile(staged, ptr(renameIo), ptr(rename), rename.byteLength, FILE_RENAME_INFORMATION_CLASS);
-            if (renameStatus < 0) throw ntFailure(renameStatus, "NtSetInformationFile(rename)");
+            // The process that refuses the rename may also have changed the target, so each attempt compares it again.
+            throughSharing(() => {
+              const currentHandle = openRelativeOptional(parent, name, READ_ACCESS, false);
+              // An absent target matches only an absent admission; a present one must still be the admitted file.
+              const matches = currentHandle === undefined ? expected === undefined : withHandle(currentHandle, (handle) => expected !== undefined && stillMatches(handle, expected));
+              if (!matches) throw failure("the publication target no longer matches its admitted snapshot");
+              renameHandle(staged, rename);
+            }, clock);
             published = true;
             const installed = withHandle(openRelative(parent, name, READ_ACCESS, FILE_OPEN, false), (handle) => readSnapshot(handle, bytes.byteLength));
             if (installed.identity !== stagedIdentity || !installed.content.equals(content) || installed.linkCount !== 1 || !installed.dacl.equals(stagedDacl)) {
@@ -562,11 +578,9 @@ export function createWin32NativeDirectoryApi(libraries: Win32FileLibraries) {
       if (!(target instanceof WindowsDirectory)) throw failure("contained directories must use the same native backend");
       const parent = this.#held();
       const rename = renameInformationFor(target.#held(), encodeComponentName(targetName));
-      withHandle(openRelative(parent, name, DELETE | FILE_READ_ATTRIBUTES, FILE_OPEN, undefined), (handle) => {
-        const io = new Uint8Array(WIN32_LAYOUT.ioStatusBlock.size);
-        const status = ntdll.NtSetInformationFile(handle, ptr(io), ptr(rename), rename.byteLength, FILE_RENAME_INFORMATION_CLASS);
-        if (status < 0) throw ntFailure(status, "NtSetInformationFile(rename)");
-      });
+      throughSharing(() => {
+        withHandle(openRelative(parent, name, DELETE | FILE_READ_ATTRIBUTES, FILE_OPEN, undefined), (handle) => { renameHandle(handle, rename); });
+      }, clock);
     }
 
     close(): void {
