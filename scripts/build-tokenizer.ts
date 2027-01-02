@@ -375,8 +375,8 @@ export async function buildTokenizer(options: BuildTokenizerOptions = {}): Promi
   const crateDir = join(root, "crates", "tokenizer");
   try {
     if (!(await fs.lstat(join(crateDir, "Cargo.toml"))).isFile()) throw new Error("Tokenizer Cargo manifest is not a file");
-  } catch {
-    throw new Error("Tokenizer crate is missing");
+  } catch (error) {
+    throw new Error("Tokenizer crate is missing", { cause: error });
   }
 
   const run = options.run ?? defaultRun;

@@ -8,12 +8,13 @@ import { reduceSessionDurationEvent, SESSION_DURATION_FACT_TYPES } from "../../.
 import { parseSubagentRunFact, type SubagentRunFact } from "../facts.js"
 import type { SubagentRunEntry, SubagentRunState } from "./subagent-run-types.js"
 import { HashMap, Option } from "effect"
+import { isOneOf } from "../../../../infra/guards/is-one-of.js"
 
 export const SUBAGENT_RUN_FACT_TYPES = ["child_run.created", "subagent.prompted", "subagent.completed", "subagent.interrupted", "subagent.paused", "subagent.resumed", "subagent.canceled"] as const
 
 /** What the held ledger of a child folds: its runs, and the active time that its session records over all of them. */
 const LEDGER_FACT_TYPES: readonly string[] = [...SUBAGENT_RUN_FACT_TYPES, ...SESSION_DURATION_FACT_TYPES]
-const isDurationFact = (event: StoredFact): boolean => SESSION_DURATION_FACT_TYPES.some((type) => type === event.type)
+const isDurationFact = (event: StoredFact): boolean => isOneOf(SESSION_DURATION_FACT_TYPES, event.type)
 
 // Equal activity timestamps keep the original ledger's creation order.
 function subagentRunsFromProjection(state: SubagentRunState): SubagentRunEntry[] {

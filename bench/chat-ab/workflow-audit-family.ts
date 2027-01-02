@@ -10,6 +10,7 @@ import { HARNESS_DIR, REPO_ROOT, TASKS_DIR } from "./harness-paths.js";
 import { captureSandboxDiff, loadBenchTasks, provisionSandbox, type BenchTask } from "./tasks.js";
 import { renderWorkflowAuditReport } from "./workflow-audit-report.js";
 import { workflowAuditLedger, type WorkflowAuditCampaign, type WorkflowAuditOutcome } from "./workflow-audit-store.js";
+import { isOneOf } from "../../src/infra/guards/is-one-of.js";
 
 const TEST_IDS = ["test1", "test2", "test3", "test6", ...ANSWER_TESTS] as const;
 type WorkflowAuditTestId = typeof TEST_IDS[number];
@@ -71,7 +72,7 @@ export async function loadWorkflowAuditTasks(ids: readonly string[]): Promise<Wo
 }
 
 function isTestId(id: string): id is WorkflowAuditTestId {
-  return TEST_IDS.some((known) => known === id);
+  return isOneOf(TEST_IDS, id);
 }
 
 /** Test 1 places the subject's own prepared file in its project, never in a private session directory. */

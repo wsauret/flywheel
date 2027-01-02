@@ -107,7 +107,7 @@ function renderedChapters(text: string, has: CapabilityCheck): readonly Chapter[
       if (block) throw new Error(`Capability marker at line ${lineNumber} opens a block inside the block opened at line ${block.line}; markers do not nest`);
       const alternatives = (opened[1] ?? "").split("|").map((alternative) => alternative.split("&").map((term) => term.trim()));
       if (alternatives.flat().some((term) => term.length === 0)) throw new Error(`Capability marker at line ${lineNumber} names an empty term`);
-      if (alternatives.flat().some((term) => term === "!")) throw new Error(`Capability marker at line ${lineNumber} names an empty term`);
+      if (alternatives.flat().includes("!")) throw new Error(`Capability marker at line ${lineNumber} names an empty term`);
       const holds = (condition: string): boolean => condition.startsWith("!") ? !has(condition.slice(1)) : has(condition);
       const section = alternatives.flat().map((condition) => condition.replace(/^!/, "")).find((term) => term.startsWith(SECTION_TERM))?.slice(SECTION_TERM.length);
       block = { line: lineNumber, holds: alternatives.some((conditions) => conditions.every(holds)), section, inElse: false };

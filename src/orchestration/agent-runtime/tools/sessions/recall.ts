@@ -22,6 +22,7 @@ import {
 } from "../../../../protocol/transcript/conversation-recall.js";
 import { formatRecallChats, formatRecallOutput } from "./recall/format-recall.js";
 import { normalizeRecallScope } from "./recall/recall-scope.js";
+import { isOneOf } from "../../../../infra/guards/is-one-of.js";
 
 const RECALL_INPUT_SCHEMA = {
   type: "object",
@@ -149,7 +150,7 @@ function isRecallAction(value: unknown): value is RecallAction {
 }
 
 function isRecallRole(value: unknown): value is RecallRole {
-  return RECALL_ROLES.some((role) => role === value);
+  return isOneOf(RECALL_ROLES, value);
 }
 
 function readRecallResult(parsed: ParsedRecallInput, result: RecallResult, conversation: string): ToolResult {

@@ -40,6 +40,7 @@ import type { AgentDefinition } from "../../infra/definitions/agent-definition.j
 import { runsText, type CapabilityCheck, type SectionRun } from "../../infra/definitions/capability-text.js"
 import { disabledTypesOf, subagentsConfigSection } from "./subagents/config.js"
 import { resumeWithinDeadline, type ResumeAnswer } from "../session/control/resume-deadline.js"
+import { isOneOf } from "../../infra/guards/is-one-of.js"
 
 const EMPTY_ROLE_RESOLVER: RoleResolver = async () => new Map()
 
@@ -280,7 +281,7 @@ export const subagentsModule = {
   ],
   facts: { prefixes: ["child_run.", "subagent."], sessionSchemas: () => SubagentRunFactSchemas, folders: [{ type: "child_run.created", path: ["executionCwd"] }] },
   sessionAdmission: {
-    affectedSessions: (fact) => SUBAGENT_RUN_FACT_TYPES.some((type) => type === fact.type) ? [fact.sessionId] : [],
+    affectedSessions: (fact) => isOneOf(SUBAGENT_RUN_FACT_TYPES, fact.type) ? [fact.sessionId] : [],
   },
   sessionHistory: {
     createToolSummaryReader: createSubagentToolSummaryReader,

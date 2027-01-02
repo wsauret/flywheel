@@ -103,6 +103,11 @@ async function startDeviceFlow(signal?: AbortSignal): Promise<XaiDeviceCodeRespo
   return parseXaiDeviceCodeResponse(body);
 }
 
+/** Ends the login once the person cancelled it. */
+function throwIfCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error("Login cancelled");
+}
+
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -139,7 +144,7 @@ async function pollForXaiTokens(device: XaiDeviceCodeResponse, { signal, onProgr
   };
 
   while (Date.now() < deadline) {
-    if (signal?.aborted) throw new Error("Login cancelled");
+    throwIfCancelled(signal);
     await abortableSleep(Math.min(intervalMs, deadline - Date.now()), signal);
 
     let answer: Awaited<ReturnType<typeof postForm>>;
@@ -150,7 +155,7 @@ async function pollForXaiTokens(device: XaiDeviceCodeResponse, { signal, onProgr
         device_code: device.device_code,
       }), signal);
     } catch {
-      if (signal?.aborted) throw new Error("Login cancelled");
+      throwIfCancelled(signal);
       reportInterruption();
       continue;
     }

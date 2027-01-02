@@ -80,7 +80,7 @@ async function mountModels(options: { readonly height?: number; readonly records
           modelAssignments: ({ scope, slots }) => {
             reads.push(`rows ${scope.kind}`)
             const wanted = options.records ? options.records().map((id) => `brief.${id}`) : options.roles?.() ?? ROLES
-            return later("rows", () => slots.filter(({ roleId }) => wanted.some((id) => id === roleId)).map(({ roleId }) => row(source(scope.kind), roleId)))
+            return later("rows", () => slots.filter(({ roleId }) => wanted.includes(roleId)).map(({ roleId }) => row(source(scope.kind), roleId)))
           },
           modelOptions: ({ scope, slot }) => {
             reads.push(`options ${scope.kind} ${slot.roleId}`)

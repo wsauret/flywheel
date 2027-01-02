@@ -373,12 +373,9 @@ async function importMachineServer(owner: RuntimeConfigOwner, config: McpConfig,
 async function importServers(owner: RuntimeConfigOwner, path: string, local: boolean, { userDataRoot, projectRoot: currentRoot }: Pick<StartupDirectories, "userDataRoot" | "projectRoot">, options: RunMcpOptions, credentials: string): Promise<void> {
   const file = path === "/dev/stdin" ? Bun.stdin : Bun.file(path)
   if (path !== "/dev/stdin" && !(await file.exists())) throw new Error(`MCP import file not found: ${path}`)
-  let source: unknown
-  try {
-    source = await file.json()
-  } catch {
-    throw new Error("Invalid MCP import file: malformed JSON")
-  }
+  // A parse error quotes the file, which can hold server credentials, so it goes no further. No JSON text reads as undefined.
+  const source: unknown = await file.json().catch(() => undefined)
+  if (source === undefined) throw new Error("Invalid MCP import file: malformed JSON")
   if (!local && isRecord(source) && source.flywheelServer !== undefined && source.mcpServers === undefined && source.projects === undefined) {
     const entry = Schema.decodeUnknownOption(MachineServerSchema, { onExcessProperty: "error" })(source.flywheelServer)
     if (entry._tag === "None") throw new Error("Invalid Flywheel server settings.")

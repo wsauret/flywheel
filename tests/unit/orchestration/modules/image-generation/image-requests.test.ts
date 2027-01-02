@@ -13,6 +13,7 @@ import { createSessionUsageSettlement, isUsageAttemptLive, recoverSessionUsageSe
 import { temporaryDirectories } from "../../../../helpers/directories.js";
 import { twoColorPng } from "../../../../helpers/image.js";
 import { httpError, imageRequests, lostConnection, PICTURE } from "./_image-requests-harness.js";
+import { isOneOf } from "../../../../../src/infra/guards/is-one-of.js";
 
 describe("image requests through the admission walk", () => {
   test("a spent included allowance with paid use not allowed sends no request and names the reset", async () => {
@@ -233,7 +234,7 @@ describe("the durable records of an image request", () => {
     expect(audit.map(({ prompt, stream }) => [prompt, stream])).toEqual([[undefined, undefined], [undefined, undefined]]);
     expect(chat.ledger.map(({ attemptId }) => attemptId)).toEqual([audit[1]?.requestId ?? ""]);
     // Stats lacks no speed for a request that streams nothing.
-    const generation = facts.filter(({ type }) => GENERATION_EVIDENCE_FACT_TYPES.some((known) => known === type)).reduce(reduceGenerationEvidence, initialGenerationEvidence());
+    const generation = facts.filter(({ type }) => isOneOf(GENERATION_EVIDENCE_FACT_TYPES, type)).reduce(reduceGenerationEvidence, initialGenerationEvidence());
     expect(generationStatistics(generation)).toMatchObject({ coverageComplete: true, totals: { unmeasuredRequests: 0 }, models: [] });
     const stored = JSON.stringify(facts);
     expect(stored).not.toContain("harbor");

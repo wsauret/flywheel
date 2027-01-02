@@ -1,4 +1,5 @@
 import type { FieldMap } from "./grammar.js";
+import { isOneOf } from "../../infra/guards/is-one-of.js";
 
 /** The envelope every agent output carries beside its declared fields (plan
  *  section 2.2). The handoff tool, the postamble, the generic renderer, and
@@ -65,6 +66,6 @@ export function modelFacingFields(fields: FieldMap): FieldMap {
   const commandsRun = fields.commands_run;
   const item = commandsRun?.of;
   if (!commandsRun || !item?.fields) return fields;
-  const cited = Object.fromEntries(Object.entries(item.fields).filter(([key]) => !recordedCommandRunKeys.some((recorded) => recorded === key)));
+  const cited = Object.fromEntries(Object.entries(item.fields).filter(([key]) => !isOneOf(recordedCommandRunKeys, key)));
   return { ...fields, commands_run: { ...commandsRun, of: { ...item, fields: cited } } };
 }

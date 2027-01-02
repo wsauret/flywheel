@@ -49,12 +49,8 @@ export function resolveHttpProxyUrlForTarget(
 	let proxy = environmentValue(`${protocol}_proxy`, environment) || environmentValue("all_proxy", environment);
 	if (!proxy) return undefined;
 	if (!proxy.includes("://")) proxy = `${protocol}://${proxy}`;
-	let proxyUrl: URL;
-	try {
-		proxyUrl = new URL(proxy);
-	} catch {
-		throw new Error("Invalid proxy URL");
-	}
+	const proxyUrl = URL.parse(proxy);
+	if (proxyUrl === null) throw new Error("Invalid proxy URL");
 	if (proxyUrl.protocol !== "http:" && proxyUrl.protocol !== "https:") {
 		throw new Error(`${UNSUPPORTED_PROXY_PROTOCOL_MESSAGE} Got ${proxyUrl.protocol}`);
 	}

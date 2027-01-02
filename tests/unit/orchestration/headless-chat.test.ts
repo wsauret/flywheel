@@ -21,6 +21,7 @@ import { countStateRequests } from "../../helpers/state-requests.js"
 import { asAsyncEventReadSurface, asAsyncEventWriter, type AsyncEventStateReadSurface } from "../../../src/infra/substrate/store/event-store-types.js"
 import { openReplyWait, suspendReplyWaits, workProgressesWithout, type ReplyWaitDeps } from "../../../src/orchestration/session/control/messaging/reply-waits.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext } from "../../fixtures/runtime-supervisor-fixtures.js"
+import { isOneOf } from "../../../src/infra/guards/is-one-of.js"
 
 type LiveWorkOwners = Pick<Parameters<typeof createRuntimeWorkSettlement>[0], "busyWorkflows" | "onWorkflowChange" | "progressesWithout" | "interrupted">
 
@@ -82,7 +83,7 @@ function channelFixture(runningChildren: (sessionIds: readonly string[]) => Prom
     failed: () => false,
     pendingTurnSettlement: (id) => pendingTurns.get(id),
     backgroundWork: (id) => registries.get(id),
-    requiresContinuation: async (id) => continuations.has(id) || views.get(id)?.row.admittedActions?.some((action) => action === "chat.resume") === true,
+    requiresContinuation: async (id) => continuations.has(id) || isOneOf(views.get(id)?.row.admittedActions ?? [], "chat.resume"),
     onLiveSessionRemoved: () => () => {},
   })
   const served = serveChatSettlement({ client: runtime, settlement: workSettlement, currentTotals: async () => {}, turnEnding: () => undefined, bus })

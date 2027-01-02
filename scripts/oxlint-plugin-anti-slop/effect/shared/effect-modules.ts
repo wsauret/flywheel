@@ -113,6 +113,12 @@ export function moduleCallName(
 	return node?.type === "CallExpression" ? moduleMemberName(unwrapExpression(node.callee), names, module) : null;
 }
 
+/** Whether `node` is an argument of `call`, and not its callee. */
+export function isArgumentOf(node: ESTree.Node, call: ESTree.CallExpression): boolean {
+	const callArguments: readonly ESTree.Node[] = call.arguments;
+	return callArguments.includes(node);
+}
+
 /** The parts of `class X extends Context.Service<...>()("key", options) {}`. */
 export interface ServiceClass {
 	readonly node: ESTree.Class;

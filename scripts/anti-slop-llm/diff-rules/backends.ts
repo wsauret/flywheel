@@ -108,10 +108,10 @@ export function extractJsonObject(text: string): unknown {
   const candidate = fenced?.[1]?.trim() ?? trimmed;
   try {
     return JSON.parse(candidate);
-  } catch {
+  } catch (wholeError) {
     const start = candidate.indexOf("{");
     const end = candidate.lastIndexOf("}");
-    if (start === -1 || end <= start) throw new Error(`judge reply has no JSON object: ${trimmed.slice(0, 200)}`);
+    if (start === -1 || end <= start) throw new Error(`judge reply has no JSON object: ${trimmed.slice(0, 200)}`, { cause: wholeError });
     try {
       return JSON.parse(candidate.slice(start, end + 1));
     } catch (error) {

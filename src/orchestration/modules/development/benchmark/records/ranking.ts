@@ -135,7 +135,7 @@ function judgedQuality(tasks: readonly TaskCells[]): number | undefined {
   const perTask: number[] = [];
   for (const { cells } of tasks) {
     const scores = cells.map(cellJudgedQuality);
-    if (scores.some((score) => score === undefined)) return undefined;
+    if (scores.includes(undefined)) return undefined;
     perTask.push(mean(scores.filter((score) => score !== undefined)));
   }
   return mean(perTask);
@@ -229,11 +229,11 @@ function spendMeasures(cells: readonly PooledCell[]): Pick<SettingMeasures, "cos
  *  floor tasks. */
 function settingMeasures(mode: BenchmarkMode, perCorpus: readonly CorpusCells[], combine: boolean): SettingMeasures | undefined {
   const spend = perCorpus.map(({ tasks }) => spendMeasures(tasks.filter(({ task }) => task.tier !== "floor").flatMap(({ cells }) => cells)));
-  if (spend.some((part) => part === undefined)) return undefined;
+  if (spend.includes(undefined)) return undefined;
   const priced = spend.filter((part) => part !== undefined);
   const qualities = perCorpus.map(({ tasks }) => corpusMeasures(mode, tasks, combine));
   const cells = perCorpus.flatMap(({ tasks }) => tasks.flatMap((part) => part.cells));
-  const meanOf = (values: readonly (number | undefined)[]) => values.some((value) => value === undefined) ? undefined : mean(values.filter((value) => value !== undefined));
+  const meanOf = (values: readonly (number | undefined)[]) => values.includes(undefined) ? undefined : mean(values.filter((value) => value !== undefined));
   return {
     quality: mean(qualities.map((part) => part.quality)),
     testQuality: meanOf(qualities.map((part) => part.testQuality)),

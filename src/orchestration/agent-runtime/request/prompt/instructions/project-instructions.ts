@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -568,11 +569,8 @@ function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
 }
 
 function decodeInstructionBytes(buffer: Buffer, subject: string): string {
-  try {
-    return UTF8.decode(buffer);
-  } catch {
-    throw new Error(`${subject} must contain valid UTF-8 text`);
-  }
+  if (!isUtf8(buffer)) throw new Error(`${subject} must contain valid UTF-8 text`);
+  return UTF8.decode(buffer);
 }
 
 

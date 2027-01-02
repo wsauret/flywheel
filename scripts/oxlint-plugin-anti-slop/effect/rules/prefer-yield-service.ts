@@ -4,6 +4,7 @@ import type { ESTree } from "@oxlint/plugins";
 
 import {
 	collectEffectModuleNames,
+	isArgumentOf,
 	moduleCallName,
 	unwrapExpression,
 	unwrapNode,
@@ -22,7 +23,7 @@ function providingCall(identifier: ESTree.Node, names: EffectModuleNames): ESTre
 		child = parent;
 		parent = parent.parent;
 	}
-	if (parent?.type !== "CallExpression" || !parent.arguments.some((argument) => argument === child)) return null;
+	if (parent?.type !== "CallExpression" || !isArgumentOf(child, parent)) return null;
 	const effectMember = moduleCallName(parent, names, "Effect");
 	const layerMember = moduleCallName(parent, names, "Layer");
 	const provides =

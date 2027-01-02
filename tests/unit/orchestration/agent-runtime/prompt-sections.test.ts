@@ -23,6 +23,7 @@ import { isPromptSectionSwitch, KERNEL_PROMPT_SECTIONS, PROMPT_SECTION_SWITCHES,
 import { createProjectDefinitionRegistry } from "../../../../src/workflows/definitions/definition-registry.js";
 import { unusedSessionMessaging } from "../../../helpers/child-session-control.js";
 import { projectFolders } from "../../../helpers/directories.js";
+import { isOneOf } from "../../../../src/infra/guards/is-one-of.js";
 
 // The sections of the built-in instructions (ARCH-CONTEXT-051), read from the prompts that the production assembly
 // builds for each reader: no text without a listed section, and each switch removes its own text alone (PI-CAP-037).
@@ -188,10 +189,10 @@ describe("the sections of the built-in instructions", () => {
         const left = promptSectionsOff([id]);
         const changed = [...new Set([...on.keys(), ...off.keys()])].filter((section) => on.get(section) !== off.get(section));
         // Every section that the reader gets text of leaves. Commit and push states instead that edits stay uncommitted.
-        expect(changed.filter((section) => left.some((gone) => gone === section))).toEqual(left.filter((gone) => on.has(gone)).toSorted((a, b) => [...on.keys()].indexOf(a) - [...on.keys()].indexOf(b)));
+        expect(changed.filter((section) => isOneOf(left, section))).toEqual(left.filter((gone) => on.has(gone)).toSorted((a, b) => [...on.keys()].indexOf(a) - [...on.keys()].indexOf(b)));
         for (const gone of left) expect(off.get(gone)).toBe(gone === "publishing" ? uncommitted(reader).replace("\n", " ") : undefined);
         // Only Commit and push changes the words of another section: where such a sentence speaks of publication.
-        for (const section of changed.filter((candidate) => !left.some((gone) => gone === candidate))) {
+        for (const section of changed.filter((candidate) => !isOneOf(left, candidate))) {
           expect(id).toBe("publishing");
           const kept = new Set(sentencesOf(off.get(section) ?? ""));
           const replaced = sentencesOf(on.get(section) ?? "").filter((sentence) => !kept.has(sentence)).join(" ");

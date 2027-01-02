@@ -92,7 +92,7 @@ export function createHandoffTracker(options?: {
   // Holds background admission from there on, so that a refused landing can open it again.
   let admissionHold: AbortController | undefined;
   let unlanded: UnlandedWork | undefined;
-  const isAdmitted = (): boolean => requests.some((calls) => [...calls.values()].some((verdict) => verdict === null));
+  const isAdmitted = (): boolean => requests.some((calls) => [...calls.values()].includes(null));
   const isHandingOff = (): boolean => !landingPending && isAdmitted();
   const ended = (): ToolResult => ({ content: HANDOFF_OWED_NOTICE, outcome: "blocked" });
   const reopen = (): void => {
@@ -135,7 +135,7 @@ export function createHandoffTracker(options?: {
         const id = key(call);
         if (calls.has(id)) return;
         if (calls.size === 0) requests.push(calls);
-        if ([...calls.values()].some((verdict) => verdict === null)) { calls.set(id, ended()); return; }
+        if ([...calls.values()].includes(null)) { calls.set(id, ended()); return; }
         if (reminded) { calls.set(id, reminded); return; }
         const alreadyAdmitted = isAdmitted();
         const block = alreadyAdmitted ? null : options?.background?.assertHandoffReady();

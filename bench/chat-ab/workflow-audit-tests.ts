@@ -34,6 +34,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { HARNESS_DIR } from "./harness-paths.js";
+import { isOneOf } from "../../src/infra/guards/is-one-of.js";
 
 /** The task whose fixture every test runs on. */
 export const COMPARISON_TASK = "cut-tool-args";
@@ -83,7 +84,7 @@ export type AnswerTest = typeof ANSWER_TESTS[number];
 
 /** Whether `test` is an answer test, which records no site grade and is judged against its reference answer. */
 export function isAnswerTest(test: string): test is AnswerTest {
-  return ANSWER_TESTS.some((known) => known === test);
+  return isOneOf(ANSWER_TESTS, test);
 }
 
 /** The message of an authored test, from workflow-audit/<test>/message.md with the five files listed.

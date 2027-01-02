@@ -4,6 +4,7 @@ import type { ESTree } from "@oxlint/plugins";
 
 import {
 	collectEffectModuleNames,
+	isArgumentOf,
 	isTestFile,
 	moduleCallName,
 	pipeReceiver,
@@ -58,7 +59,7 @@ const effectApiModules: readonly EffectModule[] = ["Context", "Effect", "Layer",
 /** A callback passed to an Effect API, such as `Effect.contextWith((context: Context.Context<R>) => ...)`, whose parameter type the API dictates. */
 function isEffectApiCallback(fn: ESTree.Node, names: EffectModuleNames): boolean {
 	const parent = fn.parent;
-	if (parent?.type !== "CallExpression" || !parent.arguments.some((argument) => argument === fn)) return false;
+	if (parent?.type !== "CallExpression" || !isArgumentOf(fn, parent)) return false;
 	return effectApiModules.some((module) => moduleCallName(parent, names, module) !== null);
 }
 

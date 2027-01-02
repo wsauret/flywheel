@@ -1,5 +1,6 @@
 import type { Schema } from "effect";
 import { envelopeKeys, type Field, type FieldMap, type OutputObject } from "./grammar.js";
+import { isOneOf } from "../../infra/guards/is-one-of.js";
 
 /** The postamble of a brief: the universal rules, then the
  *  envelope, then the declared fields with an example, then the rules that the
@@ -148,7 +149,7 @@ export function renderOutputInstructions(output: OutputObject, modelFields: Fiel
   const fileMode = output.submit === "file";
   const declared = output.fields ?? {};
   const payloadFields = commandEvidence ? modelFields : Object.fromEntries(Object.entries(modelFields).filter(([key]) => key !== "commands_run"));
-  const envelopeFields = Object.fromEntries(Object.entries(payloadFields).filter(([key]) => envelopeKeys.some((name) => name === key)));
+  const envelopeFields = Object.fromEntries(Object.entries(payloadFields).filter(([key]) => isOneOf(envelopeKeys, key)));
   const typeRules = [
     ...(hasPathField(declared) ? [pathRule] : []),
     ...(fileMode ? [fileProcedure] : []),

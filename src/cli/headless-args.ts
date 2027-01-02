@@ -1,6 +1,7 @@
 import { canonicalize } from "../infra/providers/canonical-name.js"
 import { REASONING_EFFORTS } from "../infra/providers/llm/models/reasoning-effort.js"
 import { canonicalModelId } from "../infra/providers/model-id.js"
+import { isOneOf } from "../infra/guards/is-one-of.js"
 
 const AUTH_FLAGS = "[--auth-profile <profile>] [--auth-snapshot <absolute-path>]"
 
@@ -65,7 +66,7 @@ export function headlessEffort(argv: readonly string[]): string | undefined {
   if (headlessModel(argv) === undefined) throw new Error("--effort is only valid with --model")
   if (value.length === 0) throw new Error("--effort requires a non-empty value")
   const effort = canonicalize(value)
-  if (!REASONING_EFFORTS.some((known) => known === effort)) throw new Error(`--effort must be one of ${REASONING_EFFORTS.join(", ")}`)
+  if (!isOneOf(REASONING_EFFORTS, effort)) throw new Error(`--effort must be one of ${REASONING_EFFORTS.join(", ")}`)
   return effort
 }
 

@@ -325,7 +325,7 @@ export async function judgeBlocks<Arm extends string>(judge: ChatAbJudge, redact
       orders,
       winner: settleVerdict(orders),
       sites: mode === "reports" ? shippedSiteChecks(job.reports) : Object.fromEntries(arms.map((arm) => [arm, {}])),
-      usd: costs.some((cost) => cost === null) ? null : costs.reduce<number>((total, cost) => total + (cost ?? 0), 0),
+      usd: costs.includes(null) ? null : costs.reduce<number>((total, cost) => total + (cost ?? 0), 0),
     });
   });
   return judged.sort((left, right) => left.test.localeCompare(right.test) || left.repeat - right.repeat);

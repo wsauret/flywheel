@@ -110,6 +110,7 @@ async function loadTokenizer(): Promise<void> {
     const instance = await WebAssembly.instantiate(module, {})
     tokenizer = checkedExports(module, instance)
   } catch {
+    // oxlint-disable-next-line eslint/preserve-caught-error -- the chat shows this message, and `errorMessage` would add the cause to it
     throw new Error("Local tokenizer preparation failed")
   }
 }

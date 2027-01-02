@@ -36,12 +36,8 @@ export function parseRepository(text: string): RepositoryReference {
   }
   const scp = SCP_LIKE.exec(reference)
   if (scp) return { url: reference, name: nameFromPath(scp[2] ?? "") }
-  let url: URL
-  try {
-    url = new URL(reference)
-  } catch {
-    throw new Error("Name a repository as owner/repo, an https or ssh URL, or user@host:path.")
-  }
+  if (!URL.canParse(reference)) throw new Error("Name a repository as owner/repo, an https or ssh URL, or user@host:path.")
+  const url = new URL(reference)
   if (url.protocol !== "https:" && url.protocol !== "ssh:") throw new Error("Flywheel clones only over https or ssh.")
   if (url.hostname === "") throw new Error("That repository URL names no host.")
   if (url.password !== "" || (url.protocol === "https:" && url.username !== "")) throw new Error("Leave the user name, token, and password out of the URL. The machine clones with its own git credentials.")

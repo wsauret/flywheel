@@ -38,6 +38,7 @@ export function challengeConversationEvidence(jsonl: string, sessionId: string, 
       }
     }
   } catch {
+    // oxlint-disable-next-line eslint/preserve-caught-error -- boundary: the cause can quote the subject's private conversation, and the campaign prints causes
     throw new Error("subject challenge reply evidence failed validation");
   }
   return { position, text: text.join("\n\n") };

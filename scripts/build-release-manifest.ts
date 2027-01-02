@@ -59,7 +59,7 @@ export async function composeReleaseManifest(inputs: ReleaseManifestInputs): Pro
     const size = fileSize(file, name);
     const found = await sha256File(file);
     if (found !== sha256) throw new ReleaseManifestBuildError(`${name} holds the digest ${found}, not the ${sha256} ${CHECKSUM_FILE} states`);
-    if (RELEASE_ARCHIVES.some((archive) => archive === name)) assets.push({ name, url: `https://github.com/${repository.owner}/${repository.repo}/releases/download/${tag}/${name}`, size, sha256 });
+    if (RELEASE_ARCHIVES.includes(name)) assets.push({ name, url: `https://github.com/${repository.owner}/${repository.repo}/releases/download/${tag}/${name}`, size, sha256 });
   }
 
   const [unexpected] = stated.keys();

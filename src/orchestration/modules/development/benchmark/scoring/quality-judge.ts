@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { isOneOf } from "../../../../../infra/guards/is-one-of.js";
 import { completeJudge, type JudgeLoopOptions, type JudgeModel, type JudgeSettlement } from "./judge.js";
 import { planForQualityJudging, type ImplementCandidate } from "./implement-scoring.js";
 import type { JudgeScoreIdentity, QualityFinding, QualityScore } from "./run-store.js";
@@ -108,10 +109,6 @@ export async function qualityJudgeInput(task: ImplementTask): Promise<QualityJud
 }
 
 type Judgment = Pick<QualityScore, "findings" | "scopeOk" | "discarded">;
-
-function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
-  return values.some((candidate) => candidate === value);
-}
 
 /** A path as a diff or a judge writes it, without a leading `a/`, `b/`, or `./`. */
 export function diffPath(path: string): string {

@@ -114,8 +114,8 @@ export async function judgeCodingCampaign(options: CampaignJudgeOptions, depende
           if (!chat?.model.trim()) throw new Error(message);
           models.add(chat.model);
           setting(chat.model, chat.effort);
-        } catch {
-          throw new Error(message);
+        } catch (error) {
+          throw new Error(message, { cause: error });
         }
       }
     }

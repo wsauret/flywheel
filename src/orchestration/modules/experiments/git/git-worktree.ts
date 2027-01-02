@@ -90,7 +90,7 @@ export async function createExperimentWorktree(input: {
     // A failure after Git registered the worktree, such as a failing
     // post-checkout hook, leaves it and its branch behind.
     const listed = await input.run(["git", "-C", input.from, "worktree", "list", "--porcelain"])
-    const remains = listed.stdout.split("\n").some((line) => line === `worktree ${path}`)
+    const remains = listed.stdout.split("\n").includes(`worktree ${path}`)
     const cleanup = remains ? await discard().then(() => "", (error: unknown) => ` The worktree ${path} on branch ${branch} remains: ${error instanceof Error ? error.message : String(error)}`) : ""
     throw new Error(`git worktree add failed: ${gitReason(added)}${cleanup}`)
   }

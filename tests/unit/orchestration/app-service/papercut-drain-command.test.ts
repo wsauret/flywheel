@@ -8,6 +8,7 @@ import { buildPapercutDrain } from "../../../../src/orchestration/modules/paperc
 import { testDirectories } from "../../../helpers/directories.js"
 import { testCapabilityModules } from "../../../helpers/request-tool-surface.js"
 import { createSupervisorTestContext, disposeSupervisorTestContext, mockRunner, supervisorWithRunner, type SupervisorTestContext } from "../../../fixtures/runtime-supervisor-fixtures.js"
+import { isOneOf } from "../../../../src/infra/guards/is-one-of.js"
 
 /** `/papercuts` as a client invokes it: through the runtime command service
  *  over a real supervisor, so the module handler's prompt and system line
@@ -106,7 +107,7 @@ describe("papercut drain command", () => {
     const ctx = createSupervisorTestContext()
     const requests: unknown[][] = []
     const supervisor = supervisorWithRunner(ctx, async ({ sessionId }) => mockRunner(sessionId, {
-      capabilities: async () => (term) => !off.some((refused) => refused === term),
+      capabilities: async () => (term) => !isOneOf(off, term),
       requestWithContext: (...args: unknown[]) => { requests.push(args); return true },
     }))
     try {

@@ -3,6 +3,7 @@ import { isRecord, type UnknownRecord } from "../../infra/guards/record.js";
 import { quotePaths, type Field, type FieldMap } from "./grammar.js";
 import { recordedCommandRunKeys, type RecordedCommandRunKey } from "./envelope.js";
 import type { OutputIssue } from "./paths.js";
+import { isOneOf } from "../../infra/guards/is-one-of.js";
 
 /** The evidence of an agent output: its command-run citations and its
  *  quotes of tool results.
@@ -131,7 +132,7 @@ export function describeCommandRunRepair(repair: CommandRunRepair): string {
  *  still lacks them has a citation problem, which its own issues report. */
 export function isRecordedCommandRunPath(path: readonly (string | number)[]): boolean {
   const [list, index, field] = path;
-  return path.length === 3 && list === "commands_run" && typeof index === "number" && recordedCommandRunKeys.some((key) => key === field);
+  return path.length === 3 && list === "commands_run" && typeof index === "number" && isOneOf(recordedCommandRunKeys, field);
 }
 
 function eligibleCallsHint(evidence: readonly CommandEvidence[]): string {

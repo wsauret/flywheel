@@ -26,6 +26,7 @@ import { isRecord } from "../../../guards/record.js";
 import type { PresentationChannel, PresentationIdOn } from "../../../substrate/events/error-presentation.js";
 import { AUTH_ERROR_TITLE, authErrorCopy, type ProviderIdentity } from "./auth-error.js";
 import { redactSecrets } from "../../../redact-secrets.js";
+import { isOneOf } from "../../../guards/is-one-of.js";
 
 interface ProviderErrorAction {
   label: string;
@@ -152,7 +153,7 @@ export function exhaustedProvidersRecovery(candidates: readonly { readonly cause
  *  request's own, and a run that waited for it without counting would wait again after every stall (PI-AGENT-118). */
 export function exhaustedRequestFault(candidates: readonly { readonly cause: ProviderUnavailableCause; readonly held: boolean }[]): RequestFault | undefined {
   const servable = candidates.filter((candidate) => !candidate.held && waitingClears(candidate.cause));
-  if (!servable.every((candidate) => REQUEST_FAULTS.some((fault) => fault === candidate.cause))) return undefined;
+  if (!servable.every((candidate) => isOneOf(REQUEST_FAULTS, candidate.cause))) return undefined;
   return REQUEST_FAULTS.find((fault) => servable.some((candidate) => candidate.cause === fault));
 }
 

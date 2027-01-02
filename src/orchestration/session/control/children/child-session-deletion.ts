@@ -6,6 +6,7 @@ import type { Session } from "../../metadata/schemas.js"
 import { installedModules, workflowRunOwner, workflowRunReader, type ModuleId } from "../../../module-contract/module-catalog.js"
 import { workflowMembershipReader } from "../../metadata/workflow-membership.js"
 import { readWorkflowActivity } from "../../../../workflows/vm/recovery/control-status.js"
+import { isOneOf } from "../../../../infra/guards/is-one-of.js"
 
 export const CHILD_SESSION_DELETION_IN_FLIGHT_KIND = "session.subagent_recursive_deletion"
 
@@ -219,7 +220,7 @@ export function createChildSessionDeletionState(ports: ChildSessionDeletionState
         }
       }
       for (const { id, sessionRetention } of installedModules()) {
-        if (!sessionRetention || (selectedModules && !selectedModules.some((selected) => selected === id))) continue
+        if (!sessionRetention || (selectedModules && !isOneOf(selectedModules, id))) continue
         const protectedIds = new Set(await sessionRetention.protectedSessionIds(ports.projectionReader))
         if (operation.targets.some((target) => target.kind !== "workflow" && protectedIds.has(target.sessionId))) return refused
       }

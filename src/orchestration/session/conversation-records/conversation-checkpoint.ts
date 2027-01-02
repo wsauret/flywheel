@@ -8,6 +8,7 @@ import type { AsyncEventReadSurface } from "../../../infra/substrate/store/event
 import { heldProjection } from "../../../infra/substrate/projection/projection-registry.js";
 import { ConversationCheckpointSchema, parseConversationCheckpointFact, parseSessionIntentInheritedFact, type CheckpointDecision, type ConversationCheckpoint } from "../persistence/conversation-checkpoint-facts.js";
 import type { SessionFactWriter } from "../persistence/session-fact-writer.js";
+import { isOneOf } from "../../../infra/guards/is-one-of.js";
 
 const DecisionRemovalSchema = Schema.Struct({ remove: Schema.NonEmptyArray(Schema.NonEmptyString) });
 
@@ -211,7 +212,7 @@ export function renderWholeConversationCheckpoint(checkpoint: ConversationCheckp
  *  that lets the write succeed. */
 function refuseGrowthOverLimit(before: ConversationCheckpoint, checkpoint: ConversationCheckpoint, section: CheckpointSection): void {
   // The sections are the intent part's followed by the working part's, so a section outside one is in the other.
-  const part: CheckpointPart = CHECKPOINT_PARTS.intent.some((candidate) => candidate === section) ? "intent" : "working";
+  const part: CheckpointPart = isOneOf(CHECKPOINT_PARTS.intent, section) ? "intent" : "working";
   const bytes = partBytes(checkpoint, part);
   if (bytes <= LIMITS[part]) return;
   const savedBytes = partBytes(before, part);

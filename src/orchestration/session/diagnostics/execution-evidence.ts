@@ -61,6 +61,7 @@ export async function readExecutionEvidence({ projectRoot, stateDir }: ProjectFo
       } catch {
         // Audit decoder errors can contain prompt bodies. This command exposes
         // only the owning session id, not those diagnostic details.
+        // oxlint-disable-next-line eslint/preserve-caught-error -- boundary: the cause can hold a prompt body, and `errorMessage` would print it
         throw new Error(`Cannot decode execution evidence for session ${sessionId}`);
       }
     }

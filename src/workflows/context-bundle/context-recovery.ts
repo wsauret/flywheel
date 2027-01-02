@@ -3,6 +3,7 @@ import type { WorkflowRecoveryDegradationReason } from "../control-facts/family.
 import { workflowAggregateId } from "../run/run-facts.js"
 import { WORKFLOW_ROOT_FACT_TYPES, workflowFamilyBoundary } from "../control-facts/workflow-root.js"
 import { parseWorkflowContextFact, WORKFLOW_CONTEXT_FACT_TYPES, type WorkflowContextFact } from "./context-facts.js"
+import { isOneOf } from "../../infra/guards/is-one-of.js"
 
 type Seed = Extract<WorkflowContextFact, { type: "context.input.seeded" }>
 type Recorded = Exclude<WorkflowContextFact, { type: "context.input.seeded" }>
@@ -37,7 +38,7 @@ export function recoverWorkflowContext(events: readonly (StoredFact | CorruptEve
     // SAFETY: The reverse loop bounds index within this unchanged event array.
     const event = events[index]!
     const type = event instanceof CorruptEventRowError ? event.row.type : event.type
-    if (!WORKFLOW_ROOT_FACT_TYPES.some((rootType) => rootType === type)) continue
+    if (!isOneOf(WORKFLOW_ROOT_FACT_TYPES, type)) continue
     try {
       if (workflowFamilyBoundary([event]) === null) continue
     } catch {

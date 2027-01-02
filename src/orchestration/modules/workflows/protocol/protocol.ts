@@ -21,6 +21,7 @@ import { composeModuleServices, moduleServiceHandle } from "../../../../infra/de
 import type { ModuleWorkflowRuns } from "../../../module-contract/module-seams.js"
 import { resumeWithinDeadline, type ResumeAnswer, type ResumeWindow } from "../../../session/control/resume-deadline.js"
 import { declaredAgentRecords } from "../../../../workflows/run/declared-agent-records.js"
+import { isOneOf } from "../../../../infra/guards/is-one-of.js"
 
 type WorkflowProtocolInputs = Parameters<ModuleWorkflowRuns["protocolServices"]>[0]
 const workflowProtocolService = moduleServiceHandle<{
@@ -153,7 +154,7 @@ export function createWorkflowsProtocol(services: Pick<ModuleProtocolServices, "
     const calls = new Set<string>()
     let budgetChanged = false
     for (const fact of facts) {
-      if (BUDGET_FACT_TYPES.some(type => type === fact.type)) { budgetChanged = true; continue }
+      if (isOneOf(BUDGET_FACT_TYPES, fact.type)) { budgetChanged = true; continue }
       if (fact.aggregateId.startsWith("workflow:")) {
         const id = fact.aggregateId.slice("workflow:".length)
         if (observed(id)) ids.add(id)

@@ -6,6 +6,7 @@ import { addSubtreeMetrics, addSummaryMetric, checkSummaryMetrics, createSummary
 import type { UsageTotals } from "../budget-summary.js"
 import type { DiffStatState } from "../diff-stat-summary.js"
 import type { SessionDurationProjectionState } from "../../../runtime-facts/session-duration-projection.js"
+import { isOneOf } from "../../../../../infra/guards/is-one-of.js"
 
 // The index is derived state: raise the generation whenever the fold changes
 // what it derives, so an index of another generation rebuilds from the log.
@@ -394,7 +395,7 @@ const LAUNCHED_DESCENDANT_KINDS = ["subagent", "workflow-agent", "aggregate"] as
 const LAUNCHED_DESCENDANT_KINDS_SQL = LAUNCHED_DESCENDANT_KINDS.map((kind) => `'${kind}'`).join(", ")
 
 export function isLaunchedDescendantKind(kind: string | undefined): boolean {
-  return LAUNCHED_DESCENDANT_KINDS.some((eligible) => eligible === kind)
+  return isOneOf(LAUNCHED_DESCENDANT_KINDS, kind)
 }
 
 export function putSessionSummaryEdge(db: Database, parentId: string, childId: string): boolean {

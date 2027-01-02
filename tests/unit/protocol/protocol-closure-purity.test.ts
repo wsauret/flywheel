@@ -122,6 +122,7 @@ describe("protocol package closure", () => {
         "infra/diagnostics/error-message.ts",
         "infra/guards/exact-struct.ts",
         "infra/guards/invariant.ts",
+        "infra/guards/is-one-of.ts",
         "infra/guards/record.ts",
         "infra/parsing/bounded-text.ts",
         // The lowercase rule of a profile id and its codec use Effect Schema only.

@@ -3,11 +3,12 @@ import { parseArgs } from "node:util"
 import type { ReasoningEffort } from "../../../../infra/providers/llm/models/models.js"
 import { REASONING_EFFORTS } from "../../../../infra/providers/llm/models/reasoning-effort.js"
 import type { CliVerb } from "../../../module-contract/cli-contribution.js"
+import { isOneOf } from "../../../../infra/guards/is-one-of.js"
 
 const SYNTAX = "minimal-agent --project <dir> (--message <text> | --message-file <file>) --model <id> --session-dir <dir> [--effort <level>] [--no-agents-md] [--max-cost-usd <n>]"
 const USAGE = `Usage: flywheel dev ${SYNTAX}\n--effort is one of ${REASONING_EFFORTS.join(", ")} (default high).`
 
-const isEffort = (value: string): value is ReasoningEffort => REASONING_EFFORTS.some((effort) => effort === value)
+const isEffort = (value: string): value is ReasoningEffort => isOneOf(REASONING_EFFORTS, value)
 
 /** `flywheel dev minimal-agent`: one headless run of the minimal agent, the lean baseline that benchmarks compare
  *  Flywheel against. The auth profile is the one `FLYWHEEL_AUTH_PROFILE` selects, else the project's own binding.

@@ -32,6 +32,7 @@ import { makeContext } from "./tools/_fixtures.js";
 import { makeContext as makeDispatchContext, makeDeps } from "./subagent/_fixtures.js";
 import { prepareSubagentTools } from "../../../../src/orchestration/modules/subagents/execution/dispatch/dispatch-preparation.js";
 import { agentCapabilityCheck } from "../../../../src/orchestration/agent-runtime/request/prompt/capability-checks.js";
+import { isOneOf } from "../../../../src/infra/guards/is-one-of.js";
 const temporaryDirectory = temporaryDirectories();
 const shippedToolRegistry = createToolRegistry(SHIPPED_MODULES);
 const toolRegistrations = Object.fromEntries(shippedToolRegistry);
@@ -179,7 +180,7 @@ describe("persona tool grants", () => {
     const all = await prepare([]);
     const narrowed = await prepare([off]);
     for (const tool of lost) expect(all.toolNames).toContain(tool);
-    expect(narrowed.toolNames).toEqual(all.toolNames.filter((tool) => !lost.some((lostTool) => lostTool === tool)));
+    expect(narrowed.toolNames).toEqual(all.toolNames.filter((tool) => !isOneOf(lost, tool)));
     if (name === "reviewer-uat") {
       const boundedShell = "Bound each bash invocation with the tool's timeout parameter.";
       expect(all.task).toContain(boundedShell);

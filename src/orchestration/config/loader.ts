@@ -18,6 +18,7 @@ import { convertRetiredConfig, hasRetiredConfig, readUnconverted, withCurrentVal
 import { accountTables, settingsUnderRoot, withProjectSettings, type SettingsProject } from "./project-settings.js";
 import { CONFIG_DEFAULTS, type FlywheelConfig, installedConfigSchema } from "./schema/schema.js";
 import { isPersistedSettingId, PERSISTED_SETTING_DEFINITIONS, projectSettingRowOfKey, type PersistedSettingId, type ProjectSettingRowId } from "./schema/setting-definitions.js";
+import { isOneOf } from "../../infra/guards/is-one-of.js";
 
 type ConfigErrorCode = "FILE_NOT_FOUND" | "FILE_READ_ERROR" | "PARSE_ERROR" | "VALIDATION";
 
@@ -364,7 +365,7 @@ function cacheRetentionIssues(raw: UnknownObject): ConfigIssue[] {
     contribution.domain === "providers" ? [[contribution.id, contribution.value.definition.cacheRetentionPolicies] as const] : [])));
   return Object.entries(raw.cache_retention).flatMap(([provider, value]) => {
     const policies = declared.get(provider);
-    if (policies?.some((policy) => policy === value)) return [];
+    if (policies && isOneOf(policies, value)) return [];
     return [{
       path: ["cache_retention", provider],
       actual: value,

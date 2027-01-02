@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { isOneOf } from "../../infra/guards/is-one-of.js"
 
 /** The optional-capability vocabulary (ARCH-STRUCTURE-010) and the pure set operations
  *  over it, and nothing else.
@@ -85,7 +86,7 @@ export const DEFAULT_MODULE_IDS: readonly ModuleId[] = MODULE_IDS.filter((id) =>
 
 /** Whether `id` names a module that stays off until a person turns it on. */
 export function isDefaultOffModule(id: string): boolean {
-  return DEFAULT_OFF_MODULE_IDS.some((member) => member === id)
+  return isOneOf(DEFAULT_OFF_MODULE_IDS, id)
 }
 
 export const ModuleIdSchema = Schema.Literals(MODULE_IDS)

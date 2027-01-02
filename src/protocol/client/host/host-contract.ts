@@ -4,6 +4,7 @@ import type { ModuleId } from "../../runtime/module-ids.js"
 import type { ProviderSummary } from "../providers/provider-summary.js"
 import type { RuntimeAuthLoginQuestion } from "../../auth/auth-status-protocol-types.js"
 import type { NotificationAction } from "../../../infra/substrate/events/notification-episode.js"
+import { isOneOf } from "../../../infra/guards/is-one-of.js"
 
 /** What crosses between the web client and the host that mounts it.
  *
@@ -115,7 +116,7 @@ const CLIENT_SHEET_IDS = ["sessions", "status", "capabilities", "model", "provid
 export type ClientSheetId = (typeof CLIENT_SHEET_IDS)[number]
 
 export function isClientSheetId(id: string): id is ClientSheetId {
-  return CLIENT_SHEET_IDS.some((sheet) => sheet === id)
+  return isOneOf(CLIENT_SHEET_IDS, id)
 }
 
 export function openSheetCommand(sheet: ClientSheetId, focus?: SheetFocus): Extract<ClientCommand, { readonly type: "openSheet" }> {

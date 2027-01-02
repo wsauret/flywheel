@@ -1,4 +1,5 @@
 import { EFFORT_VALUES, type Effort } from "../../../../infra/definitions/workflow/workflow-types.js";
+import { isOneOf } from "../../../../infra/guards/is-one-of.js";
 
 /** An explicitly authored model and effort for one benchmark seat. */
 export interface VariantSpec {
@@ -8,7 +9,7 @@ export interface VariantSpec {
 }
 
 function isEffort(value: string): value is Effort {
-  return EFFORT_VALUES.some((effort) => effort === value);
+  return isOneOf(EFFORT_VALUES, value);
 }
 
 /** The seat a structured (model, effort) request names. The id shape lives here

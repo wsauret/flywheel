@@ -8,6 +8,7 @@
  */
 
 import type { CredentialProviderCli } from "./provider-account.js";
+import { isOneOf } from "../../guards/is-one-of.js";
 
 export interface WebProviderDefinition {
   readonly id: WebProviderId;
@@ -24,5 +25,5 @@ const WEB_PROVIDER_IDS: readonly WebProviderId[] = WEB_PROVIDER_DEFINITIONS.map(
 
 
 export function isWebProviderId(id: string): id is WebProviderId {
-  return WEB_PROVIDER_IDS.some((webId) => webId === id);
+  return isOneOf(WEB_PROVIDER_IDS, id);
 }

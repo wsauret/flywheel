@@ -94,7 +94,7 @@ export function createWorkflowRunner(opts: WorkflowRunnerFactoryOptions): Workfl
       const live = agentInputs.evidence(attemptId)
       return live === undefined ? agentInputs.effective(agent) : live.cut
     })
-    if (cuts.some((held) => held === undefined)) return undefined
+    if (cuts.includes(undefined)) return undefined
     const by = cuts.some((held) => held?.by === "person") ? "person" : cuts.some((held) => held?.by === "agent") ? "agent" : undefined
     return by && { by, timestamp: Math.max(...cuts.map((held) => held?.timestamp ?? 0)) }
   }

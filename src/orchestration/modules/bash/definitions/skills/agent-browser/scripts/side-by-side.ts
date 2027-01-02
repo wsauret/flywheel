@@ -56,8 +56,8 @@ async function batch(session: string, steps: readonly Step[], flags: readonly st
   let rows: readonly BatchRow[];
   try {
     rows = JSON.parse(stdout);
-  } catch {
-    throw new Error(`${session}: ${stderr.trim() || stdout.trim() || "agent-browser gave no answer"}`);
+  } catch (error) {
+    throw new Error(`${session}: ${stderr.trim() || stdout.trim() || "agent-browser gave no answer"}`, { cause: error });
   }
   if (!Array.isArray(rows)) throw new TypeError(`${session}: ${stdout.trim()}`);
   return rows.map(({ success, error, result }, index) => {

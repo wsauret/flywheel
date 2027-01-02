@@ -31,6 +31,7 @@ import { canonicalMutationPath } from "../../../../infra/process/locks/file-muta
 import { packagePathRefusal } from "../../../../workflows/skills/skill-package-path.js";
 import { proposalIdentityOfPlan } from "./skill-mutation-plan.js";
 import type { SkillMutationPlan } from "./skill-store-types.js";
+import { isOneOf } from "../../../../infra/guards/is-one-of.js";
 
 const log = Log.create({ service: "skill-operation-manifest" });
 
@@ -202,7 +203,7 @@ export type OperationManifest = typeof OperationManifestSchema.Type;
 /** Builds the next durable operation revision. Callers own the filesystem work
  * that makes the transition true; this gate owns legal order and sequence. */
 export function advanceOperationManifest(manifest: OperationManifest, state: OperationState, detail?: string): OperationManifest {
-  if (!LEGAL_OPERATION_TRANSITIONS[manifest.state].some((candidate) => candidate === state)) {
+  if (!isOneOf(LEGAL_OPERATION_TRANSITIONS[manifest.state], state)) {
     throw new Error(`Illegal skill operation transition: ${manifest.state} -> ${state}`);
   }
   return {

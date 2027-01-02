@@ -9,6 +9,7 @@ import { WORKFLOW_ROOT_FACT_TYPES, workflowFamilyBoundary } from "../control-fac
 import { WORKFLOW_RUN_FACT_TYPES } from "../run/run-facts.js"
 import { InvariantViolation } from "../../infra/guards/invariant.js"
 import { parseWorkflowQueueFact } from "./view-facts.js"
+import { isOneOf } from "../../infra/guards/is-one-of.js"
 
 interface WorkflowStateResult {
   statuses: Map<string, WorkflowView["status"] | undefined>
@@ -120,12 +121,12 @@ function advanceWorkflowStatus(state: WorkflowStatuses, event: StatusRow): Workf
   if (!envelope.aggregateId.startsWith("workflow:")) return state
   const id = workflowIdOf(event)
   const previous: WorkflowStatusEvidence = state.workflows.get(id) ?? { control: false, completed: false, rows: [] }
-  const isRoot = WORKFLOW_ROOT_FACT_TYPES.some((type) => type === envelope.type)
+  const isRoot = isOneOf(WORKFLOW_ROOT_FACT_TYPES, envelope.type)
   const rootPosition = isRoot ? event.position : previous.rootPosition
-  const control = previous.control || !WORKFLOW_RUN_FACT_TYPES.some((type) => type === envelope.type)
+  const control = previous.control || !isOneOf(WORKFLOW_RUN_FACT_TYPES, envelope.type)
   const completed = previous.completed || envelope.type === "workflow.completed"
   let rows = isRoot && envelope.type === "workflow.control.recovered" ? [] : previous.rows
-  if (QUEUE_STATUS_FACT_TYPES.some((type) => type === envelope.type)) {
+  if (isOneOf(QUEUE_STATUS_FACT_TYPES, envelope.type)) {
     rows = [...rows.filter((row) => row.type !== envelope.type), parseStatusRow(event)]
       .sort((a, b) => a.position - b.position)
   }

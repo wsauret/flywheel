@@ -177,8 +177,8 @@ export function resolveRules(
 export function resolveConfig(raw: unknown): ResolvedConfig {
   if (raw === undefined) raw = {};
   if (!isRecord(raw)) fail("the config must export an object");
-  const backend = raw.backend;
-  if (backend !== undefined && !BACKEND_NAMES.some((name) => name === backend)) {
+  const backend = BACKEND_NAMES.find((name) => name === raw.backend);
+  if (raw.backend !== undefined && backend === undefined) {
     fail(`backend must be one of ${BACKEND_NAMES.join(", ")}`);
   }
   const ci = raw.ci ?? "skip";
@@ -190,7 +190,7 @@ export function resolveConfig(raw: unknown): ResolvedConfig {
   const rules = raw.rules ?? [];
   if (!Array.isArray(rules)) fail("rules must be a list");
   return {
-    backend: BACKEND_NAMES.find((name) => name === backend),
+    backend,
     ci,
     command: optionalString(raw, "command"),
     purpose: optionalString(raw, "purpose"),

@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer"
 import { randomBytes, timingSafeEqual } from "node:crypto"
 
 // The module path, not the package index: the guardian loads only what this
@@ -318,11 +319,8 @@ const LINE_FEED = 0x0a
 const strictDecoder = new TextDecoder("utf-8", { fatal: true })
 
 function decodeFrameBytes(bytes: Uint8Array): string {
-  try {
-    return strictDecoder.decode(bytes)
-  } catch {
-    throw new Error("guardian frame is not valid UTF-8")
-  }
+  if (!isUtf8(bytes)) throw new Error("guardian frame is not valid UTF-8")
+  return strictDecoder.decode(bytes)
 }
 
 export function createGuardianFrameReader(): GuardianFrameReader {

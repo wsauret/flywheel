@@ -124,9 +124,14 @@ const CopilotUserSchema = Schema.StructWithRest(
   [Schema.Record(Schema.String, Schema.Unknown)],
 );
 
+/** Ends the login once the person cancelled it. */
+function throwIfCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new Error("Login cancelled");
+}
+
 /** Fetches the GitHub handle once at login. Provider failures are optional enrichment; caller cancellation is not. */
 async function fetchCopilotIdentity(githubToken: Redacted.Redacted<string>, enterpriseDomain?: string, signal?: AbortSignal): Promise<string | undefined> {
-  if (signal?.aborted) throw new Error("Login cancelled");
+  throwIfCancelled(signal);
   const url = getCopilotAuthUrls(enterpriseDomain).identityUrl;
   try {
     const response = await fetch(url, {
@@ -142,7 +147,7 @@ async function fetchCopilotIdentity(githubToken: Redacted.Redacted<string>, ente
     const login = Schema.decodeUnknownSync(CopilotUserSchema)(await readBoundedJson(response, MAX_OAUTH_RESPONSE_BYTES)).login;
     return login.length > 0 && login.length <= MAX_IDENTITY_LENGTH ? login : undefined;
   } catch {
-    if (signal?.aborted) throw new Error("Login cancelled");
+    throwIfCancelled(signal);
     return undefined;
   }
 }
@@ -222,7 +227,7 @@ async function pollForGitHubAccessToken(
   let slowDownResponses = 0;
 
   while (Date.now() < deadline) {
-    if (signal?.aborted) throw new Error("Login cancelled");
+    throwIfCancelled(signal);
 
     const remainingMs = deadline - Date.now();
     const waitMs = Math.min(Math.ceil(intervalMs * intervalMultiplier), remainingMs);
@@ -282,7 +287,7 @@ export async function loginGitHubCopilot(options: DeviceCodeLoginPorts): Promise
       allowEmpty: true,
     });
 
-    if (options.signal?.aborted) throw new Error("Login cancelled");
+    throwIfCancelled(options.signal);
 
     const trimmed = input.trim();
     if (trimmed) {

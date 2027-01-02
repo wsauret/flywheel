@@ -33,7 +33,7 @@ function ignoresError(handler: FunctionNode, sourceCode: SourceCode): boolean {
 	if (parameter.type !== "Identifier") return false;
 	const variable = sourceCode
 		.getDeclaredVariables(handler)
-		.find((candidate) => candidate.identifiers.some((identifier) => identifier === parameter));
+		.find((candidate) => candidate.identifiers.includes(parameter));
 	return variable !== undefined && variable.references.length === 0;
 }
 

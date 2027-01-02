@@ -13,6 +13,7 @@ import { lowerProviderHistory, type ProviderHistoryTarget } from "../../history/
 import { sanitizeSurrogates } from "../../history/sanitize-unicode.js";
 import type { ToolChoice } from "../../types.js";
 import type { ContentBlock, ConversationMessage } from "../../../../../infra/providers/llm/conversation/conversation-message.js";
+import { isOneOf } from "../../../../../infra/guards/is-one-of.js";
 
 interface UnknownFields { [key: string]: unknown }
 
@@ -37,7 +38,7 @@ export function mapChatCompletionsToolChoice(
 export const CHAT_COMPLETIONS_REASONING_FIELDS = ["reasoning_content", "reasoning", "reasoning_text"] as const;
 
 function isReasoningFieldSignature(signature: string | undefined): signature is (typeof CHAT_COMPLETIONS_REASONING_FIELDS)[number] {
-  return CHAT_COMPLETIONS_REASONING_FIELDS.some((field) => field === signature);
+  return isOneOf(CHAT_COMPLETIONS_REASONING_FIELDS, signature);
 }
 
 function contentBlocks(content: string | ContentBlock[]): ContentBlock[] {

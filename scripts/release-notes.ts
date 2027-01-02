@@ -185,8 +185,8 @@ async function promptChat(chat: AcpConnection, cwd: string, task: string): Promi
       let json: unknown;
       try {
         json = JSON.parse(next.value);
-      } catch {
-        throw new Error(`the notes chat wrote a line that is not JSON during ${method}`);
+      } catch (error) {
+        throw new Error(`the notes chat wrote a line that is not JSON during ${method}`, { cause: error });
       }
       const decoded = Schema.decodeUnknownOption(ChatMessageSchema)(json);
       if (decoded._tag === "None") throw new Error(`the notes chat wrote a message that is not ACP JSON-RPC during ${method}`);

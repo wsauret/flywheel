@@ -146,7 +146,7 @@ test("semantic controls, options, disclosures, links, and labels share activatio
     ["div", [".scrim"]],
   ] as const) {
     const f = fixture(tag, [...attributes])
-    if (attributes.some(value => value === ".scrim")) f.document.hit = f.control
+    if (f.control.attributes.has(".scrim")) f.document.hit = f.control
     f.send("touchstart", { target: f.control })
     expect(f.send("touchend").defaultPrevented).toBe(true)
     expect(f.control.clicks).toBe(1)
@@ -160,7 +160,7 @@ test("editing and native range/select controls keep their touch events", () => {
     ["div", [".selection-grip"]], ["div", ['[tabindex="0"]']],
   ] as const) {
     const f = fixture(tag, [...attributes])
-    if (!attributes.some(value => value === '[tabindex="0"]')) f.root.attributes.add('[role="button"]')
+    if (!f.control.attributes.has('[tabindex="0"]')) f.root.attributes.add('[role="button"]')
     f.send("touchstart")
     expect(f.send("touchend").defaultPrevented).toBe(false)
     expect(f.control.clicks).toBe(0)

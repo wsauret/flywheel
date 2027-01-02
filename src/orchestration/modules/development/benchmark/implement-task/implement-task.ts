@@ -449,7 +449,7 @@ const NativeGradeSchema = Schema.Struct({
   checks: Schema.Record(Schema.String, Schema.Boolean),
   evidence: Schema.Json,
 });
-const decodeNativeGrade = Schema.decodeUnknownSync(NativeGradeSchema, { onExcessProperty: "error" });
+const decodeNativeGrade = Schema.decodeUnknownOption(Schema.fromJsonString(NativeGradeSchema), { onExcessProperty: "error" });
 
 /** Run the trusted adapter and require it to succeed. Its output can exceed the retention bound, so unlike a
  * checked command it is not required to be complete. */
@@ -479,13 +479,9 @@ export async function gradeNativeImplementation(task: NativeImplementTaskSpec, d
     }
     const resultPath = await realFileUnder(artifacts, report, "native grade report");
     const nativeGrade = await Bun.file(resultPath).text();
-    let result;
-    try {
-      result = decodeNativeGrade(JSON.parse(nativeGrade));
-    } catch {
-      throw new Error("Invalid native grade report");
-    }
-    return { grade: gradeChecks(task.checks, new Map(Object.entries(result.checks))), nativeGrade };
+    const result = decodeNativeGrade(nativeGrade);
+    if (result._tag === "None") throw new Error("Invalid native grade report");
+    return { grade: gradeChecks(task.checks, new Map(Object.entries(result.value.checks))), nativeGrade };
   } finally {
     await rm(workspace, { recursive: true, force: true });
     await rm(artifacts, { recursive: true, force: true });

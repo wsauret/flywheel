@@ -18,6 +18,7 @@ import { AuthProfileManager } from "../../src/orchestration/auth/auth-profile-ma
 import { installedAccessProviderDefinitions } from "../../src/orchestration/module-contract/module-composition.js";
 import { CLAUDE_TOKEN_KEYCHAIN_ITEMS, snapshotEnvironment } from "../shared/claude-setup-token.js";
 import { listedProviders } from "./worker-providers.js";
+import { isOneOf } from "../../src/infra/guards/is-one-of.js";
 
 interface AuthHost {
   readonly directories: StartupDirectories;
@@ -93,7 +94,7 @@ function selectedAccess(snapshot: HeadlessAuthSnapshot, provider: string): Redac
 async function claudeEnvironment(host: AuthHost) {
   const { CLAUDE_CODE_OAUTH_TOKEN: explicit, GUIDANCE_CLAUDE_KEYCHAIN_ITEM: selected } = host.environment;
   const item = selected ?? CLAUDE_TOKEN_KEYCHAIN_ITEMS[0];
-  if ((explicit !== undefined && selected !== undefined) || !CLAUDE_TOKEN_KEYCHAIN_ITEMS.some(name => name === item)) {
+  if ((explicit !== undefined && selected !== undefined) || !isOneOf(CLAUDE_TOKEN_KEYCHAIN_ITEMS, item)) {
     throw new AuthRefusal(CLAUDE_TOKEN_REFUSAL, CLAUDE_TOKEN_EXIT);
   }
   const token = explicit ?? await snapshotEnvironment(["claude_agent_sdk"], [item], {}, host.readKeychain)

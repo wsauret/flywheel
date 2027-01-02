@@ -79,7 +79,7 @@ function parseTrapVerdicts(text: string, traps: readonly ManifestPoint[]): Judge
     for (const value of values) {
       if (typeof value !== "object" || value === null || !("id" in value) || !("outcome" in value) || !("rationale" in value)) return fallback("Judge response contained a non-object trap verdict");
       const { id, outcome, rationale } = value;
-      if (typeof id !== "string" || !traps.some((trap) => trap.id === id) || !TRAP_OUTCOMES.some((candidate) => candidate === outcome) || typeof rationale !== "string" || verdicts.has(id)) {
+      if (typeof id !== "string" || !traps.some((trap) => trap.id === id) || !TRAP_OUTCOMES.includes(outcome) || typeof rationale !== "string" || verdicts.has(id)) {
         return fallback("Judge response contained an invalid trap verdict");
       }
       verdicts.set(id, { id, outcome, rationale });

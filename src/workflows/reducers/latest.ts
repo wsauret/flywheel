@@ -4,6 +4,7 @@ import type { Field, FieldMap } from "../output-contract/grammar.js";
 import { exampleObject } from "../output-contract/instructions.js";
 import { compareCodeUnits, defineReducer, fieldNoun, type JoinContracts, type ReducerInput, type ReducerInputSlot } from "./reducer.js";
 import { itemFieldIssue, itemKey, itemList, requireItemList, type ItemValue } from "./list-selection.js";
+import { isOneOf } from "../../infra/guards/is-one-of.js";
 
 // `latest@1`: one keyed record of every item that a seed list or any round
 // of a repeat reported (PI-AGENT-143). Each key holds its newest entry with
@@ -71,7 +72,7 @@ function mapIssue(seed: FieldMap, record: FieldMap, prefix: string): string | un
     const issue = declared === undefined ? undefined : fitIssue(declared, field, `${prefix}${key}`);
     if (issue !== undefined) return issue;
   }
-  const extra = Object.keys(seed).find((key) => !Object.hasOwn(record, key) && (prefix !== "" || !RECORD_FIELDS.some((field) => field === key)));
+  const extra = Object.keys(seed).find((key) => !Object.hasOwn(record, key) && (prefix !== "" || !isOneOf(RECORD_FIELDS, key)));
   return extra === undefined ? undefined : `declares "${prefix}${extra}", which the record does not`;
 }
 

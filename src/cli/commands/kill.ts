@@ -17,6 +17,7 @@ import { listProcesses, type ProcessRow } from "../../infra/process/container/pr
 import { probeRendezvous, refusesAccess, type RendezvousProbe } from "../account-service/runtime-attach.js"
 import { readRuntimeIdentity } from "../account-service/runtime-identity-record.js"
 import { Log } from "../../infra/diagnostics/log.js"
+import { isOneOf } from "../../infra/guards/is-one-of.js"
 
 const log = Log.create({ service: "kill" })
 
@@ -126,7 +127,7 @@ interface KillPlan {
 }
 
 function isServeLane(word: string): word is ServeLane {
-  return SERVE_LANES.some((lane) => lane === word)
+  return isOneOf(SERVE_LANES, word)
 }
 
 /** The entries a source checkout is run through, as suffixes of the script

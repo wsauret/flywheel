@@ -644,7 +644,7 @@ function moduleRelativePaths(file: string, source: string): Array<{ readonly lin
   const found: Array<{ readonly line: number; readonly path: string }> = []
   const joined = (base: string, argumentsText: string, index: number): void => {
     const segments = [...argumentsText.matchAll(new RegExp(LITERAL, "g"))].map((match) => literal(match[0]))
-    if (segments.some((segment) => segment === undefined)) return
+    if (segments.includes(undefined)) return
     found.push({ line: lineAt(index), path: resolve(base, ...segments.filter((segment) => segment !== undefined)) })
   }
   const moduleDirectory = dirname(file)

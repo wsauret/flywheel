@@ -10,18 +10,14 @@ const CHECK_TAGS = ["core", "serious", "edge"] as const;
 export type CheckTag = typeof CHECK_TAGS[number];
 
 const CheckTagsSchema = Schema.Record(Schema.String, Schema.Literals(CHECK_TAGS));
-const decodeCheckTags = Schema.decodeUnknownSync(CheckTagsSchema);
+const decodeCheckTags = Schema.decodeUnknownOption(CheckTagsSchema);
 
 /** Decode a task's `checks.json`: an object from each new check's id to its tag. A task with no core or serious
  *  check has nothing for quality to measure, so it fails here, at load. */
 export function parseCheckTags(value: unknown, label: string): ReadonlyMap<string, CheckTag> {
-  let tags: typeof CheckTagsSchema.Type;
-  try {
-    tags = decodeCheckTags(value);
-  } catch {
-    throw new Error(`${label} must map each check id to core, serious, or edge`);
-  }
-  const map = new Map(Object.entries(tags));
+  const tags = decodeCheckTags(value);
+  if (tags._tag === "None") throw new Error(`${label} must map each check id to core, serious, or edge`);
+  const map = new Map(Object.entries(tags.value));
   if (![...map.values()].some((tag) => tag !== "edge")) throw new Error(`${label} tags no core or serious check`);
   return map;
 }

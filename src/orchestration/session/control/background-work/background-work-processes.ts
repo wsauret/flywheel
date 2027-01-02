@@ -12,6 +12,7 @@ import type { BackgroundCommandRecord } from "../../../../infra/substrate/runtim
 import type { BackgroundKillSource, BackgroundWorkMeta, BackgroundWorkResult, CommandExit } from "./background-work-types.js";
 import type { TrackedCommand } from "../../../agent-runtime/tools/bash/execution/managed-command.js";
 import type { RunningScript } from "../../../agent-runtime/tools/bash/execution/running-work-check.js";
+import { isOneOf } from "../../../../infra/guards/is-one-of.js";
 
 const SETTLED_PROCESS_HISTORY_LIMIT = 100;
 
@@ -22,7 +23,7 @@ const PROCESS_KINDS = ["background_command", "code_script", "subagent", "workflo
 type BackgroundProcessKind = (typeof PROCESS_KINDS)[number];
 
 function isProcessKind(type: string): type is BackgroundProcessKind {
-  return PROCESS_KINDS.some((kind) => kind === type);
+  return isOneOf(PROCESS_KINDS, type);
 }
 
 /** Whether the work is an execution of this host, whose end no session of its

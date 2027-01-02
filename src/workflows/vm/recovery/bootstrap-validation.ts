@@ -7,6 +7,7 @@ import type { CommittedWorkflowControl } from "../../control-facts/committed-con
 import { recoverWorkflowControl, workflowRecoveryBasis, type WorkflowRecoveryPlan } from "./recovery.js"
 import type { WorkflowRecoveryDegradationReason } from "../../control-facts/family.js"
 import { selectNewestWorkflowRoot } from "../../control-facts/workflow-root.js"
+import { isOneOf } from "../../../infra/guards/is-one-of.js"
 
 /** Execution needs strict control, a current-epoch queue with the same concrete
  * identities, and a canonical input seed. Inspection alone never repairs them. */
@@ -21,7 +22,7 @@ export function validateWorkflowBootstrap(facts: readonly (StoredFact | CorruptE
   const context = recoverWorkflowContext(epoch)
   missing.push(...context.reasons)
   for (const fact of epoch) {
-    if (fact instanceof CorruptEventRowError && QUEUE_FACT_TYPES.some((type) => type === fact.row.type)) missing.push({ kind: "malformed_fact", seq: fact.row.seq })
+    if (fact instanceof CorruptEventRowError && isOneOf(QUEUE_FACT_TYPES, fact.row.type)) missing.push({ kind: "malformed_fact", seq: fact.row.seq })
   }
   if (context.seed === null) missing.push({ kind: "missing_companion", family: "context.input.seeded" })
   const stored = facts.filter((fact): fact is StoredFact => !(fact instanceof CorruptEventRowError))

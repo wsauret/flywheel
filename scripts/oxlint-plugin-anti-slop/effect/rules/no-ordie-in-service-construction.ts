@@ -4,6 +4,7 @@ import type { ESTree } from "@oxlint/plugins";
 
 import {
 	collectEffectModuleNames,
+	isArgumentOf,
 	isFunction,
 	isTestFile,
 	keyName,
@@ -46,7 +47,7 @@ function isConstructionRoot(node: ESTree.Node, child: ESTree.Node, names: Effect
 			isServiceClassNode(superCall.parent, names)
 		);
 	}
-	if (node.type === "CallExpression" && node.arguments.some((argument) => argument === child)) {
+	if (node.type === "CallExpression" && isArgumentOf(child, node)) {
 		return isLayerConstructor(moduleCallName(node, names, "Layer"));
 	}
 	return false;
@@ -55,7 +56,7 @@ function isConstructionRoot(node: ESTree.Node, child: ESTree.Node, names: Effect
 /** The Effect constructor a function is passed to, such as `gen` for `Effect.gen(function* () {})`. */
 function effectConstructorOf(fn: ESTree.Node, names: EffectModuleNames): string | null {
 	const parent = fn.parent;
-	if (parent?.type !== "CallExpression" || !parent.arguments.some((argument) => argument === fn)) return null;
+	if (parent?.type !== "CallExpression" || !isArgumentOf(fn, parent)) return null;
 	return moduleCallName(parent, names, "Effect");
 }
 
