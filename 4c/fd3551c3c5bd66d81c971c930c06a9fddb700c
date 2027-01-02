@@ -1,0 +1,16 @@
+src/orchestration/modules/learning/threat-patterns.ts
+  h_4b47e9e4a8b456 80
+tests/unit/orchestration/modules/learning/threat-patterns.test.ts
+  h_4b47e9e4a8b456 50-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "4cfd3551c3c5bd66d81c971c930c06a9fddb700c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
