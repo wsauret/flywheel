@@ -149,7 +149,7 @@
     "@opentui/solid": "0.9.13",
     "@solid-primitives/keyed": "^1.5.3",
     "@vscode/tree-sitter-wasm": "0.3.1",
-    "diff": "9.0.0",
+    "diff": "10.0.1",
     "effect": "4.1.7",
     "fuzzysort": "^4.1.0",
     "highlight.js": "^11.13.0",
