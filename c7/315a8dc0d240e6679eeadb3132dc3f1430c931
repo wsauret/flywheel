@@ -1,0 +1,34 @@
+THIRD-PARTY-LICENSES.txt
+  h_4b47e9e4a8b456 56516-56517
+bun.lock
+  h_4b47e9e4a8b456 9,133
+package.json
+  h_4b47e9e4a8b456 145
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic-adapter-helpers.ts
+  h_4b47e9e4a8b456 18-20,32-55
+src/orchestration/agent-runtime/llm/adapters/anthropic/anthropic.ts
+  h_4b47e9e4a8b456 39,319,439,472
+src/orchestration/modules/provider-claude-agent-sdk/engine/service-requests.ts
+  h_4b47e9e4a8b456 2,24-26
+src/orchestration/modules/provider-claude-agent-sdk/query/sdk-events.ts
+  h_4b47e9e4a8b456 5,230,291
+src/orchestration/modules/provider-github-copilot/clients.ts
+  h_4b47e9e4a8b456 139-140
+tests/unit/orchestration/agent-runtime/llm/adapter-boundary-regressions.test.ts
+  h_4b47e9e4a8b456 13,147-158
+tests/unit/orchestration/modules/provider-claude-agent-sdk/bridge/bridge.test.ts
+  h_4b47e9e4a8b456 471
+tests/unit/orchestration/modules/provider-claude-agent-sdk/engine/service-requests.test.ts
+  h_4b47e9e4a8b456 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "c7315a8dc0d240e6679eeadb3132dc3f1430c931",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
