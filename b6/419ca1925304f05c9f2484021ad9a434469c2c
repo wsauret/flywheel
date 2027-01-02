@@ -1,0 +1,20 @@
+docs/architecture-intent/learning.md
+  h_4b47e9e4a8b456 114
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup-classifier.ts
+  h_4b47e9e4a8b456 78
+src/orchestration/modules/learning/maintenance/skill-corpus-cleanup.ts
+  h_4b47e9e4a8b456 5,122,130,135
+tests/unit/orchestration/modules/learning/maintenance/skill-corpus-cleanup-campaign.test.ts
+  h_4b47e9e4a8b456 125,127,129-130,149,156-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "b6419ca1925304f05c9f2484021ad9a434469c2c",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
