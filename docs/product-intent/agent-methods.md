@@ -216,7 +216,7 @@ Flywheel agents give users task-relevant progress, results, or blockers, not tal
 
 ## PI-AGENT-167: Progress updates mark shifts, not routine tool calls
 
-In a session, visible tool rows and shell summaries carry step-by-step progress, so consecutive reads, searches, and checks run without assistant prose between them and stay in one tool group. The agent sends a progress message only before a long run or wait, before its first edit with cause and plan, when failure changes the plan, or on a blocker. Any progress message goes in the same turn as the next tool calls, never in a text-only turn.
+In a session, visible tool rows and shell summaries carry step-by-step progress, so consecutive reads, searches, and checks run without assistant prose between them and stay in one tool group. The agent sends a progress message only before a long run or its first wait for that run, before its first edit with cause and plan, when failure changes the plan, or on a blocker. Any progress message goes in the same turn as the next tool calls, never in a text-only turn.
 
 ## PI-AGENT-010: Agents preserve session working context
 
@@ -460,7 +460,11 @@ A child that its parent or the runtime interrupted is not active work, so no wai
 
 ## PI-AGENT-080: Managed-work waits receive timed assessments
 
-An agent sets how long it waits on managed work from its estimate of the remaining work, at most one hour. Without an estimate, a wait lasts at most four minutes. A wait that starts before the agent's own command has run for eight minutes ends at the latest once the command has run for four more (PI-AGENT-052). Completion, a watch event, or expiry wakes the agent once without ending the work. An agent that finds nothing to act on waits again without writing to the transcript. A restart or planned replacement keeps a wait's deadline and wakes no agent.
+An agent sets how long it waits on managed work from its estimate of the remaining work, at most one hour. Without an estimate, a wait lasts at most four minutes. A wait that starts before the agent's own command has run for eight minutes ends at the latest once the command has run for four more (PI-AGENT-052). Completion, a watch event, or expiry wakes the agent once without ending the work. A restart or planned replacement keeps a wait's deadline and wakes no agent.
+
+## PI-AGENT-217: A chat that only waits stays quiet
+
+While other work still runs, a chat that can only wait again writes nothing. It writes only when a result changes what the person should know or decide. The person always gets a reply to their own messages and a report when the last work ends.
 
 ## PI-AGENT-174: An agent is asked whether its long command or script should still run
 

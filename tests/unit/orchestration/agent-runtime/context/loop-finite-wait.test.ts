@@ -9,7 +9,7 @@ import type { RuntimeTool, ToolResult } from "../../../../../src/orchestration/a
 import type { AgentLoopTerminal } from "../../../../../src/orchestration/agent-runtime/agent-loop-types.js";
 import type { RestoredAgentWait } from "../../../../../src/orchestration/session/conversation/turn-end-record.js";
 import { RunLifecycle } from "../../../../../src/orchestration/agent-runtime/loop/turn/run-lifecycle.js";
-import { SILENT_REPLY_NUDGE } from "../../../../../src/orchestration/agent-runtime/loop/reply-nudge.js";
+import { SILENT_REPLY_NUDGE, SILENT_RESULT_NUDGE } from "../../../../../src/orchestration/agent-runtime/loop/reply-nudge.js";
 import { createProcessTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/process.js";
 import { DEFAULT_WAIT_SECONDS } from "../../../../../src/orchestration/session/conversation/turn-end-record.js";
 import { createHandoffTool } from "../../../../../src/orchestration/agent-runtime/tools/sessions/handoff.js";
@@ -333,7 +333,7 @@ const peer = (sessionId: string) => ({ kind: "session" as const, sessionId, conv
 interface OpenWaitWorld {
   readonly mailbox: ChatTurnMailbox;
   /** Ends the background command at this index of the order of launch. */
-  finish(index: number): void;
+  finish(index: number, status?: BackgroundWorkResult["status"]): void;
   answer(): void;
   interrupt(): void;
 }
@@ -346,7 +346,10 @@ async function openWaitRun(input: {
   readonly responses: readonly Events[];
   readonly atParks: readonly ((world: OpenWaitWorld) => void)[];
   readonly humanFacing?: boolean;
-  readonly seed?: ConversationMessage;
+  /** The restored history: one message, or the whole of it. */
+  readonly seed?: ConversationMessage | readonly ConversationMessage[];
+  /** Input that waits when the loop starts. */
+  readonly queued?: (world: OpenWaitWorld) => void;
   readonly contextLimit?: number;
   readonly expire?: readonly number[];
   /** The command already running is standing work, such as a comment watch. */
@@ -378,19 +381,20 @@ async function openWaitRun(input: {
   const run = new RunLifecycle<AgentLoopTerminal>();
   const world: OpenWaitWorld = {
     mailbox,
-    finish: (index) => { commands[index]?.resolve({ status: "completed", content: "exit 0" }); },
+    finish: (index, status = "completed") => { commands[index]?.resolve({ status, content: "exit 0" }); },
     // The reply-wait layer ends the wait without a notice, then the reply commits.
     answer: () => { reply.resolve({ status: "completed", content: "" }); queueMicrotask(() => { mailbox.enqueueNextTurn({ text: "Here is my answer.", producer: peer("peer") }); }); },
     interrupt: () => { run.interrupt(); },
   };
   const parks: { park: string; active: number; waitRequested: boolean; afterRequest: number }[] = [];
   const expiries: number[] = [];
+  input.queued?.(world);
   run.start((signal) => runAgentLoop({
     client, tools: notes.tools, checkpoint: notes.checkpoint, systemPrompt: stableSystemPrompt("test"),
     instruction: null, executionCwd: "/scratch", userDataRoot: "/scratch/.test-account", ...projectFolders("/scratch"),
     providerSessionKey: "open-wait", promptCacheKey: "open-wait", artifactScopeId: "open-wait", retrievalSessionId: "open-wait",
     ...(input.humanFacing ? { humanFacing: true } : {}),
-    seed: { kind: "resume", priorMessages: [input.seed ?? { kind: "user", content: "Watch CI.", origin: "human" }] },
+    seed: { kind: "resume", priorMessages: [input.seed ?? { kind: "user" as const, content: "Watch CI.", origin: "human" as const }].flat() },
     persistence: { history: { append: () => {} } },
     background: createBackgroundExecutionOwner(registry), inputSource: mailbox, signal, currentTurn: run,
     scheduleWaitExpiry: (seconds, expire) => {
@@ -445,25 +449,85 @@ describe("standing work holds no turn open", () => {
   });
 });
 
-describe("an open wait outlives every request that only re-drives the turn", () => {
-  test("a background notification owes a reply, the agent launches a command and waits 3600 s with no text, the nudge draws a text reply: the turn parks waiting, and the completion continues the same turn", async () => {
+describe("a background result stays quiet while other work runs", () => {
+  const RESULT: ConversationMessage = { kind: "user", content: "<background_command_notification>earlier ended</background_command_notification>", origin: "system", replyRequired: true };
+  const SILENT: Events = [{ kind: "done", stopReason: "end_turn" }];
+  const wake = (world: OpenWaitWorld) => { world.mailbox.enqueueSilentSystem("<skill_recommendation>runtime data</skill_recommendation>"); };
+  const noticesIn = (requests: readonly string[]) => requests.map((request) => request.split("[silent-reply notice]").length - 1);
+
+  test("two results that arrive while work still runs draw no notice, and the silent end after the last one draws one", async () => {
     const r = await openWaitRun({
-      humanFacing: true,
-      seed: { kind: "user", content: "<background_command_notification>earlier ended</background_command_notification>", origin: "system", replyRequired: true },
-      responses: [LAUNCH_WAIT, said("Watching CI; I will report when it settles.")],
-      atParks: [(world) => { world.finish(1); }],
+      humanFacing: true, seed: RESULT,
+      responses: [batch(call("launch-1", "launch"), call("launch-2", "launch"), call("wait-1", "process", { action: "wait", soft_timeout: 3600 })), WAIT, WAIT, SILENT, said("All three passed.")],
+      atParks: [(world) => { world.finish(1); }, (world) => { world.finish(2); }, (world) => { world.finish(0); }],
     });
-    expect(nudged(r.requests[1])).toBe(true);
-    expect(r.parks[0]).toMatchObject({ ...WAITING, active: 2, afterRequest: 2 });
-    expect(r.expiries[0]).toBeCloseTo(3600, 0);
-    // The completion wakes the waiting park, so it continues the turn
-    // instead of opening one from an idle park.
-    expect(r.requests[2]).toContain("background_command_notification");
-    // The first command still runs, so the turn waits on it again.
-    expect(r.parks[1]).toMatchObject({ ...WAITING, active: 1 });
-    expect(r.expiries).toHaveLength(2);
+    expect(r.parks.slice(0, 3)).toMatchObject([{ ...WAITING, active: 3, afterRequest: 1 }, { ...WAITING, active: 2, afterRequest: 2 }, { ...WAITING, active: 1, afterRequest: 3 }]);
+    expect(noticesIn(r.requests)).toEqual([0, 0, 0, 0, 1]);
+    expect(r.parks[3]).toMatchObject({ park: "idle", active: 0, afterRequest: 5 });
   });
 
+  test.each([
+    { handling: "reports it in the message that waits again", answer: [{ kind: "text_delta", text: "The audit failed.", blockKey: "audit" }, ...WAIT] satisfies Events, end: said("The build passed."), notices: 0 },
+    { handling: "waits again in silence and ends in silence", answer: WAIT, end: SILENT, notices: 1 },
+  ])("a failed child reaches the agent with the rule to report it; an agent that $handling gets $notices notices", async ({ answer, end, notices }) => {
+    const r = await openWaitRun({
+      humanFacing: true, seed: RESULT,
+      responses: [LAUNCH_WAIT, answer, end, said("The audit failed; the build passed.")],
+      atParks: [(world) => { world.finish(1, "failed"); }, (world) => { world.finish(0); }],
+    });
+    expect(r.requests[1]).toContain("<status>failed</status>");
+    expect(r.requests[1]).toContain("state what failed in the same message as that call");
+    expect(r.parks[1]).toMatchObject({ ...WAITING, active: 1, afterRequest: 2 });
+    expect(noticesIn(r.requests).at(-1)).toBe(notices);
+    expect(r.requests).toHaveLength(3 + notices);
+  });
+
+  test.each([
+    { arrival: "message", arrive: (world: OpenWaitWorld) => { world.mailbox.enqueueNextTurn("How is it going?"); } },
+    { arrival: "Resume", arrive: (world: OpenWaitWorld) => { world.mailbox.enqueueResume(); } },
+  ])("a person's $arrival gets the notice while work still runs, also when a result arrives after it", async ({ arrive }) => {
+    const r = await openWaitRun({
+      humanFacing: true, seed: RESULT, responses: [LAUNCH_WAIT, WAIT, said("Still running.")],
+      atParks: [(world) => { arrive(world); world.mailbox.enqueueBackgroundNotification({ text: "<background_command_notification>lint ended</background_command_notification>", key: "command:lint" }); }],
+    });
+    expect(nudged(r.requests[1])).toBe(false);
+    expect(nudged(r.requests.find((request) => request.includes("[silent-reply notice]")))).toBe(true);
+    expect(r.parks[1]).toMatchObject({ ...WAITING, active: 2 });
+  });
+
+  // An awaited reply ends the wait as a message, so no later result renews the debt.
+  test("the debt of a result outlives a compaction", async () => {
+    const r = await openWaitRun({
+      humanFacing: true, standing: true, seed: RESULT, responses: [ASK, SAVE, SILENT, said("The earlier command passed.")],
+      atParks: [(world) => { world.mailbox.enqueueCompact(); }, (world) => { world.answer(); }],
+    });
+    expect(r.parks[1]).toMatchObject({ ...WAITING, active: 1, afterRequest: 2 });
+    expect(noticesIn(r.requests)).toEqual([0, 0, 0, 1]);
+  });
+
+  const waited = (text?: string): ConversationMessage[] => [
+    { kind: "assistant", content: [...(text ? [{ type: "text" as const, text }] : []), { type: "tool_use", id: "old-wait", name: "process", input: { action: "wait", soft_timeout: 60 } }] },
+    { kind: "toolResult", toolUseId: "old-wait", content: [{ type: "text", text: "Wait acknowledged." }] },
+  ];
+  const asked: ConversationMessage[] = [
+    { kind: "assistant", content: [{ type: "tool_use", id: "old-ask", name: "ask_user", input: {} }] },
+    { kind: "toolResult", toolUseId: "old-ask", content: [{ type: "text", text: "Option A" }] },
+  ];
+  test.each([
+    { history: "a silent wait after the result", before: [RESULT, ...waited()], owed: 1 },
+    { history: "a wait that reported the result", before: [RESULT, ...waited("It passed.")], owed: 0 },
+    { history: "a question to the person after the result", before: [RESULT, ...asked, ...waited()], owed: 0 },
+    { history: "a notice that the agent already got", before: [RESULT, { kind: "user" as const, content: SILENT_RESULT_NUDGE, origin: "system" as const }, ...waited()], owed: 0 },
+    { history: "a silent wait with no result", before: [{ kind: "user" as const, content: "Watch CI.", origin: "human" as const }, ...waited()], owed: 0 },
+  ])("a restart after $history leaves $owed notices owed at the end", async ({ before, owed }) => {
+    const r = await openWaitRun({ humanFacing: true, standing: true, seed: before, queued: wake, responses: [SILENT], atParks: [] });
+    const notices = noticesIn(r.requests);
+    expect((notices.at(-1) ?? 0) - (notices[0] ?? 0)).toBe(owed);
+    expect(r.parks[0]).toMatchObject({ park: "idle", active: 0, afterRequest: 1 + owed });
+  });
+});
+
+describe("an open wait outlives every request that only re-drives the turn", () => {
   test("a nudged reply that calls a tool without a wait keeps the wait to the turn's end", async () => {
     const r = await openWaitRun({
       humanFacing: true,

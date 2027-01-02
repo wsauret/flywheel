@@ -1,11 +1,19 @@
 /**
  * Visible-reply guard for human-facing loops.
  *
- * It prevents a human turn from parking without a visible reply.
+ * It prevents a chat from going silent on its person. The loop records who is
+ * owed a reply, because the two debts come due at different times (PI-AGENT-217).
  */
+
+/** Who a visible reply is owed to: the `person`, who wrote or resumed, or a background `result`, which only the
+ *  report at the end of the work must cover. */
+export type ReplyOwed = "person" | "result";
 
 export const SILENT_REPLY_NUDGE =
   "[silent-reply notice] The user has not received a reply. Answer their message before waiting; a brief status is enough if work is still running.";
+
+export const SILENT_RESULT_NUDGE =
+  "[silent-reply notice] Your background work ended, and the user has not received a report. Tell them the outcome now.";
 
 const SILENT_PROGRESS_REMINDER =
   "The user hasn't heard from you in a while. Continue working, and only send the user task-relevant progress, results, or a concrete blocker.";
@@ -14,9 +22,8 @@ const SILENT_TURNS_BETWEEN_REMINDERS = 5;
 const MAX_PROGRESS_REMINDERS_PER_STRETCH = 3;
 
 export interface ReplyNudge {
-  /** Human input or an actionable background result entered the conversation:
-   * a visible reply is owed. */
-  visibleReplyRequired(): void;
+  /** Input that owes a visible reply entered the conversation. A result never replaces the debt to the person. */
+  visibleReplyRequired(owed: ReplyOwed): void;
   /** A committed turn delivered visible text (or an equivalent user-facing
    *  surface such as a successful ask_user): the debt is settled. */
   visibleTextDelivered(): void;
@@ -29,15 +36,15 @@ export interface ReplyNudge {
   /** Adds a due progress reminder to the turn context that the next request records, and advances the reminder
    *  cadence when it does. */
   consumeRequestContext(requestContext: string | undefined): string | undefined;
-  /** The loop is about to park. True exactly once per owed reply: the caller
-   *  must inject SILENT_REPLY_NUDGE and re-drive the loop instead of parking. */
-  consumeNudge(): boolean;
+  /** The loop is about to park. Returns the due notice once per owed reply: the
+   *  caller must inject it and re-drive the loop instead of parking. While
+   *  `workIsLive`, the debt of a result is held, because its end wakes the loop. */
+  consumeNudge(workIsLive: boolean): string | undefined;
 }
 
 export function createReplyNudge(enabled: boolean): ReplyNudge {
-  let owed = false;
+  let owed: ReplyOwed | undefined;
   let turnVisibleText = false;
-  let nudged = false;
   let silentTurns = 0;
   let progressReminders = 0;
   const resetProgressStretch = (): void => {
@@ -45,15 +52,13 @@ export function createReplyNudge(enabled: boolean): ReplyNudge {
     progressReminders = 0;
   };
   return {
-    visibleReplyRequired(): void {
+    visibleReplyRequired(to: ReplyOwed): void {
       if (!enabled) return;
-      owed = true;
-      nudged = false;
+      if (owed !== "person") owed = to;
       resetProgressStretch();
     },
     visibleTextDelivered(): void {
-      owed = false;
-      nudged = false;
+      owed = undefined;
       resetProgressStretch();
     },
     assistantTurnStarted(): void {
@@ -81,10 +86,11 @@ export function createReplyNudge(enabled: boolean): ReplyNudge {
         ? SILENT_PROGRESS_REMINDER
         : `${requestContext}\n\n${SILENT_PROGRESS_REMINDER}`;
     },
-    consumeNudge(): boolean {
-      if (!owed || nudged) return false;
-      nudged = true;
-      return true;
+    consumeNudge(workIsLive: boolean): string | undefined {
+      if (owed === undefined || (owed === "result" && workIsLive)) return undefined;
+      const notice = owed === "person" ? SILENT_REPLY_NUDGE : SILENT_RESULT_NUDGE;
+      owed = undefined;
+      return notice;
     },
   };
 }

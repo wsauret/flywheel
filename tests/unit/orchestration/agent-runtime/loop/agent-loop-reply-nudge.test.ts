@@ -5,7 +5,7 @@ import { describe, expect, it } from "bun:test"
 import { LANDED, REFUSED, UNLANDED, workCopyEnvironment } from "../../../../helpers/work-copy.js"
 import { runAgentLoop } from "../../../../../src/orchestration/agent-runtime/loop/agent-loop.js"
 import { messageInput, requestContextInput, type AgentLoopInput } from "../../../../../src/infra/substrate/events/agent-loop-events.js"
-import { SILENT_REPLY_NUDGE } from "../../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
+import { SILENT_REPLY_NUDGE, SILENT_RESULT_NUDGE } from "../../../../../src/orchestration/agent-runtime/loop/reply-nudge.js"
 import { fixedRequestToolSurface, RequestToolMap } from "../../../../helpers/request-tool-surface.js"
 import type { RuntimeTool, ToolResult } from "../../../../../src/orchestration/agent-runtime/tools/types.js"
 import { FUNCTION_TOOL_PRESENTATION, type LLMClient, type ModelClient, type ProviderStreamEvent, type StreamOptions } from "../../../../../src/orchestration/agent-runtime/llm/types.js"
@@ -77,8 +77,8 @@ async function runLoop(input: {
   })
 }
 
-const nudgeCount = (history: ConversationMessage[]): number =>
-  history.filter((message) => message.kind === "user" && message.content === SILENT_REPLY_NUDGE).length
+const nudgeCount = (history: ConversationMessage[], notice = SILENT_REPLY_NUDGE): number =>
+  history.filter((message) => message.kind === "user" && message.content === notice).length
 
 /** Each request's input starts with the full input of the request before it. */
 const expectAppendOnly = (requests: readonly ConversationMessage[][]): void => {
@@ -204,7 +204,7 @@ describe("silent-reply nudge", () => {
         { events: [{ kind: "text_delta", text: "Reviewing the completed workflow.", blockKey: "answer" }, { kind: "done", stopReason: "end_turn" }] },
       ],
     })
-    expect(nudgeCount(history)).toBe(1)
+    expect(nudgeCount(history, SILENT_RESULT_NUDGE)).toBe(1)
     expect(history.at(-1)).toMatchObject({ kind: "assistant", content: [{ type: "text", text: "Reviewing the completed workflow." }] })
   })
 
@@ -235,7 +235,7 @@ describe("silent-reply nudge", () => {
         { events: [{ kind: "text_delta", text: "Reviewing the completed workflow.", blockKey: "answer" }, { kind: "done", stopReason: "end_turn" }] },
       ],
     })
-    expect(nudgeCount(history)).toBe(1)
+    expect(nudgeCount(history, SILENT_RESULT_NUDGE)).toBe(1)
     expect(history.at(-1)).toMatchObject({ kind: "assistant", content: [{ type: "text", text: "Reviewing the completed workflow." }] })
   })
 
