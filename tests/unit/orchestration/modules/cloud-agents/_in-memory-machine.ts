@@ -29,7 +29,7 @@ const timings = { tickMs: 5, reopenMs: 60_000, askMs: 120_000, retryMs: 1, longe
 /** The sockets between the two sides, in memory. A side that closes one is heard to the end. `cut` drops the open one with
  *  what is on its way. */
 export function inMemorySockets(host: () => ToolHost) {
-  let open: { cut: () => void } | undefined
+  let open: { cut: () => void; held: () => boolean } | undefined
   let reachable = true
   let opened = 0
   const openSocket: OpenMachineSocket = (_address, events) => {
@@ -45,7 +45,7 @@ export function inMemorySockets(host: () => ToolHost) {
     if (!alive) queueMicrotask(events.closed)
     else {
       opened += 1
-      open = { cut }
+      open = { cut, held: () => alive }
       connection = host().accept({ send: (data) => { later(() => { events.received(data) }) }, close: () => { later(cut) } })
       later(events.opened)
     }
@@ -57,6 +57,8 @@ export function inMemorySockets(host: () => ToolHost) {
     /** Whether a new socket reaches the machine. */
     reach: (value: boolean) => { reachable = value },
     count: () => opened,
+    /** Whether a runtime still holds a socket to the machine. */
+    held: () => open?.held() ?? false,
   }
 }
 

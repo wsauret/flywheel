@@ -92,6 +92,8 @@ async function cutLaunch(home: Project, earlierEnd = false) {
   let asked = 0
   home.cloud.fetch = fakeFetch(async () => { asked += 1; throw new Error("offline") })
   await first.release("handed_over")
+  await new Promise<void>((resolve) => { setImmediate(resolve) })
+  expect(machines.map((id) => home.machineAt(id).sockets.held()), "the runtime that leaves lets go of the machine").toEqual([false])
   before.crash()
   return {
     machines, asked: () => asked,

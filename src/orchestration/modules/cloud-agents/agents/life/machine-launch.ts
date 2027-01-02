@@ -217,6 +217,8 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
       const failure = new AbortController()
       const stop = AbortSignal.any([signal, left, failure.signal])
       let token = ""
+      /** The machine that the launch reached last. */
+      let reached: Machine | undefined
       const awsWaits = (waits: boolean): void => {
         if (stop.aborted) return
         live.change(token, { detail: waits ? "Waiting for AWS" : undefined })
@@ -258,6 +260,7 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
               failure.abort(error)
               events.refused(error, refusing)
             } })
+            reached = machine
             try {
               const { build, state } = await awaitWithAbortSignal(machine.opened, opening)
               step("opened")
@@ -291,6 +294,8 @@ export function createMachineLauncher({ project, sessionId, place: at, workTree,
         log.info("cloud machine ready", { sessionId, machine: hold.machineId, repeated: held !== undefined, ...times })
         return placed.value
       } catch (error) {
+        // An abort ends the launch at once, while the machine can still be getting its files.
+        reached?.close()
         if (isRefusal(error instanceof Error && error.cause !== undefined ? error.cause : error, "ResourceNotFoundException")) project.imageGone()
         throw failure.signal.aborted ? failure.signal.reason : error
       } finally {
