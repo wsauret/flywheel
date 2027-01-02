@@ -141,25 +141,30 @@ describe("eligibility input revision held by the profile watch", () => {
 
   test("a replaced profile directory returns requests to their own reads", async () => {
     const { store, profile } = await workProfile()
-    // A silent watch confirms at its first revalidation; only the revalidation can see the replacement.
-    watchers.push(store.watchAuthFile(profile.directory, () => {}, { debounceMs: 1, revalidateMs: 5, watchDirectory: () => ({ close: () => {} }) }))
-    await Bun.sleep(25)
+    // The watch is silent, so only a revalidation can see the replacement.
+    await confirmedWatch(store, profile.directory, { watchDirectory: () => ({ close: () => {} }) })
     const reads = profileFileReads()
     try {
       authProfileEligibilityInputRevision(profile)
       authProfileEligibilityInputRevision(profile)
-      expect(reads.count()).toBe(HOLDS_DIRECTORY_VALUES ? 2 : 4)
+      expect(reads.count()).toBe(HOLDS_DIRECTORY_VALUES ? 0 : 4)
     } finally { reads.restore() }
     renameSync(profile.directory, `${profile.directory}-detached`)
     const replacement = await store.create("work", "Work")
     replacement.writeFile("model-preferences-v5.json", '{"version":5,"manualProviders":[],"accounts":[]}')
     replacement.close()
-    await Bun.sleep(25)
     const replaced = profileFileReads()
     try {
+      await until(() => {
+        authProfileEligibilityInputRevision(profile)
+        const first = replaced.count()
+        authProfileEligibilityInputRevision(profile)
+        return replaced.count() > first
+      })
+      const before = replaced.count()
       authProfileEligibilityInputRevision(profile)
       authProfileEligibilityInputRevision(profile)
-      expect(replaced.count()).toBe(4)
+      expect(replaced.count()).toBe(before + 4)
     } finally { replaced.restore() }
   })
 })

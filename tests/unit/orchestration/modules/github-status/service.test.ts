@@ -1,9 +1,9 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { join } from "node:path"
 import type { ClientPlaces } from "../../../../../src/orchestration/app-service/projections/client-places.js"
 import { createRuntimeConfigOwner } from "../../../../../src/orchestration/config/runtime-config-owner.js"
 import type { BranchAnswer } from "../../../../../src/orchestration/modules/github-status/branch-reading.js"
-import { createGithubStatusService } from "../../../../../src/orchestration/modules/github-status/service.js"
+import { createGithubStatusService, type GithubStatusServiceOptions } from "../../../../../src/orchestration/modules/github-status/service.js"
 import type { GithubReading } from "../../../../../src/protocol/modules/github-status.js"
 import type { FrontendEvent } from "../../../../../src/protocol/runtime/app-service-types.js"
 import type { RuntimeUiPatchInput } from "../../../../../src/protocol/runtime/runtime-ui-protocol-types.js"
@@ -29,7 +29,7 @@ const status = (activity: StatusView["activity"]): StatusView => ({
 
 /** The service over a real configuration owner, with one attached client that
  *  shows chat `one` in /repo on branch feature. */
-async function harness(options: { readonly header?: readonly string[]; readonly refreshMs?: number; readonly attached?: boolean } = {}) {
+async function harness(options: { readonly header?: readonly string[]; readonly refreshMs?: number; readonly attached?: boolean; readonly clearTimer?: GithubStatusServiceOptions["clearTimer"] } = {}) {
   const configPath = join(temporaryDirectory("github-status-"), "flywheel.toml")
   await Bun.write(configPath, headerOf(PROJECT, options.header ?? ["ci"]))
   const config = await createRuntimeConfigOwner({ configPath, watch: false })
@@ -62,6 +62,7 @@ async function harness(options: { readonly header?: readonly string[]; readonly 
       return new Promise((resolve) => { answers.push(resolve) })
     },
     loginShellPath: { current: () => undefined, watch: (listener) => { pathListeners.add(listener); return () => { pathListeners.delete(listener) } } },
+    ...(options.clearTimer === undefined ? {} : { clearTimer: options.clearTimer }),
     ...(options.refreshMs === undefined ? { now: () => live.now } : { refreshMs: options.refreshMs }),
   })
   service.start?.()
@@ -230,9 +231,9 @@ describe("the GitHub status service", () => {
   })
 
   test("an answer and a person's move touch no directory that was let go, and an answer touches only its own", async () => {
-    using timers = spyOn(globalThis, "clearTimeout")
+    const cleared = mock((timer: Parameters<typeof clearTimeout>[0]) => { clearTimeout(timer) })
     const work = async (letGo: number, held: number) => {
-      await using h = await harness()
+      await using h = await harness({ clearTimer: cleared })
       await h.answer(passed)
       for (let index = 0; index < letGo; index++) {
         await h.change(() => { h.live.directories = { [`/old-${index}`]: { branch: "feature" } } })
@@ -241,12 +242,12 @@ describe("the GitHub status service", () => {
       await h.change(() => { h.live.directories = Object.fromEntries(["/repo", ...Array.from({ length: held }, (_, index) => `/held-${index}`)].map((name) => [name, { branch: "feature" }])) })
       for (let index = 0; index < held; index++) await h.answer(passed)
       await h.endTurn("one")
-      timers.mockClear()
+      cleared.mockClear()
       await h.answer(failed)
-      const answer = timers.mock.calls.length
-      timers.mockClear()
+      const answer = cleared.mock.calls.length
+      cleared.mockClear()
       await h.change(() => { h.live.present.add("one") })
-      return { answer, move: timers.mock.calls.length }
+      return { answer, move: cleared.mock.calls.length }
     }
     const least = await work(0, 1)
     expect(await work(20, 1)).toEqual(least)

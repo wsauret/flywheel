@@ -471,7 +471,7 @@ describe("createChatControls", () => {
     try {
       const ending = controls.end().then(() => { ended = true })
       await turn()
-      jest.runAllTimers()
+      jest.runOnlyPendingTimers()
       await turn()
 
       expect(calls).toEqual(["runnerAbort", "settle"])

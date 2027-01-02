@@ -166,6 +166,7 @@ These gates bind the session that owns the change. A delegated subagent or workf
 1. Scope spies to the test that needs them. In Bun, use `using warn = spyOn(logger, "warn")` inside the test. Otherwise, call `mockRestore()` in `finally`. `mockClear()` clears the call history but leaves the spy on the shared object.
 2. Restore any process state you change, including environment variables, clocks, timers, and output streams. Use scoped disposal or `try` and `finally` so a failed assertion cannot leak state into the next test.
 3. Stop background work and await resource cleanup before removing temporary files. For several resources, `await using cleanup = new AsyncDisposableStack()` lets you register each cleanup at setup and runs them in reverse order. If a command tested in the same process opens the global log, call `await Log.closeGlobal()` in its `finally` block before the temporary project goes away.
+4. Under `jest.useFakeTimers()`, use `jest.runOnlyPendingTimers()` or `jest.advanceTimersByTime()`, never `jest.runAllTimers()`. A repeating timer of another file's leftover work keeps `runAllTimers()` running forever, and no test limit can end it.
 
 When tests touch the same process state, run the affected files together with `TEST_SHARDS=1 bun run test <paths>` to check isolation. Fix leaks where the state changes. Do not rely on file order or separate workers.
 

@@ -51,6 +51,8 @@ export interface GithubStatusServiceOptions {
   readonly loginShellPath?: Pick<LoginShellPath, "current" | "watch">
   readonly now?: () => number
   readonly refreshMs?: number
+  /** A test passes its own, so that it counts only the timers of this service. */
+  readonly clearTimer?: (timer: Place["timer"]) => void
 }
 
 /** Keeps the pull request and the checks of each branch that a client shows
@@ -64,7 +66,7 @@ export function createGithubStatusService(
   services: Pick<AccountProjectModuleServices, "clientPlaces" | "config" | "directories" | "enabled" | "launcher" | "onFrontendEvent" | "onSelectionChanged" | "publish">,
   options: GithubStatusServiceOptions = {},
 ): GithubStatusService {
-  const { loginShellPath = processLoginShellPath, now = Date.now, refreshMs = REFRESH_MS } = options
+  const { loginShellPath = processLoginShellPath, now = Date.now, refreshMs = REFRESH_MS, clearTimer = clearTimeout } = options
   const read = options.read ?? createBranchReader({ run: ownedCommandRunner(services.launcher), loginShellPath: loginShellPath.current })
   // The directories that clients hold.
   const held = new Map<string, Place>()
@@ -108,7 +110,7 @@ export function createGithubStatusService(
 
   /** Ends the place's request and timer. Its reading stays for the next hold. */
   function letGo(directory: string, place: Place): void {
-    clearTimeout(place.timer)
+    clearTimer(place.timer)
     place.asking?.abort()
     if (waiting.delete(directory) || place.asking !== undefined) delete place.askedAt
     delete place.asking
@@ -134,7 +136,7 @@ export function createGithubStatusService(
       if (branch === undefined) continue
       const place = kept?.branch === branch ? kept : { branch }
       held.set(directory, place)
-      clearTimeout(place.timer)
+      clearTimer(place.timer)
       if (earlier === undefined || people.has(directory)) plan(directory, place, people.has(directory))
     }
     startWaiting()
@@ -168,7 +170,7 @@ export function createGithubStatusService(
   }
 
   function ask(directory: string, place: Place): void {
-    clearTimeout(place.timer)
+    clearTimer(place.timer)
     const asking = new AbortController()
     const startedAt = now()
     place.asking = asking

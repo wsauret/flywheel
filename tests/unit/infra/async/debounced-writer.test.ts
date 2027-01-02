@@ -102,7 +102,7 @@ describe("createDebouncedWriter", () => {
     expect(jest.getTimerCount()).toBe(0);
     writer.dispose();
     writer.schedule("after");
-    jest.runAllTimers();
+    jest.runOnlyPendingTimers();
     expect(write).not.toHaveBeenCalled();
   });
 });

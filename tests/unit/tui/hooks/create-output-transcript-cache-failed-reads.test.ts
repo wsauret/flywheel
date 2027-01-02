@@ -167,7 +167,7 @@ describe("createOutputTranscriptCache failed reads", () => {
           jest.advanceTimersByTime(20)
           if (attempt === 2) {
             expect(fake.rangeCalls()).toHaveLength(3)
-            jest.runAllTimers()
+            jest.runOnlyPendingTimers()
           }
         }
       } finally { jest.useRealTimers() }
