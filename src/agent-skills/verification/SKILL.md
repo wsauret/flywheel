@@ -14,6 +14,8 @@ When several independent behavior claims could change one consequential decision
 
 For ordinary changes, prefer unit tests plus a dedicated testing script that exercises the changed behavior through its real boundary. Do not assume integration tests exist or that their name implies a particular cost or scope. If repository instructions specify test tiers, required gates, or execution rules, follow them. Otherwise, use this default.
 
+When a change converts, moves, or deletes stored data, check it on data that earlier versions wrote, not only on data that the current code makes. Look in the history for each shape that they could have left. Run the real change on a copy and compare the records. Then run it a second time, and also stop one run partway and start it again. When nobody depends on the old data, a reset needs none of this.
+
 {{if:subagent}}
 State the expected outcome for each claim before you check it. Prior test output, subagent results, and review reports do not prove the current state. Run the selected checks yourself on the current implementation. Read the output and exit status, cite the evidence and compare what you observed with what you expected.
 {{else}}
