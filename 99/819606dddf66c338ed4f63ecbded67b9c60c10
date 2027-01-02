@@ -1,0 +1,16 @@
+src/protocol/client/chat/transcript/transcript-store-paging.ts
+  h_4b47e9e4a8b456 20-22,24
+tests/unit/protocol/client/chat/transcript/transcript-store-around.test.ts
+  h_4b47e9e4a8b456 161-179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "99819606dddf66c338ed4f63ecbded67b9c60c10",
+  "prompts": {},
+  "humans": {
+    "h_4b47e9e4a8b456": {
+      "author": "Wesley Sauret <w.sauret@gmail.com>"
+    }
+  }
+}
